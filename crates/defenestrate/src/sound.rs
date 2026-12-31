@@ -205,6 +205,12 @@ fn unroll(background: Background) {
     }
 }
 
+/// Whether all of this has been read.
+fn unrolled(background: Background) -> bool {
+    let mut parts = LOOPS.iter().zip(&UNROLLED);
+    parts.all(|(part, samples)| part.part_of != background || samples.get().is_some())
+}
+
 impl Noise {
     /// Whether it may be heard on the porch or in your sleep. All else is about
     /// the room.
@@ -610,6 +616,18 @@ impl Mixer {
         }
     }
 
+    /// Nobody hears any of it any more. Only the background comes again, if there is to
+    /// be one by then, and as softly as the first time.
+    fn cut(&mut self) {
+        self.voices.clear();
+        for drone in &mut self.drones {
+            *drone = Drone {
+                by: drone.by.max(0.0),
+                ..Drone::default()
+            };
+        }
+    }
+
     /// Whether there is anything to hear, now or soon.
     fn busy(&self) -> bool {
         !self.voices.is_empty() || self.drones.iter().any(Drone::runs)
@@ -617,12 +635,16 @@ impl Mixer {
 
     /// The next moment of the background.
     fn drone(&mut self) -> f32 {
+        if !self.drones.iter().any(Drone::runs) {
+            return 0.0;
+        }
+        // The melody keeps time with the chords, so neither starts without the other.
+        let ready = [Background::Indoors, Background::Porch].map(unrolled);
         let mut sum = 0.0;
         for ((part, samples), drone) in LOOPS.iter().zip(&UNROLLED).zip(&mut self.drones) {
-            if !drone.runs() {
+            if !drone.runs() || !ready[part.part_of as usize] {
                 continue;
             }
-            // Until it has been read there is nothing to come up.
             let Some(samples) = samples.get() else {
                 continue;
             };
@@ -817,7 +839,7 @@ impl Player {
             tracing::warn!("no sound: {why}");
         }
         self.early.clear();
-        lock(&self.mixer).voices.clear();
+        lock(&self.mixer).cut();
         self.line = match self.line {
             // That thread still hangs there. One is enough.
             Line::Dialling(_) => Line::Forgotten,
@@ -1101,6 +1123,59 @@ mod tests {
         );
         player.give_up("a test");
         assert!(lock(&player.mixer).busy());
+    }
+
+    /// What goes while there is no server is not heard once there is one again.
+    #[test]
+    fn a_background_that_went_meanwhile_stays_away() {
+        unroll(Background::Indoors);
+        unroll(Background::Porch);
+        let indoors = Order::Surround(Some(Background::Indoors), 0.1);
+        for (then, wanted) in [
+            (None, [false; 5]),
+            (Some(Background::Porch), [false, false, true, true, true]),
+            (Some(Background::Indoors), [true, true, false, false, false]),
+        ] {
+            let mut mixer = flat(0.1);
+            mixer.take(indoors);
+            take(&mut mixer, second() / 2);
+            mixer.cut();
+            mixer.take(Order::Surround(then, 0.1));
+            assert_eq!(mixer.drones.map(|drone| drone.runs()), wanted);
+            // Softly, and not from the middle.
+            assert_eq!(mixer.next(), 0.0);
+        }
+    }
+
+    /// Read here one after the other, as it happens when you start. It has a process
+    /// of its own, as others may have read them already.
+    #[test]
+    #[ignore = "what the next one runs"]
+    fn reads_the_chords_first() {
+        let mut mixer = flat(0.1);
+        mixer.take(Order::Surround(Some(Background::Indoors), 0.1));
+        for (part, samples) in LOOPS.iter().zip(&UNROLLED).take(2) {
+            take(&mut mixer, 1000);
+            assert!(mixer.busy() && mixer.drones.iter().all(|drone| drone.at == 0));
+            let all = decode(part.ogg).unwrap();
+            samples.set(all.into_iter().map(|_| 1).collect()).unwrap();
+        }
+        take(&mut mixer, 1000);
+        assert_eq!((mixer.drones[0].at, mixer.drones[1].at), (1000, 1000));
+    }
+
+    #[test]
+    fn the_melody_keeps_time_with_the_chords() {
+        let name = "sound::tests::reads_the_chords_first";
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "--ignored", name])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && said.contains("1 passed"),
+            "{said}"
+        );
     }
 
     #[test]

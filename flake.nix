@@ -2,9 +2,15 @@
   description = "Defenestrate: a toy desktop you walk around in";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Builds the dependencies apart from our own code.
+  inputs.crane.url = "github:ipetkov/crane";
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      crane,
+    }:
     let
       inherit (nixpkgs) lib;
 
@@ -15,7 +21,7 @@
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       mkPackages = pkgs: {
-        defenestrate = pkgs.callPackage ./nix/package.nix { };
+        defenestrate = pkgs.callPackage ./nix/package.nix { craneLib = crane.mkLib pkgs; };
       };
 
       formatter =

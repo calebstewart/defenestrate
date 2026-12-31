@@ -1,6 +1,6 @@
 # Where the sounds come from
 
-Everything here is in the public domain under
+Everything here is in the public domain, all but one recording under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as stated on the
 pages below on 2026-12-31. What we made ourselves is under the licence of the
 rest of this repository.
@@ -41,6 +41,14 @@ Editorial Collection", and each one used here states CC0 1.0.
 | R18-26 | R18-26-Open and Close Latches on Wooden Case.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
 | MECHSwtch | MECHSwtch_Footsteps; turning off several light switches_CS_USC.wav | [SSE_Library_MECHANICAL](https://archive.org/details/SSE_Library_MECHANICAL) |
 | R09-42 | R09-42-Unlocking a Door with Key Jingle.wav | [Red_Library_Doors](https://archive.org/details/Red_Library_Doors) |
+| ALRMClok | ALRMClok_Mechanical alarm clock ringing; two different_CS_USC.wav | [SSE_Library_ALARMS](https://archive.org/details/SSE_Library_ALARMS) |
+
+From Wikimedia Commons, as stated on its pages on 2026-12-31:
+
+| Name below | Page | By | Licence |
+| --- | --- | --- | --- |
+| Ronflements | [Joseph Sardin - Ronflements.oga](https://commons.wikimedia.org/wiki/File:Joseph_Sardin_-_Ronflements.oga) | Joseph Sardin, [LaSonothèque](https://lasonotheque.org/ronflements-s0170.html) | CC0 1.0 |
+| Yawning | [Yawning twice.ogg](https://commons.wikimedia.org/wiki/File:Yawning_twice.ogg) | ezwa, pdsounds.org | Public domain, released by its author |
 
 ## The Wilhelm scream
 
@@ -71,6 +79,10 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `land.ogg` | R10-14 at 3.1 s for 0.27 s, slowed to 85 % |
 | `jump.ogg` | Wilhelm scream, all of it, after 0.35 s; WIND at 3 s for 1.85 s, rising; FOLYProp at 0.03 s for 0.6 s, after 2.3 s |
 | `bed.ogg` | R10-13 at 1.48 s for 0.9 s |
+| `snore-1.ogg` | Ronflements at 36.25 s for 1.45 s |
+| `snore-2.ogg` | Ronflements at 40.25 s for 1.5 s |
+| `alarm.ogg` | ALRMClok at 26.5 s for 1.25 s, where it stops by itself |
+| `waking.ogg` | Yawning at 2.85 s for 1.9 s |
 | `door-open.ogg` | DOORWood at 0.23 s for 1 s |
 | `door-shut.ogg` | DOORWood at 2.72 s for 0.68 s |
 | `refused.ogg` | G31-39 at 4.5 s for 0.8 s |

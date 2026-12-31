@@ -211,7 +211,11 @@ impl App {
             } else if pressed && !locking {
                 self.porch_key(code, types);
             }
-        } else if self.asleep() || self.ending() || self.trash.busy() {
+        } else if self.asleep() {
+            if tapped || (pressed && code == KEY_ESC) {
+                self.stir();
+            }
+        } else if self.ending() || self.trash.busy() {
             // Not now.
         } else if tapped {
             if self.focus.on().is_some() {

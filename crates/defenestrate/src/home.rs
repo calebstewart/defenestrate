@@ -6,14 +6,23 @@ use crate::{
         Contents, Night, home as draw,
         mesh::{Colour, Mesh},
     },
-    sound::Noise,
+    sound::{Noise, passed},
 };
 use defenestrate_world::home::Choice;
 use glam::vec2;
-use std::f32::consts::PI;
 
 /// A night's sleep, in seconds.
-const NIGHT: f32 = 2.4;
+const NIGHT: f32 = 5.8;
+/// When it has gone black, and when the light starts to come back.
+const BLACK: f32 = 0.75;
+const LIGHT: f32 = 4.9;
+/// When you snore, the alarm clock rings, and you yawn, which goes on as you
+/// get up.
+const SNORES: [f32; 2] = [0.5, 2.3];
+const ALARM: f32 = 3.9;
+const YAWN: f32 = 5.2;
+/// How long before the alarm a dream ends.
+const DREAM: f32 = 0.3;
 /// Seconds for the light to go down when you lie down.
 const DUSK: f32 = 0.2;
 
@@ -26,6 +35,18 @@ pub struct Rest {
     asleep: Option<(f32, &'static str)>,
     /// Whether you heard the springs as you lay down, and not since.
     heard: bool,
+}
+
+/// How black it is at this time of the night, from 0 to 1.
+fn black(time: f32) -> f32 {
+    let falls = time / BLACK;
+    let lifts = (NIGHT - time) / (NIGHT - LIGHT);
+    falls.min(lifts).clamp(0.0, 1.0)
+}
+
+/// When the light comes back if you are woken now: from as black as it is.
+fn woken(time: f32) -> f32 {
+    time.max(NIGHT - black(time) * (NIGHT - LIGHT))
 }
 
 impl App {
@@ -70,7 +91,7 @@ impl App {
         self.stale = true;
     }
 
-    /// It is the middle of the night, and what went before was a dream.
+    /// It is just before the alarm, and what went before was a dream.
     pub fn wake_up(&mut self, waking: &'static str) {
         self.release();
         self.focus.let_go();
@@ -86,12 +107,29 @@ impl App {
         self.cursor = vec2(0.5, 0.5);
         self.rest = Rest {
             dusk: 1.0,
-            asleep: Some((NIGHT / 2.0, waking)),
+            asleep: Some((ALARM - DREAM, waking)),
             heard: true,
         };
     }
 
-    /// Whether you are asleep, and nothing you do matters.
+    /// Wake up early, if you are not waking up already.
+    pub fn stir(&mut self) {
+        let Some((time, _)) = &mut self.rest.asleep else {
+            return;
+        };
+        if *time >= LIGHT {
+            return;
+        }
+        *time = woken(*time);
+        self.sounds.stop(Noise::Snore);
+        self.sounds.stop(Noise::Alarm);
+        // It had hardly gone dark.
+        if *time >= YAWN {
+            self.sounds.play(Noise::Waking);
+        }
+    }
+
+    /// Whether you are asleep, and nothing you do matters but `stir`.
     pub fn asleep(&self) -> bool {
         self.rest.asleep.is_some()
     }
@@ -108,6 +146,16 @@ impl App {
         self.rest.dusk = (self.rest.dusk + by).clamp(0.0, 1.0);
         if let Some((time, waking)) = &mut self.rest.asleep {
             *time += dt;
+            let now = |at| passed(*time, dt, at);
+            if SNORES.into_iter().any(now) {
+                self.sounds.play(Noise::Snore);
+            }
+            if now(ALARM) {
+                self.sounds.play(Noise::Alarm);
+            }
+            if now(YAWN) {
+                self.sounds.play(Noise::Waking);
+            }
             if *time >= NIGHT {
                 let waking = *waking;
                 self.rest.asleep = None;
@@ -139,8 +187,32 @@ impl App {
             contents.night = Some(night);
         }
         if let Some((time, _)) = self.rest.asleep {
-            let dark = (time / NIGHT * PI).sin().max(0.0);
-            contents.veil = Some(Colour(0x080614, (dark * 1.2).min(1.0)));
+            let black = black(time);
+            let eased = black * black * (3.0 - 2.0 * black);
+            contents.veil = Some(Colour(0x080614, eased));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_is_black_from_the_first_snores_to_the_alarm() {
+        assert_eq!((black(0.0), black(NIGHT)), (0.0, 0.0));
+        for time in [BLACK, SNORES[1], ALARM - DREAM, ALARM, LIGHT] {
+            assert_eq!(black(time), 1.0, "at {time} s");
+        }
+    }
+
+    #[test]
+    fn waking_early_never_jumps_the_light() {
+        for step in 0..=58 {
+            let time = step as f32 * 0.1;
+            let then = woken(time);
+            assert!((LIGHT - 1e-4..=NIGHT).contains(&then), "{then}");
+            assert!((black(then) - black(time)).abs() < 1e-4, "at {time} s");
         }
     }
 }

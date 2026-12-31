@@ -289,7 +289,9 @@ shut down.
 - **The bed** has its headboard against the right-hand wall and a nightstand on
   each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
   the lights go down. Esc or the release key gets you up. For now sleeping only
-  pretends: the lights go out and you wake up.
+  pretends: the lights go out, an alarm clock rings, and after some six seconds
+  you are up again. Esc or the release key wakes you sooner. Clicks do not, so that a double
+  click on Sleep does not cut the night short.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
@@ -614,6 +616,8 @@ recordings, and a few made for this.
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
+| Sleeping | Two snores in the dark |
+| Waking up, also after shutting down | A wind-up alarm clock while it is still dark, then a yawn as the light returns |
 | The red button | Its cover, a heavy click, and a light switch for each light |
 | The key | Into the lock, the bolt, or a rattle if it does not turn |
 | Jumping out of the window | The Wilhelm scream, wind, and a mattress |

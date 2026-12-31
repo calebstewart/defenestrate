@@ -894,7 +894,7 @@ fn the_bed_only_pretends() {
     // Lying down, the mouse starts between the two signs.
     let steps = format!(
         "windows 1; wait 300; look 475 116; click; wait 900; look 0 -40; screenshot {};
-         click; wait 1200; screenshot {}; wait 2000; screenshot {}; windows 1",
+         click; wait 3000; screenshot {}; wait 4000; screenshot {}; windows 1",
         shot("lying.png").display(),
         shot("asleep.png").display(),
         shot("awake.png").display(),
@@ -935,7 +935,7 @@ fn jumping_out_of_the_window_only_pretends() {
         "windows 1; wait 300; {AT_THE_WINDOW}; click; wait 100; click; wait 1500; screenshot {};
          key s; wait 800; screenshot {};
          click; wait 900; click; wait 2500; screenshot {};
-         wait 2800; screenshot {}; windows 1",
+         wait 3800; screenshot {}; windows 1",
         shot("sill.png").display(),
         shot("back.png").display(),
         shot("black.png").display(),
@@ -962,7 +962,7 @@ fn the_button_only_pretends() {
         "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 100; click; wait 2500; screenshot {};
          look 300 0; wait 1200; look -300 0; click; wait 2500; screenshot {};
          click; wait 2600; screenshot {};
-         wait 2800; screenshot {}; windows 1",
+         wait 3800; screenshot {}; windows 1",
         shot("lifted.png").display(),
         shot("again.png").display(),
         shot("black.png").display(),
@@ -1396,7 +1396,7 @@ fn a_window_can_be_tucked_away() {
             let shot = |name: &str| tmp.path().join(name);
             let steps = format!(
                 "windows 1; wait 300; look -59 0; key e; scroll 1; look 59 0;
-                 {AT_THE_WINDOW}; click; wait 1500; screenshot {}; click; wait 5500; windows 1",
+                 {AT_THE_WINDOW}; click; wait 1500; screenshot {}; click; wait 6500; windows 1",
                 shot("sill.png").display(),
             );
             let home = Some("room");
@@ -2703,12 +2703,13 @@ fn headless_apps_have_no_bus() {
 }
 
 /// What a run would have played, but for your steps: the names, and how loud.
-struct Heard(Vec<(String, f32)>);
+struct Heard(Vec<(String, f32)>, Vec<f32>);
 
 impl Heard {
     fn read(log: &Path) -> Heard {
         let log = fs::read_to_string(log).unwrap();
         let mut last = 0.0;
+        let mut times = Vec::new();
         let all = log.lines().map(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
             let [time, name, loud] = words[..] else {
@@ -2717,9 +2718,10 @@ impl Heard {
             let time: f32 = time.parse().unwrap();
             assert!(time >= last, "{log}");
             last = time;
+            times.push(time);
             (name.to_owned(), loud.parse().unwrap())
         });
-        Heard(all.collect())
+        Heard(all.collect(), times)
     }
 
     fn steps(&self) -> usize {
@@ -2891,11 +2893,15 @@ fn portals_and_shut_doors_can_be_heard() {
 #[test]
 fn the_ways_out_can_be_heard() {
     let cases = [
-        (AT_THE_WINDOW, "click; wait 1500; click; wait 3500", "jump"),
+        (
+            AT_THE_WINDOW,
+            "click; wait 1500; click; wait 6000",
+            "jump alarm waking bed",
+        ),
         (
             AT_THE_BUTTON,
-            "click; wait 700; click; wait 3500",
-            "red-cover red-press light light light",
+            "click; wait 700; click; wait 6000",
+            "red-cover red-press light light light alarm waking bed",
         ),
         (
             AT_THE_BUTTON,
@@ -2915,6 +2921,48 @@ fn the_ways_out_can_be_heard() {
             &steps,
         ) {
             assert_eq!(Heard::read(&log).names().join(" "), *wanted, "{steps}");
+        }
+    });
+}
+
+/// You snore, the alarm rings in the dark, and you yawn as you get up. Esc and
+/// the release key wake you sooner, and a click does not.
+#[test]
+fn a_night_can_be_heard() {
+    let whole = "bed button snore snore alarm waking bed";
+    let cases = [
+        ("wait 7000", whole),
+        ("wait 100; click; wait 900; click; wait 6000", whole),
+        (
+            "wait 1200; key esc; wait 2500",
+            "bed button snore waking bed",
+        ),
+        (
+            "wait 4300; key right-ctrl; wait 2500",
+            "bed button snore snore alarm waking bed",
+        ),
+        // Before it is dark, and once you are waking up already.
+        ("wait 100; key esc; wait 1500", "bed button waking bed"),
+        ("wait 5300; key esc; wait 1700", whole),
+    ];
+    each(&cases, |(steps, wanted)| {
+        let desk = Desk::new();
+        let log = desk.path("sounds");
+        let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+        let steps = format!("wait 300; look 475 116; click; wait 900; look 0 -40; click; {steps}");
+        let room = desk.path("room");
+        if !run_from(Some(&room), Some(&room), &extra, &steps) {
+            return;
+        }
+        let heard = Heard::read(&log);
+        assert_eq!(heard.names().join(" "), *wanted, "{steps}");
+        if !steps.ends_with("wait 7000") {
+            return;
+        }
+        let asleep = heard.1[1];
+        for (at, wanted) in heard.1[2..].iter().zip([0.5, 2.3, 3.9, 5.2, 5.8]) {
+            let late = at - asleep - wanted;
+            assert!((-0.1..0.4).contains(&late), "{late} s late for {wanted}");
         }
     });
 }

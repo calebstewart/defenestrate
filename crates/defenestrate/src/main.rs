@@ -506,7 +506,6 @@ fn start(
 
     let gl = renderer.with_context(Arc::clone)?;
     let scene = render::Scene::new(&gl)?;
-    clock::tick(&events.handle())?;
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
     let trash = trash::Trash::new(events.handle(), setup.mounts)?;

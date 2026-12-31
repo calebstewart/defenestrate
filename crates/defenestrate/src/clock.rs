@@ -4,30 +4,27 @@
 //! What ends up on disk, such as the name of a photo or when a file was thrown
 //! away, has the computer's own time instead.
 
-use crate::app::App;
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
 use defenestrate_world::beeper::TOP_COLUMNS;
 use jiff::{
     ZonedDateTime,
     civil::{DateTime, Time, date},
 };
-use smithay::reexports::calloop::{
-    LoopHandle,
-    timer::{TimeoutAction, Timer},
-};
-use std::time::Duration;
-
-const MINUTE: Duration = Duration::from_secs(60);
 
 pub struct Clock {
     /// It stands still at this time, so that pictures can be compared.
     still: Option<DateTime>,
+    /// The minute that the last picture shows.
+    shown: Option<DateTime>,
 }
 
 impl Clock {
     /// The computer's.
     pub fn real() -> Clock {
-        Clock { still: None }
+        Clock {
+            still: None,
+            shown: None,
+        }
     }
 
     /// At this time, or as in every shop.
@@ -35,6 +32,7 @@ impl Clock {
         let usual = date(2026, 12, 31).at(10, 10, 0, 0);
         Clock {
             still: Some(at.unwrap_or(usual)),
+            shown: None,
         }
     }
 
@@ -59,6 +57,22 @@ impl Clock {
         format!("{line:>TOP_COLUMNS$}")
     }
 
+    fn minute(&self) -> DateTime {
+        let now = self.now();
+        now.date().at(now.hour(), now.minute(), 0, 0)
+    }
+
+    /// Whether it is another minute than the last picture shows, however that came
+    /// about: the computer may have been asleep, or its time put right.
+    pub fn turned(&self) -> bool {
+        self.shown != Some(self.minute())
+    }
+
+    /// There is a new picture.
+    pub fn shown(&mut self) {
+        self.shown = Some(self.minute());
+    }
+
     /// Hours since midnight, for hands. They move once a minute.
     pub fn hour(&self) -> f32 {
         let now = self.now();
@@ -72,39 +86,24 @@ pub fn moment(text: &str) -> Result<DateTime> {
         .context("expected a date and a time such as 2026-12-31 17:20")
 }
 
-fn to_next_minute(now: DateTime) -> Duration {
-    let gone = Duration::new(now.second() as u64, now.subsec_nanosecond() as u32);
-    MINUTE.saturating_sub(gone)
-}
-
-/// Have a new picture as each minute begins. Nothing else may be moving, and
-/// then there is none.
-pub fn tick(events: &LoopHandle<'static, App>) -> Result<()> {
-    // Just after it, as a timer may be a little early.
-    let next = || to_next_minute(ZonedDateTime::now().datetime()) + Duration::from_millis(1);
-    let timer = Timer::from_duration(next());
-    events
-        .insert_source(timer, move |_, _, app| {
-            // The porch has no clock.
-            if !app.outside() || app.alarm_clock_shows() {
-                app.stale = true;
-            }
-            TimeoutAction::ToDuration(next())
-        })
-        .map_err(|e| anyhow!("event loop: {}", e.error))?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn waits_for_the_next_minute() {
-        let after = |second, nano| to_next_minute(date(2026, 12, 31).at(23, 59, second, nano));
-        assert_eq!(after(0, 0), MINUTE);
-        assert_eq!(after(20, 500_000_000), Duration::from_millis(39_500));
-        assert_eq!(after(59, 999_999_999), Duration::from_nanos(1));
+    fn asks_for_one_picture_a_minute() {
+        let mut clock = Clock::standing(Some(moment("2027-01-02 09:05").unwrap()));
+        assert!(clock.turned(), "no picture has shown it yet");
+        clock.shown();
+        assert!(!clock.turned());
+        clock.still = Some(date(2027, 1, 2).at(9, 5, 59, 0));
+        assert!(!clock.turned(), "nothing shows the seconds");
+        clock.set(jiff::civil::time(9, 6, 0, 0));
+        assert!(clock.turned());
+        // The same time of another day, after a long sleep.
+        clock.shown();
+        clock.still = Some(date(2027, 1, 3).at(9, 6, 0, 0));
+        assert!(clock.turned());
     }
 
     #[test]

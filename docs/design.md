@@ -277,7 +277,8 @@ arrows. A small grey display in its top edge has [the time](#telling-the-time).
 - **It never takes the keyboard.** While you type it only rises as high as fits
   below your window. Usually that is just the tip. Then a message shows two lines
   for four seconds. Where there is no room even for the tip, those cover the edge
-  of the window and the beeper is gone after them.
+  of the window and the beeper is gone after them. A menu that hangs lower than the
+  window counts as part of it.
 - **R**, while you walk, lifts it in front of you. The arrows go through the text
   and from message to message, Enter reads on and Delete deletes. The wheel and
   clicks on its buttons work too. Esc, R or a click beside it puts it away.
@@ -328,7 +329,8 @@ Chosen from a design with mock-ups on 2026-12-31. The time is always in 24 hours
   also see it while you type in the main window. From far away you only see roughly
   what time it is. It has no numbers and you cannot click it.
 - **On the porch** there is no clock. Asleep, the alarm clock has the time.
-- Photos and tapes show the clock on the wall, but never the beeper.
+- Photos and tapes show the clock on the wall. The beeper is only on a tape that you
+  film with the camcorder lowered, like your hands.
 
 Not chosen: a wristwatch, which needs another key; the time in the top line of the
 beeper's screen, where it looks like when the message came; raising the beeper

@@ -209,8 +209,8 @@ Each app from a card gets a process group of its own, so that Q stops all of it.
 text is wrapped and what the buttons do. It knows no D-Bus.
 
 Its display and everything else in the world that tells the time ask `App::clock`.
-A timer (`clock::tick`) asks for a new picture as each minute begins, as nothing
-else may be moving. In a headless run the clock stands still, at 10:10 unless
+The event loops wake twice a second, and `App::wants_redraw` asks for a new picture
+once the minute is another than the last one shows, also after a suspend. In a headless run the clock stands still, at 10:10 unless
 `--time` or the step `time` says otherwise. What ends up on disk, such as the names
 of photos and when a file was trashed, has the computer's own time.
 

@@ -464,11 +464,13 @@ impl App {
 
     pub fn wants_redraw(&self) -> bool {
         if self.outside() {
-            // The room stands still.
-            return self.stale || self.porch.moving();
+            // The room stands still, and the porch has no clock.
+            let turned = self.alarm_clock_shows() && self.clock.turned();
+            return self.stale || self.porch.moving() || turned;
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
+            || self.clock.turned()
             || self.doze.lids().is_some()
             || self.focus.gliding()
             || self.trip.is_some()
@@ -497,6 +499,7 @@ impl App {
         let dt = self.last_frame.elapsed().min(LONGEST_FRAME).as_secs_f32();
         self.last_frame = Instant::now();
         self.stale = false;
+        self.clock.shown();
         self.fit_windows();
         if self.outside() {
             // Apps may come and go, but nothing else happens in there.
@@ -898,7 +901,9 @@ impl App {
         }
         if let Some(caption) = caption {
             let mut caption = self.caption(caption);
-            caption.centre.y = (caption.centre.y - self.over_beeper()).round();
+            let foot = caption.centre.y + f32::from(caption.text.lines[0].1) * 0.625;
+            let over = (foot - (size.y - self.beeper_above())).max(0.0);
+            caption.centre.y = (caption.centre.y - over).round();
             contents.captions.push(caption);
         }
         contents

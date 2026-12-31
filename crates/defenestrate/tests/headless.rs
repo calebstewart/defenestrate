@@ -653,6 +653,33 @@ fn menus_open_and_take_clicks() {
     );
 }
 
+/// The beeper covers no menu that hangs below its window, and is back after it.
+#[test]
+fn the_beeper_makes_way_for_a_menu() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 3500; look -90 0; click; wait 700; look -60 86; click; menus 1;
+         wait 500; screenshot {}; look 50 40; click; menus 0; wait 500; screenshot {}",
+        shot("menu.png").display(),
+        shot("after.png").display(),
+    );
+    // So near that you do not see the floor, where menus end.
+    let extra = ["--display", "870x540"];
+    if little_app_with(tmp.path(), None, false, &extra, &steps).is_none() {
+        return;
+    }
+    let (menu, after) = ["menu.png", "after.png"]
+        .map(|name| Picture::open(&shot(name)))
+        .into();
+    // It reaches down to where the beeper is, and all of it shows.
+    assert!(menu.part((0.2, 0.96), (0.6, 1.0), is_green) > 0.1);
+    let green = menu.share(is_green) * SCREEN;
+    assert!((29_600.0..=30_000.0).contains(&green), "{green}");
+    assert_eq!(menu.share(is_top), 0.0);
+    assert!(after.share(is_top) > 0.003);
+}
+
 /// A dialog opens in front of its window with the keyboard, and hands it back
 /// on closing. A click moves between the two.
 #[test]

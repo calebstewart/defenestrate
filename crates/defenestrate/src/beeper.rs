@@ -636,10 +636,11 @@ impl App {
             || (shown && belt.lit != belt.beeper.light(now))
     }
 
-    /// How far up captions go to stay clear of it, in pixels.
-    pub fn over_beeper(&self) -> f32 {
+    /// How much of the picture it takes up from below, in pixels, so that captions
+    /// can stay clear of it. Its light counts too.
+    pub fn beeper_above(&self) -> f32 {
         let dot = defenestrate_world::beeper::belt_dot(self.view_size());
-        (self.belt.level - TIP).max(0.0) * dot * 1.1
+        (self.belt.level + LIGHT).max(0.0) * dot
     }
 
     pub fn beeper_contents(&self, contents: &mut Contents) {

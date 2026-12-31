@@ -175,6 +175,22 @@ impl App {
             .expect("there are more numbers than windows")
     }
 
+    /// Hang nothing in front of another window here while there is a spot free.
+    /// A room has fewer once its lift goes.
+    pub fn tidy(&mut self) {
+        let here = self.room.path.clone();
+        for index in 0..self.windows.len() {
+            let window = &self.windows[index];
+            let extra = matches!(window.spot, Spot::Wall(slot) if slot >= self.room.slots.len());
+            if window.room == here && extra {
+                let slot = self.free_slot(&here);
+                if slot < self.room.slots.len() {
+                    self.windows[index].spot = Spot::Wall(slot);
+                }
+            }
+        }
+    }
+
     /// A numbered spot, whether or not the room has that many.
     fn slot(&self, slot: usize) -> Place {
         let slots = &self.room.slots;

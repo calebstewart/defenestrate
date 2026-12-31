@@ -2,38 +2,58 @@
 
 use crate::{
     camera::{BODY, Camera, EYE, SPEED},
-    room::{Place, Room},
+    lift::Ride,
+    room::{Look, Place, Room},
 };
 use glam::vec2;
 use std::path::{Path, PathBuf};
 
 /// How long the picture takes to fade out, and again to fade in.
-const FADE: f32 = 0.16;
+pub(crate) const FADE: f32 = 0.16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit {
+    /// For the lift down, the room it is in.
     pub to: PathBuf,
     pub place: Place,
-    pub portal: bool,
-    pub broken: bool,
+    pub kind: Kind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Door,
+    Portal,
+    /// A portal whose target is missing.
+    Boarded,
+    /// `../`, when the directory above has a lift.
+    LiftUp,
+    /// The lift with the board in it.
+    LiftDown,
 }
 
 impl Room {
-    /// Every way out: the doors, then the portals.
+    /// Every way out.
     pub fn exits(&self) -> impl Iterator<Item = Exit> + '_ {
         let doors = self.doors.iter().map(|d| Exit {
             to: d.to.clone(),
             place: d.place,
-            portal: false,
-            broken: false,
+            kind: if d.lift { Kind::LiftUp } else { Kind::Door },
         });
         let portals = self.portals.iter().map(|p| Exit {
             to: p.to.clone(),
             place: p.place,
-            portal: true,
-            broken: p.broken,
+            kind: if p.broken {
+                Kind::Boarded
+            } else {
+                Kind::Portal
+            },
         });
-        doors.chain(portals)
+        let lift = self.lift.iter().map(|lift| Exit {
+            to: self.path.clone(),
+            place: lift.place,
+            kind: Kind::LiftDown,
+        });
+        doors.chain(portals).chain(lift)
     }
 
     /// The way out you are walking into, if any.
@@ -61,20 +81,30 @@ pub fn before(place: &Place) -> Camera {
     }
 }
 
-/// Where you stand on arriving. Going up, you come out of the door you would
-/// have gone down by. Otherwise you come in at the entrance.
+/// Having just come out of a place, with your back to it.
+pub fn out_of(place: &Place) -> Camera {
+    let mut camera = before(place);
+    camera.at += place.normal() * 0.35;
+    camera.look(std::f32::consts::PI, 0.0);
+    camera
+}
+
+/// Where you stand on arriving. Going up, you come out of the door or lift you
+/// would have gone down by. Otherwise you come in at the entrance.
 pub fn arrive(room: &Room, from: &Path) -> Camera {
     let came_by = room
         .doors
         .iter()
         .find(|door| door.to == from && room.path.parent() != Some(from));
-    match came_by {
-        Some(door) => {
-            let mut camera = before(&door.place);
-            camera.at += door.place.normal() * 0.35;
-            camera.look(std::f32::consts::PI, 0.0);
-            camera
-        }
+    let by_lift = || {
+        let listed = room
+            .stops
+            .iter()
+            .any(|s| s.look == Look::Plain && s.to == from);
+        room.lift.filter(|_| listed).map(|lift| lift.place)
+    };
+    match came_by.map(|door| door.place).or_else(by_lift) {
+        Some(place) => out_of(&place),
         None => Camera::entering(room),
     }
 }
@@ -105,15 +135,18 @@ impl Trip {
     }
 
     /// Move along. Returns the new room at the moment you step into it.
-    pub fn advance(&mut self, camera: &mut Camera, dt: f32) -> Option<Room> {
+    pub fn advance(&mut self, dt: f32) -> Option<Room> {
         self.time += dt;
-        if self.time < self.walk {
-            *camera = Camera::between(&self.from, &self.door, self.time / self.walk);
-        }
         if self.time >= self.walk + FADE {
             return self.to.take();
         }
         None
+    }
+
+    /// Your view on the way to the door, or `None` if you stay put.
+    pub fn camera(&self) -> Option<Camera> {
+        let there = self.time / self.walk;
+        (self.time < self.walk).then(|| Camera::between(&self.from, &self.door, there))
     }
 
     /// How dark the picture is, from 0 to 1.
@@ -126,10 +159,56 @@ impl Trip {
     }
 }
 
+/// On the way between rooms, by whatever means.
+#[derive(Debug, Clone)]
+pub enum Journey {
+    Walk(Trip),
+    Ride(Ride),
+}
+
+impl Journey {
+    /// Move along. Returns the new room at the moment you change to it.
+    pub fn advance(&mut self, dt: f32) -> Option<Room> {
+        match self {
+            Journey::Walk(trip) => trip.advance(dt),
+            Journey::Ride(ride) => ride.advance(dt),
+        }
+    }
+
+    /// Your view, given the room you are now in, or `None` if you stay put.
+    pub fn camera(&self, room: &Room) -> Option<Camera> {
+        match self {
+            Journey::Walk(trip) => trip.camera(),
+            Journey::Ride(ride) => Some(ride.camera(room)),
+        }
+    }
+
+    pub fn darkness(&self) -> f32 {
+        match self {
+            Journey::Walk(trip) => trip.darkness(),
+            Journey::Ride(ride) => ride.darkness(),
+        }
+    }
+
+    pub fn done(&self) -> bool {
+        match self {
+            Journey::Walk(trip) => trip.done(),
+            Journey::Ride(ride) => ride.done(),
+        }
+    }
+
+    pub fn ride(&self) -> Option<&Ride> {
+        match self {
+            Journey::Walk(_) => None,
+            Journey::Ride(ride) => Some(ride),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::{Entry, Kind, Listing};
+    use crate::scan::{Entry, Kind as Entered, Listing};
 
     fn room(path: &str, dirs: &[&str]) -> Room {
         Room::new(&Listing {
@@ -138,9 +217,10 @@ mod tests {
                 .iter()
                 .map(|name| Entry {
                     name: name.into(),
-                    kind: Kind::Dir,
+                    kind: Entered::Dir,
                 })
                 .collect(),
+            crowded_above: false,
         })
     }
 
@@ -150,15 +230,15 @@ mod tests {
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         for dirs in [&["a", "b", "c", "d", "e", "f"][..], &many] {
             let room = room("/x", dirs);
-            for door in &room.doors {
-                let mut camera = before(&door.place);
-                camera.at += door.place.normal() * 0.6;
+            for exit in room.exits() {
+                let mut camera = before(&exit.place);
+                camera.at += exit.place.normal() * 0.6;
                 let mut found = None;
                 for _ in 0..60 {
                     camera.walk(&room, 1.0, 0.0, 1.0 / 60.0);
                     found = found.or(room.walked_into(&camera, 1.0, 0.0));
                 }
-                assert_eq!(found.expect("reached it").to, door.to);
+                assert_eq!(found.expect("reached it"), exit);
                 // Backing away from it, or standing there, does not.
                 assert_eq!(room.walked_into(&camera, -1.0, 0.0), None);
                 assert_eq!(room.walked_into(&camera, 0.0, 0.0), None);
@@ -175,6 +255,15 @@ mod tests {
         assert!(camera.forward().dot(door.normal()) > 0.99);
         assert_eq!(up.walked_into(&camera, 1.0, 0.0), None);
 
+        let many: Vec<String> = (0..20).map(|i| format!("d{i:02}")).collect();
+        let large = room("/x", &many.iter().map(String::as_str).collect::<Vec<_>>());
+        let lift = out_of(&large.lift.unwrap().place);
+        assert_eq!(arrive(&large, Path::new("/x/d07")), lift);
+        assert_eq!(
+            arrive(&large, Path::new("/x/gone")),
+            Camera::entering(&large)
+        );
+
         // Going down, and through portals, you come in at the entrance.
         assert_eq!(arrive(&up, Path::new("/")), Camera::entering(&up));
         assert_eq!(arrive(&up, Path::new("/else")), Camera::entering(&up));
@@ -183,11 +272,11 @@ mod tests {
     #[test]
     fn a_trip_changes_rooms_in_the_dark() {
         let here = room("/x", &["a"]);
-        let mut camera = Camera::entering(&here);
+        let camera = Camera::entering(&here);
         let mut trip = Trip::new(&camera, &here.doors[0].place, room("/x/a", &[]));
         let mut arrived = 0;
         for _ in 0..600 {
-            if trip.advance(&mut camera, 1.0 / 60.0).is_some() {
+            if trip.advance(1.0 / 60.0).is_some() {
                 arrived += 1;
                 assert!(trip.darkness() > 0.85, "{}", trip.darkness());
             }

@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod files;
 mod input;
+mod lift;
 mod render;
 mod wayland;
 mod windows;
@@ -11,7 +12,9 @@ mod windows;
 use anyhow::{Context, Result, bail};
 use app::App;
 use clap::Parser;
-use defenestrate_world::{camera::Camera, carry::Arms, focus::Focus, room::Room, scan::scan};
+use defenestrate_world::{
+    board::Board, camera::Camera, carry::Arms, focus::Focus, room::Room, scan::scan,
+};
 use glam::Vec2;
 use input::{Held, ReleaseKey};
 use smithay::{
@@ -238,6 +241,8 @@ fn start(
         trip: None,
         watch,
         drawer: 0,
+        board: Board::default(),
+        holding: None,
         refused: None,
         notice: None,
         focus: Focus::default(),

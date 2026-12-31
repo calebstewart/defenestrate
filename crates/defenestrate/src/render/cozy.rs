@@ -1,9 +1,12 @@
 //! The cozy office: warm wood, flat colours, daylight.
 
-use super::mesh::{Colour, Mesh, rgb};
+use super::{
+    lift,
+    mesh::{Colour, Mesh, rgb},
+};
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, REACH, TOP_DRAWER},
-    room::{CABINET, FileLook, HEIGHT, Place, Room},
+    room::{CABINET, HEIGHT, Look, Place, Room},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -21,13 +24,18 @@ pub fn room(room: &Room) -> Mesh {
     let mut m = Mesh::default();
     let half = room.size / 2.0;
 
-    walls(&mut m, half);
+    let up = room.lift_up();
+    let down = room.lift.map(|lift| lift.place);
+    walls(&mut m, half, down, up);
     floor(&mut m, half);
     ceiling(&mut m, half);
-    if !room.hallway {
-        rug(&mut m);
+    rug(&mut m);
+    for (place, goes_up) in [(down, false), (up, true)] {
+        if let Some(place) = place {
+            lift::car(&mut m, &place, goes_up);
+        }
     }
-    for door in &room.doors {
+    for door in room.doors.iter().filter(|door| !door.lift) {
         self::door(&mut m, &door.place);
     }
     for portal in &room.portals {
@@ -41,14 +49,13 @@ pub fn room(room: &Room) -> Mesh {
     let inwards = sun.normal();
     let across = sun.right() * sun.size.x / 2.0;
     let foot = vec3(sun.centre.x, 0.006, sun.centre.z);
-    let reach = if room.hallway { (1.2, 3.4) } else { (1.6, 4.6) };
     let drift = vec3(0.0, 0.0, 1.0);
     m.polygon(
         &[
-            foot + inwards * reach.0 - across,
-            foot + inwards * reach.0 + across,
-            foot + inwards * reach.1 + across + drift,
-            foot + inwards * reach.1 - across + drift,
+            foot + inwards * 1.6 - across,
+            foot + inwards * 1.6 + across,
+            foot + inwards * 4.6 + across + drift,
+            foot + inwards * 4.6 - across + drift,
         ],
         Vec3::Y,
         Colour(0xffe9b0, 0.28),
@@ -56,19 +63,52 @@ pub fn room(room: &Room) -> Mesh {
     m
 }
 
-fn walls(m: &mut Mesh, half: Vec2) {
-    for (centre, angle, width, colour) in [
-        (vec3(0.0, 0.0, -half.y), 0.0, half.x * 2.0, 0xe6c294),
-        (vec3(-half.x, 0.0, 0.0), FRAC_PI_2, half.y * 2.0, 0xd8ad80),
-        (vec3(half.x, 0.0, 0.0), -FRAC_PI_2, half.y * 2.0, 0xefd2a9),
-        (vec3(0.0, 0.0, half.y), PI, half.x * 2.0, 0xdbb285),
+/// Four walls, with holes for lifts in the front and the back one.
+fn walls(m: &mut Mesh, half: Vec2, front: Option<Place>, back: Option<Place>) {
+    for (centre, angle, width, colour, hole) in [
+        (vec3(0.0, 0.0, -half.y), 0.0, half.x * 2.0, 0xe6c294, front),
+        (
+            vec3(-half.x, 0.0, 0.0),
+            FRAC_PI_2,
+            half.y * 2.0,
+            0xd8ad80,
+            None,
+        ),
+        (
+            vec3(half.x, 0.0, 0.0),
+            -FRAC_PI_2,
+            half.y * 2.0,
+            0xefd2a9,
+            None,
+        ),
+        (vec3(0.0, 0.0, half.y), PI, half.x * 2.0, 0xdbb285, back),
     ] {
         let wall = Place {
             centre: centre + Vec3::Y * HEIGHT / 2.0,
             angle,
             size: vec2(width, HEIGHT),
         };
-        m.fill(&wall, rgb(colour));
+        // Where the hole starts and ends, as shares of the width.
+        let (from, to) = hole.map_or((1.0, 1.0), |hole| {
+            let at = (hole.centre - wall.centre).dot(wall.right()) / width + 0.5;
+            let half = hole.size.x / width / 2.0;
+            (at - half, at + half)
+        });
+        if let Some(hole) = hole {
+            let top = 1.0 - hole.size.y / HEIGHT;
+            m.rect(&wall, vec2(from, 0.0), vec2(to, top), rgb(colour));
+        }
+        for (from, to) in [(0.0, from), (to, 1.0)] {
+            if from < to {
+                let skirting = Place {
+                    centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
+                    angle,
+                    size: vec2((to - from) * width, 0.14),
+                };
+                m.slab(&skirting, 0.02, SKIRTING);
+                m.rect(&wall, vec2(from, 0.0), vec2(to, 1.0), rgb(colour));
+            }
+        }
         // One big facet of lighter paint.
         m.on(
             &wall.raised(0.003),
@@ -80,12 +120,6 @@ fn walls(m: &mut Mesh, half: Vec2) {
             ],
             Colour(0xffffff, 0.08),
         );
-        let skirting = Place {
-            centre: centre + Vec3::Y * 0.07,
-            angle,
-            size: vec2(width, 0.14),
-        };
-        m.slab(&skirting, 0.02, SKIRTING);
     }
 }
 
@@ -163,7 +197,7 @@ fn door(m: &mut Mesh, place: &Place) {
     m.slab(&knob, 0.07, rgb(0xf4c04e));
 }
 
-fn portal(m: &mut Mesh, place: &Place, broken: bool) {
+pub fn portal(m: &mut Mesh, place: &Place, broken: bool) {
     let middle = vec2(0.5, 0.5);
     let rings: &[(f32, u32)] = if broken {
         &[(1.0, 0xb9ae9c), (0.86, 0x26262b)]
@@ -230,11 +264,11 @@ fn outside(m: &mut Mesh, place: &Place) {
 }
 
 /// A folder's colour: card, then tab.
-pub fn folder_colours(look: FileLook) -> (Colour, Colour) {
+pub fn folder_colours(look: Look) -> (Colour, Colour) {
     match look {
-        FileLook::Plain => (rgb(0xe2c583), rgb(0xf6e6bd)),
-        FileLook::Link => (rgb(0x7ccfc0), rgb(0xc4fff4)),
-        FileLook::Broken => (rgb(0x8e8e90), rgb(0xc3c3c5)),
+        Look::Plain => (rgb(0xe2c583), rgb(0xf6e6bd)),
+        Look::Link => (rgb(0x7ccfc0), rgb(0xc4fff4)),
+        Look::Broken => (rgb(0x8e8e90), rgb(0xc3c3c5)),
     }
 }
 
@@ -275,7 +309,7 @@ pub fn open_drawer(m: &mut Mesh, room: &Room, folders: &[Folder], picked: Option
         };
         m.fill(&lift(&folder.card), card);
         m.fill(&lift(&folder.tab), tab);
-        if look == FileLook::Link {
+        if look == Look::Link {
             // The dashed edge that says it leads elsewhere.
             for i in 0..8 {
                 let x = i as f32 / 8.0;
@@ -294,7 +328,7 @@ pub fn lifted(picked: bool) -> f32 {
 fn cabinet(m: &mut Mesh, room: &Room) {
     let body = Place {
         centre: room.cabinet + Vec3::Y * CABINET.y / 2.0,
-        angle: if room.hallway { FRAC_PI_2 } else { 0.0 },
+        angle: 0.0,
         size: vec2(CABINET.x, CABINET.y),
     };
     m.cuboid(&body, CABINET.z, rgb(0xc4523a));

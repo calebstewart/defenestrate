@@ -8,6 +8,8 @@ It runs as a window on a Wayland desktop:
   WASD, mouse      walk and look (click first, to capture the mouse)
   Shift            run
   Doors, portals   walk into one, or click it, to go through
+  Lift             the way to the rest when there are too many doors: walk in
+                   or click it, type part of a name, then Enter; Esc steps out
   Cabinet          click it to look in, then a file to open it;
                    the wheel leafs through, Esc closes it
   Click            type in the window you are aiming at

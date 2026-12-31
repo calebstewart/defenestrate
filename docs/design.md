@@ -13,15 +13,15 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 | --- | --- |
 | Directory | A room |
 | Subdirectory | A door with its name on a sign; `../` is the door behind you |
-| Directory with many subdirectories | A long hallway with doors down both sides |
+| Directory with many subdirectories | A room with a lift instead of doors |
 | Files | Folders in the room's filing cabinet |
-| Symlink to a directory | A portal, signed with its target, that takes you to that room |
+| Symlink to a directory | A portal, signed with its target, that takes you to that room. With many, the lift goes to them |
 | Symlink to a file | A folder with a glowing, dashed, portal-coloured tab |
 | Broken directory symlink | A boarded-up portal that still names its target |
 | Broken file symlink | A grey folder with its name struck through |
 
-The mock-up turns a room into a hallway above six subdirectories. The exact
-number can change.
+The lift comes with more than six subdirectories, or more than three symlinks
+to directories. Only the kind that does not fit leaves the walls.
 
 ### Getting around
 
@@ -32,6 +32,30 @@ number can change.
 - The way back through a portal is not `../`, which leads to the parent of
   where you are now.
 - A door you may not open, or a boarded portal, says so and stays shut.
+
+### The lift
+
+Chosen from a second mock-up, on 2026-12-30.
+
+- It stands open where the first door would be, facing you as you come in. No
+  doors stay beside it, which leaves room for two more windows.
+- Walk in or click it, and you face a board of names. Type part of one to narrow
+  them down, then press Enter, or click a name. W, T and the rest are only
+  letters here. Esc clears what you typed, then steps out. The release key
+  steps out at once.
+- The board lists everything, also what has a door or portal of its own. A
+  directory you may not open, or a broken symlink, says so and the car stays.
+- The car opens at both ends. It moves, the board slides aside, and you walk on
+  into the new room: about a second in all, with no turning round. A symlink's
+  portal is in the shaft, behind the board.
+- `../` is a lift too when the directory above has one. It goes straight up. The
+  board there highlights the directory you came from.
+- A window you carry comes along. It drops out of view at the board, which it
+  would cover.
+
+Not chosen: a panel with a button for each directory, which is pages long for
+hundreds; buttons for first letters, which do not help when names start alike;
+and floor numbers, which would change with every new directory.
 
 ### The filing cabinet
 
@@ -124,5 +148,4 @@ mid-room.
 
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
-- How to get around very large directories without walking the whole hallway.
 - What to show when a new window opens in a spot behind you.

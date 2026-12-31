@@ -1,4 +1,4 @@
-//! What has your attention: walking, a window, or the filing cabinet.
+//! What has your attention: walking, a window, the filing cabinet or a lift's board.
 
 use crate::camera::Camera;
 
@@ -67,6 +67,18 @@ impl<W: PartialEq> Focus<W> {
         if self.snapped() && heading != view {
             self.glide_to(camera, view);
         }
+    }
+
+    /// Come back to here instead of to where you stood.
+    pub fn come_back_to(&mut self, camera: Camera) {
+        if let Some(back) = &mut self.back {
+            *back = camera;
+        }
+    }
+
+    /// Give the keyboard back and stay put: something else moves the camera.
+    pub fn let_go(&mut self) {
+        *self = Focus::default();
     }
 
     /// Give the keyboard back, returning to where you stood.

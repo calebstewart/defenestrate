@@ -1,6 +1,7 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod cozy;
+pub mod lift;
 pub mod mesh;
 pub mod surface;
 pub mod text;
@@ -64,9 +65,13 @@ precision mediump float;
 uniform sampler2D image;
 uniform vec3 paper;
 uniform vec3 ink;
+uniform vec3 marker;
 in highp vec2 uv;
 out vec4 colour;
-void main() { colour = vec4(mix(paper, ink, texture(image, uv, -0.35).r), 1.0); }";
+void main() {
+    vec2 on = texture(image, uv, -0.35).rg;
+    colour = vec4(mix(mix(paper, marker, on.g), ink, on.r), 1.0);
+}";
 
 /// How a window stands out from the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,11 +102,16 @@ pub struct Leaf {
 pub struct Sign {
     pub text: Text,
     pub centre: Vec3,
+    /// How much of it is to the left of `centre`: half, unless it lines up
+    /// with others.
+    pub before: f32,
     /// The way its text runs, as long as one of its pixels.
     pub right: Vec3,
     pub down: Vec3,
     pub paper: Colour,
     pub ink: Colour,
+    /// The marker pen's colour.
+    pub marker: Colour,
 }
 
 impl Sign {
@@ -110,10 +120,12 @@ impl Sign {
         Sign {
             text,
             centre: on.centre,
+            before: 0.5,
             right: on.right() / density,
             down: -Vec3::Y / density,
             paper: cozy::CREAM,
             ink: cozy::INK,
+            marker: cozy::CREAM,
         }
     }
 }
@@ -460,11 +472,11 @@ impl Scene {
                 gl.tex_image_2d(
                     glow::TEXTURE_2D,
                     0,
-                    glow::R8 as i32,
+                    glow::RG8 as i32,
                     bitmap.width,
                     bitmap.height,
                     0,
-                    glow::RED,
+                    glow::RG,
                     glow::UNSIGNED_BYTE,
                     glow::PixelUnpackData::Slice(Some(&bitmap.ink)),
                 );
@@ -507,9 +519,10 @@ impl Scene {
                 gl.bind_texture(glow::TEXTURE_2D, Some(label.texture));
                 let across = sign.right * label.size.x;
                 let down = sign.down * label.size.y;
-                set("corner", sign.centre - (across + down) / 2.0);
+                set("corner", sign.centre - across * sign.before - down / 2.0);
                 set("across", across);
                 set("down", down);
+                set("marker", sign.marker.rgb());
                 set("paper", sign.paper.rgb());
                 set("ink", sign.ink.rgb());
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);

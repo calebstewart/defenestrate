@@ -3,19 +3,21 @@
 use crate::{
     files::Watch,
     input::Held,
-    render::{Contents, Mark, Pane, Scene, Sign, cozy, surface, text::Text},
+    lift::Holding,
+    render::{Contents, Mark, Pane, Scene, Sign, cozy, lift::grouped, surface, text::Text},
     wayland::Protocols,
     windows::AppWindow,
 };
 use anyhow::Result;
 use defenestrate_world::{
     aim::{Hit, aim, along},
+    board::Board,
     cabinet::Folder,
     camera::{Camera, RUN},
     carry::{Arms, Flight},
     focus::Focus,
-    room::{FileLook, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
-    travel::{Exit, Trip},
+    room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
+    travel::{Exit, Journey},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
@@ -42,6 +44,8 @@ pub type Id = u32;
 pub enum Subject {
     Window(Id),
     Cabinet,
+    /// The board in the lift.
+    Board,
 }
 
 /// What the crosshair is on.
@@ -77,17 +81,20 @@ pub struct App {
     pub room: Room,
     pub camera: Camera,
     pub focus: Focus<Subject>,
-    pub trip: Option<Trip>,
+    pub trip: Option<Journey>,
     pub watch: Watch,
     /// How many folders have been flicked past in the open drawer.
     pub drawer: usize,
+    /// The board in this room's lift.
+    pub board: Board,
+    pub holding: Option<Holding>,
     /// Where the way out you last used leads. It does nothing more until you
     /// step away from it or stop walking.
     pub refused: Option<PathBuf>,
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet: from (0, 0) to (1, 1).
+    /// the cabinet or a board: from (0, 0) to (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -128,7 +135,7 @@ impl App {
         self.started.elapsed()
     }
 
-    fn view_size(&self) -> Vec2 {
+    pub fn view_size(&self) -> Vec2 {
         vec2(self.view.0 as f32, self.view.1 as f32)
     }
 
@@ -230,6 +237,10 @@ impl App {
         if let Some(window) = self.focused() {
             let view = self.facing(window);
             self.focus.resnap(&self.camera, view);
+        } else if self.focus.on() == Some(&Subject::Board)
+            && let Some(view) = self.room.at_board(self.view_size())
+        {
+            self.focus.resnap(&self.camera, view);
         }
     }
 
@@ -243,6 +254,7 @@ impl App {
         self.stale
             || self.focus.gliding()
             || self.trip.is_some()
+            || self.holding.is_some()
             || self.flying()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -263,6 +275,9 @@ impl App {
             0.0
         };
         self.arms.walk(walked, dt);
+        let ride = self.trip.as_ref().and_then(Journey::ride);
+        let away = ride.map_or(self.focus.on() == Some(&Subject::Board), |r| r.hands_down());
+        self.arms.lower(away, dt);
 
         self.fly(dt);
         self.picture_windows()?;
@@ -277,14 +292,17 @@ impl App {
         let now = Instant::now();
         self.notice.take_if(|(_, until)| now >= *until);
 
-        if let Some(trip) = &mut self.trip {
-            let arrived = trip.advance(&mut self.camera, dt);
-            if trip.done() {
-                self.trip = None;
-            }
-            if let Some(room) = arrived {
+        self.repeat_key();
+        if let Some(mut trip) = self.trip.take() {
+            if let Some(room) = trip.advance(dt) {
                 let from = self.room.path.clone();
                 self.enter(room, &from)?;
+            }
+            if let Some(camera) = trip.camera(&self.room) {
+                self.camera = camera;
+            }
+            if !trip.done() {
+                self.trip = Some(trip);
             }
             return Ok(());
         }
@@ -305,7 +323,7 @@ impl App {
         }
         match self.room.walked_into(&self.camera, ahead, right) {
             Some(exit) if self.refused.as_ref() != Some(&exit.to) => {
-                self.leave_by(&exit);
+                self.leave_by(&exit, true);
                 self.refused = Some(exit.to);
             }
             Some(_) => {}
@@ -330,8 +348,14 @@ impl App {
         let size = self.view_size();
         let aimed = self.walking().then(|| self.aimed()).flatten();
         let mut contents = Contents {
-            pointer: Some(size / 2.0),
-            darkness: self.trip.as_ref().map_or(0.0, Trip::darkness),
+            // Nothing to aim at on a ride.
+            pointer: self
+                .trip
+                .as_ref()
+                .and_then(Journey::ride)
+                .is_none()
+                .then_some(size / 2.0),
+            darkness: self.trip.as_ref().map_or(0.0, Journey::darkness),
             ..Contents::default()
         };
         contents.panes = self
@@ -350,6 +374,7 @@ impl App {
             .collect();
         contents.leaves = self.leaves();
         contents.signs = self.door_signs();
+        self.lift_contents(&mut contents);
         match &aimed {
             Some(Aimed::Exit(exit)) => {
                 // Around the door's own frame.
@@ -399,19 +424,25 @@ impl App {
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
             });
+        } else if self.focus.on() == Some(&Subject::Board) {
+            contents.pointer = Some(self.cursor * size);
+        }
+        let riding = self.trip.as_ref().and_then(Journey::ride);
+        if self.focus.on() == Some(&Subject::Board) || riding.is_some_and(|r| !r.arrived()) {
+            // It would cover the board, which speaks for itself.
+            caption = None;
         }
         if let Some(caption) = caption {
             let height = (size.y / 36.0).clamp(16.0, 64.0);
             contents.captions.push(Sign {
-                text: Text {
-                    lines: vec![(caption, height as u16)],
-                    max_width: (size.x * 0.8) as u16,
-                },
+                text: Text::line(caption, height as u16, (size.x * 0.8) as u16),
                 centre: vec3(size.x / 2.0, size.y - height * 2.0, 0.0).round(),
+                before: 0.5,
                 right: Vec3::X,
                 down: Vec3::Y,
                 paper: cozy::INK,
                 ink: cozy::CREAM,
+                marker: cozy::INK,
             });
         }
         contents
@@ -428,6 +459,7 @@ impl App {
         let text = |lines| Text {
             lines,
             max_width: (SIGN_WIDTH * SIGN_DENSITY) as u16,
+            ..Text::default()
         };
         let doors = self.room.doors.iter().filter(|d| near(&d.place)).map(|d| {
             let name = format!("{}/", d.name.display());
@@ -443,7 +475,17 @@ impl App {
                 SIGN_DENSITY,
             )
         });
-        doors.chain(portals).collect()
+        let lift = self.room.lift.iter().map(|lift| {
+            let what = match (lift.dirs, lift.links) {
+                (_, 0) => "directories",
+                (0, _) => "symlinks",
+                _ => "directories, symlinks",
+            };
+            let count = grouped(lift.dirs + lift.links);
+            let text = text(vec![(count, 60), (what.into(), 40)]);
+            Sign::hung(text, &over(&lift.place), SIGN_DENSITY)
+        });
+        doors.chain(portals).chain(lift).collect()
     }
 
     /// Put the open drawer in the picture. Returns the folder pointed at.
@@ -456,17 +498,15 @@ impl App {
             let (_, paper) = cozy::folder_colours(file.look);
             let mut tab = folder.tab.raised(0.003);
             tab.centre.y += cozy::lifted(picked == Some(folder.file));
-            let text = Text {
-                lines: vec![(file.name.display().to_string(), 30)],
-                max_width: (tab.size.x * TAB_DENSITY) as u16,
-            };
+            let width = (tab.size.x * TAB_DENSITY) as u16;
+            let text = Text::line(file.name.display().to_string(), 30, width);
             let mut sign = Sign::hung(text, &tab, TAB_DENSITY);
             sign.paper = if picked == Some(folder.file) {
                 cozy::WHITE
             } else {
                 paper
             };
-            if file.look == FileLook::Broken {
+            if file.look == Look::Broken {
                 sign.ink = cozy::FADED;
                 // Struck through.
                 let line = tab.raised(0.002);
@@ -545,6 +585,7 @@ mod tests {
         let room = Room::new(&Listing {
             path: "/".into(),
             entries: vec![],
+            crowded_above: false,
         });
         assert_eq!(scale_for((1280, 800), &room), 1);
         assert_eq!(scale_for((1920, 1080), &room), 2);

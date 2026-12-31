@@ -2,13 +2,15 @@
 
 use crate::{
     app::{App, Subject},
+    lift::look_in,
     windows::Spot,
 };
 use defenestrate_world::{
+    board::Board,
     camera::Camera,
-    room::{FileLook, Room},
+    room::{Look, Room},
     scan::scan,
-    travel::{self, Exit, Trip},
+    travel::{self, Exit, Journey, Kind, Trip},
 };
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use smithay::reexports::calloop::{
@@ -114,29 +116,32 @@ impl App {
         self.stale = true;
     }
 
-    /// Set off through a door or portal, if it leads anywhere.
-    pub fn leave_by(&mut self, exit: &Exit) {
+    /// Set off through a door, portal or lift, if it leads anywhere. You may
+    /// have `walked` into it, or only clicked it.
+    pub fn leave_by(&mut self, exit: &Exit, walked: bool) {
         if self.trip.is_some() {
             return;
         }
-        if exit.broken {
-            self.notice(format!("{} is missing", pretty(&exit.to)));
-            return;
+        match exit.kind {
+            Kind::Boarded => {
+                self.notice(format!("{} is missing", pretty(&exit.to)));
+                return;
+            }
+            Kind::LiftDown => return self.step_in(walked),
+            Kind::Door | Kind::Portal | Kind::LiftUp => {}
         }
-        match scan(&exit.to) {
+        match look_in(&exit.to) {
             Ok(listing) => {
                 let room = Room::new(&listing);
-                self.trip = Some(Trip::new(&self.camera, &exit.place, room));
+                if exit.kind == Kind::LiftUp {
+                    self.ride_up(room);
+                } else {
+                    let trip = Trip::new(&self.camera, &exit.place, room);
+                    self.trip = Some(Journey::Walk(trip));
+                }
                 self.stale = true;
             }
-            Err(error) => {
-                let why = match error.kind() {
-                    io::ErrorKind::PermissionDenied => "locked".to_owned(),
-                    io::ErrorKind::NotFound => "gone".to_owned(),
-                    _ => format!("closed: {error}"),
-                };
-                self.notice(format!("{} is {why}", pretty(&exit.to)));
-            }
+            Err((why, _)) => self.notice(why),
         }
     }
 
@@ -148,8 +153,16 @@ impl App {
         self.notice(pretty(&room.path));
         self.watch.follow(&room.path);
         self.drawer = 0;
-        // Or backing out of a room would take you straight back in.
-        self.refused = Some(from.to_owned());
+        let last = from
+            .file_name()
+            .filter(|_| from.parent() == Some(&room.path));
+        self.board = Board::new(&room.stops, last);
+        // Or backing out of a room would take you straight back in, be it by
+        // the way you came or by the lift you came out of. If you are not
+        // walking, there is nothing to stop.
+        let by_lift = last.is_some() && room.lift.is_some();
+        let back = if by_lift { &room.path } else { from };
+        self.refused = self.held.walking().then(|| back.to_owned());
         self.furnish(room)
     }
 
@@ -157,6 +170,7 @@ impl App {
         let gl = self.renderer.with_context(std::sync::Arc::clone)?;
         self.scene.enter(&gl, &room);
         self.room = room;
+        self.tidy();
         self.fit_all();
         self.stale = true;
         Ok(())
@@ -170,9 +184,11 @@ impl App {
                 if room == self.room {
                     return;
                 }
-                // Hallways grow at the far end: stay as far from the entrance.
-                self.camera.at.z += (room.size.y - self.room.size.y) / 2.0;
+                self.board.follow(&self.room.stops, &room.stops);
                 let result = self.furnish(room);
+                if self.room.lift.is_none() && self.focus.on() == Some(&Subject::Board) {
+                    self.release();
+                }
                 self.keep_snapped();
                 result
             }
@@ -229,7 +245,7 @@ impl App {
         let Some(file) = self.room.files.get(index).cloned() else {
             return;
         };
-        if file.look == FileLook::Broken {
+        if file.look == Look::Broken {
             self.notice(format!("{} leads nowhere", file.name.display()));
             return;
         }

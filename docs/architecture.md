@@ -15,14 +15,16 @@ How Defenestrate is built, and why. What it should look and feel like is in
 ## Layout
 
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
-travel between rooms, the filing cabinet, and carrying and throwing windows. It
-knows nothing about Wayland or the GPU, and has no code that changes files.
+travel between rooms, the lift and its board, the filing cabinet, and carrying
+and throwing windows. It knows nothing about Wayland or the GPU, and has no code
+that changes files.
 
 `crates/defenestrate` is the program:
 
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
+- `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop
@@ -68,6 +70,13 @@ inotify, and any change means reading the directory again and rebuilding the
 room if it differs. The directory above is watched too: a deleted directory
 sends nothing itself while a program still stands in it. If yours goes, you and
 its windows move to the nearest one above that is left.
+
+Reading a directory also counts the ways out of the one above, since `../` is a
+lift if there are many. It stops counting as soon as there are too many.
+
+A ride has no fade to hide the change of rooms. It happens while you face a
+panel from inside the car, which looks the same in either room: the far end of
+the car in the old one, and the door out in the new one (`world/src/lift.rs`).
 
 A new window opens in the room of the terminal or app that started it. We find
 that by following its process upwards to one that has a window here, or that we

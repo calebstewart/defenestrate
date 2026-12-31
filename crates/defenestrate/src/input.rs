@@ -123,6 +123,7 @@ impl App {
                 self.held.keys.clear();
                 self.refused = None;
                 self.held.tapping = false;
+                self.holding = None;
             }
         }
     }
@@ -139,30 +140,36 @@ impl App {
         };
         let forward = self.focused().is_some();
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
+        let boarding = self.focus.on() == Some(&Subject::Board);
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
         let serial = SERIAL_COUNTER.next_serial();
         // Everything passes through here, so that the modifiers are right
         // whoever the key is for.
-        keyboard.input::<(), _>(
+        let typed = keyboard.input::<Option<char>, _>(
             self,
             Keycode::new(code + 8),
             state,
             serial,
             time,
-            |_, _, _| {
+            |_, modifiers, key| {
                 if forward {
                     FilterResult::Forward
                 } else {
-                    FilterResult::Intercept(())
+                    // Shortcuts type nothing.
+                    let plain = !(modifiers.ctrl || modifiers.alt || modifiers.logo);
+                    let typed = key.modified_sym().key_char().filter(|_| plain);
+                    FilterResult::Intercept(typed)
                 }
             },
         );
         if tapped {
-            if forward || browsing {
+            if forward || browsing || boarding {
                 self.release();
             } else {
                 self.free_mouse = true;
             }
+        } else if boarding {
+            self.board_key(code, typed.flatten(), pressed);
         } else if pressed && browsing {
             match code {
                 KEY_ESC => self.release(),
@@ -193,10 +200,13 @@ impl App {
             let (from, to) = self.mouse_limits();
             self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
-        } else if self.focus.on() == Some(&Subject::Cabinet) {
+        } else if let Some(Subject::Cabinet | Subject::Board) = self.focus.on() {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
             let moved = self.cursor + vec2(x as f32, y as f32) / view;
             self.cursor = moved.clamp(Vec2::ZERO, Vec2::ONE);
+            if self.focus.on() == Some(&Subject::Board) {
+                self.point_at_board();
+            }
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -287,12 +297,14 @@ impl App {
                 Some(file) => self.open_file(file),
                 None => self.release(),
             }
+        } else if self.focus.on() == Some(&Subject::Board) {
+            self.click_board();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, hit)) => {
                     self.select(id, hit.uv, self.keyboard.modifier_state().shift);
                 }
-                Some(Aimed::Exit(exit)) => self.leave_by(&exit),
+                Some(Aimed::Exit(exit)) => self.leave_by(&exit, false),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
                 Some(Aimed::Outside) => {
                     if let Some(id) = self.carrying().map(|w| w.id) {
@@ -308,6 +320,10 @@ impl App {
     fn scroll(&mut self, x: f64, y: f64) {
         if self.focus.on() == Some(&Subject::Cabinet) {
             self.flick((-y * 3.0).round() as i32);
+            return;
+        }
+        if self.focus.on() == Some(&Subject::Board) {
+            self.board.scroll((y * 3.0).round() as isize);
             return;
         }
         if self.focused().is_none() {

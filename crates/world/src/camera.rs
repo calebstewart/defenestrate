@@ -12,7 +12,7 @@ pub const RUN: f32 = 2.5;
 pub(crate) const BODY: f32 = 0.35;
 const MAX_PITCH: f32 = 1.45;
 /// Half the picture's width at a distance of one metre: about 85 degrees.
-const HALF_WIDTH: f32 = 1.0 / 1.1;
+pub(crate) const HALF_WIDTH: f32 = 1.0 / 1.1;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -104,7 +104,7 @@ impl Camera {
     pub fn facing(room: &Room, place: &Place, window: Vec2, view: Vec2) -> Camera {
         let pixel = place.size.x / window.x;
         let exact = pixel * view.x / 2.0 / HALF_WIDTH;
-        // In a hallway the opposite wall can be nearer than that.
+        // The opposite wall can be nearer than that.
         let reach = place
             .normal()
             .abs()
@@ -155,6 +155,7 @@ mod tests {
         Room::new(&Listing {
             path: "/some/where".into(),
             entries: vec![],
+            crowded_above: false,
         })
     }
 

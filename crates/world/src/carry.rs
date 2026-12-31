@@ -20,6 +20,9 @@ const TILTED: f32 = 3.0;
 const CADENCE: f32 = 1.9;
 /// Seconds for the arms to fall into step, or to come to rest.
 const EASE: f32 = 0.18;
+/// Seconds to lower what you hold out of view, and how far that is.
+const LOWER: f32 = 0.2;
+const LOWERED: f32 = 0.2;
 
 /// Your arms, which swing as you walk and take what they hold with them.
 #[derive(Debug, Clone, Default)]
@@ -28,6 +31,8 @@ pub struct Arms {
     stride: f32,
     /// How much they swing: 0 standing, 1 walking, a little more running.
     swing: f32,
+    /// How far they are lowered: from 0 to 1, out of view.
+    lowered: f32,
 }
 
 impl Arms {
@@ -46,8 +51,15 @@ impl Arms {
         }
     }
 
+    /// Whether they are on the move by themselves.
     pub fn swinging(&self) -> bool {
-        self.swing > 0.0
+        self.swing > 0.0 || (self.lowered > 0.0 && self.lowered < 1.0)
+    }
+
+    /// Lower them out of the way, or raise them again, over `dt` seconds.
+    pub fn lower(&mut self, away: bool, dt: f32) {
+        let by = if away { dt } else { -dt } / LOWER;
+        self.lowered = (self.lowered + by).clamp(0.0, 1.0);
     }
 
     /// Where a window of this shape is while you hold it: low on the right, and
@@ -64,7 +76,7 @@ impl Arms {
         // To the right, up, and towards you.
         let at = Vec3::new(
             0.13 + 0.012 * side,
-            -0.08 - 0.008 * step - 0.003 * self.swing,
+            -0.08 - 0.008 * step - 0.003 * self.swing - LOWERED * self.lowered,
             -0.2 + 0.008 * lead,
         );
         let turn = Quat::from_rotation_y(-(TURNED_IN + 4.0 * lead).to_radians())
@@ -174,6 +186,7 @@ mod tests {
                     kind: Kind::Dir,
                 })
                 .collect(),
+            crowded_above: false,
         })
     }
 
@@ -251,6 +264,32 @@ mod tests {
                     walked(&mut arms, SPEED * RUN, 1.0 / 60.0);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn lowered_arms_are_out_of_view() {
+        let camera = Camera::entering(&room(1));
+        for view in [
+            vec2(1280.0, 800.0),
+            vec2(1000.0, 1000.0),
+            vec2(3440.0, 1440.0),
+        ] {
+            let mut arms = Arms::default();
+            let top = |arms: &Arms| {
+                let quad = arms.hold(&camera, vec2(1.0, 2.0));
+                let corners = [-0.5, 0.5].map(|x| quad.centre + quad.across * x - quad.down / 2.0);
+                let y = |at| camera.view_projection(view).project_point3(at).y;
+                y(corners[0]).max(y(corners[1]))
+            };
+            assert!(top(&arms) > -1.0);
+            for _ in 0..20 {
+                arms.lower(true, 1.0 / 60.0);
+            }
+            assert!(top(&arms) < -1.0, "still in view at {view}");
+            assert!(!arms.swinging());
+            arms.lower(false, 1.0);
+            assert!(top(&arms) > -1.0);
         }
     }
 

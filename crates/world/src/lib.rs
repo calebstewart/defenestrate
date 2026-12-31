@@ -4,10 +4,12 @@
 //! Lengths are metres. +x is right, +y is up, and you enter a room facing -z.
 
 pub mod aim;
+pub mod board;
 pub mod cabinet;
 pub mod camera;
 pub mod carry;
 pub mod focus;
+pub mod lift;
 pub mod room;
 pub mod scan;
 pub mod travel;

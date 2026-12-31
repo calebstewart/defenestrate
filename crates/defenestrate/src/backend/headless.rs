@@ -71,6 +71,8 @@ fn key_for(wanted: char) -> Option<(u32, bool)> {
 fn named_key(name: &str) -> Result<u32> {
     Ok(match name {
         "enter" => 28,
+        "backspace" => 14,
+        "page-down" => 109,
         "esc" => 1,
         "right-ctrl" => 97,
         "super" => 125,

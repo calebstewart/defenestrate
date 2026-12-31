@@ -5,7 +5,6 @@ use crate::{
     room::{CABINET, Place, Room},
 };
 use glam::{Vec3, vec2, vec3};
-use std::f32::consts::FRAC_PI_2;
 
 /// How many folders show at once.
 pub const SHOWN: usize = 15;
@@ -29,10 +28,9 @@ pub struct Folder {
 impl Room {
     /// The cabinet's front face.
     pub fn cabinet_front(&self) -> Place {
-        let angle = if self.hallway { FRAC_PI_2 } else { 0.0 };
         let body = Place {
             centre: self.cabinet + Vec3::Y * CABINET.y / 2.0,
-            angle,
+            angle: 0.0,
             size: vec2(CABINET.x, CABINET.y),
         };
         body.raised(CABINET.z / 2.0)
@@ -109,6 +107,7 @@ mod tests {
         Room::new(&Listing {
             path: "/x".into(),
             entries,
+            crowded_above: false,
         })
     }
 

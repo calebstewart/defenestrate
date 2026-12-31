@@ -11,15 +11,28 @@ use std::sync::Arc;
 const FONT: &[u8] = include_bytes!("../../assets/Nunito.ttf");
 
 /// What a label says. Also its name in the cache.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Text {
     /// Each line with its height in pixels.
     pub lines: Vec<(String, u16)>,
     /// Longer lines lose their middle.
     pub max_width: u16,
+    /// Bytes of the first line to put a marker pen through.
+    pub marked: Option<(usize, usize)>,
+    pub struck_through: bool,
 }
 
-/// How much ink is where, a byte per pixel.
+impl Text {
+    pub fn line(line: impl Into<String>, height: u16, max_width: u16) -> Text {
+        Text {
+            lines: vec![(line.into(), height)],
+            max_width,
+            ..Text::default()
+        }
+    }
+}
+
+/// How much ink is where, and how much marker pen: two bytes per pixel.
 pub struct Bitmap {
     pub width: i32,
     pub height: i32,
@@ -62,17 +75,35 @@ impl Writer {
         let widest = lines.iter().map(|l| l.1 + l.3).fold(1.0, f32::max);
         let width = widest.min(f32::from(text.max_width)) as i32;
         let height = (lines.iter().map(|l| l.2).sum::<f32>() as i32).max(1);
-        let mut ink = vec![0u8; (width * height) as usize];
+        let mut ink = vec![0u8; (width * height * 2) as usize];
         let mut top = 0.0;
-        for (mut buffer, line_width, line_height, _) in lines {
+        for (i, (mut buffer, line_width, line_height, _)) in lines.into_iter().enumerate() {
             let left = ((width as f32 - line_width) / 2.0) as i32;
+            let mut fill = |from: f32, to: f32, y: std::ops::Range<f32>, channel: usize| {
+                let across = (left + from as i32).max(0)..(left + to.ceil() as i32).min(width);
+                for y in (top + y.start) as i32..((top + y.end) as i32).min(height) {
+                    for x in across.clone() {
+                        ink[(y * width + x) as usize * 2 + channel] = 255;
+                    }
+                }
+            };
+            if let Some((start, end)) = text.marked.filter(|_| i == 0) {
+                for glyph in buffer.layout_runs().flat_map(|run| run.glyphs) {
+                    if glyph.start < end && glyph.end > start {
+                        fill(glyph.x, glyph.x + glyph.w, 0.0..line_height, 1);
+                    }
+                }
+            }
+            if text.struck_through {
+                fill(0.0, line_width, line_height * 0.52..line_height * 0.6, 0);
+            }
             let black = Color::rgb(0, 0, 0);
             buffer.draw(&mut self.fonts, &mut self.cache, black, |x, y, w, h, c| {
                 for y in y..y + h as i32 {
                     for x in x..x + w as i32 {
                         let (x, y) = (x + left, y + top as i32);
                         if (0..width).contains(&x) && (0..height).contains(&y) {
-                            let pixel = &mut ink[(y * width + x) as usize];
+                            let pixel = &mut ink[(y * width + x) as usize * 2];
                             *pixel = (*pixel).max(c.a());
                         }
                     }
@@ -94,10 +125,7 @@ mod tests {
     use super::*;
 
     fn text(line: &str) -> Text {
-        Text {
-            lines: vec![(line.into(), 40)],
-            max_width: 400,
-        }
+        Text::line(line, 40, 400)
     }
 
     #[test]
@@ -111,11 +139,38 @@ mod tests {
     }
 
     #[test]
+    fn marks_only_what_was_found() {
+        let mut writer = Writer::new();
+        let mut marked = |line: &str, from, to| {
+            let mut text = text(line);
+            text.marked = Some((from, to));
+            let label = writer.write(&text);
+            let columns = (0..label.width as usize).filter(|x| label.ink[x * 2 + 1] > 0);
+            let columns: Vec<_> = columns.collect();
+            (
+                columns.first().copied(),
+                columns.len(),
+                label.width as usize,
+            )
+        };
+        let (start, wide, all) = marked("aaaaaaaa", 4, 6);
+        assert!(
+            start.unwrap() > all / 3 && wide < all / 2,
+            "{start:?} {wide} of {all}"
+        );
+        assert_eq!(marked("aaaa", 0, 0).1, 0);
+        // The end of a name that lost its middle.
+        let long = "a-very-long-name".repeat(20);
+        let (start, wide, all) = marked(&long, long.len() - 4, long.len());
+        assert!(wide > 0 && start.unwrap() > all / 2);
+    }
+
+    #[test]
     fn odd_names_do_no_harm() {
         let mut writer = Writer::new();
         for name in ["", " ", "a\nb\tc", "名前", "🪟", "\u{202e}txt.exe"] {
             let label = writer.write(&text(name));
-            assert_eq!(label.ink.len() as i32, label.width * label.height);
+            assert_eq!(label.ink.len() as i32, label.width * label.height * 2);
         }
     }
 }

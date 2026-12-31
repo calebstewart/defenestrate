@@ -225,6 +225,77 @@ fn portals_lead_to_their_targets() {
     run(&start, &["--no-terminal"], &steps);
 }
 
+fn make_dirs(room: &Path, count: usize) {
+    for i in 0..count {
+        fs::create_dir_all(room.join(format!("d{i}"))).unwrap();
+    }
+}
+
+/// Aim at the lift from the entrance and step in.
+const STEP_IN: &str = "look -191 0; click; wait 500";
+
+/// Down by typing a name, up by walking backwards, and on to the next one. At
+/// the board, the keys that walk and open terminals are only letters.
+#[test]
+fn rides_the_lift() {
+    let tmp = tempfile::tempdir().unwrap();
+    let top = tmp.path();
+    make_dirs(top, 9);
+    let steps = format!(
+        "wait 200; {STEP_IN}; type wasdteq; wait 100; key esc; type D7; key enter;
+         room {d7}; windows 0; key s 3000; room {top};
+         key s 300; wait 500; key down; key enter; room {d8}",
+        d7 = top.join("d7").display(),
+        d8 = top.join("d8").display(),
+        top = top.display(),
+    );
+    run(top, &["--terminal", FOOT, "--no-terminal"], &steps);
+
+    // Out again without going anywhere, and T is back to opening terminals.
+    let steps = format!(
+        "wait 200; {STEP_IN}; key esc; wait 500; key t; windows 1; room {}",
+        top.display()
+    );
+    run(top, &["--terminal", FOOT, "--no-terminal"], &steps);
+}
+
+/// More symlinks than fit on the walls go in the lift. One leads to its target,
+/// and a broken one nowhere.
+#[test]
+fn the_lift_goes_to_portals() {
+    let tmp = tempfile::tempdir().unwrap();
+    let start = tmp.path().join("start");
+    let far = tmp.path().join("over/there");
+    make_dirs(&start, 2);
+    fs::create_dir_all(&far).unwrap();
+    for name in ["la", "lb", "lc"] {
+        std::os::unix::fs::symlink(&far, start.join(name)).unwrap();
+    }
+    std::os::unix::fs::symlink("/nowhere/at/all", start.join("lost")).unwrap();
+    let steps = format!(
+        "wait 200; {STEP_IN}; type lost; key enter; wait 1500; room {};
+         key esc; type lb; key enter; room {}; key s 3000; room {}",
+        start.display(),
+        far.display(),
+        tmp.path().join("over").display(),
+    );
+    run(&start, &["--no-terminal"], &steps);
+}
+
+/// A seventh directory swaps the doors for a lift around you. Windows stay.
+#[test]
+fn a_lift_appears_when_the_doors_run_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    make_dirs(tmp.path(), 6);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500;
+         type mkdir new; key enter; wait 600; key right-ctrl; wait 500;
+         look -101 0; click; wait 500; type new; key enter; room {}; windows 0",
+        tmp.path().join("new").display(),
+    );
+    run(tmp.path(), &["--terminal", FOOT], &steps);
+}
+
 /// Clicking a folder in the cabinet hands that file to the opener.
 #[test]
 fn opens_a_file_from_the_cabinet() {
@@ -387,6 +458,28 @@ fn carries_a_window_to_another_room() {
     let hung = Picture::open(&shot("hung.png")).share(is_blue);
     assert!((0.05..0.2).contains(&held), "holding {held}");
     assert!((0.01..0.3).contains(&hung), "hung {hung}");
+}
+
+/// What you carry rides along, out of the way while you are at the board.
+#[test]
+fn carries_a_window_in_the_lift() {
+    let tmp = tempfile::tempdir().unwrap();
+    let room = tmp.path().join("room");
+    make_dirs(&room, 8);
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; look -101 0; click; wait 700;
+         screenshot {}; type d3; key enter; room {}; windows 1; wait 300; screenshot {}",
+        shot("board.png").display(),
+        room.join("d3").display(),
+        shot("held.png").display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    assert_eq!(Picture::open(&shot("board.png")).share(is_blue), 0.0);
+    let held = Picture::open(&shot("held.png")).share(is_blue);
+    assert!((0.05..0.2).contains(&held), "holding {held}");
 }
 
 /// Q asks the app to close, and a click on the real window throws what you

@@ -1,30 +1,28 @@
 //! Turning a directory listing into a room.
 
-use crate::scan::{Kind, Listing};
+use crate::scan::{Kind, Listing, Role, crowded};
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
-use std::{
-    ffi::OsString,
-    path::{Path, PathBuf},
-};
+use std::{ffi::OsString, path::PathBuf};
 
-/// More subdirectories than this and the room becomes a hallway.
+/// More subdirectories than this, or more symlinks to directories than that,
+/// and the room gets a lift for them instead.
 pub const MAX_ROOM_DOORS: usize = 6;
+pub const MAX_ROOM_PORTALS: usize = 3;
 /// Window pixels per metre of wall, at scale 1.
 pub const PIXELS_PER_METRE: f32 = 200.0;
 
 pub const HEIGHT: f32 = 3.2;
 pub const DOOR: Vec2 = vec2(1.1, 2.26);
 pub const PORTAL: Vec2 = vec2(1.24, 2.1);
+/// The opening of a lift. Behind it is a car `LIFT_DEPTH` deep.
+pub const LIFT: Vec2 = vec2(1.3, 2.26);
+pub const LIFT_DEPTH: f32 = 1.5;
 pub const CABINET: Vec3 = vec3(0.84, 1.5, 0.88);
 
 const ROOM: Vec2 = vec2(10.0, 10.0);
-const HALL_WIDTH: f32 = 4.4;
 /// The widest a sign over a door or portal may be, so as not to run into what
 /// hangs beside it.
 pub const SIGN_WIDTH: f32 = 1.3;
-/// The stretch of hallway before the first door, where the windows hang.
-const LOBBY: f32 = 5.6;
-const DOOR_SPACING: f32 = 1.7;
 
 /// A flat rectangle standing upright: a door, a window, a portal.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -118,6 +116,8 @@ pub struct Door {
     pub name: OsString,
     pub to: PathBuf,
     pub place: Place,
+    /// It is a lift. Only `../` can be, when the directory above has one.
+    pub lift: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,8 +128,27 @@ pub struct Portal {
     pub place: Place,
 }
 
+/// The lift down to what does not fit on the walls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lift {
+    pub place: Place,
+    /// How many subdirectories and symlinks to directories have no way out of
+    /// their own.
+    pub dirs: usize,
+    pub links: usize,
+}
+
+/// Somewhere the lift goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stop {
+    pub name: OsString,
+    pub to: PathBuf,
+    /// `Plain` for a directory, or what kind of symlink to one.
+    pub look: Look,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileLook {
+pub enum Look {
     Plain,
     Link,
     Broken,
@@ -140,7 +159,7 @@ pub enum FileLook {
 pub struct File {
     pub name: OsString,
     pub path: PathBuf,
-    pub look: FileLook,
+    pub look: Look,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -148,7 +167,10 @@ pub struct Room {
     pub path: PathBuf,
     /// Width (x) and depth (z). The origin is the middle of the floor.
     pub size: Vec2,
-    pub hallway: bool,
+    pub lift: Option<Lift>,
+    /// Everywhere the lift goes, in order of name. That includes what also has
+    /// a door or a portal, so that looking for a name never fails.
+    pub stops: Vec<Stop>,
     pub doors: Vec<Door>,
     pub portals: Vec<Portal>,
     pub files: Vec<File>,
@@ -169,9 +191,9 @@ enum Wall {
 }
 
 /// A place on a wall, `along` metres from the wall's middle (along +x or +z).
-fn on_wall(room: Vec2, wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
+fn on_wall(wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
     use std::f32::consts::{FRAC_PI_2, PI};
-    let half = room / 2.0;
+    let half = ROOM / 2.0;
     let (centre, angle) = match wall {
         Wall::Front => (vec3(along, y, -half.y), 0.0),
         Wall::Left => (vec3(-half.x, y, along), FRAC_PI_2),
@@ -185,138 +207,117 @@ fn on_wall(room: Vec2, wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
     }
 }
 
+const LIFT_SPOT: f32 = -4.2;
 const DOOR_SPOTS: [(Wall, f32); MAX_ROOM_DOORS] = [
-    (Wall::Front, -4.2),
+    (Wall::Front, LIFT_SPOT),
     (Wall::Left, -3.7),
     (Wall::Right, 0.3),
     (Wall::Left, 0.85),
     (Wall::Right, 1.9),
     (Wall::Left, 2.4),
 ];
-const PORTAL_SPOTS: [(Wall, f32); 3] =
+const PORTAL_SPOTS: [(Wall, f32); MAX_ROOM_PORTALS] =
     [(Wall::Front, 3.25), (Wall::Right, 3.4), (Wall::Left, 3.85)];
 
 impl Room {
     pub fn new(listing: &Listing) -> Room {
-        let mut doors = Vec::new();
-        let mut portals = Vec::new();
+        let mut stops = Vec::new();
         let mut files = Vec::new();
+        let (mut dirs, mut links) = (0, 0);
         for entry in &listing.entries {
-            match &entry.kind {
-                Kind::Dir => doors.push((entry.name.clone(), listing.path.join(&entry.name))),
-                Kind::DirLink(to) => portals.push((entry.name.clone(), to.clone(), false)),
-                Kind::BrokenLink(to) if !names_a_file(to) => {
-                    portals.push((entry.name.clone(), to.clone(), true));
+            let name = entry.name.clone();
+            let path = listing.path.join(&name);
+            let (to, look) = match &entry.kind {
+                Kind::DirLink(to) => (to.clone(), Look::Link),
+                Kind::BrokenLink(to) => (to.clone(), Look::Broken),
+                Kind::FileLink(_) => (path.clone(), Look::Link),
+                Kind::Dir | Kind::File => (path.clone(), Look::Plain),
+            };
+            match entry.kind.role() {
+                Role::Door => dirs += 1,
+                Role::Portal => links += 1,
+                Role::Folder => {
+                    files.push(File { name, path, look });
+                    continue;
                 }
-                other => files.push(File {
-                    name: entry.name.clone(),
-                    path: listing.path.join(&entry.name),
-                    look: match other {
-                        Kind::FileLink(_) => FileLook::Link,
-                        Kind::BrokenLink(_) => FileLook::Broken,
-                        _ => FileLook::Plain,
-                    },
-                }),
             }
+            stops.push(Stop { name, to, look });
         }
 
-        let hallway = doors.len() > MAX_ROOM_DOORS || portals.len() > PORTAL_SPOTS.len();
-        let rows = (doors.len() + portals.len()).div_ceil(2);
-        let size = if hallway {
-            vec2(HALL_WIDTH, LOBBY + rows as f32 * DOOR_SPACING + 0.6)
-        } else {
-            ROOM
-        };
-        let back = size.y / 2.0;
-        let spot = |i: usize, spots: &[(Wall, f32)], offset: usize| {
-            if hallway {
-                let i = i + offset;
-                let wall = if i.is_multiple_of(2) {
-                    Wall::Left
-                } else {
-                    Wall::Right
-                };
-                let along = back - LOBBY - DOOR_SPACING / 2.0 - (i / 2) as f32 * DOOR_SPACING;
-                (wall, along)
-            } else {
-                spots[i]
-            }
-        };
+        let lift = crowded(dirs, links).then(|| Lift {
+            place: on_wall(Wall::Front, LIFT_SPOT, LIFT.y / 2.0, LIFT),
+            // Only the kind that does not fit on the walls.
+            dirs: if dirs > MAX_ROOM_DOORS { dirs } else { 0 },
+            links: if links > MAX_ROOM_PORTALS { links } else { 0 },
+        });
 
-        let first_portal = doors.len();
-        let mut doors: Vec<Door> = doors
-            .into_iter()
-            .enumerate()
-            .map(|(i, (name, to))| {
-                let (wall, along) = spot(i, &DOOR_SPOTS, 0);
-                let place = on_wall(size, wall, along, DOOR.y / 2.0, DOOR);
-                Door { name, to, place }
-            })
-            .collect();
+        let mut doors = Vec::new();
+        if dirs <= MAX_ROOM_DOORS {
+            let mut spots = DOOR_SPOTS;
+            if lift.is_some() {
+                // The lift has the first door's spot. The portals have moved
+                // into it, which leaves one of theirs.
+                spots[0] = PORTAL_SPOTS[0];
+            }
+            let inner = stops.iter().filter(|s| s.look == Look::Plain);
+            doors.extend(inner.zip(spots).map(|(stop, (wall, along))| Door {
+                name: stop.name.clone(),
+                to: stop.to.clone(),
+                place: on_wall(wall, along, DOOR.y / 2.0, DOOR),
+                lift: false,
+            }));
+        }
         if let Some(parent) = listing.path.parent() {
+            let lift = listing.crowded_above;
+            let size = if lift { LIFT } else { DOOR };
             doors.push(Door {
                 name: "..".into(),
                 to: parent.to_owned(),
-                place: on_wall(size, Wall::Back, 0.0, DOOR.y / 2.0, DOOR),
+                place: on_wall(Wall::Back, 0.0, size.y / 2.0, size),
+                lift,
             });
         }
-        let portals = portals
-            .into_iter()
-            .enumerate()
-            .map(|(i, (name, to, broken))| {
-                let (wall, along) = spot(i, &PORTAL_SPOTS, first_portal);
-                Portal {
-                    name,
-                    to,
-                    broken,
-                    place: on_wall(size, wall, along, PORTAL.y / 2.0 + 0.11, PORTAL),
-                }
-            })
-            .collect();
+        let mut portals = Vec::new();
+        if links <= MAX_ROOM_PORTALS {
+            let links = stops.iter().filter(|s| s.look != Look::Plain);
+            portals.extend(links.zip(PORTAL_SPOTS).map(|(stop, (wall, along))| Portal {
+                name: stop.name.clone(),
+                to: stop.to.clone(),
+                broken: stop.look == Look::Broken,
+                place: on_wall(wall, along, PORTAL.y / 2.0 + 0.11, PORTAL),
+            }));
+        }
 
-        let window = |wall, along, w, h| on_wall(size, wall, along, 1.7, vec2(w, h));
-        let (outside, slots, cabinet) = if hallway {
-            (
-                on_wall(size, Wall::Right, back - 1.6, 1.75, vec2(1.7, 1.9)),
-                vec![
-                    window(Wall::Left, back - 3.3, 3.3, 2.1),
-                    window(Wall::Right, back - 4.0, 2.3, 1.93),
-                ],
-                vec3(-size.x / 2.0 + 0.44, 0.0, back - 0.6),
-            )
-        } else {
-            (
-                on_wall(size, Wall::Right, -2.25, 1.75, vec2(2.5, 1.9)),
-                vec![
-                    window(Wall::Front, -1.75, 3.3, 2.1),
-                    window(Wall::Front, 1.35, 2.3, 1.93),
-                    window(Wall::Left, -1.65, 2.4, 1.84),
-                    // Either side of the way out, behind you as you come in.
-                    window(Wall::Back, 2.75, 2.4, 1.84),
-                    window(Wall::Back, -2.75, 2.4, 1.84),
-                ],
-                vec3(4.42, 0.0, -4.5),
-            )
-        };
+        let window = |wall, along, w, h| on_wall(wall, along, 1.7, vec2(w, h));
+        let mut slots = vec![
+            window(Wall::Front, -1.75, 3.3, 2.1),
+            window(Wall::Front, 1.35, 2.3, 1.93),
+            window(Wall::Left, -1.65, 2.4, 1.84),
+            // Either side of the way out, behind you as you come in.
+            window(Wall::Back, 2.75, 2.4, 1.84),
+            window(Wall::Back, -2.75, 2.4, 1.84),
+        ];
+        if dirs > MAX_ROOM_DOORS {
+            // Where the side doors would be. Last, so that no window moves
+            // when the doors go.
+            slots.push(window(Wall::Left, 1.45, 2.4, 1.84));
+            slots.push(window(Wall::Right, 0.95, 2.4, 1.84));
+        }
 
         Room {
             path: listing.path.clone(),
-            size,
-            hallway,
+            size: ROOM,
+            // Kept only where there is a board to list them on.
+            stops: if lift.is_some() { stops } else { Vec::new() },
+            lift,
             doors,
             portals,
             files,
-            cabinet,
-            outside,
+            cabinet: vec3(4.42, 0.0, -4.5),
+            outside: on_wall(Wall::Right, -2.25, 1.75, vec2(2.5, 1.9)),
             slots,
         }
     }
-}
-
-/// Nothing says what a missing target was, so guess: files tend to have an
-/// extension and directories do not.
-fn names_a_file(target: &Path) -> bool {
-    target.extension().is_some()
 }
 
 #[cfg(test)]
@@ -334,6 +335,7 @@ mod tests {
         Listing {
             path: "/some/where".into(),
             entries,
+            crowded_above: false,
         }
     }
 
@@ -351,6 +353,7 @@ mod tests {
             .map(|d| signed(d.place))
             .chain(room.portals.iter().map(|p| signed(p.place)))
             .chain(room.slots.iter().copied())
+            .chain(room.lift.map(|l| signed(l.place)))
             .chain([room.outside]);
         places
             .map(|p| {
@@ -366,7 +369,9 @@ mod tests {
     fn nothing_overlaps_or_leaves_its_wall() {
         for dirs in [0, 1, 6, 7, 8, 40] {
             for links in [0, 1, 3, 4, 9] {
-                let room = Room::new(&listing(dirs, links));
+                let mut listing = listing(dirs, links);
+                listing.crowded_above = dirs % 2 == 0;
+                let room = Room::new(&listing);
                 let items = on_walls(&room);
                 for (i, a) in items.iter().enumerate() {
                     let wall = if a.0.abs() == 90 {
@@ -385,11 +390,32 @@ mod tests {
     }
 
     #[test]
-    fn many_subdirectories_make_a_hallway() {
-        assert!(!Room::new(&listing(MAX_ROOM_DOORS, 0)).hallway);
-        let hall = Room::new(&listing(MAX_ROOM_DOORS + 1, 0));
-        assert!(hall.hallway);
-        assert!(Room::new(&listing(40, 0)).size.y > hall.size.y);
+    fn what_does_not_fit_on_the_walls_goes_in_the_lift() {
+        // Doors include `../`.
+        for (dirs, links, doors, portals) in
+            [(6, 3, 7, 3), (7, 3, 1, 3), (6, 4, 7, 0), (90, 9, 1, 0)]
+        {
+            let room = Room::new(&listing(dirs, links));
+            assert_eq!((room.doors.len(), room.portals.len()), (doors, portals));
+            assert_eq!(room.lift.is_some(), dirs > 6 || links > 3);
+            if let Some(lift) = room.lift {
+                assert_eq!(room.stops.len(), dirs + links, "the board lists everything");
+                assert_eq!(lift.dirs, if dirs > 6 { dirs } else { 0 });
+                assert_eq!(lift.links, if links > 3 { links } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn a_lift_moves_no_window() {
+        let small = Room::new(&listing(6, 3));
+        let large = Room::new(&listing(7, 3));
+        assert_eq!(large.slots[..small.slots.len()], small.slots);
+        assert_eq!(large.slots.len(), small.slots.len() + 2);
+        assert_eq!(
+            (large.outside, large.cabinet),
+            (small.outside, small.cabinet)
+        );
     }
 
     #[test]
@@ -402,6 +428,7 @@ mod tests {
         let root = Room::new(&Listing {
             path: "/".into(),
             entries: vec![],
+            crowded_above: false,
         });
         assert!(root.doors.is_empty());
     }
@@ -420,7 +447,7 @@ mod tests {
         let room = Room::new(&l);
         assert_eq!(room.portals.len(), 1);
         assert!(room.portals[0].broken);
-        assert_eq!(room.files[0].look, FileLook::Broken);
+        assert_eq!(room.files[0].look, Look::Broken);
     }
 
     #[test]

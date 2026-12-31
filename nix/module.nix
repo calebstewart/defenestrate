@@ -16,16 +16,21 @@ let
   login = pkgs.writeShellScript "defenestrate-login" ''
     # A login manager may pass on what an earlier desktop told systemd.
     unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
-    # The system's keyboard, unless you chose one yourself.
-    if [ -z "''${!XKB_DEFAULT_@}" ]; then
-      export XKB_DEFAULT_MODEL=${lib.escapeShellArg xkb.model}
+    # The system's keyboard, except for what you chose yourself. A variant only
+    # means something with its layout.
+    if [ ! -v XKB_DEFAULT_LAYOUT ]; then
       export XKB_DEFAULT_LAYOUT=${lib.escapeShellArg xkb.layout}
       export XKB_DEFAULT_VARIANT=${lib.escapeShellArg xkb.variant}
-      export XKB_DEFAULT_OPTIONS=${lib.escapeShellArg xkb.options}
     fi
+    [ -v XKB_DEFAULT_MODEL ] || export XKB_DEFAULT_MODEL=${lib.escapeShellArg xkb.model}
+    [ -v XKB_DEFAULT_OPTIONS ] || export XKB_DEFAULT_OPTIONS=${lib.escapeShellArg xkb.options}
+    [ -v XKB_CONFIG_ROOT ] || export XKB_CONFIG_ROOT=${lib.escapeShellArg "${xkb.dir}"}
     exec ${lib.getExe cfg.package} --session ${lib.escapeShellArgs cfg.extraArgs}
   '';
 
+  # The second name keeps the wrapper that NixOS puts around sessions, with SDDM
+  # among others, from starting graphical-session.target for us. The services of
+  # other desktops hang on that. The program sets its own name for apps.
   entry = pkgs.writeTextFile {
     name = "defenestrate-session";
     destination = "/share/wayland-sessions/defenestrate.desktop";
@@ -34,7 +39,7 @@ let
       Type=Application
       Name=Defenestrate
       Comment=A toy desktop you walk around in
-      DesktopNames=Defenestrate
+      DesktopNames=Defenestrate;X-NIXOS-SYSTEMD-AWARE
       Exec=${login}
     '';
     derivationArgs.passthru.providedSessions = [ "defenestrate" ];

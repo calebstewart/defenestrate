@@ -340,7 +340,8 @@ Nobody may get stuck in here:
 - `--quit-after 60s` ends it by itself, for a first try.
 - Each run writes `$XDG_STATE_HOME/defenestrate/session.log`, and nine older ones are
   kept. It begins before anything that can fail, even a mistake in the arguments, as a
-  login screen shows no errors. Standard error goes there, so it has panics and what the libraries and apps
+  login screen shows no errors. Only a mistaken `--session` inside a desktop leaves the
+  log of a session that is still running alone. That one holds a lock on it. Standard error goes there, so it has panics and what the libraries and apps
   say. It must never have what you type: Smithay's traces of the keyboard stay off.
 
 `nix build .#session-test` runs it on a virtual computer and leaves pictures of the
@@ -364,7 +365,9 @@ screen. It needs KVM, so it is not among the checks.
   not know our display. The cost is no keyring and no portals. `--bus outside` gives apps
   the user's bus, without the beeper.
 - **`graphical-session.target`** is not started. Other desktops hang their services on
-  it, such as their lock screen and their bar, and those would start in here.
+  it, such as their lock screen and their bar, and those would start in here. NixOS
+  starts it for sessions it does not know, with SDDM, LightDM and ly.
+  `X-NIXOS-SYSTEMD-AWARE` in the entry's `DesktopNames` prevents that.
 
 `nix/module-test.nix` is among the checks. `nix build .#login-test` logs in with greetd
 and ReGreet on a virtual computer, and needs KVM.

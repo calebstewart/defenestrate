@@ -8,6 +8,8 @@
 }:
 testers.runNixOSTest {
   name = "defenestrate-login";
+  # To read the login screen, which takes its time.
+  enableOCR = true;
   nodes.machine =
     { lib, pkgs, ... }:
     let
@@ -85,15 +87,15 @@ testers.runNixOSTest {
         # Nothing of ours is left, and no shell either.
         machine.wait_until_fails("pgrep -u alice -f 'defenestrate|other-desktop'", timeout=10)
         machine.fail("loginctl list-sessions --no-legend | grep alice | grep seat0")
-        machine.sleep(5)
+        machine.wait_for_text("Welcome back", timeout=60)
         machine.screenshot(name)
 
     def log_in():
         # Out of the way, so that what we read is new.
         machine.execute(f"mv {LOG} {LOG}.$(date +%s)")
-        # The Login button, and then the password.
+        # The Login button, and then the password once it asks.
         machine.send_key("ret")
-        machine.sleep(2)
+        machine.wait_for_text("Password", timeout=30)
         machine.send_chars("alice\n")
 
     with subtest("The other desktop still starts after a boot"):

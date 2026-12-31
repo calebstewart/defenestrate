@@ -67,6 +67,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+const NESTED: &str =
+    "there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3";
+
 /// How long you can do nothing before you nod off.
 const SLEEP_AFTER: Duration = Duration::from_secs(5 * 60);
 
@@ -247,7 +250,13 @@ fn main() -> Result<()> {
         trace("warn,defenestrate=info", true);
         return run(args, None);
     }
-    // Before anything that can fail.
+    let nested = env::var_os("WAYLAND_DISPLAY").is_some();
+    if nested && log::live() {
+        // Typed in a terminal by mistake. The log is that of the running session.
+        args.map_err(misread)?;
+        bail!(NESTED);
+    }
+    // Before anything else that can fail.
     let log = log::Log::keep()?;
     // What there is to know about the screen, but nothing of what you type.
     trace(
@@ -276,7 +285,7 @@ fn misread(error: clap::Error) -> anyhow::Error {
 /// Run as a session of our own.
 fn alone(args: Args, log: &log::Log) -> Result<()> {
     if env::var_os("WAYLAND_DISPLAY").is_some() {
-        bail!("there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3");
+        bail!(NESTED);
     }
     // Before the watchdog, which is a thread.
     // SAFETY: there are no other threads yet.

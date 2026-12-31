@@ -19,6 +19,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 | Symlink to a file | A folder with a glowing, dashed, portal-coloured tab |
 | Broken directory symlink | A boarded-up portal that still names its target |
 | Broken file symlink | A grey folder with its name struck through |
+| Nothing | A workspace: a room with only walls for windows |
 
 The lift comes with more than six subdirectories, or more than three symlinks
 to directories. Only the kind that does not fit leaves the walls.
@@ -76,6 +77,7 @@ Chosen from a third mock-up, on 2026-12-30.
 - A window you carry comes along: fire first, then pick it up, or switch to the
   gun and back.
 - A new door that needs its place closes it. At home the gun only fizzles.
+- The guns on the rack at home lead to [workspaces](#workspaces) instead.
 
 Not chosen: seeing home through the portal, which means drawing a second room
 every frame; and a house-shaped hole, more an icon than a portal.
@@ -85,7 +87,8 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30.
 
 You have four things with you from the start: the portal gun, a key, a tablet
-and a Rolodex. Any number of windows and files can join them.
+and a Rolodex. Any number of windows and files can join them, and the guns from
+the rack at home.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
@@ -97,7 +100,9 @@ and a Rolodex. Any number of windows and files can join them.
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
-  out of view and the next comes up. Passing something never uses it.
+  out of view and the next comes up. Passing something never uses it. First
+  comes the gun that leads home, then those from the rack, the key, the tablet,
+  the Rolodex, and the windows and files.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
   top. Click something, or press its number, and you look up with it in your
@@ -106,7 +111,10 @@ and a Rolodex. Any number of windows and files can join them.
 - **Space**, or the button at the bottom, jiggles the bag, and everything lands
   somewhere else. Things can be buried, and nothing promises that one jiggle is
   enough. Numbers and the wheel also reach what you cannot see.
-- Both only work while you walk. A window you type in gets Tab and the wheel.
+- **Numbers** always mean the same thing: 1 to 5 are the guns from the rack, 6
+  the gun that leads home, 7 the key, 8 the tablet and 9 the Rolodex. Windows and
+  files have none. While you walk, 1 to 5 draw those guns without the bag.
+- Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
   and the rest. Only a window in your hands changes that, the trash can, and a
   file at the three places that take one.
@@ -176,7 +184,7 @@ It opens every application but the terminals that T and the tablet give you. It
 has a card for each one that asks to be shown in menus, with its name, icon and
 a few words on what it is.
 
-- Take it out of the bag, where it is number 4, or turn the wheel to it.
+- Take it out of the bag, where it is number 9, or turn the wheel to it.
   Right-click, and it opens in front of you, at the app you opened last. You stay
   where you stand.
 - **Type part of a name** to narrow the cards down. T and the rest are only
@@ -287,10 +295,52 @@ shut down.
   the door's other side.
 - **The dresser and the desk**, with a CRT computer and a chair, stand opposite.
   They do nothing yet.
+- **The rack** over the dresser holds the guns that lead to
+  [workspaces](#workspaces).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
   door at its end logs you out, and `../` is on its side wall. If that is a
   lift, coming down in it brings you out here.
 - With no directory named, you start just inside the front door.
+
+### Workspaces
+
+Chosen from a mock-up on 2026-12-31. A workspace is a room that is not a
+directory, for windows that go together wherever their files are. There are five,
+numbered and coloured: 1 yellow, 2 green, 3 blue, 4 red and 5 slate.
+
+**The rack** at home has a row for each, with its number, its gun, and a lit pane
+for every window that hangs there.
+
+- Click a row to take its gun. Click it again to put the gun back, also from your
+  bag. That closes nothing: the workspace and its windows stay as they are.
+- With a window in your hands a click still hangs that.
+
+**The gun** has its number on a plate that faces you, and on both sides. It works
+like the one that leads home, and its portal is the same swirl in its own colour,
+with the number in it.
+
+- Only one portal is open at a time, whichever gun shot it.
+- It works at home, but not in the foyer, and from one workspace into another. In
+  its own workspace it only fizzles.
+
+**The room** is as large as any other and has ten spots for windows. The rug and
+the skirting have the gun's colour, and the rug has the number. It has the real
+window to throw things out of, but no doors, cabinet, trash can or copier.
+
+- **The way out** is a portal in the back wall that is always there. It leads to
+  the last directory you were in, to where you left it, also if you went through
+  other workspaces since. If that directory is gone, it leads to the nearest one
+  above it, and the text says so.
+- Programs you start there start in your home directory.
+- Windows there keep running, and the texts call the room "workspace 2". Go to
+  window takes you there without the gun.
+- Nothing about a workspace is written to disk. It lasts until you quit.
+
+Not chosen: a rack in the foyer, whose walls have no room for it, or in every
+room, which would make the guns pointless; letters instead of numbers, since A, D
+and E already do something while you walk; one gun with a dial, which is tidier
+but no rack of guns; a bigger room, which puts windows further away than you can
+read; and two rows of small windows, for which the ceiling is too low.
 
 ### Leaving: lock or log out
 
@@ -515,7 +565,7 @@ mid-room.
 ### Staying, carrying and closing
 
 - A window stays in the room where you hang it. A new terminal starts in the
-  directory of the room you are in.
+  directory of the room you are in, or in a workspace, in your home directory.
 - E picks up the window you aim at. You hold it low on the right, turned in
   towards you, and it swings with your arms as you walk. It keeps running, and
   comes with you through doors. A dashed outline shows the free spot it would go
@@ -560,6 +610,7 @@ recordings, and a few made for this.
 | Anything that flies out of the window | A whoosh, and a far-off crash two seconds later |
 | The bag | Canvas, and a thump for what falls in |
 | The portal gun | A ray gun of the fifties, or a sputter if there is no room |
+| The rack at home | Wood as you take a gun, and its hook as you put it back |
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |

@@ -17,8 +17,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 `crates/world` turns directories into rooms and handles walking, hopping, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
-portal fits, what you hold and the bag it comes from, the Rolodex and which
-applications are installed, the messages in the beeper and what its screen says,
+portal fits, workspaces and the rack with their guns, what you hold and the bag
+it comes from, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
@@ -43,7 +43,8 @@ that changes files.
 - `bus.rs`: the D-Bus session bus for apps in here
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
   `assets/sounds`, and `SOURCES.md` there says where each comes from
-- `gun.rs`: the portal gun, and its portal
+- `gun.rs`: the portal guns, their portal, and the way out of a workspace
+- `rack.rs`: the rack at home that the workspaces' guns hang on
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `shutdown.rs`: the way out of the window, and the red button
@@ -209,6 +210,14 @@ panel from inside the car, which looks the same in either room: the far end of
 the car in the old one, and the door out in the new one (`world/src/lift.rs`).
 
 Apps in other rooms keep running but are not asked to draw.
+
+Not every room is a directory. A room is known by its `RoomId`
+(`world/src/workspace.rs`): a directory or a workspace. Windows, portals and
+messages remember one of those. Whatever needs a directory asks `RoomId::dir`,
+which a workspace does not have, so nothing there is scanned, watched or written.
+`App::dir_for_apps` says where programs start. A workspace is built anew each time
+you enter it (`Room::workspace`), and only its windows and its number tell it
+from the next. `App::left` remembers where its way out leads.
 
 ## Changing files
 

@@ -465,9 +465,9 @@ shut down.
 - **The bed** has its headboard against the right-hand wall and a nightstand on
   each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
   the lights go down. Esc or the release key gets you up. Sleep
-  [locks](#falling-asleep). Until your eyes are shut, in under a second, Esc or the
-  release key still gets you up. Clicks do not, so that a double click on Sleep
-  does not keep you awake.
+  [locks](#falling-asleep), and suspends the computer in a session of its own. Until
+  your eyes are shut, in under a second, Esc or the release key still gets you up.
+  Clicks do not, so that a double click on Sleep does not keep you awake.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
@@ -645,6 +645,24 @@ again, with what you typed.
 - As on the porch nothing of the room shows, no app gets keys, clicks or leave to
   draw, there is no way to log out, and for now anything opens it.
 
+**The computer sleeps too** in a session of its own. Chosen from a design on
+2026-12-31. Elsewhere it never does.
+
+- After Sleep in the bed it is suspended once you have snored twice, about four seconds
+  into the dark. Touch something before that and it waits until the clock has gone.
+- After nodding off it is suspended 15 minutes later, but only on battery. Plugged in, a
+  build or somebody logged in from elsewhere may be why you left it alone.
+  `--suspend-after 30m` changes the time, and `never` turns it off.
+- Files on their way hold it off, and so does a program that asked for the computer to
+  stay on. If it does not sleep, the clock says why before anything else.
+- Whoever suspends it, also the lid, it is dark here first. A door that was being
+  unlocked is locked again. Logging out or shutting down is called off.
+- When it wakes up the clock is there already. For now anything rings it, so **whoever
+  opens the lid gets in**.
+
+Not chosen: suspending as soon as you nod off, when five minutes may be reading; and
+getting up without the clock, which is where the real lock will be.
+
 **Waking up**, your eyes open in bed. You sit up and blink, and then you are where
 you nodded off, down to the window you typed in or held. If you were lying in the
 bed at home, you stand beside it instead, facing away from it.
@@ -670,11 +688,33 @@ Chosen from a fourth mock-up, on 2026-12-30.
 - With a window in your hands, a click throws that out instead, as anywhere. One
   in your bag stays there while you jump. Other rooms' windows are shut, without
   steps or a sign, and without a window in your hands they do nothing.
-- For now it only pretends. Your apps stay open, and after a moment of black you
-  wake up in bed.
-- Once Defenestrate runs as a session of its own, the second click asks every
-  app to close before you fall or the lights go out. One that does not keeps you
-  in, as with logging out. Then the picture stays black.
+- In a window on another desktop it only pretends. Your apps stay open, and after a
+  moment of black you wake up in bed.
+
+**In a session of its own it turns the computer off.** Chosen from a design on
+2026-12-31.
+
+- The first click also finds out whether the computer may be turned off. The words say
+  that it is the computer, who else is logged in, and which photos and tapes are not
+  saved. A tape that still runs is one of those.
+- The second click asks every app to close, before you fall or the lights go out. Until
+  then you stay on the sill, or the button stays in. Then the picture stays black.
+- An app that does not close within four seconds, or has a question, keeps you in and is
+  named along with its room. So does a file on its way.
+- An app that has hung keeps you in once. Try again and it is left behind. One that still
+  answers us never is, as it may be asking about your work. One that comes back in
+  between gets another warning.
+- Esc or the release key stops it until the picture has been black for a moment. If you
+  were falling already, it was only a dream. Your apps have closed by then.
+- If a window opens while the picture goes dark, say to ask about your work, you wake up in
+  bed and are told.
+- Closing the lid before the computer was told to turn off calls it off, too.
+- If the computer may not be turned off, the second click only says why, such as the
+  program that wants it on, and no app closes. If it refuses later, or is still on after
+  30 seconds, you wake up in bed and are told.
+
+Not chosen: a third click, as Esc helps with the same mistake; falling while apps close,
+since one may yet keep you in; and a button to restart, for now.
 
 Not chosen: a giant plug to pull out of the wall, which promises a power cut
 when this must wait for unsaved work; jumping from every room, since those are
@@ -750,8 +790,10 @@ Everything looks and works the same, except:
 - Every display that is plugged in has a monitor on the desk at home. If the one you
   look through goes, you look through another until it is back. What was on that is in
   your bag.
-- The lock still only pretends, and so do shutting down and the bed. Whoever sits down at
-  the computer can get in, or quit to the terminal you started it from.
+- [Shutting down](#shutting-down) turns the computer off, and
+  [the bed](#falling-asleep) suspends it.
+- The lock still only pretends, also after a suspend. Whoever sits down at the computer
+  can get in, or quit to the terminal you started it from.
 - Started from the login screen, leaving brings that back, however you leave. So does a
   start that fails, and the log says why. Only logging out keeps others out.
 

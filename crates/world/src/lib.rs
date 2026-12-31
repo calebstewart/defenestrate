@@ -11,6 +11,7 @@ pub mod bag;
 pub mod beeper;
 pub mod belt;
 pub mod board;
+pub mod buds;
 pub mod cabinet;
 pub mod camera;
 pub mod carry;

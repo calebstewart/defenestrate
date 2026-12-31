@@ -17,6 +17,7 @@ use defenestrate_world::{
     walkman::Level,
     workspace::{RoomId, Workspace},
 };
+use jiff::civil::Time;
 use smithay::{
     backend::{
         egl::{EGLContext, EGLDisplay, native::EGLSurfacelessDisplay},
@@ -73,6 +74,8 @@ pub enum Step {
     RightClick,
     /// Begin to nod off, as if that was so long ago. After 12 seconds you sleep.
     Nod(Duration),
+    /// It becomes this time of the day, and stays it.
+    Time(Time),
     /// Wait until you have logged out.
     LoggedOut,
     /// A message for the beeper, as if from an app.
@@ -277,6 +280,7 @@ impl FromStr for Step {
             ("right-click", []) => Step::RightClick,
             ("nod", []) => Step::Nod(Duration::ZERO),
             ("nod", [time]) => Step::Nod(ms(time)?),
+            ("time", [time]) => Step::Time(Time::strptime("%H:%M", time)?),
             ("logged-out", []) => Step::LoggedOut,
             ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
             ("volume", ["muted"]) => Step::Volume(None, Some(true)),
@@ -492,6 +496,7 @@ impl Stage<'_> {
                 self.app.nod(*ago);
                 self.app.doze();
             }
+            Step::Time(time) => self.app.clock.set(*time),
             Step::LoggedOut => {
                 let end = Instant::now() + Duration::from_secs(10);
                 while !self.app.quit {
@@ -623,6 +628,9 @@ mod tests {
             ]
         );
         assert!(parse("power refuses").is_err());
+        let time = jiff::civil::time(17, 5, 0, 0);
+        assert_eq!(parse("time 17:05").unwrap(), [Step::Time(time)]);
+        assert!(parse("time 25:00").is_err());
         let level = |percent, muted| Level { percent, muted };
         assert_eq!(
             parse("key volume-up; volume 70; volume muted; output Head phones 30; output none")

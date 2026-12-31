@@ -43,6 +43,11 @@ Editorial Collection", and each one used here states CC0 1.0.
 | MECHSwtch | MECHSwtch_Footsteps; turning off several light switches_CS_USC.wav | [SSE_Library_MECHANICAL](https://archive.org/details/SSE_Library_MECHANICAL) |
 | R09-42 | R09-42-Unlocking a Door with Key Jingle.wav | [Red_Library_Doors](https://archive.org/details/Red_Library_Doors) |
 | ALRMClok | ALRMClok_Mechanical alarm clock ringing; two different_CS_USC.wav | [SSE_Library_ALARMS](https://archive.org/details/SSE_Library_ALARMS) |
+| G56-31 | G56-31-Light Outdoor Wind.wav | [GOLD_TAPE_55_56_Weather-Wind](https://archive.org/details/GOLD_TAPE_55_56_Weather-Wind) |
+| R01-24 | R01-24-Birds Chirping Outside.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
+| R30-38 | R30-38-Small Bird Calling.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
+| R30-40 | R30-40-Western Meadow Lark Calls.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
+| R04-34 | R04-34-Bird Songs.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
 
 From Wikimedia Commons, as stated on its pages on 2026-12-31:
 
@@ -142,3 +147,16 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `shutter.ogg` | shutter.wav at 1.19 s for 0.2 s; R19-49 at 20 s for 1.1 s, sped up by 1.3, after 0.22 s |
 | `tape-start.ogg` | R19-49 at 14.98 s for 0.5 s; made for this: a beep, after 0.47 s |
 | `tape-stop.ogg` | R19-49 at 74.6 s for 0.3 s; made for this: two beeps, after 0.3 s and 0.48 s |
+
+## The background
+
+These loop, so each ends where it begins. They are stored much louder than they
+play, and `sound.rs` has how loud that is.
+
+| File | Made of |
+| --- | --- |
+| `chords.ogg` | made for this: sixteen bars of slow chords on a soft piano, 60 s |
+| `notes.ogg` | made for this: a melody of eleven such bars over them, 41.25 s |
+| `leaves.ogg` | G56-31 at 3 s for 22.5 s, its end faded into its own start |
+| `chirps.ogg` | R01-24 at 1.6 s for 19.3 s, its end faded into its own start |
+| `songs.ogg` | R30-40 at 2.5 s for 2.5 s, after 1.5 s; R30-38 at 2.5 s for 2.2 s, after 8 s; R04-34 at 6.4 s for 5.2 s, after 12.5 s; R30-40 at 6.6 s for 2 s, after 20.5 s; R30-38 at 5.3 s for 1.3 s, after 25.5 s; R30-40 at 10.7 s for 2.2 s, after 30 s; R04-34 at 2.2 s for 2.1 s, after 36 s; with an echo, as if farther off, 41.7 s |

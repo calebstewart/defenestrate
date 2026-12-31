@@ -13,7 +13,7 @@ use defenestrate_world::{
     workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 pub const HIGHLIGHT: Colour = rgb(0xff7a3d);
 pub const FRAME: Colour = rgb(0x8a5636);
@@ -70,6 +70,7 @@ pub fn room(room: &Room) -> Mesh {
     } else {
         outside(&mut m, &room.outside);
     }
+    clock(&mut m, &room.clock());
     if let Some(at) = room.cabinet {
         cabinet(&mut m, at);
     }
@@ -329,6 +330,70 @@ pub fn crossbars(m: &mut Mesh, place: &Place) {
     let bar = |size| Place { size, ..*place };
     m.slab(&bar(vec2(0.06, place.size.y)), 0.05, CREAM);
     m.slab(&bar(vec2(place.size.x, 0.06)), 0.05, CREAM);
+}
+
+/// How far the clock's dial is off the wall, and each layer on it.
+const DIAL: f32 = 0.025;
+const LAYER: f32 = 0.004;
+
+/// The clock on the wall, without its hands.
+fn clock(m: &mut Mesh, place: &Place) {
+    let middle = Vec2::splat(0.5);
+    let edge = |i: usize| Vec2::from_angle(i as f32 / 28.0 * TAU);
+    for (a, b) in (0..28).map(|i| (edge(i), edge(i + 1))) {
+        let (from, to) = (place.point(middle + a / 2.0), place.point(middle + b / 2.0));
+        let out = place.normal() * DIAL;
+        let normal = ((from + to) / 2.0 - place.centre).normalize();
+        m.polygon(&[from, to, to + out, from + out], normal, FRAME);
+    }
+    m.ellipse(&place.raised(DIAL), middle, Vec2::ONE, FRAME);
+    m.ellipse(
+        &place.raised(DIAL + LAYER),
+        middle,
+        Vec2::splat(0.86),
+        CREAM,
+    );
+    for i in 0..12 {
+        let (from, wide) = if i % 3 == 0 {
+            (0.6, 0.09)
+        } else {
+            (0.68, 0.055)
+        };
+        hand(m, place, 2.0, i as f32 / 12.0, [from, 0.78], wide, INK);
+    }
+}
+
+/// Its hands, this many hours after midnight. They move, so they are not part of
+/// the room.
+pub fn hands(m: &mut Mesh, room: &Room, hour: f32) {
+    let place = room.clock();
+    hand(m, &place, 3.0, hour / 12.0, [-0.12, 0.48], 0.15, INK);
+    hand(m, &place, 4.0, hour, [-0.12, 0.72], 0.09, INK);
+    let hub = place.raised(DIAL + 5.0 * LAYER);
+    m.ellipse(&hub, Vec2::splat(0.5), Vec2::splat(0.09), OUT);
+}
+
+/// A bar on the dial, this many turns clockwise from the top. It reaches from one
+/// distance to another, as shares of the clock's radius, as is its width.
+fn hand(
+    m: &mut Mesh,
+    place: &Place,
+    layer: f32,
+    turns: f32,
+    [from, to]: [f32; 2],
+    wide: f32,
+    colour: Colour,
+) {
+    let up = Vec2::from_angle(turns.fract() * TAU - FRAC_PI_2);
+    let side = up.perp() * wide / 2.0;
+    let corners = [
+        up * from - side,
+        up * to - side,
+        up * to + side,
+        up * from + side,
+    ];
+    let corners = corners.map(|at| Vec2::splat(0.5) + at / 2.0);
+    m.on(&place.raised(DIAL + layer * LAYER), &corners, colour);
 }
 
 /// A folder's colour: card, then tab.

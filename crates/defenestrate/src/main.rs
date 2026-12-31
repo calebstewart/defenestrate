@@ -3,7 +3,9 @@
 mod app;
 mod backend;
 mod beeper;
+mod buds;
 mod bus;
+mod clock;
 mod desk;
 mod disk;
 mod displays;
@@ -42,8 +44,10 @@ use backend::{
     tty::{Scale, Wishes},
     window::Monitors,
 };
+use buds::Buds;
 use bus::Which;
 use clap::Parser;
+use clock::Clock;
 use defenestrate_world::{
     board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
     monitor::Monitor, room::Room, scan::scan, walkman::Level,
@@ -100,6 +104,7 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
 /// beeper on your belt, where notifications come in. V lifts the Walkman beside it,
 /// which is how loud the computer is. The keyboard's volume keys work too.
+/// The ear buds in your bag stop the background sound.
 ///
 /// A camera and a camcorder stand on the dresser at home. Click one to take it.
 /// Right-click raises and lowers it, and a click takes a picture, or starts and
@@ -192,6 +197,11 @@ struct Args {
     )]
     monitors: Monitors,
 
+    /// What time it is in a headless run, all the while: 2026-12-31 17:20
+    /// [default: 2026-12-31 10:10]
+    #[arg(long, value_parser = clock::moment, value_name = "DATE TIME", requires = "headless")]
+    time: Option<jiff::civil::DateTime>,
+
     /// The display a headless run pretends to be on, which windows get their size
     /// from: its pixels, and how many of them an app counts as one. Any more have
     /// a monitor each on the desk at home
@@ -233,6 +243,11 @@ struct Args {
     /// touches the computer's own volume
     #[arg(long, value_name = "PERCENT", requires = "headless")]
     volume: Option<u32>,
+
+    /// Where a headless run keeps whether your ear buds are in, for the next one. It
+    /// never touches your own [default: nowhere]
+    #[arg(long, value_name = "DIRECTORY", requires = "headless")]
+    state: Option<PathBuf>,
 
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
@@ -392,13 +407,24 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         ReleaseKey::RightCtrl
     };
     let release_key = args.release_key.unwrap_or(usual);
+    let state = if args.headless {
+        args.state
+    } else {
+        log::state().ok()
+    };
     let setup = Setup {
         mounts,
         may_erase,
         bus,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
-        doze: Doze::new(after, suspend_after, args.headless),
+        buds: Buds::open(state),
+        doze: Doze::new(after, suspend_after),
+        clock: if args.headless {
+            Clock::standing(args.time)
+        } else {
+            Clock::real()
+        },
         room,
         terminal,
         bare: args.no_terminal,
@@ -484,6 +510,8 @@ struct Setup {
     /// None for the computer's own.
     volume: Option<Volume>,
     doze: Doze,
+    buds: Buds,
+    clock: Clock,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -594,6 +622,7 @@ fn start(
         parcels,
         keepsakes: keepsakes::Keepsakes::default(),
         optics,
+        buds: setup.buds,
         trash,
         belt,
         walkman,
@@ -603,6 +632,7 @@ fn start(
         kick: 0.0,
         rest: home::Rest::default(),
         doze: setup.doze,
+        clock: setup.clock,
         bedroom: doze::Bedroom::new(),
         porch: lock::Porch::default(),
         shutdown: shutdown::Shutdown::default(),

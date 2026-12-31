@@ -13,7 +13,7 @@ use crate::{
     lock::{Back, Stage},
     power::{self, Deed, Leave},
     render::{
-        Contents, clock as draw,
+        Contents, clock as draw, cozy,
         mesh::{Colour, Mesh},
     },
     sound::{Noise, passed},
@@ -28,7 +28,6 @@ use defenestrate_world::{
     room::Room,
     scan::Listing,
 };
-use jiff::ZonedDateTime;
 use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     wayland::compositor::get_parent,
@@ -103,8 +102,6 @@ pub struct Doze {
     present: bool,
     /// What asks to keep the screen on.
     awake: Vec<WlSurface>,
-    /// The clock stands still, so that pictures of it can be compared.
-    stopped: bool,
 }
 
 /// The computer is about to be suspended, and waits for us.
@@ -126,7 +123,7 @@ enum Eyes {
 }
 
 impl Doze {
-    pub fn new(after: Option<Duration>, suspend_after: Option<Duration>, stopped: bool) -> Doze {
+    pub fn new(after: Option<Duration>, suspend_after: Option<Duration>) -> Doze {
         Doze {
             after,
             suspend_after,
@@ -136,7 +133,6 @@ impl Doze {
             eyes: Eyes::Open,
             present: true,
             awake: Vec::new(),
-            stopped,
         }
     }
 
@@ -384,6 +380,11 @@ impl Slumber {
         false
     }
 
+    /// Whether you are getting up.
+    pub fn rising(&self) -> bool {
+        matches!(self.part, Part::Rising(_))
+    }
+
     /// How far you are up, if you see the bedroom again.
     fn up(&self) -> Option<f32> {
         match self.part {
@@ -443,9 +444,19 @@ impl App {
         self.doze.present = present;
     }
 
-    /// See whether it is time to nod off, or to sleep. This goes by the clock and
-    /// not by pictures, as nobody may be asking for any.
+    /// Whether you are at this desktop, and not at the one around it.
+    pub fn attended(&self) -> bool {
+        self.doze.present
+    }
+
+    /// See whether it is time to nod off, or to sleep, and what there is to hear.
+    /// This goes by the clock and not by pictures, as nobody may be asking for any.
     pub fn doze(&mut self) {
+        self.watch_eyes();
+        self.listen();
+    }
+
+    fn watch_eyes(&mut self) {
         let now = Instant::now();
         self.doze.awake.retain(Resource::is_alive);
         if self.outside() {
@@ -702,6 +713,11 @@ impl App {
         self.bedroom.view(slumber.up()?)
     }
 
+    /// Whether you are asleep, with the alarm clock out of the dark.
+    pub fn alarm_clock_shows(&self) -> bool {
+        matches!(&self.porch.stage, Some(Stage::Asleep(slumber)) if slumber.clock.is_some())
+    }
+
     /// The whole picture while you are asleep: nothing of the room is in it.
     pub fn slumber_contents(&self, slumber: &Slumber) -> Contents {
         let mut contents = Contents {
@@ -711,25 +727,21 @@ impl App {
         };
         if let Part::Rising(time) = slumber.part {
             contents.veil = None;
-            contents.props = crate::render::cozy::room(&self.bedroom.0);
+            contents.props = cozy::room(&self.bedroom.0);
+            cozy::hands(&mut contents.props, &self.bedroom.0, self.clock.hour());
             contents.lids = Some(rising(time).0);
             return contents;
         }
         let Some((shown, _)) = slumber.clock else {
             return contents;
         };
-        let now = ZonedDateTime::now();
         let mut clock = draw::Clock {
-            hour: now.hour() as f32 + now.minute() as f32 / 60.0,
+            hour: self.clock.hour(),
             turned: slumber.key.turned(),
             hammer: -slumber.key.cocked,
             shaken: 0.0,
             glow: (shown / GLOWING).min(1.0),
         };
-        if self.doze.stopped {
-            // As in every shop.
-            clock.hour = 10.0 + 10.0 / 60.0;
-        }
         let excuse = slumber.excuse.as_deref().filter(|_| shown < EXCUSED);
         let mut caption =
             Some(excuse.unwrap_or("Type a password. Only pretending: anything rings it"));

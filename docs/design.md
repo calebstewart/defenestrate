@@ -18,7 +18,9 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [New windows](#new-windows)
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
+  - [Telling the time](#telling-the-time)
   - [The Walkman](#the-walkman)
+  - [The ear buds](#the-ear-buds)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
@@ -62,6 +64,8 @@ Chosen from a design with walls to scale, on 2026-12-31.
 
 - **At least 30 cm of bare wall** is between any two things: windows, doors,
   portals, the lift, the arch at home and the cabinet, with their frames and signs.
+  Only [the clock](#telling-the-time) hangs closer, 5 cm above the main window, as
+  there is no more room below the ceiling.
 - **The front wall** has the first door or the lift, the main window, a second
   window and the cabinet, but no portal. Those are on the side walls, near the
   entrance.
@@ -136,8 +140,8 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30. There was a key to lock with too,
 until 2026-12-31.
 
-You have three things with you from the start: the portal gun, a tablet and a
-Rolodex. Any number of windows, files, photos and tapes can join them, and
+You have four things with you from the start: the portal gun, a tablet, a
+Rolodex and [ear buds](#the-ear-buds). Any number of windows, files, photos and tapes can join them, and
 the guns from the rack at home, and the camera and the camcorder from the dresser
 below it.
 
@@ -146,6 +150,7 @@ below it.
 | Gun | Touches the room: doors, windows, the cabinet | Fires |
 | Tablet | Touches the room | Raises it to type |
 | Rolodex | Touches the room | Opens it to find an app |
+| Ear buds | Touches the room | Puts them in, or takes them out |
 | Window | Hangs it up, or throws it out of the real window | Nothing |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 | Camera, camcorder | Touches the room | Raises it to your eye |
@@ -154,8 +159,8 @@ below it.
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the tablet, the
-  Rolodex, the camera and the camcorder, and the windows, files, photos and
-  tapes.
+  Rolodex, the ear buds, the camera and the camcorder, and the windows, files,
+  photos and tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
   top. Click something, or press its number, and you look up with it in your
@@ -165,8 +170,8 @@ below it.
   somewhere else. Things can be buried, and nothing promises that one jiggle is
   enough. Numbers and the wheel also reach what you cannot see.
 - **Numbers** always mean the same thing: 1 to 5 are the guns from the rack, 6
-  the gun that leads home, 8 the tablet and 9 the Rolodex. 7 was the key's, and
-  does nothing. Nothing else has one. While you walk, 1 to 5 draw those guns without the bag.
+  the gun that leads home, 7 the ear buds, 8 the tablet and 9 the Rolodex.
+  Nothing else has one. While you walk, 1 to 5 draw those guns without the bag.
 - Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
   and the rest. Only a window in your hands changes that, the trash can, whatever
@@ -285,14 +290,18 @@ Chosen from an interactive mock-up, on 2026-12-31.
 
 Notifications come in on a pager on your belt: a dark, bevelled thing of the
 nineties with a green screen of four lines, a green and a red button, and four
-arrows.
+arrows. A small grey display in its top edge has [the time](#telling-the-time).
 
 - When a message comes, the beeper shakes, beeps and rises beside the corner of
   your bag with the first lines of it. After six seconds only its tip is left,
   with a light that blinks until you have read everything.
+- **Its tip is always out**, for the time. Only the light says that something is
+  unread.
 - **It never takes the keyboard.** While you type it only rises as high as fits
-  below your window. Where there is no room, it covers the edge of the window
-  with two lines for four seconds and is gone.
+  below your window. Usually that is just the tip. Then a message shows two lines
+  for four seconds. Where there is no room even for the tip, those cover the edge
+  of the window and the beeper is gone after them. A menu that hangs lower than the
+  window counts as part of it.
 - **R**, while you walk, lifts it in front of you. The arrows go through the text
   and from message to message, Enter reads on and Delete deletes. The wheel and
   clicks on its buttons work too. Esc, R or a click beside it puts it away.
@@ -329,6 +338,28 @@ nightstand, where you would seldom be; a wider screen with smaller letters;
 covering what you type in with all four lines, or never with anything but the
 light; passing on everything but notifications to the desktop's bus, listening in
 on that, or taking over only while nothing else shows notifications.
+
+### Telling the time
+
+Chosen from a design with mock-ups on 2026-12-31. The time is always in 24 hours.
+
+- **On the beeper**, the display in its top edge has the date and the time. You see
+  it while you walk, while you type if there is room for the tip below the window,
+  and over every message when you hold the beeper up. It has no light of its own,
+  so that it does not draw your eye from what you type.
+- **On the wall**, a wooden clock hangs straight ahead as you come in, high on the
+  front wall. It is in the same place in every room, at home and in workspaces. You
+  also see it while you type in the main window. From far away you only see roughly
+  what time it is. It has no numbers and you cannot click it.
+- **On the porch** there is no clock. Asleep, the alarm clock has the time.
+- Photos and tapes show the clock on the wall. The beeper is only on a tape that you
+  film with the camcorder lowered, like your hands.
+
+Not chosen: a wristwatch, which needs another key; the time in the top line of the
+beeper's screen, where it looks like when the message came; raising the beeper
+until its screen shows, which is in the way; a larger clock further to the right,
+out of view while you type; and a second hand, which always moves while you read
+and needs a new picture every second.
 
 ### The Walkman
 
@@ -369,6 +400,26 @@ Not chosen: a wheel on the beeper; a hi-fi at home, which is a walk away; a radi
 yellow, which draws the eye beside what you type in; a bar across the middle, as desktops
 have; more than 100%, which distorts; clicking a light to jump there, where a slip could be
 very loud; play and stop buttons; and passing the keys on to apps.
+
+### The ear buds
+
+Chosen from a design with sounds to listen to, on 2026-12-31.
+
+Something calm plays [in the background](#the-background). Noise-cancelling ear buds in
+your bag stop that, and only that: what you do still sounds, and so do your apps.
+
+- They lie in a teal case with its lid open. **Right-click** puts them in, or takes them
+  out again, with a small click. The background goes or comes back within a second and a half.
+- **You see whether they are in:** then the case is empty and its light amber. Else both are
+  in there, and it is green. The bag says so in words too.
+- Nothing shows at the edges of your view while you wear them.
+- They are still in the next time you start. A small file keeps that,
+  `~/.local/state/defenestrate/buds`.
+
+Not chosen: ear plugs in a tin, which would block your apps as well; a place on the wheel
+before the tablet, which adds a notch to a way you go all day; a case that shuts, which hides
+what you want to know; ear muffs at the edges of the view; a key of their own; and a settings
+file, for one yes or no.
 
 ### The home room
 
@@ -657,8 +708,8 @@ your bag. They are back there each time you start.
   the time and the date. That is in the video too. Before the tape runs it says
   STBY. The battery loses a bar every half hour and never runs out.
 - **What they see** is the world: with the camera or the camcorder at your eye not
-  your hands, your bag, the beeper or the Walkman, and never the crosshair or the words at the
-  bottom.
+  your hands, your bag, the beeper or the Walkman, and never the crosshair or the
+  words at the bottom.
 - **A tape goes on** when you lower the camcorder or put it in your bag, and films
   what you see. A red dot and a counter at the top left of the screen remind you,
   and are not in the video. It stops when you click again, put the camcorder back
@@ -667,7 +718,8 @@ your bag. They are back there each time you start.
 - **On the porch** and asleep nothing is filmed, and your eyelids never are. The last
   picture is from before you left. If you turn back it does not go on by itself,
   and says so.
-- A tape has the sounds of the world, and none of your apps or your microphone.
+- A tape has the sounds of the world, and none of your apps or your microphone. It has the
+  background as you hear it, so none with your ear buds in.
 
 Photos and tapes are yours only for now:
 
@@ -960,7 +1012,7 @@ recordings, and a few made for this.
 
 - What you hold or do yourself is always as loud. Things in the room are at full
   up to 1.5 m away, half at 4 m and a quarter at 8 m.
-- **On the porch** you hear only the lock and the front door, and **asleep** only
+- **On the porch** you hear only the lock, the front door and birds, and **asleep** only
   yourself and the clock. Whatever sounded in the room stops as you lock. Typing is silent, since the number of keys and
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
@@ -968,18 +1020,42 @@ recordings, and a few made for this.
 - `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what
   [the Walkman](#the-walkman) does. A mixer shows it as one stream, for anything finer.
 
-Not chosen: music, room tone or birds outside; left and right, or real 3D audio,
+Not chosen: left and right, or real 3D audio,
 as you face nearly everything you use; a volume for the world alone, which any mixer
 has; a click for every key in an app, which would lag behind your real
 keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
 electronic ticks for buttons. The drawers are of desks, as no filing cabinet
 turned up.
 
+### The background
+
+Chosen from a page of candidates to listen to, on 2026-12-31. Music and birds were not chosen
+at first, and then were missed.
+
+| Where you are | What you hear |
+| --- | --- |
+| Any room, a workspace, the lift | A slow piano: chords that take a minute, and a melody of 41 seconds. They only meet again after eleven minutes |
+| On the porch | Leaves, sparrows, and now and then a meadow lark |
+| Asleep | Nothing. The piano fades as you fall asleep, and comes back as you sit up |
+| Shutting down or logging out | It fades as you jump, with the last light, or once the last app has closed |
+| At another window of the desktop around this one | Nothing, until you are back |
+| Anywhere, with [the ear buds](#the-ear-buds) in | Nothing |
+
+- **It is quiet:** the piano is about 12 dB below a footstep.
+- **The birds give nothing away.** They are the same whatever your apps do, and however many
+  there are. At most a passer-by learns that you have your ear buds in.
+- While there is nothing to hear the computer's sound can rest, as it did before.
+
+Not chosen: birds or room tone indoors; a recording of Satie, larger than all of this
+together; one loop of a minute, which you would soon know by heart; rain, a stream or a fire,
+as there is none to see; and playing on while you work elsewhere, which keeps the sound card
+awake.
+
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a
-  window in another room, to go to a directory by name, a clock
-  and other status, and a lock that checks passwords.
+  window in another room, to go to a directory by name, status such as the battery
+  and the network, and a lock that checks passwords.
 - Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

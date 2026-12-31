@@ -661,6 +661,33 @@ fn menus_open_and_take_clicks() {
     );
 }
 
+/// The beeper covers no menu that hangs below its window, and is back after it.
+#[test]
+fn the_beeper_makes_way_for_a_menu() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 3500; look -90 0; click; wait 700; look -60 86; click; menus 1;
+         wait 500; screenshot {}; look 50 40; click; menus 0; wait 500; screenshot {}",
+        shot("menu.png").display(),
+        shot("after.png").display(),
+    );
+    // So near that you do not see the floor, where menus end.
+    let extra = ["--display", "870x540"];
+    if little_app_with(tmp.path(), None, false, &extra, &steps).is_none() {
+        return;
+    }
+    let (menu, after) = ["menu.png", "after.png"]
+        .map(|name| Picture::open(&shot(name)))
+        .into();
+    // It reaches down to where the beeper is, and all of it shows.
+    assert!(menu.part((0.2, 0.96), (0.6, 1.0), is_green) > 0.1);
+    let green = menu.share(is_green) * SCREEN;
+    assert!((29_600.0..=30_000.0).contains(&green), "{green}");
+    assert_eq!(menu.share(is_top), 0.0);
+    assert!(after.share(is_top) > 0.003);
+}
+
 /// A dialog opens in front of its window with the keyboard, and hands it back
 /// on closing. A click moves between the two.
 #[test]
@@ -2156,7 +2183,7 @@ impl Desk {
 }
 
 /// Take the Rolodex out with the wheel and open it.
-const ROLODEX: &str = "scroll -1; wait 500; right-click; wait 600";
+const ROLODEX: &str = "scroll -1; scroll -1; wait 500; right-click; wait 600";
 /// Runs a red terminal.
 const RED: &str = "exec foot --config=/dev/null --override=colors-dark.background=ff0000";
 const NO_TERMINAL: &[&str] = &["--no-terminal"];
@@ -2285,7 +2312,7 @@ fn a_running_app_hands_over_another_window() {
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
         "wait 200; {ROLODEX}; type lit; key enter; windows 1; wait 1500; key e; wait 700;
-         scroll 1; {AT_A}; click; room {}; wait 500; {ROLODEX}; type zec; key enter;
+         scroll 1; scroll 1; {AT_A}; click; room {}; wait 500; {ROLODEX}; type zec; key enter;
          windows 1; wait 2000; screenshot {}",
         desk.path("room/a").display(),
         shot("held.png"),
@@ -3093,6 +3120,147 @@ fn a_message_never_takes_the_keyboard() {
     assert_eq!(lcd("after.png"), 0.0);
 }
 
+/// The glass of the small display in the beeper's top edge.
+fn is_top(r: u8, g: u8, b: u8) -> bool {
+    (r, g, b) == (0xa9, 0xb8, 0x9f)
+}
+
+/// Where two pictures differ, from the top left to the bottom right, in the part
+/// between these rows.
+fn differs(a: &Path, b: &Path, rows: std::ops::Range<usize>) -> Option<[usize; 4]> {
+    let (a, b) = (Picture::open(a).0, Picture::open(b).0);
+    let wide = SIZE.0 as usize;
+    let at = rows.flat_map(|y| (0..wide).map(move |x| (x, y)));
+    let changed = at.filter(|(x, y)| {
+        let at = (y * wide + x) * 4;
+        a[at..at + 4] != b[at..at + 4]
+    });
+    changed.fold(None, |all, (x, y)| {
+        let [left, top, right, bottom] = all.unwrap_or([x, y, x, y]);
+        Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+    })
+}
+
+/// The beeper has the time while you walk, while you read, and while you type if
+/// there is room for it below the window. Typing goes on meanwhile.
+#[test]
+fn the_beeper_tells_the_time() {
+    // On the second display the window leaves too little of the picture.
+    each(&[("640x400", true), (DISPLAY, false)], |(display, room)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "windows 1; wait 3000; screenshot {}; time 16:41; screenshot {};
+             look -90 0; click; wait 700; type a; screenshot {}; time 9:05; type b; screenshot {};
+             key right-ctrl; wait 600; {NEWS}; key r; wait 900; screenshot {}; time 9:06;
+             screenshot {}",
+            shot("walk.png").display(),
+            shot("walk2.png").display(),
+            shot("type.png").display(),
+            shot("type2.png").display(),
+            shot("read.png").display(),
+            shot("read2.png").display(),
+        );
+        let extra = ["--display", display, "--time", "2027-01-02 16:40"];
+        let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+            return;
+        };
+        let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+        let typed = ["key 30 on Some(Window)", "key 48 on Some(Window)"];
+        assert_eq!(keys[..2], typed);
+        let top = |name: &str| Picture::open(&shot(name)).share(is_top);
+        for name in ["walk.png", "read.png"] {
+            assert!(top(name) > 0.003, "{name}: {}", top(name));
+        }
+        assert_eq!(top("type.png") > 0.003, *room, "{}", top("type.png"));
+        if !room {
+            assert_eq!(top("type.png"), 0.0);
+        }
+        let changed = |name: &str| {
+            let [a, b] = ["", "2"].map(|n| shot(&format!("{name}{n}.png")));
+            differs(&a, &b, 0..500)
+        };
+        assert!(changed("walk").is_some() && changed("read").is_some());
+        // Only the last figure, in a corner of its own.
+        let [left, top, right, bottom] = changed("read").unwrap();
+        assert!(
+            right - left < 30 && bottom - top < 40,
+            "{:?}",
+            changed("read")
+        );
+        let below = differs(&shot("type.png"), &shot("type2.png"), 470..500);
+        assert_eq!(below.is_some(), *room, "{below:?}");
+    });
+}
+
+/// It hangs over the windows in the middle of the front wall, and shows the same
+/// time as everything else. On a photo too, which has no beeper.
+#[test]
+fn the_clock_on_the_wall_tells_the_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 3000; screenshot {}; time 16:40; screenshot {}",
+        shot("one.png").display(),
+        shot("two.png").display()
+    );
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    let on_wall = |a: &Path, b: &Path| {
+        let changed = differs(a, b, 0..400).expect("a clock that stands still");
+        let [left, top, right, bottom] = changed;
+        assert!(left > 385 && right < 415, "{changed:?}");
+        assert!(top > 150 && bottom < 220, "{changed:?}");
+    };
+    on_wall(&shot("one.png"), &shot("two.png"));
+
+    // Straight ahead, and back to where the way to the cabinet begins.
+    let steps = |time: &str| {
+        format!(
+            "time {time}; {TAKE_CAMERA}; look 138 -15; {RAISE}; click; wait 1500; {RAISE};
+             look -138 15; {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
+        )
+    };
+    let (one, two) = thread::scope(|scope| {
+        let one = scope.spawn(|| with_lens(&steps("10:10")).unwrap().0);
+        let two = scope.spawn(|| with_lens(&steps("16:40")).unwrap().0);
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    let [one, two] = [&one, &two].map(|tmp| files_in(tmp, "home").remove(0));
+    assert_eq!(Picture::open(&one).share(is_top), 0.0);
+    assert_eq!(differs(&one, &two, 400..500), None);
+    on_wall(&one, &two);
+}
+
+/// The porch has no clock, but the alarm clock tells the same time as the others.
+#[test]
+fn only_the_alarm_clock_tells_the_time_to_those_outside() {
+    let shoot = |lock: &str, wait: &str| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "wait 300; {lock}; {wait}; screenshot {}; time 16:40; wait 100; screenshot {}",
+            shot("one.png").display(),
+            shot("two.png").display()
+        );
+        let ran = run_from(
+            Some(tmp.path()),
+            Some(tmp.path()),
+            &["--no-terminal"],
+            &steps,
+        );
+        ran.then(|| differs(&shot("one.png"), &shot("two.png"), 0..500).is_some())
+    };
+    let (porch, bed) = thread::scope(|scope| {
+        let porch = scope.spawn(|| shoot(LOCK_UP, "wait 1500"));
+        let bed = scope.spawn(|| shoot(LOCK, "wait 300; click; wait 1500"));
+        (porch.join().unwrap(), bed.join().unwrap())
+    });
+    assert!(porch != Some(true), "the porch tells the time");
+    assert!(bed != Some(false), "the alarm clock stands still");
+}
+
 /// Locked out, nothing shows that a message came, nor how many. Coming back in,
 /// the beeper does.
 #[test]
@@ -3395,15 +3563,50 @@ fn headless_apps_have_no_bus() {
     }
 }
 
-/// What a run would have played, but for your steps: the names, and how loud.
+/// What plays in the background.
+const PIANO: [&str; 2] = ["chords", "notes"];
+const GARDEN: [&str; 3] = ["leaves", "chirps", "songs"];
+
+/// What a run would have played but for the background, and how loud and when.
 struct Heard(Vec<(String, f32)>, Vec<f32>);
+
+/// What a run had in the background, each time that changed: `piano`, `garden` or
+/// nothing.
+fn background(log: &Path) -> Vec<&'static str> {
+    let log = fs::read_to_string(log).unwrap();
+    let mut on: Vec<String> = Vec::new();
+    let mut all = Vec::new();
+    for line in log.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if !PIANO.iter().chain(&GARDEN).any(|name| *name == words[1]) {
+            continue;
+        }
+        on.retain(|name| name != words[1]);
+        if words[2] != "0.00" {
+            on.push(words[1].into());
+        }
+        // In between, one goes before the other comes.
+        let now = if on == PIANO {
+            "piano"
+        } else if on == GARDEN {
+            "garden"
+        } else if on.is_empty() {
+            "nothing"
+        } else {
+            continue;
+        };
+        all.push(now);
+    }
+    all
+}
 
 impl Heard {
     fn read(log: &Path) -> Heard {
         let log = fs::read_to_string(log).unwrap();
         let mut last = 0.0;
         let mut times = Vec::new();
-        let all = log.lines().map(|line| {
+        let behind = |line: &&str| PIANO.iter().chain(&GARDEN).any(|name| line.contains(name));
+        let all = log.lines().filter(|line| !behind(line)).map(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
             let [time, name, loud] = words[..] else {
                 panic!("{line}");
@@ -3682,6 +3885,114 @@ fn the_front_door_can_be_heard() {
             "hush key-in bolt key-in rattle key-in bolt door-open door-shut"
         );
     }
+}
+
+/// Run these steps with the front door in reach, and say what was in the
+/// background.
+fn in_the_background(steps: &str, extra: &[&str]) -> Option<Vec<&'static str>> {
+    let desk = Desk::new();
+    let (log, home) = (desk.path("sounds"), desk.path("home"));
+    let log_to = log.display().to_string();
+    let mut all = vec!["--no-terminal", "--sound-log", &log_to];
+    all.extend(extra);
+    let ran = run_from(
+        Some(&home),
+        Some(&home),
+        &all,
+        &format!("wait 300; {steps}"),
+    );
+    ran.then(|| background(&log))
+}
+
+const BUDS: &str = "key tab; wait 700; key 7; wait 600; right-click; wait 200";
+
+/// A piano indoors, birds on the porch, and nothing while you sleep.
+#[test]
+fn the_background_goes_by_where_you_are() {
+    let cases: [(String, &[&str]); 7] = [
+        ("wait 200".into(), &["piano"]),
+        // Locked, whatever becomes of the password.
+        (
+            format!("{LOCK_UP}; key enter; wait 1500; {UNLOCK}"),
+            &["piano", "nothing", "garden", "nothing", "piano"],
+        ),
+        (
+            format!("{LOCK}; wait 3800; {UNLOCK}"),
+            &["piano", "nothing", "piano"],
+        ),
+        (
+            format!("{AT_THE_WINDOW}; click; wait 1500; click; wait 6000"),
+            &["piano", "nothing", "piano"],
+        ),
+        (
+            format!("{AT_THE_BUTTON}; click; wait 700; click; wait 6000"),
+            &["piano", "nothing", "piano"],
+        ),
+        (BUDS.into(), &["piano", "nothing"]),
+        // In your ears it is quiet on the porch as well, until you take them out.
+        (
+            format!("{BUDS}; {LOCK}; wait 200; {UNLOCK}; right-click; wait 200"),
+            &["piano", "nothing", "piano"],
+        ),
+    ];
+    each(&cases, |(steps, wanted)| {
+        if let Some(heard) = in_the_background(steps, &[]) {
+            assert_eq!(heard, *wanted, "{steps}");
+        }
+    });
+    if let Some(heard) = in_the_background("wait 200", &["--no-sound"]) {
+        assert_eq!(heard, [""; 0]);
+    }
+}
+
+/// They are as you left them the next time, but only where a run may keep that.
+#[test]
+fn ear_buds_stay_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let kept = ["--state", state.to_str().unwrap()];
+    let go = |steps: &str, wanted: &[&str]| {
+        let heard = in_the_background(steps, &kept);
+        assert!(heard.is_none_or(|heard| heard == wanted), "{steps}");
+    };
+    go(BUDS, &["piano", "nothing"]);
+    go("wait 200", &[]);
+    go(BUDS, &["piano"]);
+    go("wait 200", &["piano"]);
+
+    let desk = Desk::new();
+    let (room, shot) = (desk.path("home"), desk.path("shot.png"));
+    let set = [("XDG_STATE_HOME", tmp.path().join("yours"))];
+    let steps = format!("wait 300; {BUDS}; screenshot {}", shot.display());
+    if run_with(Some(&room), Some(&room), &set, &["--no-terminal"], &steps) {
+        assert!(!tmp.path().join("yours").exists());
+        assert!(!room.join(".local").exists());
+    }
+}
+
+/// You see the buds in their case, or that they are gone, and its light.
+#[test]
+fn the_case_shows_whether_they_are_in() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
+        shot("full.png").display(),
+        shot("empty.png").display(),
+    );
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    let [full, empty] = ["full.png", "empty.png"].map(|name| Picture::open(&shot(name)));
+    let near = |r: u8, g: u8, b: u8, to: [u8; 3]| {
+        [r, g, b].iter().zip(to).all(|(a, b)| a.abs_diff(b) < 12)
+    };
+    let green = |p: &Picture| p.held(|r, g, b| near(r, g, b, [0x8f, 0xd6, 0x94]));
+    let amber = |p: &Picture| p.held(|r, g, b| near(r, g, b, [0xf4, 0xa0, 0x3c]));
+    let shell = |p: &Picture| p.held(|r, g, b| near(r, g, b, [0xfb, 0xf0, 0xdc]));
+    assert!(green(&full) > 0.0002 && green(&empty) == 0.0);
+    assert!(amber(&empty) > 0.0002 && amber(&full) == 0.0);
+    assert!(shell(&full) > shell(&empty) + 0.002);
 }
 
 /// Asleep nobody hears how long a password is, nor what goes on around you.

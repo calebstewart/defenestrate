@@ -105,7 +105,8 @@ impl Bag {
         toss: u64,
     ) -> Bag {
         let mut bag = Bag {
-            eye: camera.at,
+            // You land before you look, if you were in the middle of a hop.
+            eye: camera.landed().at,
             yaw: camera.yaw,
             behind: 0.0,
             things: Vec::new(),
@@ -549,6 +550,16 @@ mod tests {
             .view_projection(vec2(1280.0, 800.0))
             .project_point3(bag.point(Vec3::Y * SIZE.y));
         assert!(ndc.y < -1.0);
+    }
+
+    #[test]
+    fn opened_in_mid_air_it_is_where_you_land() {
+        let mut camera = camera();
+        let standing = Bag::open(&camera, [], None, 7);
+        camera.at.y += 0.3;
+        let hopping = Bag::open(&camera, [], None, 7);
+        assert_eq!(hopping.view(), standing.view());
+        assert_eq!(hopping.point(Vec3::ZERO), standing.point(Vec3::ZERO));
     }
 
     #[test]

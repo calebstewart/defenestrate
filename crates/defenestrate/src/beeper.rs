@@ -528,7 +528,13 @@ impl App {
             pitch: 0.0,
         };
         landing.settle(&room);
-        let mut trip = Trip::towards(&self.camera, self.camera, room);
+        // On the spot, but not in mid-air.
+        let here = if self.hop.in_air() {
+            self.camera.landed()
+        } else {
+            self.camera
+        };
+        let mut trip = Trip::towards(&self.camera, here, room);
         trip.landing = Some(landing);
         self.trip = Some(Journey::Walk(trip));
         self.stale = true;

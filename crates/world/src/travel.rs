@@ -310,4 +310,24 @@ mod tests {
         assert!(trip.done());
         assert_eq!(trip.darkness(), 0.0);
     }
+
+    #[test]
+    fn a_trip_from_mid_air_lands_first() {
+        let here = room("/x", &["a"]);
+        let door = before(&here.doors[0].place);
+        // Right at the door, and on the spot anywhere else.
+        for ground in [door, Camera::entering(&here)] {
+            let mut camera = ground;
+            camera.at.y += HEIGHT;
+            let mut trip = Trip::towards(&camera, ground, room("/x/a", &[]));
+            let mut last = camera.at.y;
+            while let Some(view) = trip.camera() {
+                assert!((0.0..0.06).contains(&(last - view.at.y)), "a jolt");
+                assert_eq!(trip.darkness(), 0.0);
+                last = view.at.y;
+                trip.advance(1.0 / 60.0);
+            }
+            assert!(last - EYE < 0.02, "still at {last}");
+        }
+    }
 }

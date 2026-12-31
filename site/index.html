@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Defenestrate: a desktop you walk around in</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Your apps hang on the walls of a low-poly office. To close one, you throw it out of the window. A silly toy Wayland compositor."
+    />
+    <meta name="theme-color" content="#8fcdea" />
+    <link rel="canonical" href="https://calebstew.art/defenestrate/" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon-180.png" />
+    <link rel="stylesheet" href="style.css" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Defenestrate" />
+    <meta
+      property="og:description"
+      content="Your apps hang on the walls of a low-poly office. To close one, you throw it out of the window. A silly toy Wayland compositor."
+    />
+    <meta property="og:url" content="https://calebstew.art/defenestrate/" />
+    <meta property="og:image" content="https://calebstew.art/defenestrate/card.png" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="640" />
+    <meta
+      property="og:image:alt"
+      content="A terminal with a wincing face falls from a window towards a mattress, beside the name Defenestrate"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <script src="toys.js" defer></script>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="win" viewBox="0 0 64 52">
+        <path fill="#6b4630" d="M2 4h60v46H2z" />
+        <path fill="#a56b44" d="M2 2h60v44H2z" />
+        <path fill="#26262b" d="M7 7h50v34H7z" />
+        <g
+          fill="none"
+          stroke="#fbf0dc"
+          stroke-width="5"
+          stroke-linecap="square"
+          stroke-linejoin="miter"
+        >
+          <path d="M14 15l8 7-8 7M50 15l-8 7 8 7M28 33h8" />
+        </g>
+      </symbol>
+    </svg>
+    <div class="site">
+      <header class="hero" id="hero">
+        <svg
+          aria-hidden="true"
+          class="cloud"
+          style="right: 7cqw; top: 5cqw; width: 20cqw"
+          viewBox="0 0 200 70"
+        >
+          <ellipse cx="100" cy="36" rx="62" ry="28" />
+          <ellipse cx="46" cy="50" rx="44" ry="17" />
+          <ellipse cx="156" cy="50" rx="42" ry="16" />
+        </svg>
+        <svg
+          aria-hidden="true"
+          class="cloud"
+          style="left: 44cqw; top: 3cqw; width: 10cqw"
+          viewBox="0 0 200 70"
+        >
+          <ellipse cx="100" cy="36" rx="62" ry="28" />
+          <ellipse cx="46" cy="50" rx="44" ry="17" />
+          <ellipse cx="156" cy="50" rx="42" ry="16" />
+        </svg>
+        <div class="nav">
+          <img src="icon.svg" width="34" height="34" alt="" />Defenestrate<a
+            href="https://github.com/calebstewart/defenestrate"
+            >GitHub</a
+          >
+        </div>
+        <div class="word" role="heading" aria-level="1" aria-label="Defenestrate">
+          Defenestrat<i>e</i>
+        </div>
+        <p class="lead">A desktop you walk around in.</p>
+        <p class="sub">
+          Your apps hang on the walls, and they really work. To close one, you throw it out of the
+          window.
+        </p>
+        <div class="go">
+          <a class="btn red" href="#come">Come in</a
+          ><a class="btn" href="#notice">Is this a good idea?</a>
+        </div>
+        <svg class="roof" viewBox="168 0 1032 130" aria-hidden="true">
+          <path fill="#8a5636" d="M905 8h70v90h-70z" />
+          <path fill="#fbf0dc" d="M896 2h88v16h-88z" />
+          <path fill="#c4523a" d="M176 112L262 40h938v72z" />
+          <path fill="#a63d2f" d="M176 112L262 40h40l-60 72z" />
+          <path fill="#fbf0dc" d="M168 110h1032v20H168z" />
+        </svg>
+      </header>
+      <main class="fall">
+        <div class="strip" aria-hidden="true">
+          <div class="faller">
+            <svg viewBox="0 0 64 52"><use href="#win" /></svg>
+          </div>
+        </div>
+        <div class="wall">
+          <section class="floor" id="rooms">
+            <div class="pane">
+              <img
+                src="pictures/home.png"
+                width="1600"
+                height="900"
+                alt="A low-poly room with doors named after directories, a portal, a terminal on the wall and a rack of coloured guns"
+              />
+            </div>
+            <div class="words">
+              <span class="plate">9</span>
+              <h2>Every directory is a room</h2>
+              <p>
+                Subdirectories are doors with their names on. Files are in the filing cabinet. A
+                symlink is a portal. With too many doors for the walls, you get a lift.
+              </p>
+            </div>
+          </section>
+          <section class="floor" id="notice">
+            <div class="notice">
+              <div>
+                <span class="plate">8</span>
+                <h2>What it is</h2>
+                <ul>
+                  <li>A Wayland compositor, so your apps are real</li>
+                  <li>A joke, taken much too far</li>
+                  <li>Free, under the MIT license</li>
+                </ul>
+              </div>
+              <div>
+                <span class="plate spare" style="visibility: hidden" aria-hidden="true">8</span>
+                <h2>What it is not</h2>
+                <ul>
+                  <li>Your next desktop</li>
+                  <li>Secure. Any key opens the lock</li>
+                  <li>Able to run apps that need X11</li>
+                  <li>Tried on anything but NixOS</li>
+                </ul>
+              </div>
+              <p class="warn">
+                <b>Your files are real, though.</b> Move one to another cabinet or drop it in the
+                trash can, and that happens on disk too.
+              </p>
+            </div>
+          </section>
+          <section class="floor" id="throw">
+            <div class="pane">
+              <img
+                src="pictures/throw.png"
+                width="1600"
+                height="900"
+                loading="lazy"
+                alt="A terminal tumbling out of the window"
+              />
+            </div>
+            <div class="words">
+              <span class="plate">7</span>
+              <h2>Closing an app</h2>
+              <p>
+                Press Q and out it goes. It is asked politely first. If you have unsaved work, it
+                comes back to the wall to talk about it.
+              </p>
+            </div>
+          </section>
+          <section class="floor" id="portal">
+            <div class="pane">
+              <img
+                src="pictures/portal.png"
+                width="1600"
+                height="900"
+                loading="lazy"
+                alt="A swirling magenta portal with a small house in it"
+              />
+            </div>
+            <div class="words">
+              <span class="plate">6</span>
+              <h2>A gun that takes you home</h2>
+              <p>
+                It makes a hole in the wall, and home is on the other side. That is all it does.
+                Five more hang on a rack there, and each leads to a workspace.
+              </p>
+            </div>
+          </section>
+          <section class="floor" id="bag">
+            <div class="pane">
+              <img
+                src="pictures/bag.png"
+                width="1600"
+                height="900"
+                loading="lazy"
+                alt="Looking down into a bag with a portal gun, a Rolodex, a tablet and a terminal in it"
+              />
+            </div>
+            <div class="words">
+              <span class="plate">5</span>
+              <h2>Window management</h2>
+              <p>
+                New windows fall into your bag, on top of everything else in there. To find one,
+                jiggle the bag.
+              </p>
+            </div>
+          </section>
+          <section class="floor pair">
+            <div id="beeper">
+              <div class="pager">
+                <pre aria-live="polite">
+MAIL 1/3
+Your parcel is late.
+It fell out of a van.</pre>
+                <div>
+                  <button data-p="-1" aria-label="Previous message">◀</button
+                  ><button data-p="1" aria-label="Next message">▶</button
+                  ><button class="g" data-p="1">READ</button
+                  ><button class="r" data-p="d">DEL</button>
+                </div>
+              </div>
+              <h2><span class="plate">4</span>Notifications</h2>
+              <p>
+                They come in on the beeper on your belt. It shakes. The volume is on the Walkman
+                beside it. Try the buttons.
+              </p>
+            </div>
+            <div id="rolodex">
+              <div class="pane">
+                <img
+                  src="pictures/rolodex.png"
+                  width="1600"
+                  height="900"
+                  loading="lazy"
+                  alt="A Rolodex held open at a card for a spreadsheet"
+                />
+              </div>
+              <h2>Starting an app</h2>
+              <p>
+                Look it up in the Rolodex and pull out its card. Turn the card over and the app is
+                on the back.
+              </p>
+            </div>
+          </section>
+          <section class="floor" id="trash">
+            <div class="pane">
+              <img
+                src="pictures/trash.png"
+                width="1600"
+                height="900"
+                loading="lazy"
+                alt="A trash can shaken out of the window, with crumpled paper falling from it"
+              />
+            </div>
+            <div class="words">
+              <span class="plate">3</span>
+              <h2>Taking out the trash</h2>
+              <p>
+                Carry a file to the can and it is in your real trash. To empty that, pick up the can
+                and shake it out of the window. This part is for good.
+              </p>
+            </div>
+          </section>
+          <section class="floor pair">
+            <div id="film">
+              <div class="pane">
+                <img
+                  src="pictures/camcorder.png"
+                  width="1600"
+                  height="900"
+                  loading="lazy"
+                  alt="A room with doors and a terminal, seen through the finder of a camcorder that is recording"
+                />
+              </div>
+              <h2><span class="plate">2</span>Screen recording</h2>
+              <p>
+                There is a camcorder on the dresser at home. Your tape is a real video once you file
+                it in a cabinet.
+              </p>
+            </div>
+            <div id="desk">
+              <div class="pane">
+                <img
+                  src="pictures/desk.png"
+                  width="1600"
+                  height="900"
+                  loading="lazy"
+                  alt="A desk with two monitors, one with a terminal and one that looks out on a lawn, under a rack of five coloured guns"
+                />
+              </div>
+              <h2>More displays</h2>
+              <p>
+                Each one you plug in gets a monitor on the desk at home. Hang an app on it and sit
+                down.
+              </p>
+            </div>
+          </section>
+          <section class="floor pair">
+            <div id="lock">
+              <div class="keytoy">
+                <svg viewBox="0 0 320 92" aria-hidden="true">
+                  <circle cx="46" cy="46" r="32" fill="#f4c04e" />
+                  <circle cx="46" cy="46" r="15" fill="#4f4650" />
+                  <path class="blade" fill="#f4c04e" d="M74 32H306V60H74Z" /></svg
+                ><input
+                  aria-label="Password"
+                  placeholder="Not your real password"
+                  maxlength="10"
+                  autocomplete="off"
+                />
+                <p>Every letter cuts a tooth.</p>
+              </div>
+              <h2><span class="plate">1</span>Locking up</h2>
+              <p>Your password cuts the key. The lock then opens for that, or for anything else.</p>
+            </div>
+            <div id="sleep">
+              <div class="pane">
+                <img
+                  src="pictures/sleep.png"
+                  width="1600"
+                  height="900"
+                  loading="lazy"
+                  alt="A wind-up alarm clock in the dark"
+                />
+              </div>
+              <h2>Power saving</h2>
+              <p>Do nothing for five minutes and you nod off. An alarm clock gets you up again.</p>
+            </div>
+          </section>
+          <section class="floor" id="come" style="border-bottom: 0">
+            <div class="words">
+              <span class="plate">G</span>
+              <h2>Come in</h2>
+              <p>
+                You need Linux, a Wayland desktop, and Nix with flakes. It opens in a window, so
+                your real desktop stays where it is.
+              </p>
+              <p class="cmd"><span>$</span> nix run github:calebstewart/defenestrate</p>
+              <p>Click to look around, W A S D to walk, T for a terminal, Q to regret it.</p>
+              <p>
+                If you insist, it can also
+                <a href="https://github.com/calebstewart/defenestrate#on-the-nixos-login-screen"
+                  >be on the login screen</a
+                >
+                of NixOS.
+              </p>
+            </div>
+            <svg
+              viewBox="0 0 220 250"
+              aria-hidden="true"
+              style="width: min(220px, 100%); margin: 0 auto -60px; align-self: end"
+            >
+              <path fill="#fbf0dc" d="M20 6h180v244H20z" />
+              <path fill="#a63d2f" d="M36 22h148v228H36z" />
+              <path fill="#ffdc8c" d="M54 92V80a56 44 0 0 1 112 0v12z" />
+              <path stroke="#a63d2f" stroke-width="6" d="M110 36v56M72 50l34 42M148 50l-34 42" />
+              <path fill="#8f3226" d="M54 112h48v112H54zM118 112h48v112h-48z" />
+              <circle cx="50" cy="150" r="7" fill="#f4c04e" />
+            </svg>
+          </section>
+        </div>
+      </main>
+      <footer class="ground" id="ground">
+        <svg viewBox="0 0 420 110" aria-hidden="true">
+          <path fill="#74ad74" d="M10 92h400v16H10z" />
+          <path fill="#c3c3c5" d="M30 66h350v32H30z" />
+          <path fill="#fbf0dc" d="M30 66l34-28h330l-14 28z" />
+          <path fill="#e2d6bd" d="M380 66l14-28v30l-14 30z" />
+          <path
+            fill="#8fcdea"
+            d="M80 38h22l-28 28H50zM150 38h22l-24 28h-24zM220 38h22l-20 28h-24zM290 38h22l-16 28h-24zM360 38h22l-12 28h-24z"
+          />
+        </svg>
+        <div class="foot">
+          <a href="https://github.com/calebstewart/defenestrate">Source</a
+          ><a href="https://github.com/calebstewart/defenestrate/blob/main/docs/design.md"
+            >How it should feel</a
+          ><a href="https://github.com/calebstewart/defenestrate/blob/main/docs/architecture.md"
+            >How it is built</a
+          ><a
+            href="https://github.com/calebstewart/defenestrate/blob/main/crates/defenestrate/assets/sounds/SOURCES.md"
+            >Where the noises come from</a
+          ><span>You landed on the mattress. Well done.</span>
+        </div>
+      </footer>
+    </div>
+  </body>
+</html>

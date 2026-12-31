@@ -43,6 +43,16 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 
+## The website
+
+`site/` is https://calebstew.art/defenestrate/ as it is, with nothing to build.
+`.github/workflows/pages.yml` puts it there from `main`. When something it shows or
+says changes, change it too, and take its pictures again:
+
+    nix develop -c nix/site-pictures.sh [NAME...]
+
+Look at them before you commit. `nix/site-card.html` says how to make `site/card.png`.
+
 ## Rules
 
 - `crates/world` stays free of Wayland and GPU dependencies.

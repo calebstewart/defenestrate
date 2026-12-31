@@ -2917,6 +2917,124 @@ fn the_beeper_tells_the_time() {
     });
 }
 
+/// The battery is on the beeper only if there is one, and leaves the time where it
+/// was. A computer without one looks as ever.
+#[test]
+fn the_beeper_shows_the_battery() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 600; screenshot {}; battery 72; wait 100; screenshot {}; battery 71; wait 100;
+         screenshot {}; battery 71 charging; wait 100; screenshot {}; battery none; wait 100;
+         screenshot {}",
+        shot("none.png").display(),
+        shot("72.png").display(),
+        shot("71.png").display(),
+        shot("charging.png").display(),
+        shot("gone.png").display(),
+    );
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    let differs = |a: &str, b: &str| differs(&shot(a), &shot(b), 0..500);
+    assert_eq!(differs("none.png", "gone.png"), None);
+    // The part that is added, the figure, and the sign before that.
+    let [left, top, right, _] = differs("none.png", "72.png").unwrap();
+    assert!(right - left < 80 && top > 460, "{left} {top} {right}");
+    let [figure, _, end, _] = differs("72.png", "71.png").unwrap();
+    assert!(figure > left && end < right && end - figure < 12);
+    let [_, _, sign, _] = differs("71.png", "charging.png").unwrap();
+    assert!(sign < figure, "{sign} {figure}");
+}
+
+/// Run these steps with this battery, and say how many beeps there were.
+fn beeps(percent: &str, extra: &[&str], steps: &str) -> Option<usize> {
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("log");
+    let log_name = log.to_str().unwrap();
+    let mut all = vec![
+        "--no-terminal",
+        "--battery",
+        percent,
+        "--sound-log",
+        log_name,
+    ];
+    all.extend(extra);
+    run_from(Some(tmp.path()), Some(tmp.path()), &all, steps).then(|| {
+        let log = fs::read_to_string(&log).unwrap();
+        log.lines().filter(|line| line.contains("beep")).count()
+    })
+}
+
+/// It warns twice on the way down, and takes that back once it is plugged in. The
+/// `messages` steps fail if there is another number of them.
+#[test]
+fn a_low_battery_warns() {
+    let down = "wait 300; messages 0; battery 15; messages 1; battery 14; wait 200; messages 1;
+        battery 5; wait 200; messages 1; battery 4; wait 200; messages 1;
+        battery 4 charging; wait 200; messages 0; battery 4; wait 200; messages 0";
+    each(&["none", "outside"], |bus| {
+        let beeps = beeps("16", &["--bus", bus], down);
+        assert!(beeps.is_none_or(|beeps| beeps == 2), "{bus}: {beeps:?}");
+    });
+    // The first thing it hears may be bad enough.
+    let beeps = beeps("3", &[], "messages 1; wait 300");
+    assert!(beeps.is_none_or(|beeps| beeps == 1), "{beeps:?}");
+}
+
+/// Outside nothing shows or sounds. Back in it does once, if it still matters.
+#[test]
+fn a_battery_warns_nobody_outside() {
+    each(
+        &[("battery 4", 1), ("battery 9 charging", 0)],
+        |(then, count)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let out = format!(
+                "wait 300; {LOCK}; wait 1500; screenshot {}; battery 9; wait 300; {then}; wait 300;
+             screenshot {}",
+                shot("one.png").display(),
+                shot("two.png").display()
+            );
+            let Some(silent) = beeps("50", &[], &out) else {
+                return;
+            };
+            assert_eq!(silent, 0);
+            assert_eq!(differs(&shot("one.png"), &shot("two.png"), 0..500), None);
+            let back = format!("{out}; {UNLOCK}; wait 300; messages {count}; wait 300");
+            assert_eq!(beeps("50", &[], &back), Some(*count));
+        },
+    );
+}
+
+/// A tape has the battery as it is, also when that changes on the way.
+#[test]
+fn a_tape_shows_the_battery() {
+    if !can_film() {
+        return;
+    }
+    let steps = format!(
+        "battery 80; {TAKE_CAMCORDER}; {RAISE}; screenshot TMP/80.png; battery 50; wait 100;
+         screenshot TMP/50.png; battery 80; click; wait 1000; battery 20; wait 1000; click;
+         wait 1500; {RAISE}; {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let shot = |name: &str| tmp.path().join(name);
+    let finder = differs(&shot("80.png"), &shot("50.png"), 0..120);
+    assert!(finder.is_some_and(|[left, ..]| left > 600), "{finder:?}");
+    let files = files_in(&tmp, "home");
+    let [tape] = &files[..] else {
+        panic!("{files:?}");
+    };
+    // Only the battery, at the top right.
+    let frames = seen_in(tape, "scale=800:500,crop=50:30:682:38", 50 * 30);
+    let (first, last) = (&frames[2], &frames[frames.len() - 3]);
+    assert!(apart(first, &frames[6]) < 3.0, "it changes by itself");
+    assert!(apart(first, last) > 8.0, "{}", apart(first, last));
+}
+
 /// It hangs over the windows in the middle of the front wall, and shows the same
 /// time as everything else. On a photo too, which has no beeper.
 #[test]
@@ -4267,22 +4385,19 @@ fn can_film() -> bool {
 
 /// Its pictures, as small as this and grey.
 fn frames(tape: &Path) -> Vec<Vec<u8>> {
+    seen_in(tape, "scale=80:50", 80 * 50)
+}
+
+/// The same through this filter, which leaves so many pixels.
+fn seen_in(tape: &Path, filter: &str, pixels: usize) -> Vec<Vec<u8>> {
     let output = Command::new("ffmpeg")
         .args(["-v", "error", "-i"])
         .arg(tape)
-        .args([
-            "-vf",
-            "scale=80:50",
-            "-pix_fmt",
-            "gray",
-            "-f",
-            "rawvideo",
-            "-",
-        ])
+        .args(["-vf", filter, "-pix_fmt", "gray", "-f", "rawvideo", "-"])
         .output()
         .unwrap();
     assert!(output.status.success());
-    output.stdout.chunks(80 * 50).map(<[u8]>::to_vec).collect()
+    output.stdout.chunks(pixels).map(<[u8]>::to_vec).collect()
 }
 
 /// How different two of those are, from 0 to 255.

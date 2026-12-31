@@ -728,6 +728,13 @@ pub const SCREEN: (Vec2, Vec2) = (
 /// time. They are capitals, so they need no room for tails.
 pub const TOP_COLUMNS: usize = 16;
 pub const TOP: (Vec2, Vec2) = (vec2(43.0, 2.0), vec2(TOP_COLUMNS as f32 * 6.0, 7.0));
+/// How much further to the left that begins with the computer's battery in it.
+pub const BATTERY: f32 = 33.0;
+/// The small display, with or without a battery.
+pub fn top(battery: bool) -> (Vec2, Vec2) {
+    let more = vec2(if battery { BATTERY } else { 0.0 }, 0.0);
+    (TOP.0 - more, TOP.1 + more)
+}
 /// Where the green button is, and the pad with the arrows.
 pub const GREEN: Vec2 = vec2(14.0, 74.0);
 pub const RED: Vec2 = vec2(40.0, 74.0);
@@ -836,6 +843,9 @@ mod tests {
         }
         // All of the small display is on the part that shows.
         assert!(TOP.0.y + TOP.1.y < TIP && TOP.0.x + TOP.1.x < SIZE.x);
+        assert_eq!(top(false), TOP);
+        let (from, size) = top(true);
+        assert!(from.x > 7.0 && from + size == TOP.0 + TOP.1);
     }
 
     #[test]

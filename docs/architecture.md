@@ -14,6 +14,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [The Rolodex](#the-rolodex)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
+- [The battery](#the-battery)
 - [The volume](#the-volume)
 - [Photos and tapes](#photos-and-tapes)
 - [Our own nested backend](#our-own-nested-backend)
@@ -39,7 +40,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, workspaces and the rack with their guns, what you hold and the bag
-it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
+it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
@@ -69,6 +70,7 @@ that changes files.
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
+- `battery.rs`: how full the computer's battery is, and warning you
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
 - `volume.rs`: asking the sound server how loud it is, and changing that
@@ -291,6 +293,23 @@ is. The motor and each part of the background have a second line, at 0, when the
     0.412 step         1.00
     1.204 door-open    1.00
     1.790 door-shut    1.00
+
+## The battery
+
+`world/src/battery.rs` has the bars and when to warn. `battery.rs` reads
+`/sys/class/power_supply` every five seconds, on a thread of its own since some firmware is
+slow, and sends a note only when something changed. So there is no new picture otherwise.
+
+- A battery that does not say how full it is, or none at all, is only believed the third time
+  in a row. Some do that for a moment, just after waking for one.
+- Several are weighed by what they hold. Those with the scope `Device` belong to mice and
+  such.
+- What counts is whether it runs down (`Discharging`). Only if it says nothing useful does it
+  matter whether a charger is `online`.
+- Warnings are messages like those of the apps, but come over no bus.
+
+A headless run never looks at the real one. It has none, or a pretend one with `--battery 72`
+and the step `battery`. The tests of `battery.rs` read directories of their own.
 
 ## The volume
 

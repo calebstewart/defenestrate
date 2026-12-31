@@ -15,8 +15,8 @@ use crate::{
 use anyhow::{Result, anyhow};
 use defenestrate_world::{
     beeper::{
-        ALL_LINES, Beeper, Button, Choice, LIGHT, Message, Pressed, SCREEN, Space, THING, TIP, TOP,
-        button_at,
+        ALL_LINES, Beeper, Button, Choice, LIGHT, Message, Pressed, SCREEN, Space, THING, TIP,
+        button_at, top,
     },
     belt::{HIDDEN, Sight, belt_dot, towards},
     camera::{Camera, EYE},
@@ -187,11 +187,7 @@ impl App {
                 lasts,
                 quiet,
             } => self.message(*message, origin, lasts, quiet),
-            News::Withdrawn(id) => {
-                self.belt.beeper.remove(id);
-                self.belt.origins.remove(&id);
-                self.repaint();
-            }
+            News::Withdrawn(id) => self.take_back(id),
             News::Left(ids) => {
                 for id in ids {
                     self.belt.beeper.end(id);
@@ -202,7 +198,7 @@ impl App {
     }
 
     /// The next picture may be different, unless nobody may see that.
-    fn repaint(&mut self) {
+    pub fn repaint(&mut self) {
         if !self.outside() {
             self.stale = true;
         }
@@ -210,9 +206,22 @@ impl App {
 
     /// A message from nobody, to see what it looks like.
     pub fn pretend(&mut self, message: Message) {
+        self.beep(message, true);
+    }
+
+    /// A message that came over no bus, and from no window. Returns its number.
+    pub fn beep(&mut self, message: Message, quiet: bool) -> u32 {
         self.belt.made_up -= 1;
         let id = self.belt.made_up;
-        self.message(Message { id, ..message }, Origin::default(), None, true);
+        self.message(Message { id, ..message }, Origin::default(), None, quiet);
+        id
+    }
+
+    /// This one no longer matters.
+    pub fn take_back(&mut self, id: u32) {
+        self.belt.beeper.remove(id);
+        self.belt.origins.remove(&id);
+        self.repaint();
     }
 
     fn message(&mut self, message: Message, origin: Origin, lasts: Option<Duration>, quiet: bool) {
@@ -661,10 +670,13 @@ impl App {
             return;
         };
         let pushed = belt.pushed.map(|(button, _)| button);
-        draw::body(&mut contents.props, &sight, belt.lit, pushed);
-        for ((from, size), glass, lines) in [
-            (SCREEN, draw::Glass::Screen, belt.lines.to_vec()),
-            (TOP, draw::Glass::Top, vec![self.clock.line()]),
+        let battery = self.battery.charge;
+        let props = &mut contents.props;
+        draw::body(props, &sight, belt.lit, pushed, battery.is_some());
+        let time = vec![self.clock.line()];
+        for ((from, size), glass, lines, battery) in [
+            (SCREEN, draw::Glass::Screen, belt.lines.to_vec(), None),
+            (top(battery.is_some()), draw::Glass::Top, time, battery),
         ] {
             let at = |x: f32, y: f32| sight.point(from + size * vec2(x, y), draw::ON_GLASS);
             let quad = Quad {
@@ -675,6 +687,7 @@ impl App {
             let lines = draw::Lines {
                 glass,
                 lines,
+                battery,
                 dot: sight.dot as u8,
             };
             contents.faces.push((quad, Face::Beeper(lines)));

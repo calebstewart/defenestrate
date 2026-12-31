@@ -2,6 +2,7 @@
 
 mod app;
 mod backend;
+mod battery;
 mod beeper;
 mod buds;
 mod bus;
@@ -48,8 +49,8 @@ use bus::Which;
 use clap::Parser;
 use clock::Clock;
 use defenestrate_world::{
-    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
-    monitor::Monitor, room::Room, scan::scan, walkman::Level,
+    battery::Charge, board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands,
+    hop::Hop, monitor::Monitor, room::Room, scan::scan, walkman::Level,
 };
 use disk::trash::Mounts;
 use doze::{After, Doze};
@@ -230,6 +231,16 @@ struct Args {
     #[arg(long, value_name = "PERCENT", requires = "headless")]
     volume: Option<u32>,
 
+    /// Give a headless run a battery that is this full, in percent. It never looks
+    /// at the computer's own
+    #[arg(
+        long,
+        value_name = "PERCENT",
+        requires = "headless",
+        value_parser = clap::value_parser!(u8).range(..=100)
+    )]
+    battery: Option<u8>,
+
     /// Where a headless run keeps whether your ear buds are in, for the next one. It
     /// never touches your own [default: nowhere]
     #[arg(long, value_name = "DIRECTORY", requires = "headless")]
@@ -400,6 +411,14 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         bus,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
+        battery: if args.headless {
+            battery::Source::Pretend(args.battery.map(|percent| Charge {
+                percent,
+                plugged: false,
+            }))
+        } else {
+            battery::Source::Computer
+        },
         buds: Buds::open(state),
         doze: Doze::new(after),
         clock: if args.headless {
@@ -485,6 +504,7 @@ struct Setup {
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
+    battery: battery::Source,
     doze: Doze,
     buds: Buds,
     clock: Clock,
@@ -602,6 +622,7 @@ fn start(
         trash,
         belt,
         walkman,
+        battery: battery::Battery::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,
@@ -623,6 +644,10 @@ fn start(
         free_mouse: false,
     };
     app.announce_output();
+    match setup.battery {
+        battery::Source::Computer => battery::watch(&events.handle())?,
+        battery::Source::Pretend(charge) => app.battery_is(charge),
+    }
     let id = room.id.clone();
     app.enter(room, &id)?;
     if let Some(home) = app.room.home.as_ref().filter(|_| setup.walk_in) {

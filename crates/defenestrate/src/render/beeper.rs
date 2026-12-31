@@ -6,7 +6,8 @@ use super::{
     text::Writer,
 };
 use defenestrate_world::{
-    beeper::{Button, GREEN, KEY, PAD, RED, SCREEN, SIZE, TOP},
+    battery::Charge,
+    beeper::{BATTERY, Button, GREEN, KEY, PAD, RED, SCREEN, SIZE, top},
     belt::Sight,
 };
 use glam::{Vec2, vec2};
@@ -46,15 +47,23 @@ pub enum Glass {
 pub struct Lines {
     pub glass: Glass,
     pub lines: Vec<String>,
+    /// Before the first line, on the top one.
+    pub battery: Option<Charge>,
     /// Pixels to a dot.
     pub dot: u8,
 }
 
 /// A screen, a whole number of pixels to each dot.
-pub fn screen(writer: &mut Writer, Lines { glass, lines, dot }: &Lines) -> Pixmap {
+pub fn screen(writer: &mut Writer, says: &Lines) -> Pixmap {
+    let Lines {
+        glass,
+        lines,
+        battery: charge,
+        dot,
+    } = says;
     let (size, colour) = match glass {
         Glass::Screen => (SCREEN.1, GLASS),
-        Glass::Top => (TOP.1, TOP_GLASS),
+        Glass::Top => (top(charge.is_some()).1, TOP_GLASS),
     };
     let dot = u32::from((*dot).max(1));
     let size = size.as_uvec2() * dot;
@@ -64,18 +73,66 @@ pub fn screen(writer: &mut Writer, Lines { glass, lines, dot }: &Lines) -> Pixma
     // A gap shows between the dots once they are large enough.
     let solid = if dot > 2 { dot - 1 } else { dot };
     let pixels = picture.data_mut();
+    let mut ink = |x: usize, y: usize| {
+        let (x, y) = (x as u32 * dot, y as u32 * dot);
+        for (x, y) in (y..y + solid).flat_map(|y| (x..x + solid).map(move |x| (x, y))) {
+            if x < size.x && y < size.y {
+                let at = ((y * size.x + x) * 4) as usize;
+                pixels[at..at + 3].copy_from_slice(&INK);
+            }
+        }
+    };
+    let mut before = 0;
+    if let Some(charge) = charge {
+        battery(*charge).for_each(|(x, y)| ink(x, y));
+        before = BATTERY as usize;
+    }
     for (row, line) in lines.iter().enumerate() {
         for (x, y) in dots::line(writer, line) {
-            let (x, y) = (x as u32 * dot, (row * dots::DOWN + y) as u32 * dot);
-            for (x, y) in (y..y + solid).flat_map(|y| (x..x + solid).map(move |x| (x, y))) {
-                if x < size.x && y < size.y {
-                    let at = ((y * size.x + x) * 4) as usize;
-                    pixels[at..at + 3].copy_from_slice(&INK);
-                }
-            }
+            ink(before + x, row * dots::DOWN + y);
         }
     }
     picture
+}
+
+/// The battery's case, and what is there instead while it is plugged in: inside it
+/// a bolt would be a blob.
+const CASE: [&str; 7] = [
+    "########.",
+    "#......#.",
+    "#......##",
+    "#......##",
+    "#......##",
+    "#......#.",
+    "########.",
+];
+const BOLT: [&str; 7] = [
+    ".....##..",
+    "....##...",
+    "...##....",
+    "..#####..",
+    "....##...",
+    "...##....",
+    "..##.....",
+];
+
+/// The dots of the battery, and of how full it is beside that.
+fn battery(charge: Charge) -> impl Iterator<Item = (usize, usize)> {
+    let (picture, dark) = if charge.plugged {
+        (BOLT, 0)
+    } else {
+        (CASE, usize::from(charge.filling()))
+    };
+    let picture = picture.into_iter().enumerate().flat_map(|(y, row)| {
+        let set = row.bytes().enumerate().filter(|(_, dot)| *dot == b'#');
+        set.map(move |(x, _)| (x, y))
+    });
+    let filling = (0..dark).flat_map(|x| (2..5).map(move |y| (2 + x, y)));
+    // There is no room for another sign.
+    let sign = if charge.percent < 100 { "%" } else { "" };
+    let number: Vec<_> = dots::plain(&format!("{}{sign}", charge.percent)).collect();
+    let number = number.into_iter().map(|(x, y)| (11 + x, y));
+    picture.chain(filling).chain(number)
 }
 
 /// A rectangle without its corners.
@@ -93,8 +150,9 @@ pub fn cut(at: Vec2, size: Vec2, by: f32) -> [Vec2; 8] {
     ]
 }
 
-/// All but the screen, with its light on or off and perhaps a button pushed.
-pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>) {
+/// All but the screens, with its light on or off and perhaps a button pushed. With a
+/// `battery` the small one is longer.
+pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>, battery: bool) {
     let mut face = |corners: &[Vec2], layer: f32, colour: Colour| {
         let corners: Vec<_> = corners.iter().map(|at| sight.point(*at, layer)).collect();
         m.polygon(&corners, glam::Vec3::Y, colour);
@@ -117,7 +175,8 @@ pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>) {
         vec2(0.0, 7.0),
     ];
     face(&bevel, 4.0, BEVEL);
-    let (glass, inner) = (TOP.0 - vec2(2.0, 1.0), TOP.1 + vec2(4.0, 2.0));
+    let (from, size) = top(battery);
+    let (glass, inner) = (from - vec2(2.0, 1.0), size + vec2(4.0, 2.0));
     face(
         &cut(glass - vec2(1.0, 0.6), inner + vec2(2.0, 1.2), 0.0),
         5.0,
@@ -195,5 +254,19 @@ pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>) {
     for slot in 0..5 {
         let at = vec2(16.0 + 7.0 * slot as f32, h - 12.0);
         face(&cut(at, vec2(4.0, 1.4), 0.4), 5.0, PUSHED);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_battery_stays_clear_of_the_date() {
+        for (percent, plugged) in [(0, false), (72, true), (100, false), (100, true)] {
+            for (x, y) in battery(Charge { percent, plugged }) {
+                assert!(x < BATTERY as usize - 3 && y < 7, "{percent}: {x} {y}");
+            }
+        }
     }
 }

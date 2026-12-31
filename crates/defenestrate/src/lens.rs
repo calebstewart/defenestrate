@@ -20,6 +20,7 @@ use crate::{
 };
 use anyhow::Result;
 use defenestrate_world::{
+    battery::Charge,
     hands::Item,
     lens::{Lens, Pose},
 };
@@ -294,6 +295,7 @@ impl App {
         Lettering {
             runs: tape.map(Tape::seconds),
             lit: tape.is_some_and(Tape::lit),
+            bars: self.battery.charge.map(Charge::bars),
             time: written("%p %-I:%M"),
             date: written("%b. %-d %Y"),
         }

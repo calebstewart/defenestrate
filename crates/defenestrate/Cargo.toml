@@ -36,3 +36,6 @@ features = [
 
 [dev-dependencies]
 tempfile = "3"
+# For the little app in tests/little_app.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }

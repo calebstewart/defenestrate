@@ -1,8 +1,7 @@
 //! What apps talk to: the Wayland protocols, as thin a layer over Smithay's
 //! handling of them as will do.
 
-use crate::app::{App, AppWindow};
-use defenestrate_world::room::PIXELS_PER_METRE;
+use crate::app::App;
 use smithay::{
     backend::{
         allocator::dmabuf::Dmabuf,
@@ -12,13 +11,16 @@ use smithay::{
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output,
     delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
     delegate_xdg_decoration, delegate_xdg_shell,
-    desktop::Window,
-    input::{Seat, SeatHandler, SeatState, pointer::CursorImageStatus},
+    desktop::{
+        PopupKeyboardGrab, PopupKind, PopupPointerGrab, Window, find_popup_root_surface,
+        get_popup_toplevel_coords,
+    },
+    input::{
+        Seat, SeatHandler, SeatState,
+        pointer::{CursorImageStatus, Focus},
+    },
     reexports::{
-        wayland_protocols::xdg::{
-            decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
-            shell::server::xdg_toplevel::State,
-        },
+        wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
         wayland_server::{
             Client, DisplayHandle, Resource,
             backend::{ClientData, InvalidId},
@@ -130,6 +132,20 @@ impl CompositorHandler for App {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
+        self.popups.commit(surface);
+        if let Some(popup) = self.popups.find_popup(&root) {
+            if let PopupKind::Xdg(popup) = &popup
+                && !popup.is_initial_configure_sent()
+                && let Err(error) = popup.send_configure()
+            {
+                tracing::warn!("a menu could not be placed: {error}");
+            }
+            // It is drawn along with the window it belongs to.
+            match find_popup_root_surface(&popup) {
+                Ok(window) => root = window,
+                Err(_) => return,
+            }
+        }
         let Some(index) = self.windows.iter().position(|w| is(&w.window, &root)) else {
             return;
         };
@@ -168,57 +184,88 @@ impl XdgShellHandler for App {
             let credentials = c.get_credentials(&self.display);
             credentials.map_err(|_| InvalidId)
         });
-        let room = match owner {
-            Ok(credentials) => self.room_of(credentials.pid),
-            Err(_) => self.room.path.clone(),
-        };
-        let slot = self.free_slot(&room);
-        let slots = &self.room.slots;
-        let size = slots[slot.min(slots.len() - 1)].size * PIXELS_PER_METRE;
-        toplevel.with_pending_state(|state| {
-            state.size = Some((size.x.round() as i32, size.y.round() as i32).into());
-            state.decoration_mode = Some(Mode::ServerSide);
-            // Tiled windows fill their size exactly, with no rounded corners.
-            for edge in [
-                State::TiledLeft,
-                State::TiledRight,
-                State::TiledTop,
-                State::TiledBottom,
-            ] {
-                state.states.set(edge);
-            }
-        });
-        self.windows.push(AppWindow {
-            id: self.next_id,
-            room,
-            window: Window::new_wayland_window(toplevel),
-            slot,
-            picture: None,
-            changed: false,
-        });
-        self.next_id += 1;
+        let pid = owner.ok().and_then(|c| u32::try_from(c.pid).ok());
+        toplevel.with_pending_state(|state| state.decoration_mode = Some(Mode::ServerSide));
+        self.add_window(toplevel, pid);
     }
 
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
-        let gone = |w: &AppWindow| is(&w.window, toplevel.wl_surface());
-        if self.focused().is_some_and(gone) {
-            self.release();
+        self.close_window(&toplevel);
+    }
+
+    fn parent_changed(&mut self, toplevel: ToplevelSurface) {
+        self.adopt(&toplevel);
+    }
+
+    fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
+        self.arrange(&popup, positioner);
+        if let Err(error) = self.popups.track_popup(popup.into()) {
+            tracing::warn!("a menu with no window: {error}");
         }
-        self.windows.retain(|w| !gone(w));
+    }
+
+    fn popup_destroyed(&mut self, _: PopupSurface) {
+        // Which window it was over is no longer known, so look at them all.
+        for window in self.windows.iter_mut().filter(|w| !w.menus.is_empty()) {
+            window.changed = true;
+        }
         self.stale = true;
     }
 
-    // Menus come with the "several apps" step. Until then, dismissing them at
-    // once is kinder than leaving an app waiting for one nobody can see.
-    fn new_popup(&mut self, popup: PopupSurface, _: PositionerState) {
-        popup.send_popup_done();
+    /// A menu wants every click and key until it closes.
+    fn grab(&mut self, popup: PopupSurface, seat: WlSeat, serial: Serial) {
+        let kind = PopupKind::from(popup.clone());
+        let root = find_popup_root_surface(&kind).ok();
+        let Some(root) = root.filter(|root| {
+            // Only of the window you are using.
+            self.focused()
+                .is_some_and(|w| w.toplevel().wl_surface() == root)
+        }) else {
+            popup.send_popup_done();
+            return;
+        };
+        let Some(seat) = Seat::<App>::from_resource(&seat) else {
+            return;
+        };
+        let Ok(grab) = self.popups.grab_popup(root, kind, &seat, serial) else {
+            return;
+        };
+        let (keyboard, pointer) = (self.keyboard.clone(), self.pointer.clone());
+        keyboard.set_focus(self, grab.current_grab(), serial);
+        keyboard.set_grab(self, PopupKeyboardGrab::new(&grab), serial);
+        pointer.set_grab(self, PopupPointerGrab::new(&grab), serial, Focus::Keep);
+        self.menu = Some(grab);
     }
 
-    fn grab(&mut self, popup: PopupSurface, _: WlSeat, _: Serial) {
-        popup.send_popup_done();
+    fn reposition_request(&mut self, popup: PopupSurface, positioner: PositionerState, token: u32) {
+        self.arrange(&popup, positioner);
+        popup.send_repositioned(token);
     }
+}
 
-    fn reposition_request(&mut self, _: PopupSurface, _: PositionerState, _: u32) {}
+impl App {
+    /// Put a menu where its app would like, but where you can see all of it.
+    fn arrange(&self, popup: &PopupSurface, positioner: PositionerState) {
+        let kind = PopupKind::from(popup.clone());
+        let root = find_popup_root_surface(&kind).ok();
+        let window = self
+            .windows
+            .iter()
+            .find(|w| Some(w.toplevel().wl_surface()) == root.as_ref());
+        let geometry = match window {
+            Some(window) => {
+                let mut space = self.menu_space(window);
+                // The position is relative to the parent, which may be a menu.
+                space.loc -= get_popup_toplevel_coords(&kind);
+                positioner.get_unconstrained_geometry(space)
+            }
+            None => positioner.get_geometry(),
+        };
+        popup.with_pending_state(|state| {
+            state.geometry = geometry;
+            state.positioner = positioner;
+        });
+    }
 }
 
 impl XdgDecorationHandler for App {

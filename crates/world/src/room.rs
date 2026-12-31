@@ -1,7 +1,7 @@
 //! Turning a directory listing into a room.
 
 use crate::scan::{Kind, Listing};
-use glam::{Vec2, Vec3, vec2, vec3};
+use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -59,6 +59,56 @@ impl Place {
         Place {
             centre: self.centre + self.normal() * by,
             ..*self
+        }
+    }
+
+    /// The same place `by` metres nearer to `eye`, and smaller to match, so
+    /// that it looks no different but covers what it was level with.
+    pub fn nearer(&self, eye: Vec3, by: f32) -> Place {
+        let distance = (eye - self.centre).dot(self.normal());
+        let shrink = ((distance - by) / distance.max(by)).max(0.3);
+        Place {
+            centre: eye + (self.centre - eye) * shrink,
+            size: self.size * shrink,
+            ..*self
+        }
+    }
+
+    pub fn quad(&self) -> Quad {
+        Quad {
+            centre: self.centre,
+            across: self.right() * self.size.x,
+            down: -Vec3::Y * self.size.y,
+        }
+    }
+}
+
+/// A flat rectangle at any angle at all.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Quad {
+    pub centre: Vec3,
+    /// From its left edge to its right.
+    pub across: Vec3,
+    /// From its top edge to its bottom.
+    pub down: Vec3,
+}
+
+impl Quad {
+    /// How it is turned, from upright and facing +z.
+    pub fn turn(&self) -> Quat {
+        let across = self.across.normalize();
+        let normal = self.down.cross(across).normalize();
+        Quat::from_mat3(&Mat3::from_cols(across, normal.cross(across), normal))
+    }
+
+    /// Turned clockwise, as you look at it.
+    pub fn rolled(&self, by: f32) -> Quad {
+        let normal = self.down.cross(self.across).normalize_or(Vec3::Z);
+        let turn = Quat::from_axis_angle(normal, -by);
+        Quad {
+            centre: self.centre,
+            across: turn * self.across,
+            down: turn * self.down,
         }
     }
 }
@@ -241,6 +291,9 @@ impl Room {
                     window(Wall::Front, -1.75, 3.3, 2.1),
                     window(Wall::Front, 1.35, 2.3, 1.93),
                     window(Wall::Left, -1.65, 2.4, 1.84),
+                    // Either side of the way out, behind you as you come in.
+                    window(Wall::Back, 2.75, 2.4, 1.84),
+                    window(Wall::Back, -2.75, 2.4, 1.84),
                 ],
                 vec3(4.42, 0.0, -4.5),
             )
@@ -368,6 +421,18 @@ mod tests {
         assert_eq!(room.portals.len(), 1);
         assert!(room.portals[0].broken);
         assert_eq!(room.files[0].look, FileLook::Broken);
+    }
+
+    #[test]
+    fn nearer_looks_the_same() {
+        let place = Room::new(&listing(0, 0)).slots[1];
+        let eye = vec3(-0.4, 1.65, 1.0);
+        let near = place.nearer(eye, 0.1);
+        assert!(((near.centre - place.centre).dot(place.normal()) - 0.1).abs() < 1e-4);
+        for uv in [Vec2::ZERO, vec2(1.0, 0.3)] {
+            let way = |p: &Place| (p.point(uv) - eye).normalize();
+            assert!((way(&near) - way(&place)).length() < 1e-5);
+        }
     }
 
     #[test]

@@ -102,14 +102,27 @@ mid-room.
 
 - A window stays in the room where it was opened. A new terminal starts in that
   room's directory.
-- You can pick a window up, carry it through doors, and put it down elsewhere.
+- E picks up the window you aim at. You hold it low on the right, turned in
+  towards you, and it swings with your arms as you walk. It keeps running, and
+  comes with you through doors. A dashed outline shows the free spot it would go
+  in, and E or a click hangs it there.
+- Q throws out the window you carry or aim at. So does clicking the room's real
+  window with one in your hands.
 - Closing a window throws it out of the room's real window, so every room has
   one. The app gets a normal close request first, so it can ask about unsaved
-  work.
+  work. If it does, the window goes back on the wall with the question in front.
+- A window whose app closes by itself flies out too.
+
+### Menus and dialogs
+
+- Menus may spill over the frame and onto the wall, but not into the floor.
+- A dialog hangs just in front of its window, in a frame of its own. It takes
+  the keyboard only if its window had it, and gives it back on closing. Click
+  either one to switch.
 
 ## Not decided
 
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
 - How to get around very large directories without walking the whole hallway.
-- Which keys carry, put down and throw a window.
+- What to show when a new window opens in a spot behind you.

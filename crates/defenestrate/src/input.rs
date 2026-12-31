@@ -13,7 +13,8 @@ use smithay::{
         keyboard::FilterResult,
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
-    utils::SERIAL_COUNTER,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Point, SERIAL_COUNTER},
 };
 use std::collections::HashSet;
 
@@ -21,6 +22,8 @@ use std::collections::HashSet;
 const TURN: f64 = 0.0022;
 
 const LEFT_BUTTON: u32 = 0x110;
+const KEY_Q: u32 = 16;
+const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
 const KEY_ESC: u32 = 1;
 const KEY_UP: u32 = 103;
@@ -167,17 +170,28 @@ impl App {
                 KEY_DOWN => self.flick(-1),
                 _ => {}
             }
-        } else if pressed && code == KEY_T && self.walking() {
-            self.open_terminal();
+        } else if pressed && self.walking() {
+            let held = self.carrying().map(|w| w.id);
+            let aimed = match self.aimed() {
+                Some(Aimed::Window(id, _)) => Some(id),
+                _ => None,
+            };
+            match (code, held, aimed) {
+                (KEY_T, _, _) => self.open_terminal(),
+                (KEY_E, Some(_), _) => self.put_down(),
+                (KEY_E, None, Some(id)) => self.pick_up(id),
+                (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
+                _ => {}
+            }
         }
     }
 
     fn motion(&mut self, x: f64, y: f64) {
         if let Some(window) = self.focused() {
-            let size = window.window.geometry().size;
-            let pixels = vec2(size.w.max(1) as f32, size.h.max(1) as f32) * self.scale as f32;
+            let pixels = window.pixels() * self.scale as f32;
             let moved = self.cursor + vec2(x as f32, y as f32) / pixels;
-            self.cursor = moved.clamp(Vec2::ZERO, Vec2::splat(0.9999));
+            let (from, to) = self.mouse_limits();
+            self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
@@ -194,7 +208,7 @@ impl App {
     }
 
     /// Tell the focused window where the mouse is.
-    fn point(&mut self) {
+    pub fn point(&mut self) {
         let Some(window) = self.focused() else {
             return;
         };
@@ -204,9 +218,8 @@ impl App {
             geometry.loc.y + self.cursor.y as f64 * geometry.size.h,
         )
             .into();
-        let under = window
-            .window
-            .surface_under(location, WindowSurfaceType::ALL)
+        let under = self
+            .surface_under_mouse(location)
             .map(|(surface, at)| (surface, at.to_f64()));
         let event = MotionEvent {
             location,
@@ -218,8 +231,34 @@ impl App {
         pointer.frame(self);
     }
 
+    /// The surface of the focused window or its menus that the mouse is on.
+    fn surface_under_mouse(
+        &self,
+        location: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<i32, Logical>)> {
+        let window = &self.focused()?.window;
+        let menu = window.surface_under(location, WindowSurfaceType::POPUP);
+        menu.or_else(|| {
+            // Behind a dialog, or beside the window in its shadow, is not on it.
+            let inside = window.geometry().to_f64().contains(location);
+            let covered = !inside || self.relative_under_mouse().is_some();
+            let kind = WindowSurfaceType::TOPLEVEL | WindowSurfaceType::SUBSURFACE;
+            (!covered)
+                .then(|| window.surface_under(location, kind))
+                .flatten()
+        })
+    }
+
     fn button(&mut self, code: u32, pressed: bool) {
         self.held.tapping = false;
+        // Between a window and its dialogs, a click moves the keyboard too.
+        if pressed
+            && self.menu_ended()
+            && self.pointer.current_focus().is_none()
+            && let Some((id, uv)) = self.relative_under_mouse()
+        {
+            self.select(id, uv, !self.focus.snapped());
+        }
         // An app that saw a button go down must see it come up, and no other.
         let theirs = if pressed {
             self.focused().is_some() && self.held.sent.insert(code)
@@ -255,6 +294,12 @@ impl App {
                 }
                 Some(Aimed::Exit(exit)) => self.leave_by(&exit),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
+                Some(Aimed::Outside) => {
+                    if let Some(id) = self.carrying().map(|w| w.id) {
+                        self.throw_out(id);
+                    }
+                }
+                None if self.carrying().is_some() => self.put_down(),
                 None => {}
             }
         }
@@ -282,7 +327,9 @@ impl App {
     }
 
     /// Give a window the keyboard, from where you stand or snapped to it.
-    fn select(&mut self, id: Id, uv: Vec2, standing: bool) {
+    pub fn select(&mut self, id: Id, uv: Vec2, standing: bool) {
+        self.dismiss_menus();
+        self.leave();
         let Some(window) = self.window(id) else {
             return;
         };
@@ -303,16 +350,26 @@ impl App {
         self.point();
     }
 
-    /// Go back to walking, from a window or the cabinet.
-    pub fn release(&mut self) {
+    /// Tell the focused window that it no longer is.
+    fn leave(&mut self) {
         if let Some(window) = self.focused() {
             window.window.set_activated(false);
-            if let Some(toplevel) = window.window.toplevel()
-                && toplevel.alive()
-            {
-                toplevel.send_pending_configure();
+            if window.toplevel().alive() {
+                window.toplevel().send_pending_configure();
             }
         }
+    }
+
+    /// Whether clicks are free to go anywhere: no menu has claimed them.
+    fn menu_ended(&mut self) -> bool {
+        self.menu.take_if(|menu| menu.has_ended());
+        self.menu.is_none()
+    }
+
+    /// Go back to walking, from a window or the cabinet.
+    pub fn release(&mut self) {
+        self.dismiss_menus();
+        self.leave();
         self.focus.release(&self.camera);
         let keyboard = self.keyboard.clone();
         keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());

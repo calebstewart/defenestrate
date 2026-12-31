@@ -32,7 +32,7 @@ pub fn open() -> Result<GlowRenderer> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Wait(Duration),
-    /// Wait until this many windows have drawn something.
+    /// Wait until exactly this many windows have something to show.
     Windows(usize),
     /// Wait until you are in this directory.
     Room(PathBuf),
@@ -185,7 +185,7 @@ impl Stage<'_> {
             Step::Wait(time) => self.run_for(*time)?,
             Step::Windows(count) => {
                 let end = Instant::now() + Duration::from_secs(20);
-                while self.app.windows_shown() < *count {
+                while self.app.windows_shown() != *count {
                     if Instant::now() > end {
                         bail!("waited 20 seconds for {count} windows");
                     }

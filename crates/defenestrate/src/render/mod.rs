@@ -8,7 +8,7 @@ pub mod text;
 use anyhow::{Context, Result, anyhow};
 use defenestrate_world::{
     camera::Camera,
-    room::{Place, Room},
+    room::{Place, Quad, Room},
 };
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
@@ -57,7 +57,7 @@ precision mediump float;
 uniform sampler2D image;
 in highp vec2 uv;
 out vec4 colour;
-void main() { colour = vec4(texture(image, uv, -0.35).rgb, 1.0); }";
+void main() { colour = texture(image, uv, -0.35); }";
 
 const LABEL_FRAGMENT: &str = "#version 300 es
 precision mediump float;
@@ -84,6 +84,13 @@ pub struct Pane {
     /// Missing until the app has drawn something.
     pub texture: Option<glow::Texture>,
     pub mark: Mark,
+}
+
+/// An app's picture that hangs on no wall, and may be partly see-through.
+pub struct Leaf {
+    pub quad: Quad,
+    pub texture: Option<glow::Texture>,
+    pub framed: bool,
 }
 
 /// A label in the world, or on the screen.
@@ -115,6 +122,8 @@ impl Sign {
 #[derive(Default)]
 pub struct Contents {
     pub panes: Vec<Pane>,
+    /// The farthest first.
+    pub leaves: Vec<Leaf>,
     pub signs: Vec<Sign>,
     /// Things that move, lit like the room.
     pub props: Mesh,
@@ -361,6 +370,9 @@ impl Scene {
                     frames.fill(&place.raised(HANG), rgb(0x16181d));
                 }
             }
+            for leaf in contents.leaves.iter().filter(|l| l.framed) {
+                backing(&mut frames, &leaf.quad);
+            }
             self.moving.upload(gl, &frames, glow::STREAM_DRAW);
             self.moving.draw(gl);
 
@@ -375,8 +387,13 @@ impl Scene {
             self.moving.upload(gl, &marks, glow::STREAM_DRAW);
             self.moving.draw(gl);
 
-            self.draw_windows(gl, &view, panes);
+            let hung = panes
+                .iter()
+                .map(|pane| (pane.place.raised(HANG).quad(), pane.texture));
+            self.draw_windows(gl, &view, hung);
             self.draw_labels(gl, &view, &contents.signs);
+            let leaves = contents.leaves.iter().map(|l| (l.quad, l.texture));
+            self.draw_windows(gl, &view, leaves);
 
             gl.disable(glow::DEPTH_TEST);
             let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
@@ -500,7 +517,12 @@ impl Scene {
         }
     }
 
-    unsafe fn draw_windows(&self, gl: &glow::Context, view: &Mat4, panes: &[Pane]) {
+    unsafe fn draw_windows(
+        &self,
+        gl: &glow::Context,
+        view: &Mat4,
+        pictures: impl Iterator<Item = (Quad, Option<glow::Texture>)>,
+    ) {
         unsafe {
             gl.use_program(Some(self.window));
             gl.bind_vertex_array(Some(self.empty));
@@ -509,18 +531,23 @@ impl Scene {
             gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
             gl.uniform_1_i32(uniform("image").as_ref(), 0);
             let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
-            for pane in panes {
-                let Some(texture) = pane.texture else {
+            // Wayland's colours come already multiplied by their alpha.
+            let blend = |source| {
+                let keep = glow::ONE_MINUS_SRC_ALPHA;
+                gl.blend_func_separate(source, keep, glow::ZERO, glow::ONE);
+            };
+            blend(glow::ONE);
+            for (quad, texture) in pictures {
+                let Some(texture) = texture else {
                     continue;
                 };
                 gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                let place = pane.place.raised(HANG);
-                let corner = place.point(Vec2::ZERO);
-                set("corner", corner);
-                set("across", place.point(vec2(1.0, 0.0)) - corner);
-                set("down", place.point(vec2(0.0, 1.0)) - corner);
+                set("corner", quad.centre - (quad.across + quad.down) / 2.0);
+                set("across", quad.across);
+                set("down", quad.down);
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             }
+            blend(glow::SRC_ALPHA);
         }
     }
 
@@ -573,6 +600,22 @@ unsafe fn blit(gl: &glow::Context, (w, h): (i32, i32)) {
             glow::NEAREST,
         );
     }
+}
+
+/// A wooden board just behind a loose window, sticking out as a frame.
+fn backing(m: &mut Mesh, quad: &Quad) {
+    let normal = quad.down.cross(quad.across).normalize_or_zero();
+    let edge = quad.across.length().min(quad.down.length()) * 0.05;
+    let across = quad.across / 2.0 + quad.across.normalize_or_zero() * edge;
+    let down = quad.down / 2.0 + quad.down.normalize_or_zero() * edge;
+    let c = quad.centre - normal * edge * 0.1;
+    let corners = [
+        c - across - down,
+        c + across - down,
+        c + across + down,
+        c - across + down,
+    ];
+    m.polygon(&corners, normal, cozy::FRAME);
 }
 
 fn outline(m: &mut Mesh, place: &Place, mark: Mark) {

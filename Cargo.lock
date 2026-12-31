@@ -472,7 +472,9 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "wayland-client",
  "wayland-egl",
+ "wayland-protocols",
  "winit",
 ]
 

@@ -25,6 +25,9 @@ getting around. The steps are listed in `crates/defenestrate/src/backend/headles
 walking, a typed T opens another terminal, so check that a click hit its window
 before typing.
 
+`crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
+tests that need one.
+
 ## Rules
 
 - `crates/world` stays free of Wayland and GPU dependencies.

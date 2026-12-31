@@ -20,8 +20,8 @@ use smithay::{
             utils::draw_render_elements,
         },
     },
-    desktop::Window,
-    utils::{Physical, Rectangle, Size, Transform},
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    utils::{Logical, Physical, Rectangle, Size, Transform},
 };
 
 pub struct Flat {
@@ -35,19 +35,24 @@ impl Flat {
     }
 }
 
-/// Draw `window` at `scale`, reusing `old` if it is still the right size.
-/// `None` if the app has shown nothing yet.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    pub scale: i32,
+    /// Black where the app drew nothing, rather than see-through.
+    pub opaque: bool,
+}
+
+/// Draw the `geometry` part of a surface, reusing `old` if it is still the
+/// right size. `None` if the app has shown nothing yet.
 pub fn flatten(
     renderer: &mut GlowRenderer,
-    window: &Window,
-    scale: i32,
+    surface: &WlSurface,
+    // Without its shadow or anything else outside the window proper.
+    geometry: Rectangle<i32, Logical>,
+    look: Look,
     old: Option<Flat>,
 ) -> Result<Option<Flat>> {
-    let Some(toplevel) = window.toplevel() else {
-        return Ok(old);
-    };
-    // Without its shadow or anything else outside the window proper.
-    let geometry = window.geometry();
+    let scale = look.scale;
     if geometry.is_empty() {
         return Ok(None);
     }
@@ -56,7 +61,7 @@ pub fn flatten(
     let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
         render_elements_from_surface_tree(
             renderer,
-            toplevel.wl_surface(),
+            surface,
             origin,
             scale as f64,
             1.0,
@@ -74,7 +79,7 @@ pub fn flatten(
         let all = [Rectangle::from_size(size)];
         let mut target = renderer.bind(&mut flat.texture)?;
         let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
-        frame.clear(Color32F::new(0.0, 0.0, 0.0, 1.0), &all)?;
+        frame.clear(Color32F::new(0.0, 0.0, 0.0, look.opaque as u8 as f32), &all)?;
         draw_render_elements::<GlowRenderer, _, _>(&mut frame, scale as f64, &elements, &all)?;
         // Drawing to the scene follows in the same context, so in order.
         let _ = frame.finish()?;

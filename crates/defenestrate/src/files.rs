@@ -1,6 +1,9 @@
 //! Rooms as you move between them and as the disk changes under them.
 
-use crate::app::{App, Subject};
+use crate::{
+    app::{App, Subject},
+    windows::Spot,
+};
 use defenestrate_world::{
     camera::Camera,
     room::{FileLook, Room},
@@ -139,6 +142,8 @@ impl App {
 
     /// Be in `room`, having come from `from`.
     pub fn enter(&mut self, room: Room, from: &Path) -> anyhow::Result<()> {
+        self.bring_along(&room.path);
+        self.flights.clear();
         self.camera = travel::arrive(&room, from);
         self.notice(pretty(&room.path));
         self.watch.follow(&room.path);
@@ -152,6 +157,7 @@ impl App {
         let gl = self.renderer.with_context(std::sync::Arc::clone)?;
         self.scene.enter(&gl, &room);
         self.room = room;
+        self.fit_all();
         self.stale = true;
         Ok(())
     }
@@ -194,8 +200,11 @@ impl App {
         for index in 0..self.windows.len() {
             if self.windows[index].room == old {
                 let slot = self.free_slot(&listing.path);
-                self.windows[index].room = listing.path.clone();
-                self.windows[index].slot = slot;
+                let window = &mut self.windows[index];
+                window.room = listing.path.clone();
+                if matches!(window.spot, Spot::Wall(_)) {
+                    window.spot = Spot::Wall(slot);
+                }
             }
         }
         self.trip = None;
@@ -235,20 +244,25 @@ impl App {
         self.release();
     }
 
-    /// Which room a process belongs in: that of whatever we started it from.
-    pub fn room_of(&self, pid: i32) -> PathBuf {
-        let mut pid = u32::try_from(pid).unwrap_or(0);
+    /// Which room a process belongs in: the one its window is in now, or that
+    /// of whatever we started it from.
+    pub fn room_of(&self, mut pid: u32) -> Option<PathBuf> {
         // Terminals and scripts start programs of their own, so look upwards.
         for _ in 0..32 {
+            // Several terminals can share one process, each in its own room.
+            // Then its windows say nothing.
+            let mut rooms = self.windows.iter().filter(|w| w.pid == Some(pid));
+            if let Some(first) = rooms.next()
+                && rooms.all(|w| w.room == first.room)
+            {
+                return Some(first.room.clone());
+            }
             if let Some((_, room)) = self.children.iter().find(|(c, _)| c.id() == pid) {
-                return room.clone();
+                return Some(room.clone());
             }
-            match parent_of(pid) {
-                Some(parent) if parent > 1 => pid = parent,
-                _ => break,
-            }
+            pid = parent_of(pid).filter(|parent| *parent > 1)?;
         }
-        self.room.path.clone()
+        None
     }
 }
 

@@ -14,8 +14,13 @@ It runs as a window on a Wayland desktop:
   Shift+click      the same, from where you stand
   Tap Right Ctrl   stop typing; tap again to get the mouse back
   T                open a terminal
+  E                pick up a window, and hang it up again
+  Q                throw a window out, which closes it
 
 Nothing you do in here changes your files, though the apps you open can.
+
+An app that is already running on your desktop may open its new window there
+instead of in here. Browsers and many editors do.
 
 Design:        docs/design.md
 Architecture:  docs/architecture.md

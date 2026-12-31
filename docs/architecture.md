@@ -15,13 +15,14 @@ How Defenestrate is built, and why. What it should look and feel like is in
 ## Layout
 
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
-travel between rooms and the filing cabinet. It knows nothing about Wayland or the GPU, and has no code that changes
-files.
+travel between rooms, the filing cabinet, and carrying and throwing windows. It
+knows nothing about Wayland or the GPU, and has no code that changes files.
 
 `crates/defenestrate` is the program:
 
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
+- `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop
@@ -41,6 +42,11 @@ files.
 5. Apps are told they may draw again.
 
 Nothing is drawn while nothing changes.
+
+Menus get textures of their own, since they reach outside their window. Each is
+drawn slightly nearer the eye and smaller to match (`Place::nearer`), so it
+clears the window's frame yet stays pixel for pixel, and the mouse can be
+treated as moving on the window's own plane.
 
 ## Sharp text
 
@@ -63,8 +69,9 @@ room if it differs. The directory above is watched too: a deleted directory
 sends nothing itself while a program still stands in it. If yours goes, you and
 its windows move to the nearest one above that is left.
 
-An app belongs to the room it was started from. We find that from its process,
-or the nearest parent process that we started. Apps in other rooms keep running
+A new window opens in the room of the terminal or app that started it. We find
+that by following its process upwards to one that has a window here, or that we
+started. Apps in other rooms keep running
 but are not asked to draw.
 
 ## Order of work
@@ -74,5 +81,5 @@ but are not asked to draw.
 3. A terminal to type in: done
 4. Files: done. Doors and portals that lead somewhere, signs, an openable
    cabinet, and rooms that follow changes on disk.
-5. **Next:** windows. Menus and dialogs, carrying, throwing them out
-6. A real session: monitors and input devices, a login entry, a NixOS module
+5. Windows: done. Menus and dialogs, carrying, throwing them out
+6. **Next:** a real session: monitors and input devices, a login entry, a NixOS module

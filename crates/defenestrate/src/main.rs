@@ -6,15 +6,17 @@ mod files;
 mod input;
 mod render;
 mod wayland;
+mod windows;
 
 use anyhow::{Context, Result, bail};
 use app::App;
 use clap::Parser;
-use defenestrate_world::{camera::Camera, focus::Focus, room::Room, scan::scan};
+use defenestrate_world::{camera::Camera, carry::Arms, focus::Focus, room::Room, scan::scan};
 use glam::Vec2;
 use input::{Held, ReleaseKey};
 use smithay::{
     backend::renderer::glow::GlowRenderer,
+    desktop::PopupManager,
     output::{Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
@@ -243,6 +245,10 @@ fn start(
         held: setup.held,
         windows: Vec::new(),
         next_id: 0,
+        popups: PopupManager::default(),
+        menu: None,
+        arms: Arms::default(),
+        flights: Vec::new(),
         terminal: setup.terminal,
         opener: setup.opener,
         socket: socket_name,

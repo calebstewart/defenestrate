@@ -3,14 +3,16 @@
 use crate::{
     files::Watch,
     input::Held,
-    render::{Contents, HANG, Mark, Pane, Scene, Sign, cozy, surface, text::Text},
+    render::{Contents, Mark, Pane, Scene, Sign, cozy, surface, text::Text},
     wayland::Protocols,
+    windows::AppWindow,
 };
 use anyhow::Result;
 use defenestrate_world::{
     aim::{Hit, aim, along},
     cabinet::Folder,
     camera::{Camera, RUN},
+    carry::{Arms, Flight},
     focus::Focus,
     room::{FileLook, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Trip},
@@ -18,10 +20,10 @@ use defenestrate_world::{
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
     backend::renderer::glow::GlowRenderer,
-    desktop::Window,
+    desktop::{PopupGrab, PopupManager, Window, utils::with_surfaces_surface_tree},
     input::{keyboard::KeyboardHandle, pointer::PointerHandle},
     output::Output,
-    reexports::wayland_server::DisplayHandle,
+    reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     utils::Transform,
     wayland::compositor::send_surface_state,
 };
@@ -47,6 +49,8 @@ pub enum Aimed {
     Window(Id, Hit),
     Exit(Exit),
     Cabinet,
+    /// The real window, with something in your hands to throw out of it.
+    Outside,
 }
 
 /// Signs farther off than this are left out: too small to read anyway.
@@ -55,18 +59,6 @@ const SIGHT: f32 = 24.0;
 const SIGN_DENSITY: f32 = 400.0;
 /// And on the tabs of folders.
 const TAB_DENSITY: f32 = 900.0;
-
-pub struct AppWindow {
-    pub id: Id,
-    /// The room it hangs in.
-    pub room: PathBuf,
-    pub window: Window,
-    /// Which of that room's spots it takes.
-    pub slot: usize,
-    pub picture: Option<surface::Flat>,
-    /// The app has drawn since the picture was made.
-    pub changed: bool,
-}
 
 pub struct App {
     pub display: DisplayHandle,
@@ -100,6 +92,13 @@ pub struct App {
     pub held: Held,
     pub windows: Vec<AppWindow>,
     pub next_id: Id,
+    pub popups: PopupManager,
+    /// The open menu, if it asked for all clicks and keys.
+    pub menu: Option<PopupGrab<App>>,
+    /// What you carry moves with these.
+    pub arms: Arms,
+    /// Closed windows on their way out.
+    pub flights: Vec<(Flight, surface::Flat)>,
 
     /// The command that opens a terminal, and the socket it should use.
     pub terminal: Vec<String>,
@@ -162,49 +161,16 @@ impl App {
     }
 
     pub fn announce_scale(&self, window: &Window) {
-        window.with_surfaces(|surface, states| {
+        let announce = |surface: &WlSurface, states: &_| {
             self.output.enter(surface);
             send_surface_state(surface, states, self.scale, Transform::Normal);
-        });
-    }
-
-    /// Where a window hangs, at the size the app chose to be.
-    pub fn place(&self, window: &AppWindow) -> Place {
-        let slots = &self.room.slots;
-        let slot = slots[window.slot.min(slots.len() - 1)];
-        // More windows than spots: hang the extras in front of the last.
-        let extra = (window.slot + 1).saturating_sub(slots.len());
-        let size = window.window.geometry().size;
-        let place = slot.raised(extra as f32 * 0.15);
-        if window.picture.is_none() || size.is_empty() {
-            return place;
-        }
-        Place {
-            size: vec2(size.w as f32, size.h as f32) / PIXELS_PER_METRE,
-            ..place
-        }
-    }
-
-    /// The window's face, which hangs a little off the wall.
-    pub fn face(&self, window: &AppWindow) -> Place {
-        self.place(window).raised(HANG)
-    }
-
-    /// The windows in this room.
-    pub fn here(&self) -> impl Iterator<Item = &AppWindow> {
-        self.windows.iter().filter(|w| w.room == self.room.path)
-    }
-
-    /// The first spot in a room that no window has taken.
-    pub fn free_slot(&self, room: &Path) -> usize {
-        let taken = |slot| {
-            self.windows
-                .iter()
-                .any(|w| w.room == room && w.slot == slot)
         };
-        (0..)
-            .find(|slot| !taken(*slot))
-            .expect("there are more numbers than windows")
+        window.with_surfaces(announce);
+        if let Some(toplevel) = window.toplevel() {
+            for (popup, _) in PopupManager::popups_for_surface(toplevel.wl_surface()) {
+                with_surfaces_surface_tree(popup.wl_surface(), announce);
+            }
+        }
     }
 
     /// Whether keys and mouse move you about.
@@ -213,21 +179,28 @@ impl App {
     }
 
     pub fn aimed(&self) -> Option<Aimed> {
-        let windows: Vec<_> = self.here().collect();
+        // With your hands full, windows and files are out of reach.
+        let carrying = self.carrying().is_some();
+        let window = self.aimed_window().filter(|_| !carrying);
         let exits: Vec<_> = self.room.exits().collect();
-        let places = windows
-            .iter()
-            .map(|w| self.face(w))
-            .chain(exits.iter().map(|e| e.place))
-            .chain([self.room.cabinet_front()]);
-        let hit = aim(&self.camera, places)?;
-        Some(if let Some(window) = windows.get(hit.index) {
-            Aimed::Window(window.id, hit)
-        } else if let Some(exit) = exits.get(hit.index - windows.len()) {
-            Aimed::Exit(exit.clone())
+        let last = if carrying {
+            self.room.outside
         } else {
-            Aimed::Cabinet
-        })
+            self.room.cabinet_front()
+        };
+        let places = exits.iter().map(|e| e.place).chain([last]);
+        let hit = aim(&self.camera, places);
+        match (window, hit) {
+            (Some((id, w)), hit) if hit.is_none_or(|h| w.distance < h.distance) => {
+                Some(Aimed::Window(id, w))
+            }
+            (_, Some(hit)) => Some(match exits.get(hit.index) {
+                Some(exit) => Aimed::Exit(exit.clone()),
+                None if carrying => Aimed::Outside,
+                None => Aimed::Cabinet,
+            }),
+            _ => None,
+        }
     }
 
     /// The folder under the mouse, as a file's number.
@@ -236,10 +209,6 @@ impl App {
         let places = folders.iter().flat_map(|f| [f.card, f.tab]);
         let hit = along(self.camera.at, way, places)?;
         Some(folders[hit.index / 2].file)
-    }
-
-    pub fn window(&self, id: Id) -> Option<&AppWindow> {
-        self.windows.iter().find(|w| w.id == id)
     }
 
     pub fn focused(&self) -> Option<&AppWindow> {
@@ -274,6 +243,7 @@ impl App {
         self.stale
             || self.focus.gliding()
             || self.trip.is_some()
+            || self.flying()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
     }
@@ -284,15 +254,18 @@ impl App {
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
         self.stale = false;
+        let (at, room) = (self.camera.at, self.room.path.clone());
         self.move_along(dt)?;
+        // The floor you covered, however you did, but not from room to room.
+        let walked = if self.room.path == room {
+            (self.camera.at - at).length()
+        } else {
+            0.0
+        };
+        self.arms.walk(walked, dt);
 
-        for window in &mut self.windows {
-            if window.room == self.room.path && std::mem::take(&mut window.changed) {
-                let old = window.picture.take();
-                window.picture =
-                    surface::flatten(&mut self.renderer, &window.window, self.scale, old)?;
-            }
-        }
+        self.fly(dt);
+        self.picture_windows()?;
 
         let contents = self.contents();
         let gl = self.renderer.with_context(Arc::clone)?;
@@ -362,7 +335,7 @@ impl App {
             ..Contents::default()
         };
         contents.panes = self
-            .here()
+            .hung()
             .map(|window| Pane {
                 place: self.place(window),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
@@ -375,8 +348,9 @@ impl App {
                 },
             })
             .collect();
+        contents.leaves = self.leaves();
         contents.signs = self.door_signs();
-        match aimed {
+        match &aimed {
             Some(Aimed::Exit(exit)) => {
                 // Around the door's own frame.
                 let place = Place {
@@ -389,10 +363,29 @@ impl App {
                 let front = self.room.cabinet_front();
                 contents.marks.push((front, Mark::Aimed));
             }
+            Some(Aimed::Outside) => {
+                let place = Place {
+                    size: self.room.outside.size + 0.06,
+                    ..self.room.outside
+                };
+                contents.marks.push((place.raised(0.05), Mark::Aimed));
+            }
             _ => {}
         }
 
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
+        if self.walking() && self.carrying().is_some_and(|w| w.thrown.is_none()) {
+            let hint = match aimed {
+                Some(Aimed::Exit(_)) => None,
+                Some(Aimed::Outside) => Some("Click to throw it out"),
+                _ => {
+                    let (_, place) = self.hanging_spot();
+                    contents.marks.push((place, Mark::Aimed));
+                    Some("E to hang it here, Q to throw it out")
+                }
+            };
+            caption = caption.or(hint.map(str::to_owned));
+        }
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);
             let ndc = self.camera.view_projection(size).project_point3(at);
@@ -497,6 +490,7 @@ impl App {
                     Some(self.output.clone())
                 });
         }
+        self.popups.cleanup();
         self.children
             .retain_mut(|(child, _)| matches!(child.try_wait(), Ok(None)));
     }

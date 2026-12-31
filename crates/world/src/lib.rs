@@ -6,6 +6,7 @@
 pub mod aim;
 pub mod cabinet;
 pub mod camera;
+pub mod carry;
 pub mod focus;
 pub mod room;
 pub mod scan;

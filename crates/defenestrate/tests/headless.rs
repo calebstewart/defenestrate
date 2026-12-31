@@ -4,6 +4,8 @@
 //! both. Elsewhere the tests skip themselves, unless
 //! DEFENESTRATE_REQUIRE_HEADLESS is set.
 
+mod little_app;
+
 use std::{
     env,
     fs::{self, File},
@@ -245,4 +247,175 @@ fn opens_a_file_from_the_cabinet() {
     let opened = Path::new(opened.trim());
     assert_eq!(opened.parent(), Some(&*room.canonicalize().unwrap()));
     assert!(opened.exists(), "{} is not a file", opened.display());
+}
+
+/// Not a test: this very program, run again as an app by the tests below.
+#[test]
+#[ignore = "the app the other tests open"]
+fn little_app() {
+    if let Some(log) = env::var_os("LITTLE_APP_LOG") {
+        let stubborn = env::var_os("LITTLE_APP_STUBBORN").is_some();
+        little_app::run(File::create(log).unwrap(), stubborn);
+    }
+}
+
+/// Run `steps` with the little app on the wall. Returns its log.
+fn with_little_app(tmp: &Path, stubborn: bool, steps: &str) -> Option<Vec<String>> {
+    let log = tmp.join("log");
+    let app = tmp.join("app");
+    let script = format!(
+        "#!/bin/sh\nexport LITTLE_APP_LOG='{}' {}\nexec '{}' --exact --ignored little_app\n",
+        log.display(),
+        if stubborn {
+            "LITTLE_APP_STUBBORN=1"
+        } else {
+            ""
+        },
+        env::current_exe().unwrap().display(),
+    );
+    fs::write(&app, script).unwrap();
+    let room = tmp.join("room");
+    fs::create_dir_all(room.join("a")).unwrap();
+    let terminal = format!("sh {}", app.display());
+    let ran = run(&room, &["--terminal", &terminal], steps);
+    ran.then(|| {
+        let log = fs::read_to_string(log).unwrap();
+        log.lines().map(str::to_owned).collect()
+    })
+}
+
+fn is_blue(r: u8, g: u8, b: u8) -> bool {
+    b > 190 && r < 30 && g < 30
+}
+
+fn is_green(r: u8, g: u8, b: u8) -> bool {
+    g > 190 && r < 30 && b < 30
+}
+
+const SCREEN: f32 = (SIZE.0 * SIZE.1) as f32;
+
+/// A menu shows at full sharpness, takes clicks, and closes when you click
+/// beside it or let go of the window.
+#[test]
+fn menus_open_and_take_clicks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500;
+         click; wait 200; screenshot {}; look 100 60; click; wait 200;
+         click; wait 200; look -60 -60; click; wait 200;
+         click; wait 200; key right-ctrl; wait 500; screenshot {}",
+        shot("menu.png").display(),
+        shot("after.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
+    // Less a corner under the mouse pointer.
+    assert!(
+        (29_800.0..=30_000.0).contains(&menu),
+        "{menu} pixels of menu"
+    );
+    assert_eq!(Picture::open(&shot("after.png")).share(is_green), 0.0);
+    assert_eq!(
+        log,
+        [
+            "click on Some(Window)",
+            "click on Some(Menu)",
+            "click on Some(Window)",
+            "click on Some(Window)",
+            "click on Some(Window)",
+            "key 97 on Some(Menu)",
+            "menu dismissed",
+        ]
+    );
+}
+
+/// A dialog opens in front of its window with the keyboard, and hands it back
+/// on closing. A click moves between the two.
+#[test]
+fn dialogs_take_the_keyboard_and_give_it_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("dialog.png");
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500;
+         type d; windows 2; wait 500; screenshot {}; type a;
+         look 220 0; click; wait 500; type b;
+         look -220 0; click; wait 500; type d; wait 500; type c; wait 200",
+        shot.display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    // At full size, 300 by 200, less the mouse pointer.
+    let dialog = Picture::open(&shot).red() * SCREEN;
+    assert!((59_500.0..=60_000.0).contains(&dialog), "{dialog} pixels");
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(
+        keys,
+        [
+            "key 32 on Some(Window)",
+            "key 30 on Some(Dialog)",
+            "key 48 on Some(Window)",
+            "key 32 on Some(Dialog)",
+            "key 46 on Some(Window)",
+        ]
+    );
+}
+
+/// Off the wall, through a door, and up in the next room.
+#[test]
+fn carries_a_window_to_another_room() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("room/a");
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 100; screenshot {};
+         look 90 0; look -191 23; click; room {a}; windows 1; wait 100;
+         key e; wait 200; screenshot {};
+         key s 3000; room {}; windows 0",
+        shot("held.png").display(),
+        shot("hung.png").display(),
+        tmp.path().join("room").display(),
+        a = a.display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    let held = Picture::open(&shot("held.png")).share(is_blue);
+    let hung = Picture::open(&shot("hung.png")).share(is_blue);
+    assert!((0.05..0.2).contains(&held), "holding {held}");
+    assert!((0.01..0.3).contains(&hung), "hung {hung}");
+}
+
+/// Q asks the app to close, and a click on the real window throws what you
+/// carry. An app with something to ask keeps its window, back on the wall.
+#[test]
+fn throws_windows_out() {
+    for stubborn in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("shot.png");
+        let steps = if stubborn {
+            format!(
+                "windows 1; wait 300; look -90 0; key e; wait 100; look 383 0; click;
+                 windows 2; wait 200; look -230 0; screenshot {}; key e; key q; windows 0",
+                shot.display()
+            )
+        } else {
+            format!(
+                "windows 1; wait 300; look -90 0; key q; windows 0; screenshot {};
+                 wait 1200; click",
+                shot.display()
+            )
+        };
+        let Some(log) = with_little_app(tmp.path(), stubborn, &steps) else {
+            return;
+        };
+        let asked = log.iter().filter(|l| *l == "asked to close Window");
+        assert_eq!(asked.count(), if stubborn { 2 } else { 1 });
+        let picture = Picture::open(&shot);
+        assert!(picture.share(is_blue) > 0.01, "nothing in the air");
+        assert_eq!(picture.red() > 0.005, stubborn, "dialog");
+    }
 }

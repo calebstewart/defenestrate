@@ -40,7 +40,7 @@ const KEY_KEYPAD_ENTER: u32 = 96;
 const KEY_DOWN: u32 = 108;
 
 /// How long apps get to close before you stay after all.
-const PATIENCE: Duration = Duration::from_secs(4);
+pub const PATIENCE: Duration = Duration::from_secs(4);
 /// Seconds for the porch to appear, and for the light to clear once inside.
 const FADE: f32 = 0.25;
 const DAZZLE: f32 = 0.3;
@@ -116,6 +116,24 @@ pub enum Stage {
 }
 
 impl Porch {
+    /// Whoever was about to come in is not, and a door that was being locked is.
+    /// Nobody logs out any more.
+    pub fn shut(&mut self) {
+        if let Some(
+            Stage::Locking { .. }
+            | Stage::Unlocking { .. }
+            | Stage::Returning { .. }
+            | Stage::Leaving { .. }
+            | Stage::Packing { .. },
+        ) = self.stage
+        {
+            self.stage = Some(Stage::Locked {
+                typed: 0,
+                since: TWITCH,
+            });
+        }
+    }
+
     /// Whether the next picture will be different, or something may happen.
     pub fn moving(&self) -> bool {
         self.dark > 0.0
@@ -294,21 +312,51 @@ impl App {
         });
     }
 
-    /// This window will not close, so nobody leaves.
-    pub fn stay_for(&mut self, id: Id) {
-        // With its question, which you would not see in your bag.
-        self.hang_up(id);
+    /// Ask every app to close, and whether it is there at all.
+    pub fn ask_to_close(&mut self) {
+        for window in &mut self.windows {
+            // Dialogs go with their windows.
+            if !matches!(window.spot, Spot::Over(_)) {
+                window.toplevel().send_close();
+                window.thrown = Some(Instant::now());
+            }
+            window.silent = true;
+        }
+        for window in &self.windows {
+            // This fails if its app has yet to answer the last, also when that
+            // was for another of its windows.
+            let _ = (window.toplevel().client()).send_ping(SERIAL_COUNTER.next_serial());
+        }
+    }
+
+    /// Nobody waits for the apps to close any more, because of this window.
+    /// With its question, which you would not see in your bag.
+    pub fn unask(&mut self, id: Option<Id>) {
+        if let Some(id) = id {
+            self.hang_up(id);
+        }
         for window in &mut self.windows {
             window.thrown = None;
         }
-        let saying = self.window(id).map(|window| {
+    }
+
+    /// A window, and where it is.
+    pub fn named_with_room(&self, id: Id) -> Option<String> {
+        self.window(id).map(|window| {
             let place = if window.spot == Spot::Tablet {
                 "on your tablet".into()
             } else {
                 format!("in {}", crate::files::called(&window.room))
             };
-            format!("{} {place} is not ready to close", window.title())
-        });
+            format!("{} {place}", window.title())
+        })
+    }
+
+    /// This window will not close, so nobody leaves.
+    pub fn stay_for(&mut self, id: Id) {
+        self.unask(Some(id));
+        let window = self.named_with_room(id);
+        let saying = window.map(|window| format!("{window} is not ready to close"));
         self.porch.stage = Some(Stage::Returning {
             time: 0.0,
             key: None,
@@ -393,13 +441,7 @@ impl App {
                 if *time >= LOCKING {
                     let asked = Instant::now();
                     porch.stage = Some(Stage::Packing { asked });
-                    for window in &mut self.windows {
-                        // Dialogs go with their windows.
-                        if !matches!(window.spot, Spot::Over(_)) {
-                            window.toplevel().send_close();
-                            window.thrown = Some(asked);
-                        }
-                    }
+                    self.ask_to_close();
                 }
             }
             Some(Stage::Packing { asked }) => {

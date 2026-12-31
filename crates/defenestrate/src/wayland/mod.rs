@@ -52,7 +52,8 @@ use smithay::{
             },
         },
         shell::xdg::{
-            PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+            PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler,
+            XdgShellState,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         shm::{ShmHandler, ShmState},
@@ -217,6 +218,17 @@ impl XdgShellHandler for App {
 
     fn toplevel_destroyed(&mut self, toplevel: ToplevelSurface) {
         self.close_window(&toplevel);
+    }
+
+    /// It still listens, whatever else it does.
+    fn client_pong(&mut self, client: ShellClient) {
+        for window in &mut self.windows {
+            if window.toplevel().client() == client {
+                window.silent = false;
+                let id = window.id;
+                self.shutdown.hung.retain(|hung| *hung != id);
+            }
+        }
     }
 
     fn app_id_changed(&mut self, toplevel: ToplevelSurface) {

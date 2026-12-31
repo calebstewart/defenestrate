@@ -7,15 +7,21 @@
 //! `log.rs` ends the program.
 
 mod input;
+mod logind;
 mod screen;
 
 pub use screen::{Scale, Wishes};
 
 use super::Event;
-use crate::{app::App, log::Watchdog};
+use crate::{
+    app::App,
+    log::Watchdog,
+    power::{Machine, News},
+};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::monitor::Monitor;
 use input::{Act, Keys};
+use logind::Logind;
 use rustix::time::{ClockId, clock_gettime};
 use screen::Card;
 use smithay::{
@@ -31,7 +37,7 @@ use smithay::{
         udev::{UdevBackend, UdevEvent},
     },
     reexports::{
-        calloop::{Dispatcher, EventLoop, RegistrationToken},
+        calloop::{Dispatcher, EventLoop, RegistrationToken, channel},
         drm::control::crtc,
         input::{Device, Libinput},
     },
@@ -136,6 +142,11 @@ impl Host {
     pub fn view(&mut self) -> Option<((i32, i32), Monitor)> {
         let main = self.card.main()?;
         Some((main.size, main.monitor))
+    }
+
+    /// The computer itself, to turn off and to suspend. Only a session has it.
+    pub fn machine(&self, news: channel::Sender<News>) -> Result<Box<dyn Machine>> {
+        Ok(Box::new(Logind::new(&self.session, news)?))
     }
 
     /// Have the event loop collect everything there is to know.
@@ -267,6 +278,12 @@ impl Host {
                 look = true;
             }
             slept = now;
+            if active && std::mem::take(&mut app.doze.shaken) {
+                // It got as far as the graphics card, perhaps, but not to where the
+                // clocks stop.
+                self.card.reset();
+                look = true;
+            }
             if active
                 && std::mem::take(&mut look)
                 && let Err(error) = self.card.arrange(app)

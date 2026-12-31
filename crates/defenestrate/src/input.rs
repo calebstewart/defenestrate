@@ -222,7 +222,13 @@ impl App {
             if tapped || (pressed && code == KEY_ESC) {
                 self.stir();
             }
-        } else if self.ending() || self.trash.busy() {
+        } else if self.ending() {
+            // Back is back, in either sense.
+            let back = self.stepping_back() && matches!(code, KEY_S | KEY_DOWN);
+            if tapped || (pressed && (code == KEY_ESC || back)) {
+                self.think_again();
+            }
+        } else if self.trash.busy() {
             // Not now.
         } else if tapped {
             if self.focus.on().is_some() {

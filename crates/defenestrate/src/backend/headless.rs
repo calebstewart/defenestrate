@@ -2,9 +2,18 @@
 //! seeing what a change looks like.
 
 use super::Event;
-use crate::{app::App, display, displays::DisplayId, files::called, render::png, volume::Output};
+use crate::{
+    app::App,
+    display,
+    displays::DisplayId,
+    files::called,
+    power::{Deed, Leave, Machine, News},
+    render::png,
+    volume::Output,
+};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::{
+    battery::Charge,
     beeper::{Message, Urgency},
     walkman::Level,
     workspace::{RoomId, Workspace},
@@ -15,10 +24,14 @@ use smithay::{
         egl::{EGLContext, EGLDisplay, native::EGLSurfacelessDisplay},
         renderer::glow::GlowRenderer,
     },
-    reexports::calloop::EventLoop,
+    reexports::calloop::{EventLoop, channel::Sender},
 };
 use std::{
+    cell::RefCell,
+    fs::File,
+    io::Write,
     path::{Path, PathBuf},
+    rc::Rc,
     str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
@@ -75,6 +88,8 @@ pub enum Step {
     Output(Option<(String, u32)>),
     /// Wait until it is this loud, and muted or not.
     VolumeIs(Level),
+    /// The battery is this full, or there is none.
+    Battery(Option<Charge>),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -83,6 +98,97 @@ pub enum Step {
     Unplug(usize),
     /// This display becomes another size or scale.
     Display(usize, (i32, i32), f32),
+    /// What the computer that `--power-log` stands in for is like from now on.
+    Power(Whim),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Whim {
+    /// It may do anything, on mains, as to begin with.
+    Fine,
+    Battery,
+    /// Somebody else is logged in, in a sentence.
+    Others(String),
+    /// It may do nothing, and why.
+    Refuses(String),
+    /// It says that it may, but does nothing and then says why.
+    Fails(String),
+    /// It never answers at all.
+    Mute,
+    /// It wakes up at once, without having slept.
+    Restless,
+    /// Now somebody shuts the lid.
+    Lid,
+}
+
+/// A computer that does nothing but write down what it is told.
+pub struct Computer {
+    whim: RefCell<Whim>,
+    log: File,
+    news: Sender<News>,
+}
+
+impl Computer {
+    fn write(&self, what: &str) {
+        if let Err(error) = writeln!(&self.log, "{what}") {
+            tracing::warn!("could not write down what the computer was told: {error}");
+        }
+    }
+
+    fn say(&self, news: News) {
+        let _ = self.news.send(news);
+    }
+}
+
+impl Machine for Rc<Computer> {
+    fn ask(&self, deed: Deed) {
+        let others = match &*self.whim.borrow() {
+            Whim::Mute => return,
+            Whim::Refuses(why) => return self.say(News::May(deed, Leave::No(why.clone()))),
+            Whim::Others(others) => Some(others.clone()),
+            _ => None,
+        };
+        let unasked = *self.whim.borrow() == Whim::Battery;
+        self.say(News::May(deed, Leave::Yes { others, unasked }));
+    }
+
+    fn tell(&self, deed: Deed) {
+        self.write(match deed {
+            Deed::Off => "off",
+            Deed::Sleep => "sleep",
+        });
+        match &*self.whim.borrow() {
+            Whim::Fails(why) => self.say(News::Refused(deed, why.clone())),
+            _ if deed == Deed::Sleep => self.say(News::Sleeping),
+            _ => {}
+        }
+    }
+
+    fn ready(&self) {
+        self.write("ready");
+        let slept = *self.whim.borrow() != Whim::Restless;
+        self.say(News::Woken { slept });
+    }
+}
+
+/// Give the world a computer that is none.
+pub fn stand_in(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    log: &Path,
+) -> Result<Rc<Computer>> {
+    let log = File::create(log).with_context(|| format!("writing {}", log.display()))?;
+    let mut given = None;
+    app.empower(&events.handle(), |news| {
+        let computer = Rc::new(Computer {
+            whim: RefCell::new(Whim::Fine),
+            log,
+            news,
+        });
+        given = Some(computer.clone());
+        Ok(Box::new(computer))
+    })?;
+    given.context("no computer")
 }
 
 const SHIFT: u32 = 42;
@@ -193,6 +299,17 @@ impl FromStr for Step {
                     muted: !muted.is_empty(),
                 })
             }
+            ("battery", ["none"]) => Step::Battery(None),
+            ("battery", [percent, plugged @ ..]) if matches!(plugged, [] | ["charging"]) => {
+                let percent = percent.parse()?;
+                if percent > 100 {
+                    bail!("a battery is at most 100% full");
+                }
+                Step::Battery(Some(Charge {
+                    percent,
+                    plugged: !plugged.is_empty(),
+                }))
+            }
             ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
                 let (_, path) = rest.trim().split_once(' ').context("no file")?;
                 Step::Shot(number, path.trim().into())
@@ -205,6 +322,20 @@ impl FromStr for Step {
             ("display", [number, new]) => {
                 let (view, scale) = display(new)?;
                 Step::Display(number.parse()?, view, scale)
+            }
+            ("power", [whim, words @ ..]) => {
+                let words = words.join(" ");
+                Step::Power(match (*whim, &*words) {
+                    ("fine", "") => Whim::Fine,
+                    ("battery", "") => Whim::Battery,
+                    ("mute", "") => Whim::Mute,
+                    ("restless", "") => Whim::Restless,
+                    ("lid", "") => Whim::Lid,
+                    ("others", said) if !said.is_empty() => Whim::Others(said.into()),
+                    ("refuses", why) if !why.is_empty() => Whim::Refuses(why.into()),
+                    ("fails", why) if !why.is_empty() => Whim::Fails(why.into()),
+                    _ => bail!("a computer cannot be {rest:?}"),
+                })
             }
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
@@ -223,6 +354,7 @@ pub fn parse(steps: &str) -> Result<Vec<Step>> {
 }
 
 struct Stage<'a> {
+    computer: Option<Rc<Computer>>,
     events: EventLoop<'static, App>,
     app: &'a mut App,
 }
@@ -406,6 +538,7 @@ impl Stage<'_> {
                 });
                 self.app.pretend_volume(|output| *output = new);
             }
+            Step::Battery(charge) => self.app.battery_is(*charge),
             Step::VolumeIs(level) => {
                 let end = Instant::now() + Duration::from_secs(5);
                 loop {
@@ -439,13 +572,30 @@ impl Stage<'_> {
                 let id = self.numbered(*number)?;
                 self.app.display_is(id, *view, *scale);
             }
+            Step::Power(whim) => {
+                let computer = self.computer.as_ref();
+                let computer = computer.context("there is no --power-log")?;
+                match whim {
+                    Whim::Lid => computer.say(News::Sleeping),
+                    whim => *computer.whim.borrow_mut() = whim.clone(),
+                }
+            }
         }
         Ok(())
     }
 }
 
-pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Result<()> {
-    let mut stage = Stage { events, app };
+pub fn run(
+    events: EventLoop<'static, App>,
+    app: &mut App,
+    computer: Option<Rc<Computer>>,
+    steps: &[Step],
+) -> Result<()> {
+    let mut stage = Stage {
+        computer,
+        events,
+        app,
+    };
     for step in steps {
         if stage.app.quit && !matches!(step, Step::Screenshot(_) | Step::Shot(..)) {
             bail!("logged out before {step:?}");
@@ -485,6 +635,14 @@ mod tests {
                 Step::Plug((800, 600), 2.0),
             ]
         );
+        assert_eq!(
+            parse("power lid; power refuses foot: busy").unwrap(),
+            [
+                Step::Power(Whim::Lid),
+                Step::Power(Whim::Refuses("foot: busy".into())),
+            ]
+        );
+        assert!(parse("power refuses").is_err());
         let time = jiff::civil::time(17, 5, 0, 0);
         assert_eq!(parse("time 17:05").unwrap(), [Step::Time(time)]);
         assert!(parse("time 25:00").is_err());
@@ -507,7 +665,18 @@ mod tests {
                 Step::VolumeIs(level(5, true)),
             ]
         );
-        for wrong in ["volume loud", "volume-is 5 silent", "output 30"] {
+        let charge = |percent, plugged| Step::Battery(Some(Charge { percent, plugged }));
+        assert_eq!(
+            parse("battery 14; battery 14 charging; battery none").unwrap(),
+            [charge(14, false), charge(14, true), Step::Battery(None)]
+        );
+        for wrong in [
+            "battery 101",
+            "battery 14 full",
+            "volume loud",
+            "volume-is 5 silent",
+            "output 30",
+        ] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
         assert!(parse("dance").is_err());

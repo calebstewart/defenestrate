@@ -3,10 +3,15 @@
 //!
 //! Asleep you are as far away as on the porch: see `App::outside`. Like the lock
 //! there, this only pretends: what is typed is counted and never kept.
+//!
+//! If the world was given a computer (see `power.rs`), that is suspended meanwhile.
+//! Every suspend goes through `App::before_sleep` first, whoever asked for it.
 
 use crate::{
     app::{App, Subject},
+    home::Rest,
     lock::{Back, Stage},
+    power::{self, Deed, Leave},
     render::{
         Contents, clock as draw, cozy,
         mesh::{Colour, Mesh},
@@ -45,6 +50,18 @@ const SHOWN: Duration = Duration::from_secs(20);
 /// When you snore after falling asleep, and after a wrong password.
 const SNORES: [f32; 2] = [1.5, 3.3];
 const SNORE: f32 = 0.5;
+/// How long after you chose to sleep the computer does too: once you have snored.
+const SNORED: Duration = Duration::from_millis(4200);
+/// How long to wait before asking again whether it may do so by itself.
+const AGAIN: Duration = Duration::from_secs(60);
+/// How long the computer has to begin with it.
+const SLOW: Duration = Duration::from_secs(10);
+/// How long the dark has to be on the screens before a suspend, and how long to
+/// wait for a screen that takes no picture.
+const DARKENED: Duration = Duration::from_millis(100);
+const BLIND: Duration = Duration::from_secs(1);
+/// How many seconds the clock says why the computer did not sleep.
+const EXCUSED: f32 = 4.0;
 
 /// How long you can do nothing before you nod off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +90,11 @@ impl FromStr for After {
 
 pub struct Doze {
     after: Option<Duration>,
+    /// How long after that the computer is suspended, on battery.
+    suspend_after: Option<Duration>,
+    leaving: Option<Leaving>,
+    /// A suspend came to nothing, and the screens may not have survived that.
+    pub shaken: bool,
     /// Since when you have done nothing.
     rested: Instant,
     eyes: Eyes,
@@ -80,6 +102,13 @@ pub struct Doze {
     present: bool,
     /// What asks to keep the screen on.
     awake: Vec<WlSurface>,
+}
+
+/// The computer is about to be suspended, and waits for us.
+struct Leaving {
+    since: Instant,
+    /// When the first dark picture was drawn.
+    drawn: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,13 +123,28 @@ enum Eyes {
 }
 
 impl Doze {
-    pub fn new(after: Option<Duration>) -> Doze {
+    pub fn new(after: Option<Duration>, suspend_after: Option<Duration>) -> Doze {
         Doze {
             after,
+            suspend_after,
+            leaving: None,
+            shaken: false,
             rested: Instant::now(),
             eyes: Eyes::Open,
             present: true,
             awake: Vec::new(),
+        }
+    }
+
+    /// Whether the computer waits for us before it is suspended.
+    pub fn leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// There is a new picture, with nothing of the room in it.
+    pub fn drawn(&mut self) {
+        if let Some(leaving) = &mut self.leaving {
+            leaving.drawn.get_or_insert_with(Instant::now);
         }
     }
 
@@ -156,6 +200,23 @@ pub struct Slumber {
     /// Seconds since the clock came out of the dark, if it has, and when it was
     /// last touched.
     clock: Option<(f32, Instant)>,
+    /// You chose to sleep, and the computer has yet to.
+    tired: bool,
+    /// Since when nothing was touched.
+    left_alone: Instant,
+    asked: Asked,
+    /// Why the computer did not sleep, until the clock has said so.
+    excuse: Option<String>,
+}
+
+/// How far we are with suspending the computer.
+enum Asked {
+    /// Not before this, if there is a reason to wait.
+    Not(Option<Instant>),
+    /// Whether it may, since then.
+    Whether(Instant),
+    /// To do it, since then.
+    To(Instant),
 }
 
 enum Part {
@@ -171,6 +232,10 @@ enum Part {
 impl Slumber {
     fn new(in_bed: bool) -> Slumber {
         Slumber {
+            tired: false,
+            left_alone: Instant::now(),
+            asked: Asked::Not(None),
+            excuse: None,
             in_bed,
             part: Part::Asleep(0.0),
             typed: 0,
@@ -184,7 +249,9 @@ impl Slumber {
             Part::Asleep(time) => {
                 time <= SNORES[1]
                     || self.key.moving()
-                    || self.clock.is_some_and(|(time, _)| time < GLOWING)
+                    || self.clock.is_some_and(|(time, _)| {
+                        time < GLOWING || (self.excuse.is_some() && time < EXCUSED)
+                    })
             }
             _ => true,
         }
@@ -194,6 +261,29 @@ impl Slumber {
     fn touch(&mut self) {
         let time = self.clock.map_or(0.0, |(time, _)| time);
         self.clock = Some((time, Instant::now()));
+        self.left_alone = Instant::now();
+    }
+
+    /// Into the dark again, with what was typed.
+    fn hide(&mut self) {
+        if self.clock.take().is_some_and(|(time, _)| time >= EXCUSED) {
+            self.excuse = None;
+        }
+        self.forget();
+    }
+
+    /// Whether you lie there in the dark, and nothing is going on.
+    fn sound(&self) -> bool {
+        matches!(self.part, Part::Asleep(_)) && self.clock.is_none()
+    }
+
+    /// The computer stays awake, and this is why.
+    fn wide_awake(&mut self, why: String) {
+        tracing::info!("not suspended: {why}");
+        self.excuse = Some(why);
+        self.tired = false;
+        self.asked = Asked::Not(None);
+        self.left_alone = Instant::now();
     }
 
     fn forget(&mut self) {
@@ -375,12 +465,14 @@ impl App {
                 && matches!(slumber.part, Part::Asleep(_))
                 && (slumber.clock).is_some_and(|(_, touched)| touched.elapsed() >= SHOWN)
             {
-                slumber.clock = None;
-                slumber.forget();
+                slumber.hide();
                 self.stale = true;
             }
+            self.let_go();
+            self.drift_off();
             return;
         }
+        self.let_go();
         if self.busy() {
             self.doze.rested = now;
         }
@@ -398,6 +490,9 @@ impl App {
             }
             Eyes::Closing(since) if since.elapsed().as_secs_f32() >= CLOSING => {
                 self.fall_asleep(true);
+                if let Some(slumber) = self.slumber() {
+                    slumber.tired = true;
+                }
             }
             Eyes::Opening(_, since) if since.elapsed().as_secs_f32() >= JARRED => {
                 self.doze.eyes = Eyes::Open;
@@ -461,6 +556,152 @@ impl App {
         self.go_out(Stage::Asleep(Slumber::new(in_bed)));
     }
 
+    fn slumber(&mut self) -> Option<&mut Slumber> {
+        match &mut self.porch.stage {
+            Some(Stage::Asleep(slumber)) => Some(slumber),
+            _ => None,
+        }
+    }
+
+    /// See whether it is time to suspend the computer.
+    fn drift_off(&mut self) {
+        // Files on their way are a reason to wait, and so is somebody at another
+        // terminal.
+        let wait = !self.doze.present || self.unfinished().is_some();
+        let (real, after) = (self.power.real(), self.doze.suspend_after);
+        let Some(slumber) = self.slumber().filter(|_| real) else {
+            return;
+        };
+        match slumber.asked {
+            Asked::Whether(since) if since.elapsed() > power::PATIENCE => {
+                slumber.wide_awake(power::nothing(Deed::Sleep).into());
+            }
+            Asked::To(since) if since.elapsed() > SLOW => {
+                slumber.wide_awake("The computer would not go to sleep".into());
+            }
+            Asked::Whether(_) | Asked::To(_) => {}
+            Asked::Not(_) if wait => {
+                if !slumber.tired {
+                    slumber.left_alone = Instant::now();
+                }
+            }
+            Asked::Not(from) => {
+                let alone = slumber.left_alone.elapsed();
+                let due = if slumber.tired {
+                    alone >= SNORED
+                } else {
+                    after.is_some_and(|after| alone >= after)
+                };
+                if due && slumber.sound() && from.is_none_or(|from| Instant::now() >= from) {
+                    slumber.asked = Asked::Whether(Instant::now());
+                    self.power.ask(Deed::Sleep);
+                }
+            }
+        }
+    }
+
+    pub fn may_suspend(&mut self, leave: Leave) {
+        let Some(slumber) = self.slumber() else {
+            return;
+        };
+        if !matches!(slumber.asked, Asked::Whether(_)) {
+            return;
+        }
+        slumber.asked = Asked::Not(None);
+        if !slumber.sound() {
+            // Something was touched meanwhile.
+            return;
+        }
+        match leave {
+            Leave::No(why) => slumber.wide_awake(why),
+            Leave::Yes { unasked, .. } if slumber.tired || unasked => {
+                slumber.asked = Asked::To(Instant::now());
+                self.power.tell(Deed::Sleep);
+            }
+            Leave::Yes { .. } => slumber.asked = Asked::Not(Some(Instant::now() + AGAIN)),
+        }
+    }
+
+    pub fn not_suspended(&mut self, why: String) {
+        // Or it was suspended by somebody else first.
+        let slumber = self.slumber().filter(|s| matches!(s.asked, Asked::To(_)));
+        if let Some(slumber) = slumber {
+            slumber.wide_awake(why);
+        }
+    }
+
+    /// The computer is about to be suspended, because of us, the lid, or anybody
+    /// else. It waits until `let_go`, though not for long.
+    ///
+    /// Everything that has to happen before it sleeps goes here. That is where a
+    /// lock that means it belongs: what you see on waking is decided now.
+    pub fn before_sleep(&mut self) {
+        let now = Instant::now();
+        self.doze.leaving = Some(Leaving {
+            since: now,
+            drawn: None,
+        });
+        // Or it would go on when the lid is opened. Once the computer was told, that
+        // is up to it.
+        self.think_again();
+        if let Some(slumber) = self.slumber() {
+            slumber.hide();
+            // Also if you were about to get up.
+            slumber.part = Part::Asleep(SNORES[1] + 1.0);
+            // This is it. Do not ask for another.
+            slumber.tired = false;
+            slumber.asked = Asked::Not(None);
+            slumber.left_alone = now;
+        } else if self.outside() {
+            if self.packing() {
+                self.unask(None);
+            }
+            self.porch.shut();
+        } else if !self.ending() {
+            // Nobody dreams on through this.
+            self.rest = Rest::default();
+            let in_bed = self.focus.on() == Some(&Subject::Bed);
+            self.fall_asleep(in_bed);
+        }
+        self.stale = true;
+    }
+
+    /// Let the computer go to sleep once there is nothing left to see.
+    fn let_go(&mut self) {
+        let gone = self.doze.leaving.take_if(|leaving| {
+            leaving.since.elapsed() >= BLIND
+                || leaving.drawn.is_some_and(|at| at.elapsed() >= DARKENED)
+        });
+        if gone.is_some() {
+            self.power.ready();
+        }
+    }
+
+    /// It is awake, if it `slept` at all. You are not: the clock is there, as
+    /// somebody just opened the lid.
+    pub fn after_sleep(&mut self, slept: bool) {
+        self.doze.leaving = None;
+        self.doze.shaken = !slept;
+        self.sounds.slept();
+        self.stale = true;
+        let Some(slumber) = self.slumber() else {
+            return;
+        };
+        if matches!(slumber.part, Part::Asleep(_)) {
+            // You have snored enough.
+            slumber.part = Part::Asleep(SNORES[1] + 1.0);
+            slumber.clock = Some((0.0, Instant::now()));
+        }
+        if slept {
+            slumber.excuse = None;
+            slumber.tired = false;
+            slumber.asked = Asked::Not(None);
+            slumber.left_alone = Instant::now();
+        } else {
+            slumber.wide_awake("The computer would not go to sleep".into());
+        }
+    }
+
     /// Up again: beside the bed, or back where you were.
     pub fn rise(&mut self, in_bed: bool) {
         self.doze.open(0.0);
@@ -503,7 +744,9 @@ impl App {
             shaken: 0.0,
             glow: (shown / GLOWING).min(1.0),
         };
-        let mut caption = Some("Type a password. Only pretending: anything rings it");
+        let excuse = slumber.excuse.as_deref().filter(|_| shown < EXCUSED);
+        let mut caption =
+            Some(excuse.unwrap_or("Type a password. Only pretending: anything rings it"));
         match slumber.part {
             Part::Clunking(time) => {
                 clock.hammer = clunking(time);

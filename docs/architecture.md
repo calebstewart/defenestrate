@@ -15,10 +15,12 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [The Rolodex](#the-rolodex)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
+- [The battery](#the-battery)
 - [The volume](#the-volume)
 - [Photos and tapes](#photos-and-tapes)
 - [Our own nested backend](#our-own-nested-backend)
 - [A session of its own](#a-session-of-its-own)
+- [Turning the computer off](#turning-the-computer-off)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
 - [New windows](#new-windows)
@@ -40,7 +42,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
-their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
+their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
@@ -71,6 +73,7 @@ that changes files.
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
 - `lamps.rs`: what light there is, and the cord on the lamp
+- `battery.rs`: how full the computer's battery is, and warning you
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
 - `kept.rs`: a yes or no that is kept for the next time, such as those two have
@@ -85,11 +88,13 @@ that changes files.
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `doze.rs`: nodding off, being asleep, and the alarm clock
 - `shutdown.rs`: the way out of the window, and the red button
+- `power.rs`: what the world knows of the computer it may turn off or suspend
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop, or several
-- `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse
+- `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
+  `logind.rs` in it turns the computer off and suspends it, and nothing else does
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
@@ -312,6 +317,23 @@ is. The motor and each part of the background have a second line, at 0, when the
     1.204 door-open    1.00
     1.790 door-shut    1.00
 
+## The battery
+
+`world/src/battery.rs` has the bars and when to warn. `battery.rs` reads
+`/sys/class/power_supply` every five seconds, on a thread of its own since some firmware is
+slow, and sends a note only when something changed. So there is no new picture otherwise.
+
+- A battery that does not say how full it is, or is gone, is only believed the third time in
+  a row. Some do that for a moment, just after waking for one.
+- Several are weighed by what they hold. Those with the scope `Device` belong to mice and
+  such.
+- What counts is whether it runs down (`Discharging`). Only if it says nothing useful does it
+  matter whether a charger is `online`.
+- Warnings are messages like those of the apps, but come over no bus.
+
+A headless run never looks at the real one. It has none, or a pretend one with `--battery 72`
+and the step `battery`. The tests of `battery.rs` read directories of their own.
+
 ## The volume
 
 `world/src/walkman.rs` has the steps, what the lights show and how long it peeks up.
@@ -447,6 +469,35 @@ screen. It needs KVM, so it is not among the checks.
 `nix/module-test.nix` is among the checks. `nix build .#login-test` logs in with greetd
 and ReGreet on a virtual computer, and needs KVM.
 
+## Turning the computer off
+
+The world has a `Power` (`power.rs`), which pretends unless somebody gives it a
+`Machine`. There are two of those. `Logind` (`backend/tty/logind.rs`) means it. To make
+one you need a `LibSeatSession`, the seat of a real terminal, which a nested or headless
+run does not have. The other writes down what it is told, for `--power-log`. So no check
+keeps a test from turning your computer off; there is nothing for it to call.
+
+`Logind` talks to logind on the system bus, on threads of its own. The world only sends
+orders, and what comes of them arrives over a channel as `News`. If there is no answer the
+world gives up by itself, so it neither waits nor stays dark. zbus does a connection's
+work on the thread that is in `block_on`, so that thread must not wait for orders in there.
+
+- **Leave.** We ask `CanPowerOff` or `CanSuspend` first, and name the program that is in
+  the way. polkit never asks for a password, and we override nobody, even if logind would let us. Others who are logged
+  in do not stop logind where polkit lets whoever sits at the screen do this, as on NixOS,
+  so we say that they are there.
+- **Closing the apps** is shared with logging out (`ask_to_close` in `lock.rs`). Each is
+  also asked whether it is there (`xdg_wm_base.ping`), which tells one that has hung from
+  one that has a question.
+- **Before a suspend** logind waits for us, five seconds at most, since we hold a delay
+  lock. `App::before_sleep` is called for every suspend, whoever wants it. It puts you to
+  sleep, and `let_go` drops the lock once that is on the screens. **A real lock belongs in
+  there.**
+- **After it** `App::after_sleep` lights the clock. That logind agreed does not mean that
+  the computer slept. `Logind` compares two clocks for that. If it did not, the graphics
+  card may still have been reset, so the screens are set up from scratch. The sound
+  server may have gone meanwhile, so the next noise asks for a new stream.
+
 ## Rooms and the disk
 
 You are in one room at a time, and only that one is built. It is watched with
@@ -568,9 +619,8 @@ screen on with `zwp_idle_inhibit_manager_v1`. A headless run nods off only if
 
 Logging out sends every window a normal close request and quits once none are
 left. An app that has not closed within a few seconds keeps you in. The bed, the
-window and the red button contain no code that suspends or shuts down anything,
-and do not ask apps to close. The lock and the alarm clock check nothing, and protects nothing while
-nested in another desktop. All that belongs with a real session.
+window and the red button only pretend, unless the world was given a
+[computer](#turning-the-computer-off). The lock and the alarm clock check nothing.
 
 Other rooms have a view painted on the wall. The home room's window is a hole,
 with a sky, a lawn and the outside of the building behind it
@@ -587,9 +637,11 @@ moves the camera (`world/src/jump.rs`).
    hand, and going through the trash and emptying it.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
-   shutting down and locking, of which the last three only pretend. A bag with
-   the gun and a tablet, where new windows go. Nodding off, which locks
+   shutting down and locking. The first two only pretend outside of a session, and
+   the lock everywhere. A bag with the gun and a tablet, where new windows go.
+   Nodding off, which locks
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
-9. A real session: under way. Displays that come and go, input, and switching
-   terminals, a login entry and a NixOS module. Later: a lock that locks
+9. A real session: under way. Displays that come and go, input, switching
+   terminals, a login entry and a NixOS module, turning the computer off and
+   suspending it. Later: a lock that locks

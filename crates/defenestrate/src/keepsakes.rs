@@ -231,23 +231,31 @@ impl Keepsakes {
         self.tosses.clear();
     }
 
-    /// What would be lost if you left now, in words.
-    pub fn unsaved(&self) -> Option<String> {
+    /// What would be lost if you left now, in words, with so many tapes that are
+    /// not done yet.
+    fn unsaved(&self, running: usize) -> Option<String> {
         let tapes = self.all.iter().filter(|w| w.noun() == "tape").count();
+        let photos = self.all.len() - tapes;
+        let tapes = tapes + running;
         let count = |n: usize, noun: &str| match n {
             0 => None,
             1 => Some(format!("a {noun}")),
             n => Some(format!("{n} {noun}s")),
         };
-        let parts = [count(self.all.len() - tapes, "photo"), count(tapes, "tape")];
+        let parts = [count(photos, "photo"), count(tapes, "tape")];
         let words = parts.into_iter().flatten().collect::<Vec<_>>();
-        let verb = if self.all.len() == 1 { "is" } else { "are" };
+        let verb = if photos + tapes == 1 { "is" } else { "are" };
         (!words.is_empty()).then(|| format!("{} {verb} not saved", words.join(" and ")))
     }
 }
 
 /// Coming by them.
 impl App {
+    /// What would be lost if you left now, in words.
+    pub fn unsaved(&self) -> Option<String> {
+        self.keepsakes.unsaved(self.optics.unsaved())
+    }
+
     /// What a photo of here says.
     pub fn place_name(&self) -> String {
         short(&self.room.id)

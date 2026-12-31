@@ -28,7 +28,7 @@ pub struct Rest {
     /// How far the lights are down, from 0 to 1.
     dusk: f32,
     /// How long ago that dream ended, and what you hear on waking up.
-    asleep: Option<(f32, &'static str)>,
+    asleep: Option<(f32, String)>,
     /// Whether you heard the springs as you lay down, and not since.
     heard: bool,
 }
@@ -86,12 +86,13 @@ impl App {
     }
 
     /// It is just before the alarm, and what went before was a dream.
-    pub fn wake_up(&mut self, waking: &'static str) {
+    pub fn wake_up(&mut self, waking: impl Into<String>) {
         self.release();
         self.focus.let_go();
         let Some(home) = &self.room.home else {
             // It went while you were on your way out.
             self.camera.settle(&self.room);
+            self.notice(waking);
             return;
         };
         self.camera = home.beside_bed();
@@ -101,7 +102,7 @@ impl App {
         self.cursor = vec2(0.5, 0.5);
         self.rest = Rest {
             dusk: 1.0,
-            asleep: Some((0.0, waking)),
+            asleep: Some((0.0, waking.into())),
             heard: true,
         };
     }
@@ -148,7 +149,7 @@ impl App {
                 self.sounds.play(Noise::Waking);
             }
             if *time >= NIGHT {
-                let waking = *waking;
+                let waking = std::mem::take(waking);
                 self.rest.asleep = None;
                 self.release();
                 self.notice(waking);
@@ -184,8 +185,8 @@ impl App {
 
     /// How black it is meanwhile.
     pub fn blackness(&self) -> Option<Colour> {
-        let (time, _) = self.rest.asleep?;
-        let black = black(time);
+        let (time, _) = self.rest.asleep.as_ref()?;
+        let black = black(*time);
         let eased = black * black * (3.0 - 2.0 * black);
         Some(Colour(0x080614, eased))
     }

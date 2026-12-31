@@ -327,6 +327,23 @@ impl Beeper {
         self.reading = None;
     }
 
+    /// Have `new` in front of you if you were reading `old`.
+    pub fn turn(&mut self, old: u32, new: u32) {
+        let open = self.reading.and_then(|reading| reading.id) == Some(old);
+        let index = self.messages.iter().position(|m| m.id == new);
+        if let Some(index) = index.filter(|_| open) {
+            self.show(index);
+        }
+    }
+
+    /// You have put it away. A critical one that came meanwhile comes up now. True if
+    /// there is any.
+    pub fn insist(&mut self, now: Duration) -> bool {
+        let new = |m: &&Message| !m.read && m.shaken.is_none() && m.urgency == Urgency::Critical;
+        let new = self.messages.iter().find(new).map(|m| m.id);
+        new.is_some_and(|id| self.shake(id, Urgency::Critical, now))
+    }
+
     fn show(&mut self, index: usize) {
         let message = self.messages.get_mut(index);
         if let Some(message) = message {
@@ -728,6 +745,13 @@ pub const SCREEN: (Vec2, Vec2) = (
 /// time. They are capitals, so they need no room for tails.
 pub const TOP_COLUMNS: usize = 16;
 pub const TOP: (Vec2, Vec2) = (vec2(43.0, 2.0), vec2(TOP_COLUMNS as f32 * 6.0, 7.0));
+/// How much further to the left that begins with the computer's battery in it.
+pub const BATTERY: f32 = 33.0;
+/// The small display, with or without a battery.
+pub fn top(battery: bool) -> (Vec2, Vec2) {
+    let more = vec2(if battery { BATTERY } else { 0.0 }, 0.0);
+    (TOP.0 - more, TOP.1 + more)
+}
 /// Where the green button is, and the pad with the arrows.
 pub const GREEN: Vec2 = vec2(14.0, 74.0);
 pub const RED: Vec2 = vec2(40.0, 74.0);
@@ -836,6 +860,9 @@ mod tests {
         }
         // All of the small display is on the part that shows.
         assert!(TOP.0.y + TOP.1.y < TIP && TOP.0.x + TOP.1.x < SIZE.x);
+        assert_eq!(top(false), TOP);
+        let (from, size) = top(true);
+        assert!(from.x > 7.0 && from + size == TOP.0 + TOP.1);
     }
 
     #[test]
@@ -907,6 +934,30 @@ mod tests {
         // Coming back again brings no news.
         assert!(!beeper.back(secs(60)));
         assert_eq!(beeper.level(secs(60), FULL), TIP);
+    }
+
+    #[test]
+    fn a_critical_one_waits_until_you_have_read_the_others() {
+        let mut beeper = with(2);
+        beeper.open();
+        let urgent = Message {
+            urgency: Urgency::Critical,
+            ..message(3, "")
+        };
+        assert!(!beeper.receive(urgent, secs(20), true).1);
+        beeper.close();
+        assert!(beeper.insist(secs(30)));
+        assert_eq!(beeper.level(secs(90), FULL), ALL_LINES);
+        assert!(!beeper.insist(secs(99)), "only once");
+        // Or it takes the place of what you read.
+        beeper.open();
+        beeper.receive(message(4, ""), secs(99), true);
+        beeper.turn(2, 4);
+        assert_eq!(beeper.open_message().unwrap().id, 3, "not that one");
+        beeper.turn(3, 4);
+        beeper.remove(3);
+        assert_eq!(beeper.open_message().unwrap().id, 4);
+        assert!(beeper.message(4).unwrap().read);
     }
 
     #[test]

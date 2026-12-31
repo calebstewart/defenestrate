@@ -20,6 +20,7 @@ use crate::{
 };
 use anyhow::Result;
 use defenestrate_world::{
+    battery::Charge,
     hands::Item,
     lens::{Lens, Pose},
 };
@@ -124,6 +125,11 @@ impl Optics {
     pub fn moving(&self) -> bool {
         let up = if self.raised.is_some() { 1.0 } else { 0.0 };
         self.up != up || self.wanted || self.shut.is_some()
+    }
+
+    /// How many tapes run or are being wound up.
+    pub fn unsaved(&self) -> usize {
+        usize::from(self.tape.is_some()) + usize::from(self.last.is_some())
     }
 
     /// For the tape, if one runs.
@@ -294,6 +300,7 @@ impl App {
         Lettering {
             runs: tape.map(Tape::seconds),
             lit: tape.is_some_and(Tape::lit),
+            bars: self.battery.charge.map(Charge::bars),
             time: written("%p %-I:%M"),
             date: written("%b. %-d %Y"),
         }

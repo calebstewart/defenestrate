@@ -2,6 +2,7 @@
 
 mod app;
 mod backend;
+mod battery;
 mod beeper;
 mod buds;
 mod bus;
@@ -27,6 +28,7 @@ mod log;
 mod luggage;
 mod notify;
 mod parcels;
+mod power;
 mod properties;
 mod rack;
 mod render;
@@ -50,8 +52,8 @@ use bus::Which;
 use clap::Parser;
 use clock::Clock;
 use defenestrate_world::{
-    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
-    monitor::Monitor, night::Nights, room::Room, scan::scan, walkman::Level,
+    battery::Charge, board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands,
+    hop::Hop, monitor::Monitor, night::Nights, room::Room, scan::scan, walkman::Level,
 };
 use disk::trash::Mounts;
 use doze::{After, Doze};
@@ -82,6 +84,8 @@ const NESTED: &str =
 
 /// How long you can do nothing before you nod off.
 const SLEEP_AFTER: Duration = Duration::from_secs(5 * 60);
+/// And from then until a computer on battery is suspended.
+const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 
 /// A toy desktop you walk around in. Directories are rooms, and apps are
 /// windows on the wall.
@@ -145,6 +149,11 @@ struct Args {
     /// never [default: 5m, or never if headless]
     #[arg(long, value_name = "TIME")]
     sleep_after: Option<After>,
+
+    /// How long after you nodded off a session suspends the computer, if it is on
+    /// battery: 90s, 15m, 1h or never. Sleeping in the bed always does [default: 15m]
+    #[arg(long, value_name = "TIME")]
+    suspend_after: Option<After>,
 
     /// When it is night: from when to when, or never. It falls in the first hour and
     /// lifts in the last. With a desktop around this one whose own night light is
@@ -237,10 +246,26 @@ struct Args {
     #[arg(long, value_name = "FILE", requires = "headless")]
     sound_log: Option<PathBuf>,
 
+    /// Have something stand in for the computer in a headless run, and write down
+    /// here what it was told: off, sleep, or ready for it. Without this it all
+    /// only pretends
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    power_log: Option<PathBuf>,
+
     /// Give a headless run something to turn up, this loud in percent. It never
     /// touches the computer's own volume
     #[arg(long, value_name = "PERCENT", requires = "headless")]
     volume: Option<u32>,
+
+    /// Give a headless run a battery that is this full, in percent. It never looks
+    /// at the computer's own
+    #[arg(
+        long,
+        value_name = "PERCENT",
+        requires = "headless",
+        value_parser = clap::value_parser!(u8).range(..=100)
+    )]
+    battery: Option<u8>,
 
     /// Where a headless run keeps whether your ear buds are in and the lamps are warm,
     /// for the next one. It never touches your own [default: nowhere]
@@ -395,6 +420,10 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         Some(After(after)) => after,
         None => (!args.headless).then_some(SLEEP_AFTER),
     };
+    let suspend_after = match args.suspend_after {
+        Some(After(after)) => after,
+        None => Some(SUSPEND_AFTER),
+    };
     let usual = if args.session {
         ReleaseKey::Super
     } else {
@@ -412,9 +441,17 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         bus,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
+        battery: if args.headless {
+            battery::Source::Pretend(args.battery.map(|percent| Charge {
+                percent,
+                plugged: false,
+            }))
+        } else {
+            battery::Source::Computer
+        },
         buds: Buds::open(state.as_deref()),
         lamps: Lamps::open(args.night, state.as_deref()),
-        doze: Doze::new(after),
+        doze: Doze::new(after, suspend_after),
         clock: if args.headless {
             Clock::standing(args.time)
         } else {
@@ -438,7 +475,11 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         for (view, scale) in &args.display[1..] {
             app.plug(*view, *scale);
         }
-        backend::headless::run(events, &mut app, &steps)
+        let computer = match args.power_log {
+            Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
+            None => None,
+        };
+        backend::headless::run(events, &mut app, computer, &steps)
     } else if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
         let wishes = Wishes {
@@ -448,6 +489,8 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         let (mut host, renderer) = backend::tty::open(watchdog, wishes, quit_after)?;
         let (view, monitor) = host.view().context("no display is connected")?;
         let (events, mut app) = start(renderer, view, monitor, setup)?;
+        // Nothing else has a computer to give.
+        app.empower(&events.handle(), |news| host.machine(news))?;
         backend::tty::run(events, host, &mut app)
     } else {
         let (mut host, winit, renderer) = backend::window::open(release_key.name())?;
@@ -498,6 +541,7 @@ struct Setup {
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
+    battery: battery::Source,
     doze: Doze,
     buds: Buds,
     lamps: Lamps,
@@ -617,6 +661,7 @@ fn start(
         trash,
         belt,
         walkman,
+        battery: battery::Battery::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,
@@ -627,6 +672,7 @@ fn start(
         bedroom: doze::Bedroom::new(),
         porch: lock::Porch::default(),
         shutdown: shutdown::Shutdown::default(),
+        power: power::Power::default(),
         quit: false,
         terminal: setup.terminal,
         opener: setup.opener,
@@ -638,6 +684,10 @@ fn start(
         free_mouse: false,
     };
     app.announce_output();
+    match setup.battery {
+        battery::Source::Computer => battery::watch(&events.handle())?,
+        battery::Source::Pretend(charge) => app.battery_is(charge),
+    }
     let id = room.id.clone();
     app.enter(room, &id)?;
     if let Some(home) = app.room.home.as_ref().filter(|_| setup.walk_in) {

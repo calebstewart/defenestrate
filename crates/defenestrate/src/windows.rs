@@ -92,6 +92,8 @@ pub struct AppWindow {
     pub from: Option<RoomId>,
     /// When we asked it to close.
     pub thrown: Option<Instant>,
+    /// Its app has not answered since we last asked whether it is there.
+    pub silent: bool,
 }
 
 pub struct Menu {
@@ -450,6 +452,7 @@ impl App {
             asked,
             from: from.filter(|from| *from != here),
             thrown: None,
+            silent: false,
         };
         let id = window.id;
         self.next_id += 1;
@@ -593,6 +596,8 @@ impl App {
             // It would like a word before it goes.
             if self.packing() {
                 self.stay_for(parent);
+            } else if self.shutting() {
+                self.stay_on_for(parent);
             } else {
                 self.not_thrown(parent);
             }
@@ -791,6 +796,10 @@ impl App {
     /// Move on what is in the air. Call every frame.
     pub fn fly(&mut self, dt: f32) {
         self.flights.retain_mut(|(flight, _)| flight.advance(dt));
+        if self.shutting() {
+            // Then they get longer.
+            return;
+        }
         let late = |w: &&AppWindow| w.thrown.is_some_and(|at| at.elapsed() > PATIENCE);
         let late: Vec<Id> = self.windows.iter().filter(late).map(|w| w.id).collect();
         for id in late {

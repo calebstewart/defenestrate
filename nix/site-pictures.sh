@@ -90,10 +90,20 @@ declare -A extra=(
 
 wanted=("$@")
 [[ $# -gt 0 ]] || wanted=("${!pictures[@]}")
+for name in "${wanted[@]}"; do
+  [[ -v pictures[$name] ]] || {
+    echo "no picture called $name; there are: ${!pictures[*]}" >&2
+    exit 1
+  }
+done
+
 jobs=()
 for name in "${wanted[@]}"; do
   # shellcheck disable=SC2086 # Several arguments in one.
   take "$name" "${rooms[$name]:-}" "${pictures[$name]}" ${extra[$name]:-} &
   jobs+=($!)
 done
-for job in "${jobs[@]}"; do wait "$job"; done
+# All of them, also after one fails: the rest still need their homes.
+failed=0
+for job in "${jobs[@]}"; do wait "$job" || failed=1; done
+exit "$failed"

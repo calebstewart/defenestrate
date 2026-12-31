@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use defenestrate_world::{
+    battery::Charge,
     beeper::{Message, Urgency},
     walkman::Level,
     workspace::{RoomId, Workspace},
@@ -87,6 +88,8 @@ pub enum Step {
     Output(Option<(String, u32)>),
     /// Wait until it is this loud, and muted or not.
     VolumeIs(Level),
+    /// The battery is this full, or there is none.
+    Battery(Option<Charge>),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -295,6 +298,17 @@ impl FromStr for Step {
                     percent: percent.parse()?,
                     muted: !muted.is_empty(),
                 })
+            }
+            ("battery", ["none"]) => Step::Battery(None),
+            ("battery", [percent, plugged @ ..]) if matches!(plugged, [] | ["charging"]) => {
+                let percent = percent.parse()?;
+                if percent > 100 {
+                    bail!("a battery is at most 100% full");
+                }
+                Step::Battery(Some(Charge {
+                    percent,
+                    plugged: !plugged.is_empty(),
+                }))
             }
             ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
                 let (_, path) = rest.trim().split_once(' ').context("no file")?;
@@ -524,6 +538,7 @@ impl Stage<'_> {
                 });
                 self.app.pretend_volume(|output| *output = new);
             }
+            Step::Battery(charge) => self.app.battery_is(*charge),
             Step::VolumeIs(level) => {
                 let end = Instant::now() + Duration::from_secs(5);
                 loop {
@@ -650,7 +665,18 @@ mod tests {
                 Step::VolumeIs(level(5, true)),
             ]
         );
-        for wrong in ["volume loud", "volume-is 5 silent", "output 30"] {
+        let charge = |percent, plugged| Step::Battery(Some(Charge { percent, plugged }));
+        assert_eq!(
+            parse("battery 14; battery 14 charging; battery none").unwrap(),
+            [charge(14, false), charge(14, true), Step::Battery(None)]
+        );
+        for wrong in [
+            "battery 101",
+            "battery 14 full",
+            "volume loud",
+            "volume-is 5 silent",
+            "output 30",
+        ] {
             assert!(parse(wrong).is_err(), "{wrong}");
         }
         assert!(parse("dance").is_err());

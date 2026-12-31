@@ -46,6 +46,9 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `volume muted` is another program, `output Headphones 30` plugs those in, and
 `volume-is 45` waits for a level.
 
+`--battery 72` gives a headless run a battery, which only pretends. The steps `battery 14`,
+`battery 14 charging` and `battery none` change it. Without them there is none.
+
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 

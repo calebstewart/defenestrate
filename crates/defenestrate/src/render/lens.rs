@@ -208,6 +208,8 @@ pub struct Lettering {
     pub runs: Option<u64>,
     /// The red dot blinks.
     pub lit: bool,
+    /// Bars left in the battery, or none if there is only a pretend one.
+    pub bars: Option<u8>,
     pub time: String,
     pub date: String,
 }
@@ -218,9 +220,9 @@ pub fn counter(seconds: u64) -> String {
     format!("{hours}:{minutes:02}:{:02}", seconds % 60)
 }
 
-/// Bars left in the battery: one less every half hour, but never none.
-fn bars(seconds: u64) -> u64 {
-    3 - (seconds / 1800).min(2)
+/// Bars left in a pretend battery: one less every half hour, but never none.
+fn bars(seconds: u64) -> u8 {
+    3 - (seconds / 1800).min(2) as u8
 }
 
 /// Flat shapes in the pixels of a picture.
@@ -310,12 +312,17 @@ pub fn lettering(m: &mut Mesh, size: Vec2, says: &Lettering) {
         (battery + vec2(w - dot, 0.0), vec2(dot, h)),
         (battery + vec2(w, 3.0 * dot), vec2(dot, 3.0 * dot)),
     ];
-    let bars = (0..bars(seconds)).map(|i| {
+    let charge = says.bars.unwrap_or_else(|| bars(seconds));
+    // An empty one blinks along with the dot.
+    let shown = charge > 0 || says.runs.is_none() || says.lit;
+    let bars = (0..charge).map(|i| {
         let at = battery + vec2(2.0 + 4.0 * i as f32, 2.0) * dot;
         (at, vec2(3.0, 5.0) * dot)
     });
     s.rects(
-        &case.into_iter().chain(bars).collect::<Vec<_>>(),
+        &(case.into_iter().filter(|_| shown))
+            .chain(bars)
+            .collect::<Vec<_>>(),
         dot * 0.4,
         WHITE,
     );
@@ -436,10 +443,34 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_battery_blinks_while_a_tape_runs() {
+        let shapes = |bars, runs, lit| {
+            let mut m = Mesh::default();
+            let says = Lettering {
+                runs,
+                lit,
+                bars,
+                time: String::new(),
+                date: String::new(),
+            };
+            lettering(&mut m, vec2(320.0, 200.0), &says);
+            m.vertices.len()
+        };
+        let still = |bars| shapes(Some(bars), None, false);
+        assert!(still(0) < still(1) && still(2) < still(3));
+        assert_eq!(still(3), shapes(None, None, false));
+        // The dot is all that blinks otherwise.
+        let blinks = |bars| shapes(Some(bars), Some(5), true) - shapes(Some(bars), Some(5), false);
+        assert!(blinks(0) > blinks(1));
+        assert_eq!(blinks(1), blinks(3));
+    }
+
+    #[test]
     fn the_lettering_fits_any_picture() {
         let says = Lettering {
             runs: Some(36_000),
             lit: true,
+            bars: None,
             time: "PM 12:17".into(),
             date: "DEC. 31 2026".into(),
         };

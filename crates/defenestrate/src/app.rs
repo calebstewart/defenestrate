@@ -1,6 +1,7 @@
 //! The running program: the room you are in and the windows hanging in it.
 
 use crate::{
+    battery::Battery,
     beeper::Belt,
     buds::Buds,
     clock::Clock,
@@ -203,6 +204,7 @@ pub struct App {
     pub trash: Trash,
     pub belt: Belt,
     pub walkman: Walkman,
+    pub battery: Battery,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 

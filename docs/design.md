@@ -19,6 +19,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
   - [Telling the time](#telling-the-time)
+  - [The battery](#the-battery)
   - [The Walkman](#the-walkman)
   - [The ear buds](#the-ear-buds)
   - [The home room](#the-home-room)
@@ -290,7 +291,8 @@ Chosen from an interactive mock-up, on 2026-12-31.
 
 Notifications come in on a pager on your belt: a dark, bevelled thing of the
 nineties with a green screen of four lines, a green and a red button, and four
-arrows. A small grey display in its top edge has [the time](#telling-the-time).
+arrows. A small grey display in its top edge has [the time](#telling-the-time), and
+[the battery](#the-battery) if there is one.
 
 - When a message comes, the beeper shakes, beeps and rises beside the corner of
   your bag with the first lines of it. After six seconds only its tip is left,
@@ -312,7 +314,7 @@ arrows. A small grey display in its top edge has [the time](#telling-the-time).
 | Message | What it does |
 | --- | --- |
 | Low urgency | Neither shakes nor beeps. Only the light says so |
-| Critical | Shakes longer, and stays up until you read it. While you type, for ten seconds |
+| Critical | Shakes longer, and stays up until you read it. While you type, for ten seconds. One that comes while you read another does so once you put the beeper away |
 | Replaces another | Takes its place. Shakes again only after ten seconds, so a progress bar does not rattle |
 | Has a time limit | Its actions go when that is up. What it said stays, unless it was only passing |
 | Taken back by its app | Disappears |
@@ -331,7 +333,8 @@ The apps in here talk to a bus of their own, so their notifications come here
 and those of the desktop outside stay there. The price is that they do not reach
 that desktop's keyring, portals or settings service. Browsers may forget that
 you signed in, for one. `--bus outside` puts them on the desktop's bus, which
-then shows their notifications, and the beeper stays quiet.
+then shows their notifications, and the beeper only warns of a low
+[battery](#the-battery).
 
 Not chosen: keeping it in the bag, where you would not notice it, or on the
 nightstand, where you would seldom be; a wider screen with smaller letters;
@@ -360,6 +363,36 @@ beeper's screen, where it looks like when the message came; raising the beeper
 until its screen shows, which is in the way; a larger clock further to the right,
 out of view while you type; and a second hand, which always moves while you read
 and needs a new picture every second.
+
+### The battery
+
+Chosen from a design with mock-ups on 2026-12-31. A computer without a battery shows
+nothing of this.
+
+- **On the beeper**, the display in its top edge is longer, and has a battery and how
+  full it is in percent before the date. A bolt takes the battery's place while it is
+  plugged in and does not run down, also when it is full or stops at a limit such as
+  80%. With a charger that is too weak there is no bolt. At 100 there is no room for
+  the percent sign.
+- Nothing on it blinks or moves.
+- **At 15%** the beeper has a message: "Low: 15% left. Plug it in soon." **At 5%** a
+  critical one takes its place: "Nearly empty: 5%. Plug it in now. Save your work."
+- Plugging in takes the warning back, read or not. Each beeps once until you charge it
+  for a minute. Unplugged sooner it comes back without a beep, so that a loose cable does
+  not nag.
+- They come from Defenestrate and from no app, so they also do with `--bus outside`.
+  A desktop around it may well warn you too.
+- **On the porch** and asleep they neither show nor sound, like any message. So a
+  locked laptop runs out in silence. Back in, the beeper rises once if it still matters.
+- **In the camcorder** the battery has three bars from 67%, two from 34% and one from
+  16%. Below that it is empty, and blinks with the red dot while a tape runs. A tape
+  shows each change. Without a battery it only pretends: it loses a bar every half hour
+  and never runs out.
+- Two batteries count as one. Those of mice, keyboards and headsets do not count.
+
+Not chosen: the same display without the weekday, or with only an icon beside it, which
+does not tell 30% from 20%; the green screen, which you seldom see; a bolt inside the
+battery, a blob at that size; a third warning at 10%; and a message when it is full.
 
 ### The Walkman
 
@@ -706,7 +739,7 @@ your bag. They are back there each time you start.
 - **The camcorder** starts a tape with a click, and stops it with the next. It
   shows what old ones did: a red dot that blinks, REC, SP, a counter, a battery,
   the time and the date. That is in the video too. Before the tape runs it says
-  STBY. The battery loses a bar every half hour and never runs out.
+  STBY. The battery is [the computer's own](#the-battery).
 - **What they see** is the world: with the camera or the camcorder at your eye not
   your hands, your bag, the beeper or the Walkman, and never the crosshair or the
   words at the bottom.
@@ -1054,8 +1087,8 @@ awake.
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a
-  window in another room, to go to a directory by name, status such as the battery
-  and the network, and a lock that checks passwords.
+  window in another room, to go to a directory by name, status such as the
+  network, and a lock that checks passwords.
 - Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

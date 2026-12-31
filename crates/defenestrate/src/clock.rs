@@ -73,6 +73,12 @@ impl Clock {
         self.shown = Some(self.minute());
     }
 
+    /// Whole minutes since midnight.
+    pub fn minutes(&self) -> u32 {
+        let now = self.now();
+        now.hour() as u32 * 60 + now.minute() as u32
+    }
+
     /// Hours since midnight, for hands. They move once a minute.
     pub fn hour(&self) -> f32 {
         let now = self.now();

@@ -219,7 +219,8 @@ impl App {
 
     fn furnish(&mut self, room: Room) -> anyhow::Result<()> {
         let gl = self.renderer.with_context(std::sync::Arc::clone)?;
-        self.scene.enter(&gl, &room);
+        let light = self.light();
+        self.scene.enter(&gl, &room, light);
         self.room = room;
         self.check_gate();
         self.tidy();

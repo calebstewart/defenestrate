@@ -9,6 +9,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Layout](#layout)
 - [A frame](#a-frame)
 - [Sharp text](#sharp-text)
+- [Day and night](#day-and-night)
 - [The tablet](#the-tablet)
 - [Displays](#displays)
 - [The Rolodex](#the-rolodex)
@@ -38,8 +39,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 `crates/world` turns directories into rooms and handles walking, hopping, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
-portal fits, workspaces and the rack with their guns, what you hold and the bag
-it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
+portal fits, when it is night, where the lamps hang, workspaces and the rack with
+their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
 what turning the Walkman does and what its lights show, where both are on your belt,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
@@ -69,8 +70,10 @@ that changes files.
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
+- `lamps.rs`: what light there is, and the cord on the lamp
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
+- `kept.rs`: a yes or no that is kept for the next time, such as those two have
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in here
@@ -131,6 +134,23 @@ does shrink, and so does that of an app that only knows whole scales.
 
 Both follow a change only once it has lasted a moment (`App::settle`), since every
 app has to draw anew for it.
+
+## Day and night
+
+`App::light` says how far night has fallen (`world/src/night.rs`, from the minute that
+the clock shows) and whether the lamps are warm. `render/light.rs` makes colours of that.
+
+Every shader multiplies what it draws by the uniform `lamps`, which `Scene::shine` sets.
+By day and in white light that is 1. The room's own shapes get a little less than windows
+and lettering do.
+
+Lamplight does not fall on what is outdoors, nor on the bulbs. Those are shapes of their
+own (`cozy::Shapes`), drawn first and without it, and are made in night's colours
+instead. A room is made again when its light changes (`Scene::relight`), so once a minute
+at dusk and at dawn. So are the lawns that the displays keep.
+
+`Contents::light` is day unless you set it, which is why the porch never changes. The veil
+is never tinted, as it carries over from the porch to the room.
 
 ## The tablet
 

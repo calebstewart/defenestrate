@@ -32,14 +32,15 @@ asleep, which is the quickest way to lock. The steps are listed in
 T opens another terminal, so check that a click hit its window before typing.
 
 Every clock stands still at 10:10 on 2026-12-31, so that pictures can be compared.
-`--time "2026-12-31 17:20"` and the step `time 17:21` put them at another time.
+`--time "2026-12-31 17:20"` and the step `time 17:21` put them at another time. From 18:00 it gets dark, and by 19:00 it is night: the lamps are on
+and everything indoors is warmer, apps too. `--night never` keeps it day.
 
 A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way.
 
-`--state DIR` lets a headless run remember whether your ear buds are in. Without it nothing is
-kept.
+`--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
+Without it nothing is kept.
 
 `--volume 40` gives a headless run something to turn up, which only pretends: it never
 touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `volume 70` or

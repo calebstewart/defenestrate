@@ -19,6 +19,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
   - [Telling the time](#telling-the-time)
+  - [Day and night](#day-and-night)
   - [The Walkman](#the-walkman)
   - [The ear buds](#the-ear-buds)
   - [The home room](#the-home-room)
@@ -360,6 +361,41 @@ beeper's screen, where it looks like when the message came; raising the beeper
 until its screen shows, which is in the way; a larger clock further to the right,
 out of view while you type; and a second hand, which always moves while you read
 and needs a new picture every second.
+
+### Day and night
+
+Chosen from a design with mock-ups on 2026-12-31. It gets dark outside, and the lamps
+indoors do what a desktop's night light does.
+
+- **Night is from 18:00 to 07:00.** It falls during the first hour and lifts during the
+  last, a little each minute. `--night 20:00-06:30` changes the hours, and
+  `--night never` keeps it day.
+- **Warm light falls on everything indoors**: the room, apps, signs, captions, what you
+  hold, and the other displays with their monitors. It takes out blue and some green, like
+  light of about 4000 K. The room also goes a little dimmer, but apps do not, so what you
+  read stays the brightest.
+- **A lamp hangs in every room**, in the same place, clear of the clock and the windows as
+  you come in and while you type. **Click its cord** for white light: then everything
+  indoors has its own colours, while it stays night outside. Click again for warm light. A
+  caption says which you would get.
+- It is still so the next time you start. A small file keeps that,
+  `~/.local/state/defenestrate/light`.
+- By day the lamp is off. The cord then chooses for the evening.
+- At home the lamps on the nightstands and over the desk come on too, and the foyer has one.
+- **Outside** there are stars, and a moon in place of the sun. The houses and more of the
+  building's windows are lit. The view painted on other rooms' walls and the lawn on empty
+  displays change too. Lamplight does not reach any of that.
+- The sun's patch on the floor fades, and a pool of lamplight takes its place.
+- **The porch** is always in the evening, and sleep always dark.
+- Photos and tapes show what you saw, so by night they are warm unless you pull the cord.
+
+**Cost:** colours in apps are not true by night until you pull the cord. In a desktop whose
+own night light is on, the two add up, unless you say `--night never`.
+
+Not chosen: warm light on the room only, where the glaring apps are most of what you see;
+following the real sunset, which needs to know where you live; the setting of the desktop
+around it, which a session of its own does not have; and a switch on the wall, where the
+one gap that is free in every room is behind the copier.
 
 ### The Walkman
 
@@ -819,7 +855,8 @@ since the window and the button are clear enough; and choosing several at once.
 
 ## Visual style: cozy low-poly office
 
-Warm wood, flat-shaded shapes and daylight. It was chosen because:
+Warm wood, flat-shaded shapes, and daylight or [lamplight](#day-and-night). It was chosen
+because:
 
 - The walls are plain, so nothing competes with window text.
 - It needs no texture artwork.

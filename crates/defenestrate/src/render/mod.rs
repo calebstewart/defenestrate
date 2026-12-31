@@ -12,6 +12,7 @@ pub mod hands;
 pub mod home;
 pub mod lens;
 pub mod lift;
+pub mod light;
 pub mod mesh;
 mod outdoors;
 pub mod porch;
@@ -31,6 +32,7 @@ use defenestrate_world::{
 };
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
+use light::Light;
 use mesh::{Colour, Mesh, Vertex, rgb};
 use reel::Reel;
 use rolodex::{Face, Painter};
@@ -48,12 +50,13 @@ layout(location = 1) in vec3 normal;
 layout(location = 2) in vec4 colour;
 uniform mat4 view;
 uniform bool lit;
+uniform vec3 lamps;
 flat out vec4 shade;
 void main() {
     // One soft light, from above and a little behind your left shoulder.
     float facing = dot(normal, normalize(vec3(-0.35, 0.8, 0.5)));
     float light = lit ? 0.96 + 0.07 * facing : 1.0;
-    shade = vec4(min(colour.rgb * light, 1.0), colour.a);
+    shade = vec4(min(colour.rgb * light, 1.0) * lamps, colour.a);
     gl_Position = view * vec4(at, 1.0);
 }";
 const COLOUR_FRAGMENT: &str = "#version 300 es
@@ -77,11 +80,13 @@ const WINDOW_FRAGMENT: &str = "#version 300 es
 precision mediump float;
 uniform sampler2D image;
 uniform float shown;
+uniform vec3 lamps;
 in highp vec2 uv;
 out vec4 colour;
 void main() {
     // A photo that is still coming up starts out dark and green.
     colour = mix(vec4(0.14, 0.15, 0.12, 1.0), texture(image, uv, -0.35), shown);
+    colour.rgb *= lamps;
     // Or what is behind the corners of a folder would not show there.
     if (colour.a < 0.01) discard;
 }";
@@ -92,11 +97,12 @@ uniform sampler2D image;
 uniform vec3 paper;
 uniform vec3 ink;
 uniform vec3 marker;
+uniform vec3 lamps;
 in highp vec2 uv;
 out vec4 colour;
 void main() {
     vec2 on = texture(image, uv, -0.35).rg;
-    colour = vec4(mix(mix(paper, marker, on.g), ink, on.r), 1.0);
+    colour = vec4(mix(mix(paper, marker, on.g), ink, on.r) * lamps, 1.0);
 }";
 
 /// How a window stands out from the others.
@@ -139,6 +145,8 @@ pub struct Print {
     pub texture: glow::Texture,
     /// How far it has come up, from 0 to 1.
     pub shown: f32,
+    /// What the light left of its colours when it was taken.
+    pub taken: Vec3,
 }
 
 /// Textures nobody needs any more. They can only go while drawing.
@@ -148,6 +156,8 @@ type Scraps = Rc<RefCell<Vec<glow::Texture>>>;
 pub struct Kept {
     pub texture: glow::Texture,
     pub shape: Vec2,
+    /// What the light had left of its colours.
+    pub light: Vec3,
     scraps: Scraps,
 }
 
@@ -199,6 +209,10 @@ impl Sign {
 pub struct Contents {
     /// You are not in the room at all, so leave it out.
     pub outside: bool,
+    /// What falls on all of it but what `shines` and the veil.
+    pub light: Light,
+    /// Like the room's own shapes that its lamps do not light.
+    pub shining: Mesh,
     pub panes: Vec<Pane>,
     /// The farthest first.
     pub leaves: Vec<Leaf>,
@@ -270,6 +284,12 @@ pub struct Scene {
     painter: Painter,
     faces: HashMap<Face, Label>,
     room: Buffer,
+    /// What in it the lamps do not light.
+    shining: Buffer,
+    /// The light that those two are made for.
+    made_for: Light,
+    /// What falls on what is drawn now.
+    light: Light,
     /// Rebuilt every frame: frames, outlines, the crosshair.
     moving: Buffer,
     /// For quads made in the vertex shader, which read no buffer.
@@ -281,7 +301,7 @@ pub struct Scene {
     /// The same of those that are gone.
     gone: Vec<display::Sight>,
     /// All there is to see from an empty one, once that has been needed.
-    land: Option<Buffer>,
+    land: Option<(Buffer, Light)>,
 }
 
 struct Buffer {
@@ -424,6 +444,9 @@ impl Scene {
                 painter: Painter::new(),
                 faces: HashMap::new(),
                 room: Buffer::new(gl)?,
+                shining: Buffer::new(gl)?,
+                made_for: Light::DAY,
+                light: Light::DAY,
                 moving: Buffer::new(gl)?,
                 empty: gl.create_vertex_array().map_err(gl_err)?,
                 target: None,
@@ -435,8 +458,20 @@ impl Scene {
         }
     }
 
-    pub fn enter(&mut self, gl: &glow::Context, room: &Room) {
-        unsafe { self.room.upload(gl, &cozy::room(room), glow::STATIC_DRAW) };
+    pub fn enter(&mut self, gl: &glow::Context, room: &Room, light: Light) {
+        let shapes = cozy::room(room, light);
+        unsafe {
+            self.room.upload(gl, &shapes.inside, glow::STATIC_DRAW);
+            self.shining.upload(gl, &shapes.shining, glow::STATIC_DRAW);
+        }
+        self.made_for = light;
+    }
+
+    /// The same room, if its light has changed since.
+    pub fn relight(&mut self, gl: &glow::Context, room: &Room, light: Light) {
+        if self.made_for != light {
+            self.enter(gl, room, light);
+        }
     }
 
     pub fn draw(
@@ -454,7 +489,8 @@ impl Scene {
             self.paint_faces(gl, &contents.faces)?;
             let mut lawns = Vec::new();
             for lawn in &contents.lawns {
-                let texture = self.lawn(gl, lawn.display, lawn.size, lawn.outlook)?;
+                let texture =
+                    self.lawn(gl, lawn.display, lawn.size, lawn.outlook, contents.light)?;
                 lawns.push((lawn.quad, Some(texture)));
             }
             if self.target.as_ref().is_none_or(|t| t.size != size) {
@@ -486,6 +522,14 @@ impl Scene {
             gl.clear_color(0.95, 0.9, 0.8, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
+            self.light = Light::DAY;
+            self.set_view(gl, &view, true);
+            if !contents.outside {
+                self.shining.draw(gl);
+            }
+            self.moving.upload(gl, &contents.shining, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+            self.light = contents.light;
             self.set_view(gl, &view, true);
             if !contents.outside {
                 self.room.draw(gl);
@@ -551,7 +595,10 @@ impl Scene {
                 self.draw_labels(gl, &view, &night.signs);
             }
             if let Some(veil) = contents.veil {
+                // This is in your eyes, wherever it comes from.
+                self.light = Light::DAY;
                 self.cover(gl, &flat, view_size, veil);
+                self.light = contents.light;
             }
             if let Some(open) = contents.iris {
                 self.set_view(gl, &flat, false);
@@ -640,6 +687,15 @@ impl Scene {
             gl.uniform_matrix_4_f32_slice(at.as_ref(), false, &view.to_cols_array());
             let at = gl.get_uniform_location(self.colour, "lit");
             gl.uniform_1_i32(at.as_ref(), lit as i32);
+            self.shine(gl, self.colour, self.light.on(lit));
+        }
+    }
+
+    /// Tell this program, which is in use, what the light leaves of colours.
+    unsafe fn shine(&self, gl: &glow::Context, program: glow::Program, v: Vec3) {
+        unsafe {
+            let at = gl.get_uniform_location(program, "lamps");
+            gl.uniform_3_f32(at.as_ref(), v.x, v.y, v.z);
         }
     }
 
@@ -710,6 +766,7 @@ impl Scene {
     unsafe fn draw_labels(&self, gl: &glow::Context, view: &Mat4, signs: &[Sign]) {
         unsafe {
             gl.use_program(Some(self.label));
+            self.shine(gl, self.label, self.light.on(false));
             gl.bind_vertex_array(Some(self.empty));
             gl.active_texture(glow::TEXTURE0);
             let uniform = |name| gl.get_uniform_location(self.label, name);
@@ -742,6 +799,7 @@ impl Scene {
     ) {
         unsafe {
             gl.use_program(Some(self.window));
+            self.shine(gl, self.window, self.light.on(false));
             gl.bind_vertex_array(Some(self.empty));
             gl.active_texture(glow::TEXTURE0);
             let uniform = |name| gl.get_uniform_location(self.window, name);
@@ -773,6 +831,9 @@ impl Scene {
         for print in prints {
             unsafe {
                 gl.use_program(Some(self.window));
+                // Lamplight that is in the picture already does not fall on it again.
+                let light = (self.light.on(false) / print.taken).min(Vec3::ONE);
+                self.shine(gl, self.window, light);
                 gl.bind_vertex_array(Some(self.empty));
                 gl.active_texture(glow::TEXTURE0);
                 let uniform = |name| gl.get_uniform_location(self.window, name);
@@ -805,6 +866,7 @@ impl Scene {
         Ok(Kept {
             texture: unsafe { copied(gl, target, (sw, sh))? },
             shape: vec2(w as f32, h as f32),
+            light: self.light.on(false),
             scraps: self.scraps.clone(),
         })
     }

@@ -4,6 +4,7 @@ use super::{
     Sign,
     cozy::{self, CREAM, FRAME, HIGHLIGHT, INK, WHITE},
     gun::{Palette, gun, number},
+    light::{Light, NIGHT_SKY},
     mesh::{Colour, Mesh, rgb},
     porch::key as draw_key,
     text::Text,
@@ -25,18 +26,19 @@ const LINEN: Colour = rgb(0xfbf0dc);
 const BLANKET: Colour = rgb(0x3f7264);
 const BRASS: Colour = rgb(0xf4c04e);
 
-/// Everything beyond the four walls of the room, and what stands in it.
-pub fn home(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
+/// Everything beyond the four walls of the room, and what stands in it. The bulbs
+/// of its lamps go to what `shines`.
+pub fn home(m: &mut Mesh, shines: &mut Mesh, home: &Home, way_up: Option<Place>, light: Light) {
     foyer(m, home, way_up);
-    front_door(m, &home.front_door);
+    front_door(m, &home.front_door, light);
     hook(m, &home.key);
     bedside_rug(m, &home.bed().floor);
     for piece in &home.furniture {
         match piece.kind {
             Kind::Bed => bed(m, piece),
-            Kind::Nightstand => nightstand(m, piece),
+            Kind::Nightstand => nightstand(m, shines, piece, light),
             Kind::Dresser => dresser(m, piece),
-            Kind::Desk => desk(m, piece),
+            Kind::Desk => desk(m, shines, piece, light),
             Kind::Chair => chair(m, piece),
             Kind::Steps => steps(m, piece),
         }
@@ -90,10 +92,10 @@ fn foyer(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
     }
 }
 
-fn front_door(m: &mut Mesh, place: &Place) {
+fn front_door(m: &mut Mesh, place: &Place, light: Light) {
     cozy::door(m, place, RED);
     let leaf = place.raised(0.04);
-    fanlight(m, &leaf, rgb(0xbfe4f2), RED);
+    fanlight(m, &leaf, light.sky(0xbfe4f2, NIGHT_SKY[0]), RED);
     m.rect(
         &leaf.raised(0.004),
         vec2(0.36, 0.62),
@@ -291,7 +293,7 @@ pub fn bed_outline(m: &mut Mesh, bed: &Piece) {
     edge(vec2(from.x, to.y - WIDE), to);
 }
 
-fn nightstand(m: &mut Mesh, piece: &Piece) {
+fn nightstand(m: &mut Mesh, shines: &mut Mesh, piece: &Piece, light: Light) {
     let Area { from, to } = piece.floor;
     let top = 0.55;
     m.block(
@@ -315,7 +317,8 @@ fn nightstand(m: &mut Mesh, piece: &Piece) {
     m.block(stem - thin, stem + thin + Vec3::Y * 0.23, WOOD);
     let shade = stem + Vec3::Y * 0.23;
     let tall = Vec3::Y * (piece.height - shade.y);
-    m.block(shade - wide, shade + wide + tall, rgb(0xffe3a0));
+    let bulb = light.bulb(rgb(0xffe3a0));
+    shines.block(shade - wide, shade + wide + tall, bulb);
 }
 
 /// Against the left-hand wall, like the desk.
@@ -371,7 +374,7 @@ fn dresser(m: &mut Mesh, piece: &Piece) {
 }
 
 /// Without the monitors, which come and go.
-fn desk(m: &mut Mesh, piece: &Piece) {
+fn desk(m: &mut Mesh, shines: &mut Mesh, piece: &Piece, light: Light) {
     let Area { from, to } = piece.floor;
     let (back, top) = (from.x, piece.height);
     let under = top - 0.06;
@@ -406,7 +409,7 @@ fn desk(m: &mut Mesh, piece: &Piece) {
     let shade = [vec3(-4.78, 2.26, z - 0.17), vec3(-4.54, 2.44, z + 0.17)];
     m.block(shade[0], shade[1], rgb(0xd9694f));
     let bulb = [vec3(-4.76, 2.25, z - 0.15), vec3(-4.56, 2.262, z + 0.15)];
-    m.block(bulb[0], bulb[1], rgb(0xffe3a0));
+    shines.block(bulb[0], bulb[1], light.bulb(rgb(0xffe3a0)));
 }
 
 /// Little windows, with a sill and a wooden foot, and what you type on. Nothing
@@ -529,7 +532,7 @@ pub fn key_label(key: &Place) -> Place {
 }
 
 /// The home room's window, wide open: frame, sashes, curtains and sign.
-pub fn open_window(m: &mut Mesh, window: &Place) {
+pub fn open_window(m: &mut Mesh, window: &Place, light: Light) {
     const DEEP: f32 = 0.12;
     let (right, out) = (window.right(), -window.normal());
     let (w, h) = (window.size.x, window.size.y);
@@ -632,7 +635,7 @@ pub fn open_window(m: &mut Mesh, window: &Place) {
             let half = along * (WIDE / 2.0 + 0.03);
             m.bar(middle - half, middle + half, 0.06, CREAM);
         }
-        m.fill(&sash, GLASS);
+        m.fill(&sash, GLASS.towards(rgb(NIGHT_SKY[0]), light.night));
     }
 }
 

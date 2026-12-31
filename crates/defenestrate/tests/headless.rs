@@ -4396,3 +4396,158 @@ fn an_unsaved_tape_is_gone() {
         assert!(files_in(&tmp, "home").is_empty());
     }
 }
+
+/// An app with a white window, and what is left of that in lamplight.
+const WHITE: &str = "foot --config=/dev/null --override=colors-dark.background=ffffff";
+const NIGHT: [&str; 2] = ["--time", "2026-12-31 22:00"];
+/// From where you come into a room, to the end of the cord.
+const TO_CORD: &str = "look 43 -54; wait 100";
+
+fn is_white(r: u8, g: u8, b: u8) -> bool {
+    r > 250 && g > 250 && b > 250
+}
+
+fn is_warm_white(r: u8, g: u8, b: u8) -> bool {
+    r > 250 && g.abs_diff(206) < 4 && b.abs_diff(166) < 4
+}
+
+/// The lamps light apps too, until you pull the cord. That is kept.
+#[test]
+fn lamplight_falls_on_apps_by_night() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    let look = |name: &str, first: &str, extra: &[&str]| {
+        let shot = tmp.path().join(name);
+        let room = tmp.path().join("room");
+        fs::create_dir_all(&room).unwrap();
+        let steps = format!(
+            "windows 1; wait 300; {first} look -90 0; click; wait 600; screenshot {}",
+            shot.display()
+        );
+        let mut args = vec!["--terminal", WHITE, "--state", state.to_str().unwrap()];
+        args.extend(extra);
+        run(&room, &args, &steps).then(|| {
+            let picture = Picture::open(&shot);
+            [picture.share(is_white), picture.share(is_warm_white)]
+        })
+    };
+    let cord = format!("{TO_CORD}; click; look -43 54;");
+    let never = [&NIGHT[..], &["--night", "never"]].concat();
+    let soon = [&NIGHT[..], &["--night", "20:00-21:30"]].concat();
+    // One after another, as the cord stays as it was.
+    for (name, first, extra, warm) in [
+        ("day.png", "", &[][..], false),
+        ("night.png", "", &NIGHT[..], true),
+        ("never.png", "", &never[..], false),
+        ("over.png", "", &soon[..], false),
+        ("pulled.png", cord.as_str(), &NIGHT[..], false),
+        ("kept.png", "", &NIGHT[..], false),
+        ("again.png", cord.as_str(), &NIGHT[..], true),
+    ] {
+        let Some([white, lit]) = look(name, first, extra) else {
+            return;
+        };
+        let (most, none) = if warm { (lit, white) } else { (white, lit) };
+        assert!(
+            most > 0.6 && none < 0.01,
+            "{name}: {white} white, {lit} warm"
+        );
+    }
+}
+
+/// Dusk comes a minute at a time, and by day only the time shows.
+#[test]
+fn the_room_and_the_sky_follow_the_clock() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let mut steps = "wait 300; look 324 -25; wait 3000".to_owned();
+    for time in ["17:59", "18:00", "18:30", "19:00", "23:00"] {
+        let name = shot(&format!("{}.png", time.replace(':', "")));
+        steps += &format!("; time {time}; screenshot {}", name.display());
+    }
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    let sky = |name: &str| {
+        let picture = Picture::open(&shot(name));
+        let day = picture.share(|r, _, b| b > 200 && b > r.saturating_add(60));
+        let night = picture.share(|r, _, b| b < 60 && b > r.saturating_add(20));
+        (day > 0.002, night > 0.002)
+    };
+    assert_eq!(sky("1759.png"), (true, false));
+    assert_eq!(sky("1900.png"), (false, true));
+    // Above the beeper, only the hands of the clock on the wall.
+    let same = |a: &str, b: &str| {
+        let changed = differs(&shot(a), &shot(b), 60..420);
+        changed.is_none_or(|[left, top, right, bottom]| right - left < 25 && bottom - top < 25)
+    };
+    assert!(same("1759.png", "1800.png"));
+    assert!(!same("1800.png", "1830.png") && !same("1830.png", "1900.png"));
+    assert!(same("1900.png", "2300.png"));
+}
+
+/// Another display is as warm as its monitor, and its lawn as dark as outside.
+#[test]
+fn night_falls_on_every_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 300; screenshot 2 {}; time 22:00; wait 200; screenshot 2 {}",
+        shot("day.png").display(),
+        shot("night.png").display()
+    );
+    let extra = [
+        "--no-terminal",
+        "--display",
+        DISPLAY,
+        "--display",
+        "640x400",
+    ];
+    if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+        return;
+    }
+    let bright = |name: &str| {
+        let (picture, _) = Picture::sized(&shot(name));
+        picture.share(|_, g, _| g > 150)
+    };
+    assert!(bright("day.png") > 0.6 && bright("night.png") < 0.05);
+}
+
+/// Out there it is always evening, and a passer-by does not learn that you are
+/// lit.
+#[test]
+fn the_porch_is_the_same_by_day_and_night() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 300; {LOCK_UP}; wait 1500; screenshot {}; time 22:00; key a; wait 100;
+         key backspace; wait 1000; screenshot {}",
+        shot("day.png").display(),
+        shot("night.png").display()
+    );
+    let home = Some(tmp.path());
+    if run_from(home, home, &["--no-terminal"], &steps) {
+        assert_eq!(differs(&shot("day.png"), &shot("night.png"), 0..500), None);
+    }
+}
+
+/// Lamplight that is in a photo already does not fall on it again: in your hand it
+/// looks the same by night as by day.
+#[test]
+fn a_photo_is_not_lit_twice() {
+    let steps = format!(
+        "time 22:00; {TAKE_CAMERA}; {RAISE}; click; wait 1500; {RAISE}; {KEEPSAKE}; wait 4000;
+         screenshot TMP/night.png; time 12:00; wait 200; screenshot TMP/day.png"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let seen = |name: &str, x: std::ops::Range<usize>| {
+        let picture = Picture::open(&tmp.path().join(name));
+        let rows = (400..440).flat_map(|y| (y * 800 + x.start) * 4..(y * 800 + x.end) * 4);
+        rows.map(|i| picture.0[i]).collect::<Vec<_>>()
+    };
+    // On the photo, and on the floor beside it.
+    assert!(seen("night.png", 630..770) == seen("day.png", 630..770));
+    assert!(seen("night.png", 100..200) != seen("day.png", 100..200));
+}

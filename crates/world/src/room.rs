@@ -26,6 +26,9 @@ pub const LIFT_DEPTH: f32 = 1.5;
 pub const CABINET: Vec3 = vec3(0.84, 1.5, 0.88);
 
 const HALF: f32 = 5.0;
+/// The wall clock, which fits between the ceiling and the frame of the tallest
+/// window.
+const CLOCK: f32 = 0.32;
 /// The widest a sign over a door or portal may be, so as not to run into what
 /// hangs beside it.
 pub const SIGN_WIDTH: f32 = 1.3;
@@ -431,6 +434,12 @@ impl Room {
         }
     }
 
+    /// Where the clock hangs: straight ahead as you come in, over the windows, and
+    /// in the same place in every room.
+    pub fn clock(&self) -> Place {
+        on_wall(&self.floor, Wall::Front, 0.0, 3.02, Vec2::splat(CLOCK))
+    }
+
     /// Its own four walls, not counting a home's foyer.
     pub fn walls(&self) -> [Place; 4] {
         self.floor.walls()
@@ -575,6 +584,7 @@ pub(crate) mod tests {
     }
 
     fn all_apart(room: &Room, what: &str) {
+        clock_is_clear(room, what);
         let items = on_walls(room);
         for (i, a) in items.iter().enumerate() {
             assert!(a.1.abs() + a.2 / 2.0 <= HALF, "{what}: {a:?}");
@@ -582,6 +592,46 @@ pub(crate) mod tests {
                 let apart = a.0 != b.0 || (a.1 - b.1).abs() >= (a.2 + b.2) / 2.0;
                 assert!(apart, "{what}: {a:?} overlaps {b:?}");
             }
+        }
+    }
+
+    fn clock_is_clear(room: &Room, what: &str) {
+        // Frames are 8 cm wide, those of doors 10, and signs end at 2.8 m.
+        let around = |place: &Place, by: f32| Place {
+            size: place.size + 2.0 * by,
+            ..*place
+        };
+        let sign = |place: &Place| Place {
+            centre: place.centre.with_y(1.4),
+            size: vec2(place.size.x.max(SIGN_WIDTH), 2.8),
+            ..*place
+        };
+        let exits = room.doors.iter().map(|d| d.place);
+        let exits = exits
+            .chain(room.portals.iter().map(|p| p.place))
+            .chain(room.lift.map(|l| l.place))
+            .chain(room.way_out.iter().map(|w| w.place));
+        let taken = (room.slots.iter().map(|slot| around(slot, 0.08)))
+            .chain([around(&room.outside, 0.09)])
+            .chain(exits.map(|exit| sign(&around(&exit, 0.1))));
+        let clock = room.clock();
+        assert!(clock.centre.y + clock.size.y / 2.0 < HEIGHT);
+        for place in taken.filter(|p| p.normal().dot(clock.normal()) > 0.9) {
+            let off = place.centre - clock.centre;
+            let off = vec2(off.dot(clock.right()), off.y).abs();
+            let clear = off.cmpge((place.size + clock.size) / 2.0 - 1e-4).any();
+            assert!(clear, "{what}: {place:?} is behind the clock");
+        }
+    }
+
+    #[test]
+    fn the_clock_is_in_the_same_place_everywhere() {
+        let mut home = listing(9, 4);
+        home.home = true;
+        let home = Room::new(&home);
+        clock_is_clear(&home, "home");
+        for room in [Room::new(&listing(2, 0)), workspace()] {
+            assert_eq!(room.clock(), home.clock());
         }
     }
 

@@ -452,7 +452,7 @@ impl App {
     }
 
     /// How much room there is to the left of the window you type in and below
-    /// it, in a picture 1280 wide.
+    /// it, in a picture 1280 wide. A menu may hang lower than its window.
     pub fn below_window(&self) -> Option<(f32, f32)> {
         let window = self.focused()?;
         // Its frame, and a little air.
@@ -460,7 +460,10 @@ impl App {
         let view = self.view_size();
         let seen = self.eye().view_projection(view);
         let place = self.face(window);
-        let foot = seen.project_point3(place.point(glam::vec2(0.0, 1.0)));
+        let high = window.window.geometry().size.h.max(1);
+        let ends = window.menus.iter().map(|m| m.at.loc.y + m.at.size.h);
+        let foot = ends.fold(high, i32::max) as f32 / high as f32;
+        let foot = seen.project_point3(place.point(glam::vec2(0.0, foot)));
         let units = vec3(foot.x + 1.0, foot.y + 1.0, 0.0) * 640.0;
         Some((units.x - EDGE, units.y * view.y / view.x - EDGE))
     }

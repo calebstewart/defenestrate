@@ -68,6 +68,7 @@ that changes files.
 - `desk.rs`: their monitors on the desk at home
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
+- `clock.rs`: what time it is in here
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
 - `volume.rs`: asking the sound server how loud it is, and changing that
@@ -211,6 +212,12 @@ Each app from a card gets a process group of its own, so that Q stops all of it.
 
 `world/src/beeper.rs` has all its rules: what is kept, how long it stays up, how
 text is wrapped and what the buttons do. It knows no D-Bus.
+
+Its display and everything else in the world that tells the time ask `App::clock`.
+The event loops wake twice a second, and `App::wants_redraw` asks for a new picture
+once the minute is another than the last one shows, also after a suspend. In a headless run the clock stands still, at 10:10 unless
+`--time` or the step `time` says otherwise. What ends up on disk, such as the names
+of photos and when a file was trashed, has the computer's own time.
 
 `bus.rs` runs a `dbus-daemon` for the apps in here, with its configuration in
 memory and its socket in `$XDG_RUNTIME_DIR`. `App::launch_in` gives apps its
@@ -537,7 +544,7 @@ Whether it is time to nod off or to sleep goes by the clock, in the event loop
 (`App::doze`), as nobody asks a hidden window for pictures. All input goes through
 `App::stirred` first, which says whether it only woke you. Apps ask to keep the
 screen on with `zwp_idle_inhibit_manager_v1`. A headless run nods off only if
-`--sleep-after` or the step `nod` says so, and its alarm clock stands still.
+`--sleep-after` or the step `nod` says so.
 
 Logging out sends every window a normal close request and quits once none are
 left. An app that has not closed within a few seconds keeps you in. The bed, the

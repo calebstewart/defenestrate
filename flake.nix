@@ -53,8 +53,11 @@
 
       checks = forAllSystems (
         pkgs:
-        # Clippy and the tests are off for now. See `doCheck` in the package.
-        mkPackages pkgs
+        let
+          packages = mkPackages pkgs;
+        in
+        packages
+        // packages.defenestrate.checks
         // {
           # The tree root is explicit: the sandbox has no git checkout to find
           # it from.

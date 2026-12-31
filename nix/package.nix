@@ -3,7 +3,6 @@
   craneLib,
   pkg-config,
   makeWrapper,
-  clippy,
   dbus,
   foot,
   dejavu_fonts,
@@ -52,10 +51,6 @@ let
         "-Wl,--pop-state"
       ]
     );
-
-    # Off for now: the headless tests fail at random on a busy machine. Run clippy
-    # and the tests with cargo instead.
-    doCheck = false;
   };
 
   # Everything in Cargo.lock, compiled. It only builds again when that, a
@@ -63,10 +58,46 @@ let
   cargoArtifacts = craneLib.buildDepsOnly (
     common
     // {
-      # Without the `cargo check` it does first, which only clippy would use.
+      # Without what only the checks need.
       buildPhaseCargoCommand = "cargoWithProfile build --locked";
+      doCheck = false;
     }
   );
+
+  # The same for the checks, which are not part of the package: `nix flake check`
+  # runs them, and a program that fails them can still be built and tried.
+  checked = common // {
+    cargoArtifacts = craneLib.buildDepsOnly (common // { pname = "defenestrate-checks"; });
+  };
+  checks = {
+    clippy = craneLib.cargoClippy (
+      checked // { cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings"; }
+    );
+
+    # tests/headless.rs draws with Mesa's software renderer and types into a real
+    # terminal, neither of which the sandbox has by default. dbus has the bus for
+    # notifications, and util-linux has setsid.
+    tests = craneLib.cargoTest (
+      checked
+      // {
+        cargoTestExtraArgs = "--workspace";
+        nativeCheckInputs = [
+          dbus
+          foot
+          util-linux
+        ];
+        preCheck = ''
+          export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export LIBGL_DRIVERS_PATH=${mesa}/lib/dri
+          export GBM_BACKENDS_PATH=${mesa}/lib/gbm
+          export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+          export FONTCONFIG_FILE=${makeFontsConf { fontDirectories = [ dejavu_fonts ]; }}
+          export DEFENESTRATE_REQUIRE_HEADLESS=1
+        '';
+      }
+    );
+  };
 in
 craneLib.buildPackage (
   common
@@ -74,25 +105,7 @@ craneLib.buildPackage (
     inherit cargoArtifacts;
     nativeBuildInputs = common.nativeBuildInputs ++ [ makeWrapper ];
 
-    # tests/headless.rs draws with Mesa's software renderer and types into a real
-    # terminal, neither of which the sandbox has by default. dbus has the bus for
-    # notifications, and util-linux has setsid.
-    nativeCheckInputs = [
-      clippy
-      dbus
-      foot
-      util-linux
-    ];
-    preCheck = ''
-      export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
-      export LIBGL_ALWAYS_SOFTWARE=1
-      export LIBGL_DRIVERS_PATH=${mesa}/lib/dri
-      export GBM_BACKENDS_PATH=${mesa}/lib/gbm
-      export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
-      export FONTCONFIG_FILE=${makeFontsConf { fontDirectories = [ dejavu_fonts ]; }}
-      export DEFENESTRATE_REQUIRE_HEADLESS=1
-      cargo clippy --offline --workspace --all-targets -- -D warnings
-    '';
+    doCheck = false;
 
     # foot is the terminal of last resort, after $TERMINAL and Alacritty.
     # xdg-utils opens files from the cabinet, and dbus carries notifications.
@@ -106,7 +119,10 @@ craneLib.buildPackage (
       }
     '';
 
-    passthru.rustflags = common.env.RUSTFLAGS;
+    passthru = {
+      rustflags = common.env.RUSTFLAGS;
+      inherit checks;
+    };
 
     meta = {
       description = "A toy desktop you walk around in: directories are rooms, apps are windows on the wall";

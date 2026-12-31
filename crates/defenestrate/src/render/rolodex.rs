@@ -7,6 +7,7 @@ use super::{
     folder,
     mesh::{Colour, Mesh, rgb},
     text::{Bitmap, Text, Writer},
+    trash,
 };
 use defenestrate_world::{
     apps,
@@ -94,6 +95,8 @@ pub enum Face {
     },
     /// The beeper's screen.
     Beeper(beeper::Lines),
+    /// A paper out of the trash, smoothed out.
+    Sheet(trash::Sheet),
 }
 
 impl Face {
@@ -157,6 +160,19 @@ impl Canvas {
         path.quad_to(at.x, to.y, at.x, to.y - r);
         path.line_to(at.x, at.y + r);
         path.quad_to(at.x, at.y, at.x + r, at.y);
+        path.close();
+        if let Some(path) = path.finish() {
+            let (paint, rule) = (paint(colour), FillRule::Winding);
+            self.pixels
+                .fill_path(&path, &paint, rule, Canvas::scale(), None);
+        }
+    }
+
+    pub fn triangle(&mut self, [a, b, c]: [Vec2; 3], colour: Colour) {
+        let mut path = PathBuilder::new();
+        path.move_to(a.x, a.y);
+        path.line_to(b.x, b.y);
+        path.line_to(c.x, c.y);
         path.close();
         if let Some(path) = path.finish() {
             let (paint, rule) = (paint(colour), FillRule::Winding);
@@ -284,6 +300,7 @@ impl Painter {
                 properties,
             } => folder::spread(writer, name, *look, properties),
             Face::Beeper(lines) => beeper::screen(writer, lines),
+            Face::Sheet(sheet) => trash::sheet(writer, sheet),
         }
     }
 

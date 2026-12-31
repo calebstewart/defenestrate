@@ -67,11 +67,11 @@ pub struct Bag {
 
 /// Dice that roll the same for everyone.
 #[derive(Debug, Clone, PartialEq)]
-struct Dice(u64);
+pub(crate) struct Dice(pub(crate) u64);
 
 impl Dice {
     /// From -1 to 1.
-    fn roll(&mut self) -> f32 {
+    pub(crate) fn roll(&mut self) -> f32 {
         // SplitMix64.
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;

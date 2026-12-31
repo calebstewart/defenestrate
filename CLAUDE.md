@@ -32,8 +32,14 @@ tests that need one.
 
 - `crates/world` stays free of Wayland and GPU dependencies.
 - The user's files change only when they drop one into a filing cabinet (move or
-  copy) or into the trash can. Only `crates/defenestrate/src/disk.rs` does that.
-  It never overwrites and never deletes for good, except the original of a move
-  to another disk, once its copy is complete. Tests that reach it use temporary
-  directories and their own `XDG_DATA_HOME`.
+  copy) or into the trash can, or restore one from the trash. Only
+  `crates/defenestrate/src/disk.rs` and the module `disk/trash.rs` in it do that.
+  They never overwrite. They delete for good only what is in the trash, when the
+  user shakes the can out of the window or chooses "Delete forever", and the
+  original of a move to another disk, once its copy is complete.
+- Tests that reach the disk use temporary directories and their own
+  `XDG_DATA_HOME`, and never look for trashes on real disks. A headless run sees
+  only your home's trash and deletes nothing for good, unless `--mounts FILE`
+  lists the disks it may look on. Always give it a `HOME` and `XDG_DATA_HOME` of
+  its own before you do.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

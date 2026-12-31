@@ -59,7 +59,6 @@ pub fn room(room: &Room) -> Mesh {
         outside(&mut m, &room.outside);
     }
     cabinet(&mut m, room);
-    folder::trash(&mut m, &room.trash());
     folder::copier(&mut m, &room.copier());
 
     // Sunlight last: it is see-through, and lies over the floorboards.

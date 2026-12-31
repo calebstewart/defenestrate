@@ -96,6 +96,13 @@ impl Hands {
         self.held = item;
     }
 
+    /// Go back to what you held before the window or the file, but keep that.
+    pub fn stow(&mut self) {
+        if self.held.passing() {
+            self.held = self.before;
+        }
+    }
+
     /// The window is in your hands already: off the wall, say.
     pub fn grab_window(&mut self, id: u32) {
         self.take(Item::Window(id));

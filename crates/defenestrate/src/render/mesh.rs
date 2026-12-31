@@ -35,6 +35,13 @@ impl Colour {
         Colour(channel(16) | channel(8) | channel(0), self.1)
     }
 
+    /// Halfway to another.
+    pub fn pale(self, to: Colour) -> Colour {
+        let channel =
+            |shift: u32| (((self.0 >> shift & 0xff) + (to.0 >> shift & 0xff)) / 2) << shift;
+        Colour(channel(16) | channel(8) | channel(0), self.1)
+    }
+
     fn array(self) -> [f32; 4] {
         let channel = |shift: u32| (self.0 >> shift & 0xff) as f32 / 255.0;
         [channel(16), channel(8), channel(0), self.1]

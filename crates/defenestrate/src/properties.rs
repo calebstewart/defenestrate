@@ -50,7 +50,7 @@ pub fn properties(file: &File) -> Properties {
     all
 }
 
-fn size(bytes: u64) -> String {
+pub fn size(bytes: u64) -> String {
     let mut size = bytes as f64;
     if bytes == 1 {
         return "1 byte".into();
@@ -112,6 +112,11 @@ fn kind(path: &Path, file: FileType, dirs: &[PathBuf]) -> String {
     if let Some((_, what)) = special.into_iter().find(|(is, _)| *is) {
         return what.into();
     }
+    kind_by_name(path, dirs)
+}
+
+/// Of a regular file.
+pub fn kind_by_name(path: &Path, dirs: &[PathBuf]) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     if let Some(what) = known_kind(&name, dirs) {
         return what;

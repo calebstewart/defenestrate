@@ -156,6 +156,7 @@ impl App {
         self.bring_cards(&room.path);
         self.flights.clear();
         self.leave_files();
+        self.leave_trash();
         self.camera = travel::arrive(&room, from);
         self.notice(pretty(&room.path));
         self.watch.follow(&room.path);

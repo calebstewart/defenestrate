@@ -23,6 +23,7 @@ use crate::{
     },
     shutdown::Shutdown,
     tablet::Tablet,
+    trash::Trash,
     wayland::Protocols,
     windows::AppWindow,
 };
@@ -72,6 +73,8 @@ pub enum Subject {
     Sill,
     /// The bag at your side.
     Bag,
+    /// The floor in front of the trash can, with all that was in it.
+    Floor,
     /// The tablet, held up in front of you, while it has no window to show.
     Raised,
     /// The Rolodex, open in front of you.
@@ -137,7 +140,7 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet, a board, the Rolodex or the beeper: from (0, 0) to (1, 1).
+    /// the cabinet, a board, the Rolodex, the floor or the beeper: from (0, 0) to (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -155,6 +158,7 @@ pub struct App {
     pub launcher: Launcher,
     pub luggage: Luggage,
     pub parcels: Parcels,
+    pub trash: Trash,
     pub belt: Belt,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
@@ -244,13 +248,23 @@ impl App {
 
     /// Whether keys and mouse move you about.
     pub fn walking(&self) -> bool {
-        self.focus.walking() && self.trip.is_none() && !self.outside() && !self.ending()
+        self.focus.walking()
+            && self.trip.is_none()
+            && !self.outside()
+            && !self.ending()
+            && !self.trash.busy()
     }
 
     pub fn aimed(&self) -> Option<Aimed> {
         // With your hands full, windows, files and the bed are out of reach.
         let carrying = self.hands_full();
         let (at, way) = (self.camera.at, self.camera.forward());
+        if self.trash.in_hand() {
+            // There is only one thing to do with that.
+            let hit = aim(&self.camera, [self.room.outside])?;
+            let seen = self.room.in_sight(at, at + way * (hit.distance - 0.02));
+            return seen.then_some(Aimed::Outside);
+        }
         let mut found: Vec<(f32, Aimed)> = Vec::new();
         let exits: Vec<_> = self.room.exits().collect();
         if let Some(hit) = aim(&self.camera, exits.iter().map(|e| e.place)) {
@@ -328,6 +342,9 @@ impl App {
             && let Some(view) = self.room.at_board(self.view_size())
         {
             self.focus.resnap(&self.camera, view);
+        } else if self.focus.on() == Some(&Subject::Floor) && !self.trash.busy() {
+            let view = self.room.at_trash(self.view_size());
+            self.focus.resnap(&self.camera, view);
         }
     }
 
@@ -354,6 +371,7 @@ impl App {
             || self.launching()
             || self.unpacking()
             || self.handling_files()
+            || self.trash.moving()
             || self.beeping()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
@@ -395,11 +413,15 @@ impl App {
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
                 let up = self.raised() || *on == Subject::Rolodex;
-                !(window || up) || matches!(on, Subject::Board | Subject::Bag | Subject::Beeper)
+                !(window || up)
+                    || matches!(
+                        on,
+                        Subject::Board | Subject::Bag | Subject::Beeper | Subject::Floor
+                    )
             }),
         };
         // One Rolodex at a time.
-        let away = away || (self.sinking() && !window);
+        let away = away || (self.sinking() && !window) || self.trash.in_arms();
         self.arms.lower(away || self.hands.changing(), dt);
         if self.arms.away() {
             self.hands.swap();
@@ -409,6 +431,7 @@ impl App {
         self.work_launcher(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
+        self.work_trash(dt);
         self.work_beeper(dt);
 
         self.fly(dt);
@@ -445,7 +468,8 @@ impl App {
             }
             return Ok(());
         }
-        if self.focus.advance(&mut self.camera, dt) || !self.focus.walking() || self.ending() {
+        let moved = self.focus.advance(&mut self.camera, dt);
+        if moved || !self.focus.walking() || self.ending() || self.trash.busy() {
             return Ok(());
         }
 
@@ -530,6 +554,7 @@ impl App {
         self.launcher_contents(&mut contents, &aimed);
         self.luggage_contents(&mut contents);
         self.parcel_contents(&mut contents);
+        self.trash_contents(&mut contents);
         self.bag_contents(&mut contents);
         self.beeper_contents(&mut contents);
         if let Some(open) = self.drawer_out()
@@ -592,7 +617,9 @@ impl App {
             _ => None,
         };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
-        if self.walking() && self.ready_to_hang() {
+        if self.trash.in_hand() {
+            caption = self.stake(aimed.is_some());
+        } else if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
                 Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
@@ -636,6 +663,9 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Bag) {
             contents.pointer = Some(self.cursor * size);
             caption = self.bag_caption();
+        } else if self.focus.on() == Some(&Subject::Floor) {
+            contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
+            caption = self.floor_caption();
         } else if self.focus.on() == Some(&Subject::Raised) {
             contents.pointer = None;
         }

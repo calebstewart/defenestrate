@@ -25,6 +25,7 @@ pub mod rolodex;
 pub mod room;
 pub mod scan;
 mod search;
+pub mod trash;
 pub mod travel;
 
 pub use glam;

@@ -1,18 +1,24 @@
-//! Moving, copying and trashing files. **Nothing else in this repo changes the
-//! user's files**, and this only does when they drop one somewhere.
+//! Moving, copying and trashing files, and in `disk/trash.rs` restoring and
+//! deleting what is in the trash. **Nothing else in this repo changes the user's
+//! files**, and this only does when they drop one somewhere, restore one, or
+//! throw trash out of the window.
 //!
 //! - It never overwrites: the kernel is asked to put a file under a name only if
 //!   that is free, instead of looking first and writing then.
 //! - A half-done copy never has a name, so nobody can take it for a whole one.
 //! - It never acts on a file other than the one that was picked.
-//! - It deletes nothing for good but the original of a move to another disk, once
-//!   its copy is complete and written out.
+//! - It deletes two things for good: the original of a move to another disk, once
+//!   its copy is complete and written out, and what is in the trash when the user
+//!   empties that or picks "Delete forever".
+
+pub mod trash;
 
 use rustix::{
+    fd::BorrowedFd,
     fs::{
         Access, AtFlags, CWD, Mode, OFlags, RenameFlags, Statx, StatxFlags, Timespec, Timestamps,
         XattrFlags, access, copy_file_range, fchmod, fgetxattr, flistxattr, fsetxattr, futimens,
-        linkat, open, renameat_with, statx,
+        linkat, open, renameat_with, statx, unlinkat,
     },
     io::Errno,
     process::getuid,
@@ -64,6 +70,18 @@ pub enum Trouble {
     Stopped,
     /// It was copied to the other disk, but the original is still there too.
     Kept,
+    /// The directory it goes back to is not there.
+    NoFolder,
+    /// Nothing says where in the world it was, or nothing believable.
+    NoNote,
+    /// A directory that would have to go to another disk.
+    Across,
+    /// Another disk is mounted in it.
+    Mounted,
+    /// It is gone from the trash, but some of it still takes up room.
+    Remains,
+    /// This run was not told that it may.
+    Forbidden,
     Io(io::Error),
 }
 
@@ -85,7 +103,7 @@ impl From<Errno> for Trouble {
 type Outcome<T> = Result<T, Trouble>;
 
 /// What makes a file that file, whatever it is called and holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Identity {
     disk: (u32, u32),
     number: u64,
@@ -126,7 +144,12 @@ const WANTED: StatxFlags = StatxFlags::BASIC_STATS
 
 /// Of the thing itself, even if that is a symlink.
 fn stat(path: &Path) -> Result<Statx, Errno> {
-    statx(CWD, path, AtFlags::SYMLINK_NOFOLLOW, WANTED)
+    stat_at(CWD, path)
+}
+
+fn stat_at(dir: BorrowedFd, name: &Path) -> Result<Statx, Errno> {
+    let flags = AtFlags::SYMLINK_NOFOLLOW | AtFlags::NO_AUTOMOUNT;
+    statx(dir, name, flags, WANTED)
 }
 
 fn stat_open(file: &File) -> Result<Statx, Errno> {
@@ -214,6 +237,12 @@ impl Control {
         (done as f32 / all.max(1) as f32).min(1.0)
     }
 
+    /// How many are still to be done, if it goes by number.
+    pub fn left(&self) -> u64 {
+        let all = self.all.load(Relaxed);
+        all.saturating_sub(self.done.load(Relaxed))
+    }
+
     fn go_on(&self) -> Outcome<()> {
         if self.stopping() {
             Err(Trouble::Stopped)
@@ -236,30 +265,36 @@ fn carry_out(file: &Original, job: &Job, control: &Control) -> Outcome<PathBuf> 
 
 /// Give a file another name on the same disk, if that name is free.
 fn rename_new(from: &Path, to: &Path) -> Outcome<()> {
-    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+    rename_new_at((CWD, from), (CWD, to))
+}
+
+/// The same, with each name in an open directory.
+fn rename_new_at(from: (BorrowedFd, &Path), to: (BorrowedFd, &Path)) -> Outcome<()> {
+    let which = |(dir, name)| stat_at(dir, name).map(|stat| identity(&stat));
+    let remove = |(dir, name): (BorrowedFd, &Path)| unlinkat(dir, name, AtFlags::empty());
+    match renameat_with(from.0, from.1, to.0, to.1, RenameFlags::NOREPLACE) {
         // Some network and FUSE disks do not know that flag. A second name for
         // the file cannot replace anything either.
         Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
-            let before = identity(&stat(from)?);
-            match linkat(CWD, from, CWD, to, AtFlags::empty()) {
+            let before = which(from)?;
+            match linkat(from.0, from.1, to.0, to.1, AtFlags::empty()) {
                 Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS | Errno::INVAL) => {
                     return Err(Trouble::Unsafe);
                 }
                 result => result?,
             }
-            let which = |path| stat(path).map(|stat| identity(&stat));
             let (old, new) = (which(from), which(to));
             let both = old.is_ok() && old == new;
             if new != Ok(before) {
                 if both {
-                    let _ = fs::remove_file(to);
+                    let _ = remove(to);
                 }
                 return Err(Trouble::Replaced);
             }
             // Else someone took the old name away for us.
-            if both && let Err(error) = fs::remove_file(from) {
+            if both && let Err(error) = remove(from) {
                 // Both names are the same file, so this loses nothing.
-                let _ = fs::remove_file(to);
+                let _ = remove(to);
                 return Err(error.into());
             }
             Ok(())
@@ -686,11 +721,62 @@ fn escaped(path: &Path) -> String {
         .collect()
 }
 
+/// What the worker did, for each kind of thing there is to do.
+#[derive(Debug)]
+pub enum Report {
+    /// The job with this number. Says where the file or its copy is now.
+    File(u32, Outcome<PathBuf>),
+    /// Which of them would not go, out of how many.
+    Erased {
+        all: usize,
+        kept: Vec<(trash::Key, Trouble)>,
+    },
+    Restored(trash::Key, Outcome<PathBuf>),
+}
+
+enum Work {
+    File(u32, Original, Job),
+    Erase(Vec<trash::Thing>),
+    Restore(Box<trash::Thing>),
+}
+
 struct Task {
-    id: u32,
-    file: Original,
-    job: Job,
+    work: Work,
     control: Arc<Control>,
+}
+
+fn work_on(task: Task, may_erase: bool) -> Report {
+    match task.work {
+        Work::File(id, file, job) => {
+            let result = carry_out(&file, &job, &task.control);
+            let from = file.path.display();
+            match &result {
+                Ok(to) => tracing::info!("{job:?} of {from}: now {}", to.display()),
+                Err(why) => tracing::info!("{job:?} of {from}: {why:?}"),
+            }
+            Report::File(id, result)
+        }
+        Work::Erase(things) => {
+            let all = things.len();
+            let kept = if may_erase {
+                trash::erase(&things, &task.control)
+            } else {
+                let kept = things.iter();
+                kept.map(|t| (t.key.clone(), Trouble::Forbidden)).collect()
+            };
+            tracing::info!("deleted {} of {all} from the trash", all - kept.len());
+            Report::Erased { all, kept }
+        }
+        Work::Restore(thing) => {
+            let result = if may_erase {
+                trash::restore(&thing, &task.control)
+            } else {
+                Err(Trouble::Forbidden)
+            };
+            tracing::info!("restoring {}: {result:?}", thing.name.display());
+            Report::Restored(thing.key.clone(), result)
+        }
+    }
 }
 
 /// Does one job after another, so that none holds up the picture.
@@ -701,24 +787,13 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// `tell` hears how each job went, on another thread.
-    pub fn new(tell: impl Fn(u32, Outcome<PathBuf>) + Send + 'static) -> io::Result<Worker> {
+    /// `tell` hears how each job went, on another thread. Without `may_erase` it
+    /// leaves alone what is in the trash.
+    pub fn new(may_erase: bool, tell: impl Fn(Report) + Send + 'static) -> io::Result<Worker> {
         let (tasks, todo) = mpsc::channel::<Task>();
         let thread = thread::Builder::new().name("files".into()).spawn(move || {
             for task in todo {
-                let result = carry_out(&task.file, &task.job, &task.control);
-                match &result {
-                    Ok(to) => tracing::info!(
-                        "{:?} of {}: now {}",
-                        task.job,
-                        task.file.path.display(),
-                        to.display()
-                    ),
-                    Err(why) => {
-                        tracing::info!("{:?} of {}: {why:?}", task.job, task.file.path.display());
-                    }
-                }
-                tell(task.id, result);
+                tell(work_on(task, may_erase));
             }
         })?;
         Ok(Worker {
@@ -729,13 +804,25 @@ impl Worker {
     }
 
     pub fn start(&mut self, id: u32, file: Original, job: Job) -> Arc<Control> {
+        self.add(Work::File(id, file, job))
+    }
+
+    /// Delete these from the trash for good.
+    pub fn erase(&mut self, things: Vec<trash::Thing>) -> Arc<Control> {
+        self.add(Work::Erase(things))
+    }
+
+    /// Put this back where it was before it went in the trash.
+    pub fn restore(&mut self, thing: trash::Thing) {
+        self.add(Work::Restore(Box::new(thing)));
+    }
+
+    fn add(&mut self, work: Work) -> Arc<Control> {
         let control = Arc::new(Control::default());
         self.controls.retain(|control| control.strong_count() > 0);
         self.controls.push(Arc::downgrade(&control));
         let task = Task {
-            id,
-            file,
-            job,
+            work,
             control: control.clone(),
         };
         if let Some(tasks) = &self.tasks {
@@ -1149,8 +1236,11 @@ mod tests {
     fn works_through_its_jobs_and_stops_when_dropped() {
         let d = desk("r");
         let (tell, told) = channel();
-        let tell = move |id, result: Outcome<PathBuf>| tell.send((id, result.is_ok())).unwrap();
-        let mut worker = Worker::new(tell).unwrap();
+        let tell = move |report| match report {
+            Report::File(id, result) => tell.send((id, result.is_ok())).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        let mut worker = Worker::new(false, tell).unwrap();
         let file = look(&d.file);
         for id in 0..3 {
             worker.start(id, file.clone(), Job::Copy(d.b.clone()));

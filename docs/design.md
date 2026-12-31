@@ -106,8 +106,8 @@ and a Rolodex. Any number of windows and files can join them.
   enough. Numbers and the wheel also reach what you cannot see.
 - Both only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
-  and the rest. Only a window in your hands changes that, and a file at the
-  three places that take one.
+  and the rest. Only a window in your hands changes that, the trash can, and a
+  file at the three places that take one.
 - **The key** leaves you two seconds to think again, like the one on the hook at
   home. That one is a spare and always hangs there.
 - **A window you hold** goes into the bag when you switch. You hold one at a
@@ -400,9 +400,56 @@ disk until you let go of the file.
   a broken one cannot be copied.
 - Quitting forgets the files in your bag, which are then where they always were.
 
-Not chosen: asking before every drop, since a move can be moved back and the
-trash can be emptied or restored elsewhere; a move that replaces what is there;
-deleting for good; and directories, which are rooms.
+Not chosen: asking before every drop, since a move can be moved back and what
+is in the trash can be restored; a move that replaces what is there; deleting a
+file for good without the trash; and directories, which are rooms.
+
+### Emptying and exploring the trash
+
+Chosen from a mock-up on 2026-12-31. The can holds all of your trash: from every
+disk, whichever program put it there, and directories too. The more there is, the
+fuller it looks.
+
+| At the trash can | Result |
+| --- | --- |
+| Click | You squat and tip it out on the floor |
+| E | You pick it up |
+| Click, with a file in your hands | The file goes in |
+
+**Shaking it out of the window** empties it for good, with no further question.
+
+- Picking it up is harmless, and the bottom of the screen says how much is in it.
+  Only a click on the window, with the can in your arms, deletes anything.
+- Esc, E, right-click, the wheel, the bag or stepping away puts it back. Q, which
+  throws windows out, does nothing.
+- You lean out, crumpled paper falls, and the empty can goes back to its spot.
+- What goes is what was in it when you picked it up. Whatever lands in the trash
+  after that stays.
+
+**On the floor** everything lies in a messy pile, differently each time. Beyond
+500 things only the newest come out.
+
+- What you point at comes to the front, with its name. Click it to flatten it.
+- Space, or the button at the bottom, jiggles the pile. The wheel goes through
+  all of it, also what is buried, and Enter flattens.
+- The flattened paper says where the file was, when it was trashed, what it is
+  and how large.
+- **Dismiss**, Esc or a click beside it crumples it again. Nothing happens to the
+  file.
+- **Restore** puts it back where it was. If the name is taken, the directory is
+  gone or the disk is not there, the paper says so and stays.
+- **Delete forever** makes you stand up and toss that one out of the window. Then
+  you squat down again.
+- The buttons do nothing for the first half second, so that no double click
+  deletes anything.
+- Esc, or a click on the can, puts everything back in it and you stand up.
+
+Something that cannot be deleted stays in the trash, and you hear why. Logging
+out waits until the trash is empty. The porch shows nothing of all this.
+
+Not chosen: papers in tidy rows with pages and a search, which is easier to use
+but no fun, for a trash that is seldom looked at; a question before deleting,
+since the window and the button are clear enough; and choosing several at once.
 
 ## Visual style: cozy low-poly office
 

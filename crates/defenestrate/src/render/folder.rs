@@ -1,5 +1,4 @@
-//! Folders out of the drawer, shut and open, and the trash can and the copier
-//! that wait for them.
+//! Folders out of the drawer, shut and open, and the copier that waits for them.
 
 use super::{
     cozy::{CREAM, FADED, HIGHLIGHT, INK, WHITE, folder_colours},
@@ -11,15 +10,14 @@ use defenestrate_world::{
     machines::Machine,
     room::{Look, Place},
 };
-use glam::{Vec2, Vec3, vec2, vec3};
+use glam::{Vec2, vec2, vec3};
 use resvg::tiny_skia::Pixmap;
-use std::f32::consts::TAU;
 
-const TERRACOTTA: Colour = rgb(0xc4523a);
+pub(super) const TERRACOTTA: Colour = rgb(0xc4523a);
 /// The tab of a copy, and the rest of it.
 const COPY: Colour = rgb(0x2f5fb0);
 const COPY_CARD: Colour = rgb(0xf4f1ea);
-const PENCIL: Colour = rgb(0x8f6a4a);
+pub(super) const PENCIL: Colour = rgb(0x8f6a4a);
 
 /// A card, its tab and its edge.
 fn colours(look: Look, copy: bool) -> [Colour; 3] {
@@ -154,77 +152,6 @@ pub fn spread(
         c.rect(at, vec2(wide, 7.0), rgb(0xeadfca));
     }
     c.pixels
-}
-
-/// A tin can with some paper in it.
-pub fn trash(m: &mut Mesh, can: &Machine) {
-    const SIDES: usize = 20;
-    const RIM: Colour = rgb(0x86b3a5);
-    let middle = can.floor.middle();
-    let (wide, high) = (can.floor.size().x / 2.0 - 0.016, can.height);
-    let at = |i: usize, r: f32, y: f32| {
-        let (sin, cos) = (i as f32 / SIDES as f32 * TAU).sin_cos();
-        vec3(middle.x + cos * r, y, middle.y + sin * r)
-    };
-    let ring = |r, y| (0..SIDES).map(|i| at(i, r, y)).collect::<Vec<_>>();
-    m.polygon(&ring(wide * 0.78, 0.02), Vec3::Y, rgb(0x2c4a43));
-    for i in 0..SIDES {
-        let next = i + 1;
-        let out = (at(i, 1.0, 0.0) - at(0, 0.0, 0.0)).normalize();
-        let colour = if i % 2 == 0 { 0x4f8576 } else { 0x467a6c };
-        let low = wide * 0.76;
-        let side = |a: f32, b: f32, r: f32| {
-            [
-                at(i, r, a),
-                at(next, r, a),
-                at(next, wide, b),
-                at(i, wide, b),
-            ]
-        };
-        m.polygon(&side(0.0, high, low), out, rgb(colour));
-        // A little lighter where you look in.
-        let (far, near) = (wide - 0.004, low - 0.004);
-        let inside = [
-            at(i, near, 0.02),
-            at(next, near, 0.02),
-            at(next, far, high),
-            at(i, far, high),
-        ];
-        m.polygon(&inside, -out, rgb(0x35594f));
-        let rim = wide + 0.016;
-        let band = [
-            at(i, rim, high - 0.04),
-            at(next, rim, high - 0.04),
-            at(next, rim, high),
-            at(i, rim, high),
-        ];
-        m.polygon(&band, out, RIM);
-        let top = [
-            at(i, rim, high),
-            at(next, rim, high),
-            at(next, wide - 0.012, high),
-            at(i, wide - 0.012, high),
-        ];
-        m.polygon(&top, Vec3::Y, RIM.lit(1.1));
-    }
-    for (x, z, size, y) in [
-        (-0.05, 0.05, 0.075, 0.42),
-        (0.07, -0.04, 0.07, 0.4),
-        (-0.03, -0.08, 0.06, 0.39),
-        (0.05, 0.08, 0.06, 0.38),
-    ] {
-        // Crumpled: every side catches the light differently.
-        let centre = vec3(middle.x + x, y, middle.y + z);
-        let corner = |i: usize| {
-            let (sin, cos) = (i as f32 / 6.0 * TAU).sin_cos();
-            centre + vec3(cos, 0.35 * (i % 2) as f32 - 0.5, sin) * size
-        };
-        for i in 0..6 {
-            let light = [1.0, 0.9, 0.97, 0.86, 0.94, 0.89][i];
-            let facet = [centre + Vec3::Y * size * 0.5, corner(i), corner(i + 1)];
-            m.polygon(&facet, Vec3::Y, rgb(0xfffaee).lit(light));
-        }
-    }
 }
 
 /// How high the glass is, under the lid.

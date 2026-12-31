@@ -21,6 +21,7 @@ mod render;
 mod shutdown;
 mod sound;
 mod tablet;
+mod trash;
 mod wayland;
 mod windows;
 
@@ -31,6 +32,7 @@ use clap::Parser;
 use defenestrate_world::{
     board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, room::Room, scan::scan,
 };
+use disk::trash::Mounts;
 use glam::Vec2;
 use input::{Held, ReleaseKey};
 use smithay::{
@@ -59,6 +61,9 @@ use std::{
 /// Right-click an open folder to take its file with you. Click another room's
 /// cabinet to move it there, the trash can to throw it away, or the copier to
 /// hold a copy instead. Right-click returns it.
+///
+/// Click the trash can to go through what is in it. E picks it up. Click the
+/// window with it to empty it for good.
 ///
 /// Click a window to type in it, or Shift+click to type from where you stand.
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
@@ -114,6 +119,11 @@ struct Args {
     )]
     steps: String,
 
+    /// Disks that may have a trash of their own, one topmost directory a line. A
+    /// headless run without this looks on none, and deletes nothing for good
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    mounts: Option<PathBuf>,
+
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
     screenshot: Option<PathBuf>,
@@ -154,7 +164,19 @@ fn main() -> Result<()> {
     } else {
         Which::Own
     };
+    let may_erase = !args.headless || args.mounts.is_some();
+    let mounts = match args.mounts {
+        Some(file) => {
+            let list = std::fs::read_to_string(&file);
+            let list = list.with_context(|| format!("reading {}", file.display()))?;
+            Mounts::Only(list.lines().map(PathBuf::from).collect())
+        }
+        None if args.headless => Mounts::Only(Vec::new()),
+        None => Mounts::System,
+    };
     let setup = Setup {
+        mounts,
+        may_erase,
         bus: args.bus.unwrap_or(usual),
         sound: !args.no_beep && !args.headless,
         room,
@@ -203,6 +225,9 @@ fn find_terminal(asked: Option<String>) -> Result<Vec<String>> {
 }
 
 struct Setup {
+    mounts: Mounts,
+    /// Whether anything may be deleted from the trash.
+    may_erase: bool,
     room: Room,
     terminal: Vec<String>,
     /// Leave out the first terminal.
@@ -270,7 +295,8 @@ fn start(
     let gl = renderer.with_context(Arc::clone)?;
     let scene = render::Scene::new(&gl)?;
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
-    let parcels = parcels::Parcels::new(events.handle())?;
+    let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
+    let trash = trash::Trash::new(events.handle(), setup.mounts, &setup.room)?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
     let sound = if setup.sound {
         sound::Sound::new().ok()
@@ -314,6 +340,7 @@ fn start(
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
         parcels,
+        trash,
         belt,
         flights: Vec::new(),
         gate: None,

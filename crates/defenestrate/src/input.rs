@@ -208,7 +208,7 @@ impl App {
             } else if pressed && !locking {
                 self.porch_key(code, types);
             }
-        } else if self.asleep() || self.ending() {
+        } else if self.asleep() || self.ending() || self.trash.busy() {
             // Not now.
         } else if tapped {
             if self.focus.on().is_some() {
@@ -243,9 +243,33 @@ impl App {
             if pressed {
                 self.beeper_key(code);
             }
+        } else if self.focus.on() == Some(&Subject::Floor) {
+            if pressed {
+                self.floor_key(code);
+            }
+        } else if pressed && self.walking() && self.trash.in_hand() {
+            // Whatever else you do first takes the can back. Q does nothing, so
+            // that nobody throws it out by mistake.
+            match code {
+                KEY_ESC | KEY_E | KEY_G => self.put_can_back(),
+                KEY_T => {
+                    self.put_can_back();
+                    self.ask_for_terminal();
+                }
+                KEY_TAB => {
+                    self.put_can_back();
+                    self.open_bag();
+                }
+                KEY_R => {
+                    self.put_can_back();
+                    self.lift_beeper();
+                }
+                _ => {}
+            }
         } else if pressed && self.walking() {
             let held = self.in_hand();
-            let aimed = match self.aimed() {
+            let at = self.aimed();
+            let aimed = match at {
                 Some(Aimed::Window(id, _)) => Some(id),
                 _ => None,
             };
@@ -257,6 +281,7 @@ impl App {
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_R, _, _) => self.lift_beeper(),
                 (KEY_E, Some(_), _) => self.put_down(),
+                (KEY_E, None, None) if matches!(at, Some(Aimed::Trash)) => self.lift_can(),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
                 (KEY_E, None, None) => {
                     if let Some(id) = self.latest() {
@@ -284,7 +309,8 @@ impl App {
             | Subject::Bed
             | Subject::Bag
             | Subject::Rolodex
-            | Subject::Beeper,
+            | Subject::Beeper
+            | Subject::Floor,
         ) = self.focus.on()
         {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
@@ -296,6 +322,7 @@ impl App {
                 self.point_at_rolodex();
             }
             self.point_in_bag();
+            self.point_at_floor();
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -416,6 +443,8 @@ impl App {
             self.click_in_bag();
         } else if self.focus.on() == Some(&Subject::Beeper) {
             self.click_beeper();
+        } else if self.focus.on() == Some(&Subject::Floor) {
+            self.click_on_floor();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, _)) if self.window(id).is_none() => {
@@ -428,6 +457,7 @@ impl App {
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
+                Some(Aimed::Outside) if self.trash.in_hand() => self.empty_out(),
                 Some(Aimed::Outside) => match self.in_hand() {
                     Some(id) => self.throw_out(id),
                     None => self.climb_out(),
@@ -437,6 +467,8 @@ impl App {
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
                     if let Some(id) = self.file_in_hand() {
                         self.use_file(id, &at);
+                    } else if matches!(at, Aimed::Trash) {
+                        self.tip_out();
                     }
                 }
                 None if self.in_hand().is_some() => self.put_down(),
@@ -462,6 +494,9 @@ impl App {
         }
         if self.focus.on() == Some(&Subject::Beeper) {
             return self.beeper_wheel(y);
+        }
+        if self.focus.on() == Some(&Subject::Floor) {
+            return self.floor_wheel(y);
         }
         if self.focused().is_none() {
             return self.turn_wheel(y);

@@ -179,7 +179,7 @@ impl App {
     }
 
     /// See it fall, after what falls already.
-    fn fall_in(&mut self, item: Item) {
+    pub fn fall_in(&mut self, item: Item) {
         let last = self.luggage.falling.iter().map(|(_, time)| *time);
         let start = last.fold(APART, f32::min) - APART;
         self.luggage.falling.push((item, start.min(0.0)));
@@ -193,9 +193,9 @@ impl App {
         }
     }
 
-    /// Whether you hold a window or its card.
+    /// Whether you hold a window or its card, or the trash can.
     pub fn hands_full(&self) -> bool {
-        matches!(self.hands.held(), Item::Window(_))
+        matches!(self.hands.held(), Item::Window(_)) || self.trash.in_hand()
     }
 
     /// The windows in your bag.

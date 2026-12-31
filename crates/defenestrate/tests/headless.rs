@@ -2051,6 +2051,260 @@ fn a_file_that_was_replaced_is_left_alone() {
     }
 }
 
+/// From the entrance: to the trash can, and from there to the window.
+const CAN: &str = "wait 300; look 305 79";
+const WINDOW: &str = "look -12 -79; wait 100";
+/// Squat, flatten the only paper there is, and go to one of its buttons.
+const FLATTEN: &str = "click; wait 1600; scroll -1; key enter; wait 700";
+const RESTORE: &str = "look -74 119; wait 50";
+const DELETE: &str = "look 181 119; wait 50";
+
+impl Desk {
+    /// One with `name` in the trash, which was in the room.
+    fn with_trash(name: &str) -> Desk {
+        let desk = Desk::with_file();
+        let from = desk.path("room").join(name).display().to_string();
+        put_in_trash(&desk.path("share/Trash"), name, &from);
+        desk.put_mounts("");
+        desk
+    }
+
+    /// The only disks that it sees.
+    fn put_mounts(&self, list: &str) {
+        fs::write(self.path("mounts"), list).unwrap();
+    }
+
+    fn run_trash(&self, extra: &[&str], steps: &str) -> bool {
+        let mounts = self.path("mounts").display().to_string();
+        let all = [&["--no-terminal", "--mounts", &mounts], extra].concat();
+        self.run(&all, steps)
+    }
+
+    /// All there is in the rooms and in the trash, with what is in it.
+    fn everything(&self) -> Vec<String> {
+        fn add(top: &Path, dir: &Path, all: &mut Vec<String>) {
+            for entry in fs::read_dir(dir).into_iter().flatten().map(Result::unwrap) {
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    add(top, &path, all);
+                    continue;
+                }
+                let words = fs::read_to_string(&path).unwrap();
+                let name = path.strip_prefix(top).unwrap().display();
+                all.push(format!("{name}: {}", words.replace('\n', " ")));
+            }
+        }
+        let mut all = Vec::new();
+        for dir in ["room", "share/Trash", "disk"] {
+            add(self.tmp.path(), &self.path(dir), &mut all);
+        }
+        all.sort();
+        all
+    }
+}
+
+fn put_in_trash(trash: &Path, name: &str, from: &str) {
+    fs::create_dir_all(trash.join("files")).unwrap();
+    fs::create_dir_all(trash.join("info")).unwrap();
+    fs::write(trash.join("files").join(name), "old").unwrap();
+    let note = format!("[Trash Info]\nPath={from}\nDeletionDate=2026-12-30T10:00:00\n");
+    fs::write(trash.join(format!("info/{name}.trashinfo")), note).unwrap();
+}
+
+/// Do these at the same time, each with things of its own.
+fn each<T: Sync>(cases: &[T], check: impl Fn(&T) + Sync) {
+    std::thread::scope(|scope| {
+        for case in cases {
+            scope.spawn(|| check(case));
+        }
+    });
+}
+
+/// Whatever you do with the can in your arms puts it back, and after that the
+/// window does nothing. Only Q leaves it there.
+#[test]
+fn picking_the_trash_can_up_is_harmless() {
+    let away = "key s 900; wait 200; key w 900";
+    let put_back = [
+        "key esc",
+        "key e",
+        "right-click",
+        "scroll -1",
+        "key tab; wait 700; key esc; wait 700",
+        "key t; wait 300",
+        away,
+    ];
+    let mut cases: Vec<(&str, bool)> = put_back.iter().map(|&how| (how, false)).collect();
+    cases.extend([("wait 100", true), ("key q; wait 300", true)]);
+    each(&cases, |&(how, goes)| {
+        let desk = Desk::with_trash("old.md");
+        let before = desk.everything();
+        let steps = format!("{CAN}; key e; wait 500; {how}; {WINDOW}; click; wait 1500");
+        if !desk.run_trash(&["--terminal", "true"], &steps) {
+            return;
+        }
+        if goes {
+            assert_eq!(desk.everything(), ["room/a.md: words"], "{how}");
+        } else {
+            assert_eq!(desk.everything(), before, "{how}");
+        }
+    });
+}
+
+/// Also what is on other disks, but nothing that is only near it.
+#[test]
+fn shaking_the_can_out_empties_every_trash() {
+    let desk = Desk::with_trash("old.md");
+    let disk = desk.path("disk");
+    let uid = rustix::process::getuid().as_raw();
+    put_in_trash(&disk.join(format!(".Trash-{uid}")), "photo", "DCIM/photo");
+    put_in_trash(&disk.join(".Trash-1"), "theirs", "theirs");
+    fs::write(disk.join("photo"), "another").unwrap();
+    desk.put_mounts(&format!("{}\n", disk.display()));
+    let steps = format!("{CAN}; key e; wait 500; {WINDOW}; click; wait 1500");
+    if desk.run_trash(&[], &steps) {
+        let left = desk.everything();
+        let names: Vec<_> = left
+            .iter()
+            .filter_map(|line| line.split(':').next())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "disk/.Trash-1/files/theirs",
+                "disk/.Trash-1/info/theirs.trashinfo",
+                "disk/photo",
+                "room/a.md",
+            ]
+        );
+    }
+}
+
+/// So that nobody who tries something out loses anything.
+#[test]
+fn a_headless_run_deletes_nothing_unless_told_where() {
+    let empty = format!("key e; wait 500; {WINDOW}; click; wait 1500");
+    let delete = format!("{FLATTEN}; {DELETE}; click; wait 2500");
+    each(&[empty, delete], |how| {
+        let desk = Desk::with_trash("old.md");
+        let before = desk.everything();
+        if desk.run(NO_TERMINAL, &format!("{CAN}; {how}")) {
+            assert_eq!(desk.everything(), before);
+        }
+    });
+}
+
+/// The buttons of a flattened paper, and what does not count as a click on them.
+#[test]
+fn a_paper_goes_back_or_out_or_stays() {
+    let back = ["room/a.md: words", "room/old.md: old"];
+    let out = ["room/a.md: words"];
+    let ready = format!("click; wait 1600; {DELETE}; scroll -1; key enter");
+    let cases: [(String, Option<&[&str]>); 8] = [
+        (format!("{FLATTEN}; {RESTORE}; click"), Some(&back)),
+        (format!("{FLATTEN}; {DELETE}; click"), Some(&out)),
+        // The first of these squats, and the second does not climb out.
+        (
+            format!("click; wait 50; {FLATTEN}; {RESTORE}; click"),
+            Some(&back),
+        ),
+        // Too soon after it was flattened, and not too soon.
+        (format!("{ready}; wait 100; click; click"), None),
+        (format!("{ready}; wait 700; click"), Some(&out)),
+        (format!("{FLATTEN}; key esc; {DELETE}; click"), None),
+        (format!("{FLATTEN}; click"), None),
+        (
+            format!("{FLATTEN}; key esc; key esc; wait 600; click"),
+            None,
+        ),
+    ];
+    each(&cases, |(steps, wanted)| {
+        let desk = Desk::with_trash("old.md");
+        let before = desk.everything();
+        if desk.run_trash(&[], &format!("{CAN}; {steps}; wait 2500")) {
+            match wanted {
+                Some(wanted) => assert_eq!(desk.everything(), *wanted, "{steps}"),
+                None => assert_eq!(desk.everything(), before, "{steps}"),
+            }
+        }
+    });
+}
+
+/// A taken name keeps it in the trash.
+#[test]
+fn restoring_never_overwrites() {
+    let desk = Desk::with_trash("a.md");
+    let before = desk.everything();
+    assert_eq!(before.len(), 3);
+    let steps = format!("{CAN}; {FLATTEN}; {RESTORE}; click; wait 1000");
+    if desk.run_trash(&[], &steps) {
+        assert_eq!(desk.everything(), before);
+    }
+}
+
+/// E stows the file and takes the can. The file has nothing to do with it.
+#[test]
+fn the_can_takes_the_place_of_a_file_in_your_hands() {
+    let desk = Desk::with_trash("old.md");
+    let steps = format!("{TAKE}; look 86 36; key e; wait 500; {WINDOW}; click; wait 1500");
+    if desk.run_trash(&[], &steps) {
+        assert_eq!(desk.everything(), ["room/a.md: words"]);
+    }
+}
+
+/// Neither the window nor "Delete forever" hears a click on the porch. Both are
+/// still there once you are back in.
+#[test]
+fn nothing_leaves_the_trash_while_you_are_locked_out() {
+    let shake = format!("key e; wait 500; {WINDOW}");
+    let delete = format!("{FLATTEN}; {DELETE}");
+    let cases = [
+        (&shake, false),
+        (&shake, true),
+        (&delete, false),
+        (&delete, true),
+    ];
+    each(&cases, |(ready, back)| {
+        let desk = Desk::with_trash("old.md");
+        let before = desk.everything();
+        let mut steps = format!("{CAN}; {ready}; {LOCK}; wait 1200; click; wait 300; key e");
+        if *back {
+            steps += &format!("; key esc; {UNLOCK}; click");
+        }
+        if desk.run_trash(&[], &format!("{steps}; wait 2000")) {
+            let wanted = if *back { &before[..1] } else { &before[..] };
+            assert_eq!(desk.everything(), wanted, "{ready}, {back}");
+        }
+    });
+}
+
+/// Not how much there is, nor that you were going through it.
+#[test]
+fn the_porch_says_nothing_of_the_trash() {
+    let shots = tempfile::tempdir().unwrap();
+    let shot = |name: usize| shots.path().join(format!("{name}.png"));
+    let before = ["wait 100", "key e; wait 500", FLATTEN];
+    let ran = std::thread::scope(|scope| {
+        let runs = [0, 1, 2].map(|i| {
+            let (shot, before) = (shot(i), before[i]);
+            scope.spawn(move || {
+                let desk = Desk::with_trash("old.md");
+                if i == 0 {
+                    fs::remove_dir_all(desk.path("share/Trash")).unwrap();
+                }
+                let shot = shot.display();
+                let steps = format!("{CAN}; {before}; {LOCK}; wait 1200; screenshot {shot}");
+                desk.run_trash(&[], &steps)
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    if ran == [true; 3] {
+        assert!(same(&shot(0), &shot(1)));
+        assert!(same(&shot(0), &shot(2)));
+    }
+}
+
 /// The lit screen of the beeper.
 fn is_lcd(r: u8, g: u8, b: u8) -> bool {
     r.abs_diff(0x8e) < 6 && g.abs_diff(0xd8) < 6 && b.abs_diff(0xa2) < 6

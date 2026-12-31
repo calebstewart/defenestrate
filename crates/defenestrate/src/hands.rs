@@ -38,6 +38,9 @@ impl App {
         if !self.walking() {
             return;
         }
+        if self.trash.in_hand() {
+            return self.put_can_back();
+        }
         match self.hands.held() {
             Item::Gun => self.fire(),
             Item::Key => self.take_key(),
@@ -98,6 +101,7 @@ impl App {
                 .map_or(if by > 0 { -1 } else { 0 }, |i| i as isize);
             open.picked = Some((from + by).rem_euclid(count) as usize);
         } else if self.walking() {
+            self.put_can_back();
             self.take(along(&self.with_you(), self.hands.held(), by));
         }
     }
@@ -159,7 +163,22 @@ impl App {
         (middle.round(), size)
     }
 
-    fn at_button(&self) -> bool {
+    /// What it looks like.
+    pub fn jiggle_sign(&self) -> Sign {
+        let (middle, _) = self.jiggle_button();
+        Sign {
+            centre: middle.extend(0.0),
+            paper: if self.at_button() {
+                cozy::HIGHLIGHT
+            } else {
+                cozy::CREAM
+            },
+            ink: cozy::INK,
+            ..self.caption("Jiggle (Space)".into())
+        }
+    }
+
+    pub fn at_button(&self) -> bool {
         let (middle, size) = self.jiggle_button();
         let off = (self.cursor * self.view_size() - middle).abs();
         off.cmple(size / 2.0).all()
@@ -325,18 +344,7 @@ impl App {
         draw::bag(&mut contents.props, bag);
         let looking = self.focus.on() == Some(&Subject::Bag);
         if looking {
-            let (middle, _) = self.jiggle_button();
-            let caption = self.caption("Jiggle (Space)".into());
-            contents.captions.push(Sign {
-                centre: middle.extend(0.0),
-                paper: if self.at_button() {
-                    cozy::HIGHLIGHT
-                } else {
-                    cozy::CREAM
-                },
-                ink: cozy::INK,
-                ..caption
-            });
+            contents.captions.push(self.jiggle_sign());
         }
         for (index, thing) in bag.things.iter().enumerate() {
             // You took that one out.

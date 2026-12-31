@@ -14,6 +14,7 @@ pub mod porch;
 pub mod rolodex;
 pub mod surface;
 pub mod text;
+pub mod trash;
 
 use anyhow::{Context, Result, anyhow};
 use defenestrate_world::{

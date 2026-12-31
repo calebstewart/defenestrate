@@ -190,6 +190,7 @@ impl App {
             self.point();
         }
         self.tell_files();
+        self.trash.look();
         self.check_beeper();
         if let Some(saying) = saying {
             self.notice(saying);

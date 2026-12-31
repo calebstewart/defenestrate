@@ -19,8 +19,8 @@ travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, what you hold and the bag it comes from, the Rolodex and which
 applications are installed, the messages in the beeper and what its screen says,
-carrying and throwing windows, and where the trash can
-and the copier stand. It knows nothing about Wayland or the GPU, and has no code
+carrying and throwing windows, where the trash can and the copier stand, and how
+the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
 
 `crates/defenestrate` is the program:
@@ -30,9 +30,11 @@ that changes files.
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `hands.rs`: switching what you hold, using it, and looking into the bag
 - `luggage.rs`: the windows you have with you, and new ones dropping into the bag
-- `parcels.rs`: the files you have with you, the open folder, the trash can and
-  the copier
-- `disk.rs`: moving, copying and trashing, the only code that changes files
+- `parcels.rs`: the files you have with you, the open folder, dropping one in the
+  trash can, and the copier
+- `trash.rs`: the can in your arms or on the floor, and the papers from it
+- `disk.rs`: moving, copying and trashing. With `disk/trash.rs`, which reads the
+  trash, restores from it and deletes for good, the only code that changes files
 - `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
 - `launcher.rs`: the Rolodex, and the cards that become windows
@@ -196,7 +198,30 @@ that may go wrong. It checks nothing first that could change afterwards:
 - **The trash** follows the freedesktop.org specification, also on other disks.
   A disk that cannot have one is refused.
 
-One thread does all this in turn, and reports to the event loop. Quitting stops
+`disk/trash.rs` deletes and restores. Other programs change the trash whenever they
+like, and anyone may write to a disk that you plug in, so it trusts no name:
+
+- **Which trash.** The one in your home, and per disk `.Trash/UID` and
+  `.Trash-UID`. Each must be yours, and none of its directories a symlink. A
+  job opens them once and does everything relative to them, so nobody can swap
+  one. Between jobs nothing stays open, or the disk could not be unmounted.
+- **Notes** (`.trashinfo`) may be missing, broken or hostile. One that leads out of
+  its disk counts as missing. That thing can be deleted but not restored.
+- **Deleting** first renames the thing into the trash's `expunged/`, and looks at
+  what arrived. If it is not what you were shown, it goes back. Then its note goes,
+  and then its contents, by open directory, never through a symlink nor into
+  another mount. If something is mounted in it, it stays whole. What a crash left
+  in `expunged/` goes the next time you delete something.
+- **Restoring** is a rename that refuses a taken name. A file may go to another
+  disk, by the same careful copy as above. A directory may not.
+- **`directorysizes`** is replaced as a whole once something was deleted.
+
+Looking at the trash happens on other threads, one for each disk. They only read,
+and nobody waits for them, so a disk that hangs is just left out. inotify says
+when to look again. A real run looks on all mounted disks. A headless one knows
+only those listed in the file for `--mounts`, and without that deletes nothing.
+
+Another thread does all the changing in turn, and reports to the event loop. Quitting stops
 it between two chunks and waits for that. Nothing new starts while you are locked
 out. What was under way finishes, and you hear of it once you are back in.
 
@@ -254,8 +279,8 @@ moves the camera (`world/src/jump.rs`).
 2. A room to walk in: done
 3. A terminal to type in: done
 4. Files: done. Doors and portals that lead somewhere, signs, an openable
-   cabinet, rooms that follow changes on disk, and moving, copying and trashing
-   by hand.
+   cabinet, rooms that follow changes on disk, moving, copying and trashing by
+   hand, and going through the trash and emptying it.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
    shutting down and locking, of which the last three only pretend. A bag with

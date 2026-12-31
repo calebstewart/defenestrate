@@ -4,7 +4,7 @@
 
 use crate::{
     app::{Aimed, App, Subject},
-    disk::{Control, Job, Original, Trouble, Worker},
+    disk::{Control, Job, Original, Report, Trouble, Worker, trash::Thing},
     files::pretty,
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
@@ -95,18 +95,24 @@ pub struct Parcels {
 type Outcome = Result<PathBuf, Trouble>;
 
 impl Parcels {
-    pub fn new(events: LoopHandle<'static, App>) -> anyhow::Result<Parcels> {
-        let (sender, results) = channel::channel::<(u32, Outcome)>();
+    /// Without `may_erase`, what is in the trash stays there.
+    pub fn new(events: LoopHandle<'static, App>, may_erase: bool) -> anyhow::Result<Parcels> {
+        let (sender, results) = channel::channel::<Report>();
         events
             .insert_source(results, |event, _, app| {
-                if let channel::Event::Msg((id, result)) = event {
-                    app.carried_out(id, result);
+                let channel::Event::Msg(report) = event else {
+                    return;
+                };
+                match report {
+                    Report::File(id, result) => app.carried_out(id, result),
+                    Report::Erased { all, kept } => app.erased(all, kept),
+                    Report::Restored(key, result) => app.restored(&key, result),
                 }
             })
             .map_err(|e| anyhow::anyhow!("event loop: {e}"))?;
-        let worker = Worker::new(move |id, result| {
+        let worker = Worker::new(may_erase, move |report| {
             // Nobody listens any more once we quit.
-            let _ = sender.send((id, result));
+            let _ = sender.send(report);
         })?;
         Ok(Parcels {
             all: Vec::new(),
@@ -118,6 +124,16 @@ impl Parcels {
             sweep: None,
             untold: None,
         })
+    }
+
+    /// Delete these from the trash for good.
+    pub fn erase(&mut self, things: Vec<Thing>) -> Arc<Control> {
+        self.worker.erase(things)
+    }
+
+    /// Put this back where it was before it was trashed.
+    pub fn restore(&mut self, thing: Thing) {
+        self.worker.restore(thing);
     }
 
     fn get(&self, id: u32) -> Option<&Parcel> {
@@ -179,6 +195,13 @@ fn explain(parcel: &Parcel, job: &Job, trouble: &Trouble) -> String {
         Trouble::NoTrash => format!("The disk {name} is on has no trash"),
         Trouble::Stopped => format!("Stopped. {name} is still in {from}"),
         Trouble::Kept => format!("{name} is in {there} now, but also still in {from}"),
+        // Only for what is in the trash.
+        Trouble::NoFolder
+        | Trouble::NoNote
+        | Trouble::Across
+        | Trouble::Mounted
+        | Trouble::Remains
+        | Trouble::Forbidden => format!("{name} stays with you"),
         Trouble::Io(error) => match (error.kind(), to) {
             (io::ErrorKind::PermissionDenied, Some(dir))
                 if access(dir, Access::WRITE_OK).is_err() =>
@@ -441,12 +464,10 @@ impl App {
             match job {
                 Job::Trash => {
                     self.toss(id, self.trash_goal(), 0.0);
+                    self.trash.look();
                 }
                 Job::Move(dir) | Job::Copy(dir) if dir == self.room.path => {
-                    let front = self.room.cabinet_front();
-                    let mut into = front.centre + front.normal() * REACH * 0.55;
-                    into.y = TOP_DRAWER;
-                    if self.toss(id, Goal::Into(into), READY) {
+                    if self.toss(id, self.drawer_goal(), READY) {
                         self.parcels.dropped = Some(0.0);
                     }
                 }
@@ -457,6 +478,11 @@ impl App {
                 self.take_next_file();
             }
         }
+        self.tell(text);
+    }
+
+    /// Say what became of a file, now or once you are back in.
+    pub fn tell(&mut self, text: String) {
         if self.outside() {
             // It names your files, so not where anybody can see it.
             let before = self.parcels.untold.take().map_or(0, |(_, count)| count);
@@ -479,7 +505,9 @@ impl App {
 
     /// What keeps you from logging out, if a file does.
     pub fn unfinished(&self) -> Option<String> {
-        let parcel = self.parcels.busy()?;
+        let Some(parcel) = self.parcels.busy() else {
+            return self.trash.unfinished();
+        };
         let to = match &parcel.work.as_ref()?.job {
             Job::Move(dir) | Job::Copy(dir) => pretty(dir),
             Job::Trash => "the trash".into(),
@@ -510,6 +538,36 @@ impl App {
 
     fn trash_goal(&self) -> Goal {
         Goal::Into(self.room.trash().top() - Vec3::Y * 0.27)
+    }
+
+    fn drawer_goal(&self) -> Goal {
+        let front = self.room.cabinet_front();
+        let mut into = front.centre + front.normal() * REACH * 0.55;
+        into.y = TOP_DRAWER;
+        Goal::Into(into)
+    }
+
+    /// See a file go back where it was before it was trashed: into the cabinet, if
+    /// that is this one's.
+    pub fn fly_home(&mut self, name: String, dir: &Path, file: bool) {
+        let (goal, wait) = if file && dir == self.room.path {
+            self.parcels.dropped = Some(0.0);
+            (self.drawer_goal(), READY)
+        } else {
+            (Goal::Away, 0.0)
+        };
+        let mut from = spread(&self.camera, self.view_size());
+        from.across *= 0.4;
+        from.down = from.down.normalize() * from.across.length() * FOLDER.y / FOLDER.x;
+        let face = Face::Folder {
+            name,
+            from: pretty(dir),
+            look: Look::Plain,
+            copy: false,
+            percent: None,
+        };
+        let toss = Toss::new(from, goal, &self.camera, wait);
+        self.parcels.tosses.push((toss, face));
     }
 
     /// See it go, if it was in your hands. The file itself is dealt with
@@ -576,7 +634,7 @@ impl App {
         let here = &self.room.path;
         let Some(parcel) = self.file_in_hand().and_then(|id| self.parcels.get(id)) else {
             return match aimed {
-                Some(Aimed::Trash) => Some("Trash can: bring a file to throw it away".into()),
+                Some(Aimed::Trash) => Some(self.trash_hint()),
                 Some(Aimed::Copier) => Some("Copier: bring a file to copy it".into()),
                 _ => None,
             };
@@ -596,7 +654,9 @@ impl App {
             Some(Aimed::Cabinet) if parcel.from() == here => format!("Click to return {name}"),
             Some(Aimed::Cabinet) => format!("Click to move {name} here"),
             Some(Aimed::Trash) if parcel.copy => format!("Click to discard the copy of {name}"),
-            Some(Aimed::Trash) => format!("Click to put {name} in the trash"),
+            Some(Aimed::Trash) => {
+                format!("Click to put {name} in the trash. E to pick up the can")
+            }
             Some(Aimed::Copier) if !parcel.copy => format!("Click to copy {name}"),
             _ => return None,
         })

@@ -1392,7 +1392,15 @@ fn the_front_door_leads_into_the_foyer() {
 /// Your eyes sink, and anything opens them again. That is all it does.
 #[test]
 fn anything_jars_you_awake() {
-    let stirs = ["key b", "click", "scroll 1", "look 1 0", "key right-ctrl"];
+    let stirs = [
+        "key b",
+        "click",
+        "scroll 1",
+        "look 1 0",
+        "key right-ctrl",
+        // It peeks up.
+        "key volume-up; wait 2600",
+    ];
     each(&stirs, |stir| {
         let tmp = tempfile::tempdir().unwrap();
         let shot = |name: &str| tmp.path().join(name);
@@ -2846,6 +2854,140 @@ fn the_porch_says_nothing_of_messages() {
     let [quiet, news] = ["quiet", "news"].map(|name| shot(&format!("{name}-back.png")));
     assert_eq!(Picture::open(&quiet).share(is_lcd), 0.0);
     assert!(Picture::open(&news).share(is_lcd) > 0.01);
+}
+
+/// A light on the Walkman that is on, and its button pushed in to mute.
+fn is_lamp(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0xff) < 6 && g.abs_diff(0xb5) < 6 && b.abs_diff(0x45) < 6
+}
+
+fn is_muted(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0xff) < 6 && g.abs_diff(0x4a) < 6 && b.abs_diff(0x20) < 6
+}
+
+/// The volume keys work while you type, and no app hears of them. The Walkman
+/// shows it, for a moment.
+#[test]
+fn volume_keys_are_for_no_app() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 600; type a; key volume-up; volume-is 45;
+         type b; wait 300; screenshot {}; key mute; volume-is 45 muted; wait 200; screenshot {};
+         key volume-down 1500; volume-is 0 muted; chord right-ctrl volume-up; volume-is 5; type c;
+         wait 2600; screenshot {}",
+        shot("up.png").display(),
+        shot("muted.png").display(),
+        shot("gone.png").display(),
+    );
+    let extra = ["--volume", "40"];
+    let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+        return;
+    };
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    let on = |key: u32| format!("key {key} on Some(Window)");
+    // The app has the keyboard still, as that was no tap of the release key.
+    assert_eq!(keys, [&on(30), &on(48), &on(97), &on(46)]);
+    let share = |name: &str, what: fn(u8, u8, u8) -> bool| Picture::open(&shot(name)).share(what);
+    assert!(share("up.png", is_lamp) > 0.0005);
+    assert_eq!(share("up.png", is_muted), 0.0);
+    assert_eq!(share("muted.png", is_lamp), 0.0);
+    assert!(share("muted.png", is_muted) > 0.0005);
+    for what in [is_lamp, is_muted] {
+        assert_eq!(share("gone.png", what), 0.0);
+    }
+}
+
+/// Where the thumbwheel and the button are on the lifted Walkman, from the middle.
+const LIFT_IT: &str = "key v; wait 700";
+const WHEEL_UP: &str = "look 86 -104; click";
+const THEN_DOWN: &str = "look 0 24; click";
+const THEN_MUTE: &str = "look -48 -14; click";
+
+#[test]
+fn the_walkman_turns_and_mutes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "{LIFT_IT}; volume-is 40; {WHEEL_UP}; volume-is 45; {THEN_DOWN}; volume-is 40;
+         {THEN_MUTE}; volume-is 40 muted; key m; volume-is 40; scroll -2; volume-is 50; scroll 1;
+         volume-is 45; key up; key up; key down; volume-is 50; output Headphones 95; wait 100;
+         screenshot {}; volume 130; volume-is 130; key volume-up; volume-is 130; key volume-down;
+         volume-is 125; key w 300; {LIFT_IT}; screenshot {}; key r; wait 700; key esc; wait 700;
+         {LIFT_IT}; look -390 0; click; wait 700; screenshot {}",
+        shot("lifted.png").display(),
+        shot("away.png").display(),
+        shot("clicked-away.png").display(),
+    );
+    if !run(tmp.path(), &["--no-terminal", "--volume", "40"], &steps) {
+        return;
+    }
+    let lit = |name: &str| Picture::open(&shot(name)).share(is_lamp);
+    assert!(lit("lifted.png") > 0.001);
+    assert_eq!((lit("away.png"), lit("clicked-away.png")), (0.0, 0.0));
+}
+
+/// It is not in the finder, though the keys still work.
+#[test]
+fn the_camera_does_not_see_the_walkman() {
+    let desk = Desk::new();
+    let (shot, home) = (desk.path("finder.png"), desk.path("home"));
+    let steps = format!(
+        "{TAKE_CAMERA}; {RAISE}; key volume-up; volume-is 100; wait 500; screenshot {}",
+        shot.display()
+    );
+    let extra = ["--no-terminal", "--volume", "95"];
+    if run_from(Some(&home), Some(&home), &extra, &steps) {
+        assert_eq!(Picture::open(&shot).share(is_lamp), 0.0);
+    }
+}
+
+/// On the porch you see what you do. Asleep it stays dark, and nothing wakes you.
+#[test]
+fn locked_out_you_can_still_turn_it_down() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 300; {LOCK_UP}; key volume-down; volume-is 85; wait 500; screenshot {}; wait 2500;
+         screenshot {}; key mute; volume-is 85 muted; key mute; volume-is 85; {UNLOCK}; {LOCK};
+         wait 9000; key volume-down; volume-is 80; wait 700; screenshot {}; key b; wait 700;
+         screenshot {}",
+        shot("porch.png").display(),
+        shot("still.png").display(),
+        shot("asleep.png").display(),
+        shot("clock.png").display(),
+    );
+    let extra = ["--no-terminal", "--volume", "90"];
+    if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+        return;
+    }
+    let lit = |name: &str| Picture::open(&shot(name)).share(is_lamp);
+    assert!(lit("porch.png") > 0.0005);
+    assert_eq!((lit("still.png"), lit("asleep.png")), (0.0, 0.0));
+    let plain = |name: &str| {
+        let picture = Picture::open(&shot(name)).0;
+        picture.chunks(4).all(|p| p == &picture[..4])
+    };
+    assert!(plain("asleep.png") && !plain("clock.png"));
+}
+
+/// Unless it has one to pretend with, a headless run has no volume. Yours stays as
+/// it is.
+#[test]
+fn headless_runs_leave_the_volume_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A sound server that must not be asked.
+    let socket = tmp.path().join("native");
+    let server = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let set = [("PULSE_SERVER", format!("unix:{}", socket.display()).into())];
+    for extra in [&["--no-terminal"][..], &["--no-terminal", "--volume", "5"]] {
+        let steps = "key volume-up; key mute; key v; wait 700; scroll 1; wait 200";
+        if run_with(Some(tmp.path()), None, &set, extra, steps) {
+            let error = server.accept().unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        }
+    }
 }
 
 /// The whole protocol, with an app on the bus that the program makes.

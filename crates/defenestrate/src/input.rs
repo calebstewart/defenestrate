@@ -6,6 +6,7 @@ use crate::{
     beeper::KEY_R,
     hands::{KEY_1, KEY_5},
     sound::Noise,
+    walkman::{KEY_V, volume_key},
 };
 use defenestrate_world::{cabinet::flick, hands::Item};
 use glam::{Vec2, vec2};
@@ -132,6 +133,11 @@ impl App {
     pub fn input(&mut self, event: Event) {
         self.stale = true;
         match event {
+            // These are nobody else's, wherever you are and whatever has the keyboard.
+            Event::Key { code, pressed } if let Some(press) = volume_key(code) => {
+                self.held.tapping = false;
+                self.volume_key(press, pressed);
+            }
             Event::Key { code, pressed } => self.key(code, pressed),
             Event::Motion { x, y } => self.motion(x, y),
             Event::Button { code, pressed } => self.button(code, pressed),
@@ -141,6 +147,7 @@ impl App {
                     // Keycodes are the kernel's plus 8, by X11 tradition.
                     self.key(key.raw() - 8, false);
                 }
+                self.stop_turning();
                 self.held.keys.clear();
                 self.refused = None;
                 self.held.tapping = false;
@@ -252,6 +259,10 @@ impl App {
             if pressed {
                 self.beeper_key(code);
             }
+        } else if self.focus.on() == Some(&Subject::Walkman) {
+            if pressed {
+                self.walkman_key(code);
+            }
         } else if self.focus.on() == Some(&Subject::Floor) {
             if pressed {
                 self.floor_key(code);
@@ -278,6 +289,10 @@ impl App {
                     self.put_can_back();
                     self.lift_beeper();
                 }
+                KEY_V => {
+                    self.put_can_back();
+                    self.lift_walkman();
+                }
                 _ => {}
             }
         } else if pressed && self.holding_up() && matches!(code, KEY_ESC | KEY_E | KEY_Q) {
@@ -299,6 +314,7 @@ impl App {
                 (KEY_TAB, _, _) => self.open_bag(),
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_R, _, _) => self.lift_beeper(),
+                (KEY_V, _, _) => self.lift_walkman(),
                 (KEY_1..=KEY_5, _, _) => self.draw_gun(code),
                 (KEY_E, Some(_), _) => self.put_down(),
                 (KEY_E, None, None) if matches!(at, Some(Aimed::Trash)) => self.lift_can(),
@@ -333,6 +349,7 @@ impl App {
             | Subject::Bag
             | Subject::Rolodex
             | Subject::Beeper
+            | Subject::Walkman
             | Subject::Floor,
         ) = self.focus.on()
         {
@@ -472,6 +489,8 @@ impl App {
             self.click_in_bag();
         } else if self.focus.on() == Some(&Subject::Beeper) {
             self.click_beeper();
+        } else if self.focus.on() == Some(&Subject::Walkman) {
+            self.click_walkman();
         } else if self.focus.on() == Some(&Subject::Floor) {
             self.click_on_floor();
         } else if self.walking() {
@@ -534,6 +553,9 @@ impl App {
         }
         if self.focus.on() == Some(&Subject::Beeper) {
             return self.beeper_wheel(y);
+        }
+        if self.focus.on() == Some(&Subject::Walkman) {
+            return self.walkman_wheel(y);
         }
         if self.focus.on() == Some(&Subject::Floor) {
             return self.floor_wheel(y);

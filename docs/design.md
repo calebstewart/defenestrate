@@ -17,6 +17,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [New windows](#new-windows)
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
+  - [The Walkman](#the-walkman)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
@@ -311,6 +312,46 @@ covering what you type in with all four lines, or never with anything but the
 light; passing on everything but notifications to the desktop's bus, listening in
 on that, or taking over only while nothing else shows notifications.
 
+### The Walkman
+
+Chosen from an interactive mock-up, on 2026-12-31.
+
+Beside the beeper hangs a blue and silver cassette player. It is the volume of the whole
+computer, not only of the world. The volume and mute keys of the keyboard work it wherever
+you are, and no app gets those.
+
+- **Its top strip** has all that matters: ten lights for the level, an orange button that
+  mutes, and a thumbwheel. Muted, the button stays in and glows, and the lights go dull but
+  still show the level you come back to.
+- **A volume key** makes that strip peek up, until two seconds after the last press. It never
+  takes the keyboard, and covers the edge of a window only if there is no room below it.
+- **V**, while you walk, lifts it in front of you. The label on the tape says where the sound
+  comes out. The wheel, the up and down arrows and clicks on the thumbwheel turn it, and M
+  or the button mutes. Esc, V, Tab, the release key or a click beside it puts it away.
+- **A step** is 5%, up to 100%. If another program went further the last light is red, and
+  quieter goes down from there. Louder unmutes, quieter does not. A held key repeats.
+- **It is always the real volume,** also when another program changes it or you plug in
+  headphones. It does not come up for those.
+- Each step clicks, so that you hear how loud it is now.
+
+| Where you are | What a volume key does |
+| --- | --- |
+| In the room, whatever you do there | Works, and it peeks up |
+| Looking through the camera or the camcorder | Works, but you do not see it |
+| On the porch | Works, and it peeks up without a click. It says nothing of your apps |
+| Nodding off | Works, and wakes you |
+| Asleep | Works. It stays dark, without the alarm clock |
+
+- Locked, your apps play on, and you can silence them without a password. So can anyone who
+  walks by, or make them louder.
+- Nested in another desktop, that usually takes these keys first and shows a bar of its own.
+- Without a sound server its lights are out, and words say that none answers.
+
+Not chosen: a wheel on the beeper; a hi-fi at home, which is a walk away; a radio in the bag;
+yellow, which draws the eye beside what you type in; a bar across the middle, as desktops
+have; more than 100%, which distorts; clicking a light to jump there, where a slip could be
+very loud; play and stop buttons; and passing the keys on to apps.
+
 ### The home room
 
 Your home directory is a normal room with a bedroom built onto the back, 4 m
@@ -558,7 +599,7 @@ your bag. They are back there each time you start.
   the time and the date. That is in the video too. Before the tape runs it says
   STBY. The battery loses a bar every half hour and never runs out.
 - **What they see** is the world: with the camera or the camcorder at your eye not
-  your hands, your bag or the beeper, and never the crosshair or the words at the
+  your hands, your bag, the beeper or the Walkman, and never the crosshair or the words at the
   bottom.
 - **A tape goes on** when you lower the camcorder or put it in your bag, and films
   what you see. A red dot and a counter at the top left of the screen remind you,
@@ -600,6 +641,7 @@ Everything looks and works the same, except:
 - Super is the release key.
 - Ctrl+Alt+F1 to F12 show another terminal. The world stands still until you are back,
   and you do not nod off meanwhile.
+- The volume keys are ours, as there is no desktop to take them.
 - Ctrl+Alt+Backspace quits at once, wherever you are, without asking your apps. It is
   for when something is wrong. The way to leave is still the front door.
 - Every display that is plugged in has a monitor on the desk at home. If the one you
@@ -844,7 +886,7 @@ recordings, and a few made for this.
 | The camera | A shutter, and the motor that pushes the photo out |
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
-| Buttons, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| Buttons, the volume, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |
@@ -860,12 +902,12 @@ recordings, and a few made for this.
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
   dialogs. You do those all day.
-- `--no-sound` turns all of it off, and `--no-beep` only the beeper. The desktop's
-  mixer shows it as one stream, for anything finer.
+- `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what
+  [the Walkman](#the-walkman) does. A mixer shows it as one stream, for anything finer.
 
 Not chosen: music, room tone or birds outside; left and right, or real 3D audio,
-as you face nearly everything you use; a volume of its own, which the desktop has
-already; a click for every key in an app, which would lag behind your real
+as you face nearly everything you use; a volume for the world alone, which any mixer
+has; a click for every key in an app, which would lag behind your real
 keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
 electronic ticks for buttons. The drawers are of desks, as no filing cabinet
 turned up.

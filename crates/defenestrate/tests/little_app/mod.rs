@@ -70,6 +70,8 @@ struct State {
     log: File,
     /// Ask before closing, the first time.
     stubborn: bool,
+    /// Hang for good when asked to close.
+    hangs: bool,
     /// Grows by a byte for each frame it may draw.
     frames: Option<File>,
     /// Gets a line for each size it is asked to be.
@@ -87,6 +89,7 @@ pub fn run(
     frames: Option<File>,
     sizes: Option<File>,
     plays: bool,
+    hangs: bool,
 ) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
@@ -105,6 +108,7 @@ pub fn run(
         keys_on: None,
         log,
         stubborn,
+        hangs,
         frames,
         sizes,
         hidden: false,
@@ -297,6 +301,14 @@ impl Dispatch<XdgToplevel, ()> for State {
             xdg_toplevel::Event::Close => {
                 let part = shown.part;
                 state.say(format!("asked to close {part:?}"));
+                if state.hangs {
+                    // Until whoever started us is gone.
+                    let parent = std::os::unix::process::parent_id();
+                    while std::os::unix::process::parent_id() == parent {
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    std::process::exit(0);
+                }
                 if part == Part::Dialog {
                     state.close(Part::Dialog);
                 } else if std::mem::take(&mut state.stubborn) {

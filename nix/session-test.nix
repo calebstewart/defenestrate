@@ -1,6 +1,7 @@
 # The session on a virtual computer: a screen, a keyboard and a mouse of its own.
-# `nix build .#session-test` leaves pictures of its screen in result/. It cannot
-# be suspended, so that is for a real computer.
+# `nix build .#session-test` leaves pictures of its screen in result/. Its devices
+# cannot sleep, and its graphics card does not survive an attempt, so waking up is
+# for a real computer. It can be turned off, which comes last.
 {
   testers,
   defenestrate,
@@ -55,8 +56,8 @@ testers.runNixOSTest {
         machine.succeed(f"echo '{args}' > /home/alice/new")
         machine.succeed("mv /home/alice/new /home/alice/go")
 
-    def said(text):
-        machine.wait_until_succeeds(f"grep -q '{text}' {LOG}", timeout=10)
+    def said(text, within=10):
+        machine.wait_until_succeeds(f"grep -q '{text}' {LOG}", timeout=within)
 
     def ended(status, within=10):
         machine.wait_until_succeeds("test -e /home/alice/ended", timeout=within)
@@ -159,6 +160,60 @@ testers.runNixOSTest {
         machine.sleep(1)
         machine.screenshot("12-hung")
 
+    # From the entrance of the home room to the button. The pointer acceleration
+    # makes about twice as much of these steps.
+    def to_the_button():
+        start("/home/alice")
+        said("showing 1280x800")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(3)
+        for _ in range(4):
+            for _ in range(20):
+                machine.send_monitor_command("mouse_move 10 0")
+            # Or it loses some.
+            machine.sleep(1)
+        machine.send_monitor_command("mouse_move 0 14")
+        machine.sleep(1)
+
+    def click():
+        machine.send_monitor_command("mouse_button 1")
+        machine.send_monitor_command("mouse_button 0")
+        machine.sleep(1)
+
+    with subtest("A program keeps the computer on"):
+        machine.succeed(
+            "systemd-inhibit --what=shutdown --who=Cook --why='A cake is in the oven'"
+            " sleep 1000 >/dev/null 2>&1 &"
+        )
+        machine.wait_until_succeeds("systemd-inhibit --list | grep -q Cook", timeout=10)
+        to_the_button()
+        machine.screenshot("13-at-the-button")
+        click()
+        said("May(Off, No(.*Cook: A cake is in the oven")
+        machine.screenshot("14-cover")
+        click()
+        machine.screenshot("15-the-cake")
+        machine.succeed("pgrep -u alice foot")
+        machine.succeed("pkill -f '^sleep 1000'")
+
+    with subtest("It goes dark before a suspend, and says if there was none"):
+        # Stops every program for 5 seconds, and leaves the devices alone.
+        machine.succeed("echo freezer > /sys/power/pm_test")
+        machine.succeed("systemctl suspend")
+        said("the computer: Sleeping")
+        said("the computer: Woken { slept: false }", within=20)
+        machine.sleep(1)
+        machine.screenshot("16-not-suspended")
+        for key in ["x", "ret"]:
+            machine.send_key(key)
+        machine.sleep(3)
+
     machine.copy_from_machine("/home/alice/.local/state/defenestrate", "")
+
+    with subtest("The button turns the computer off"):
+        machine.screenshot("17-up-again")
+        click()
+        click()
+        machine.wait_for_shutdown()
   '';
 }

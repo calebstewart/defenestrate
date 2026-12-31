@@ -36,6 +36,10 @@ A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 
+`--power-log FILE` gives a headless run something that stands in for the computer: it
+writes down `off` and `sleep`. The step `power` says what it is like, such as
+`power refuses A cake is in the oven`, `power battery` or `power lid`.
+
 ## Rules
 
 - `crates/world` stays free of Wayland and GPU dependencies.
@@ -52,4 +56,7 @@ tests that need one.
   only your home's trash and deletes nothing for good, unless `--mounts FILE`
   lists the disks it may look on. Always give it a `HOME` and `XDG_DATA_HOME` of
   its own before you do.
+- Only a session turns off or suspends the computer. The code for it is in
+  `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
+  way to make one. Never try it on a real computer yourself, only in `session-test`.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

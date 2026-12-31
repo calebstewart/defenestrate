@@ -41,9 +41,10 @@ walls. To close one, you throw it out of the window.
 
 > [!WARNING]
 > **This is just a silly toy.** The goal is to be funny, not useful. The lock
-> protects nothing, and shutting down only pretends to. Your files are real,
-> though: move one to another cabinet or drop it in the trash can, and that
-> happens on disk too.
+> protects nothing. Your files are real, though: move one to another cabinet or
+> drop it in the trash can, and that happens on disk too. In a window, shutting
+> down and sleeping only pretend. With `--session` they turn off and suspend your
+> computer.
 
 ## 🚪 Come in
 
@@ -72,7 +73,8 @@ cargo run -- ~/some/directory
 
 It can also run without a desktop around it. This is new and rough: log in on another
 terminal with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd>, and add `-- --session`.
-<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once.
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once. There, jumping out of the window turns the computer
+off, and the bed suspends it. Waking it up takes no password.
 
 So far it has only been tried on NixOS. Apps that need X11 do not work.
 

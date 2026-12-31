@@ -192,6 +192,8 @@ enum Message {
     Order(Order, Instant),
     /// There is a stream now, or not.
     Connected(Result<PlaybackStream>),
+    /// The computer slept, and the server may have gone meanwhile.
+    Slept,
 }
 
 /// What the world plays its sounds on.
@@ -276,6 +278,14 @@ impl Sounds {
 
     pub fn back_inside(&self) {
         self.outside.set(false);
+    }
+
+    /// The computer slept. Whatever stream there was may be dead, so the next
+    /// noise asks for a new one at once.
+    pub fn slept(&self) {
+        if let Some(queue) = &self.queue {
+            let _ = queue.try_send(Message::Slept);
+        }
     }
 
     /// Have a tape hear everything from now on, until `stop_recording`.
@@ -688,6 +698,13 @@ impl Player {
         }
     }
 
+    fn slept(&mut self) {
+        if !matches!(self.line, Line::Dialling(_)) {
+            lock(&self.mixer).voices.clear();
+            self.line = Line::Closed(Instant::now());
+        }
+    }
+
     fn connected(&mut self, result: Result<PlaybackStream>) {
         match result {
             Ok(stream) => {
@@ -755,6 +772,7 @@ impl Player {
             match message {
                 Ok(Message::Order(order, since)) => self.take(order, since),
                 Ok(Message::Connected(result)) => self.connected(result),
+                Ok(Message::Slept) => self.slept(),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }

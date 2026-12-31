@@ -16,6 +16,7 @@ use crate::{
     lock::Porch,
     luggage::Luggage,
     parcels::Parcels,
+    power::Power,
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
         home::{bed_outline, button_label, key_label, window_label},
@@ -207,6 +208,8 @@ pub struct App {
     pub bedroom: Bedroom,
     pub porch: Porch,
     pub shutdown: Shutdown,
+    /// The computer, if this is more than a game to it.
+    pub power: Power,
     /// You have logged out. It is time to stop.
     pub quit: bool,
 
@@ -232,7 +235,7 @@ const RESIZED: Duration = Duration::from_millis(200);
 const MOVED: Duration = Duration::from_millis(500);
 
 /// A sentence starts with it.
-fn capital(text: &str) -> String {
+pub fn capital(text: &str) -> String {
     let mut all = text.chars();
     let first = all.next().into_iter().flat_map(char::to_uppercase);
     first.chain(all).collect()
@@ -280,7 +283,10 @@ impl App {
 
     /// Whether to call that again soon.
     pub fn settling(&self) -> bool {
-        self.moving.is_some() || self.resized.is_some() || self.displays_settling()
+        self.moving.is_some()
+            || self.resized.is_some()
+            || self.displays_settling()
+            || self.doze.leaving()
     }
 
     fn rescale(&mut self) {
@@ -503,6 +509,7 @@ impl App {
             let gl = self.renderer.with_context(Arc::clone)?;
             let view = self.porch_view();
             self.scene.draw(&gl, self.view, &view, &contents, None)?;
+            self.doze.drawn();
             // Only now, so that the first picture is plain dark.
             self.wait_outside(dt);
             return Ok(());

@@ -541,6 +541,7 @@ fn little_app() {
         let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
         let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
         let plays = env::var_os("LITTLE_APP_PLAYS").is_some();
+        let hangs = env::var_os("LITTLE_APP_HANGS").is_some();
         little_app::run(
             File::create(log).unwrap(),
             stubborn,
@@ -548,6 +549,7 @@ fn little_app() {
             frames,
             sizes,
             plays,
+            hangs,
         );
     }
 }
@@ -1153,6 +1155,183 @@ fn the_button_only_pretends() {
     assert_eq!(there("dark-2.png").share(black), 1.0);
     assert!(there("lit-2.png").share(is_grass) > 0.3);
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+}
+
+/// Everything a computer was told that is none.
+fn told(log: &Path) -> String {
+    let told = fs::read_to_string(log).unwrap();
+    told.lines().collect::<Vec<_>>().join(" ")
+}
+
+/// How often the little app was asked to close.
+fn closings(log: &[String]) -> usize {
+    log.iter().filter(|l| *l == "asked to close Window").count()
+}
+
+/// Given a computer, both ways out close the apps, and only then turn it off. It
+/// stays black after that.
+#[test]
+fn shutting_down_closes_the_apps_and_then_the_computer() {
+    let cases = [
+        format!("{AT_THE_WINDOW}; click; wait 900; click"),
+        format!("{AT_THE_BUTTON}; click; wait 700; click"),
+    ];
+    each(&cases, |click| {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = |name: &str| tmp.path().join(name);
+        let (told_to, black_shot) = (path("told"), path("black.png"));
+        let extra = ["--power-log", &told_to.display().to_string()];
+        let steps = format!(
+            "windows 1; wait 300; {click}; windows 0; wait 6000; screenshot {}",
+            black_shot.display()
+        );
+        let log = little_app_with(tmp.path(), Some("room"), false, &extra, &steps);
+        if let Some(log) = log {
+            assert_eq!(closings(&log), 1, "{click}");
+            assert_eq!(told(&told_to), "off", "{click}");
+            assert!(black(&black_shot) > 0.95, "you woke up: {click}");
+        }
+    });
+}
+
+/// Whatever is in the way, the computer is not told, or you wake up again, and
+/// you are never left in the dark.
+#[test]
+fn a_shutdown_can_be_called_off() {
+    struct Case {
+        what: &'static str,
+        stubborn: bool,
+        steps: &'static str,
+        closings: usize,
+        told: &'static str,
+    }
+    let case = |what, stubborn, steps, closings, told| Case {
+        what,
+        stubborn,
+        steps,
+        closings,
+        told,
+    };
+    let cases = [
+        case("a question", true, "click; windows 2; wait 5000", 1, ""),
+        case(
+            "no leave",
+            false,
+            "power refuses A lock; click; wait 5000; windows 1",
+            0,
+            "",
+        ),
+        case(
+            "no answer",
+            false,
+            "power mute; click; wait 5000; windows 1",
+            0,
+            "",
+        ),
+        case(
+            "Esc while it goes dark",
+            false,
+            "click; windows 0; wait 1000; key esc; wait 4000",
+            1,
+            "",
+        ),
+        case(
+            "the release key",
+            false,
+            "click; windows 0; wait 1000; key right-ctrl; wait 4000",
+            1,
+            "",
+        ),
+        case(
+            "it will not after all",
+            false,
+            "power fails It is broken; click; windows 0; wait 7000",
+            1,
+            "off",
+        ),
+    ];
+    each(&cases, |case| {
+        let what = case.what;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = |name: &str| tmp.path().join(name);
+        let (told_to, shot) = (path("told"), path("shot.png"));
+        let extra = ["--power-log", &told_to.display().to_string()];
+        let steps = format!(
+            "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 700; {}; screenshot {}",
+            case.steps,
+            shot.display()
+        );
+        let log = little_app_with(tmp.path(), Some("room"), case.stubborn, &extra, &steps);
+        if let Some(log) = log {
+            assert_eq!(closings(&log), case.closings, "{what}: {log:?}");
+            assert_eq!(told(&told_to), case.told, "{what}");
+            assert!(black(&shot) < 0.5, "in the dark after {what}");
+        }
+    });
+}
+
+/// An app that has hung keeps you in once, and the next time no more.
+#[test]
+fn a_hung_app_is_left_behind_the_second_time() {
+    let again = "look 0 0; click; wait 700; click; wait 8000";
+    each(&[("", ""), (again, "off")], |(again, wanted)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let told_to = tmp.path().join("told");
+        fs::write(tmp.path().join("set"), "export LITTLE_APP_HANGS=1").unwrap();
+        let extra = ["--power-log", &told_to.display().to_string()];
+        let steps = format!(
+            "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 700; click; wait 5500; {again}"
+        );
+        if little_app_with(tmp.path(), Some("room"), false, &extra, &steps).is_some() {
+            assert_eq!(told(&told_to), *wanted);
+        }
+    });
+}
+
+/// The bed suspends the computer once you have snored, and nodding off only on
+/// battery. Whoever asked, it goes dark before that, and the clock is there after.
+#[test]
+fn sleeping_suspends_the_computer() {
+    let bed = format!("wait 300; {TO_SLEEP}");
+    let slept = "sleep ready";
+    let cases = [
+        (format!("{bed}; wait 6500"), slept, true),
+        // Not while the clock is there, but once it has gone.
+        (format!("{bed}; wait 3000; key esc; wait 4000"), "", true),
+        (
+            format!("{bed}; wait 3000; key esc; wait 23500"),
+            slept,
+            true,
+        ),
+        (format!("{bed}; wait 2000; {UNLOCK}; wait 5000"), "", false),
+        (format!("power refuses A lock; {bed}; wait 6500"), "", false),
+        (format!("power restless; {bed}; wait 6500"), slept, true),
+        (format!("{LOCK}; wait 5000"), "", false),
+        (format!("power battery; {LOCK}; wait 5000"), slept, true),
+        ("wait 300; power lid; wait 1000".into(), "ready", true),
+    ];
+    each(&cases, |(steps, wanted, clock)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
+        let log = told_to.display().to_string();
+        let extra = [
+            "--no-terminal",
+            "--power-log",
+            &log,
+            "--suspend-after",
+            "2s",
+        ];
+        let steps = format!("{steps}; screenshot {}", shot.display());
+        if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+            // Again on battery, as nobody touches anything.
+            let told = told(&told_to);
+            let first = told.split(' ').take(2).collect::<Vec<_>>().join(" ");
+            assert_eq!(first, *wanted, "{steps}");
+            let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
+            let shown = Picture::open(&shot).share(dial) > 0.02;
+            assert_eq!(shown, *clock, "{steps}");
+        }
+    });
 }
 
 /// At home too, what you carry goes out of the window and you do not. The next

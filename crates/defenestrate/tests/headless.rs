@@ -355,6 +355,21 @@ fn with_little_app_and_home(
     stubborn: bool,
     steps: &str,
 ) -> Option<Vec<String>> {
+    little_app_with(tmp, home, stubborn, &[], steps)
+}
+
+/// The same, but it only opens once you raise the tablet, and on that.
+fn with_little_app_on_tablet(tmp: &Path, stubborn: bool, steps: &str) -> Option<Vec<String>> {
+    little_app_with(tmp, Some("room"), stubborn, &["--no-terminal"], steps)
+}
+
+fn little_app_with(
+    tmp: &Path,
+    home: Option<&str>,
+    stubborn: bool,
+    extra: &[&str],
+    steps: &str,
+) -> Option<Vec<String>> {
     let home = home.map(|home| tmp.join(home));
     let log = tmp.join("log");
     let app = tmp.join("app");
@@ -372,7 +387,7 @@ fn with_little_app_and_home(
     let room = tmp.join("room");
     fs::create_dir_all(room.join("a")).unwrap();
     let terminal = format!("sh {}", app.display());
-    let extra = ["--terminal", &terminal];
+    let extra = [&["--terminal", &terminal], extra].concat();
     let ran = run_from(Some(&room), home.as_deref(), &extra, steps);
     ran.then(|| {
         let log = fs::read_to_string(log).unwrap();
@@ -985,6 +1000,266 @@ fn turning_back_closes_nothing() {
                 let wood = |r: u8, g: u8, b: u8| r > 200 && r > g && g > b;
                 let inside = Picture::open(&shot(tmp.path())).share(wood);
                 assert!(inside > 0.3, "after {back} you are not back in: {inside}");
+            });
+        }
+    });
+}
+
+/// From the gun to the tablet, and up with it.
+const TABLET: &str = "scroll 1; scroll 1; click";
+/// At the door to `a`, from the entrance of a room with only that.
+const AT_A: &str = "look -191 23";
+
+/// The tablet's screen is as sharp as a window you snapped to, whichever way
+/// you look.
+#[test]
+fn the_tablet_is_pixel_for_pixel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "wait 200; look 137 -61; {TABLET}; windows 1; wait 3000; screenshot {}",
+        shot.display()
+    );
+    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    if run(
+        tmp.path(),
+        &["--no-terminal", "--terminal", terminal],
+        &steps,
+    ) {
+        assert_eq!(Picture::open(&shot).red_extent(), (660, 420));
+    }
+}
+
+/// The key locks where the gun would go through a door, and takes you back to
+/// just where you were, still holding it. From any room.
+#[test]
+fn the_key_locks_from_any_room() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    fs::create_dir(&a).unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; {AT_A}; scroll 1; wait 3200; screenshot {}; click; screenshot {}; wait 500;
+         key esc; wait 1200; wait 3000; screenshot {};
+         key g; wait 2500; screenshot {}; {UNLOCK}; scroll -1; click; room {}",
+        shot("before.png").display(),
+        shot("first.png").display(),
+        shot("back.png").display(),
+        shot("locked.png").display(),
+        a.display(),
+    );
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    let first = Picture::open(&shot("first.png")).0;
+    let plain = first.chunks(4).all(|p| p == &first[..4]);
+    assert!(plain, "the first picture shows something");
+    assert!(same(&shot("before.png"), &shot("back.png")), "you moved");
+    assert!(!same(&shot("before.png"), &shot("locked.png")));
+}
+
+/// A window you type in gets Tab and the wheel. Neither changes what you hold:
+/// the gun still clicks doors afterwards.
+#[test]
+fn a_window_gets_tab_and_the_wheel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500; key tab; scroll 1; wait 100;
+         key right-ctrl; wait 500; look 90 0; {AT_A}; click; room {}",
+        tmp.path().join("room/a").display()
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert!(log.iter().any(|l| l == "key 15 on Some(Window)"), "{log:?}");
+}
+
+/// The bag is a look down and back up, to exactly where you looked. What you
+/// take from it is in your hands.
+#[test]
+fn the_bag_gives_you_what_you_pick() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 3000; screenshot {};
+         key tab; wait 700; screenshot {}; key tab; wait 700; screenshot {};
+         key tab; wait 100; key 1; wait 3500; screenshot {};
+         key tab; wait 700; look -900 0; scroll -1; key enter; wait 700; screenshot {}",
+        shot("before.png").display(),
+        shot("bag.png").display(),
+        shot("after.png").display(),
+        shot("gun.png").display(),
+        shot("window.png").display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    let blue = |name| Picture::open(&shot(name)).share(is_blue);
+    assert!(blue("bag.png") > 0.005, "the window is not in the bag");
+    assert!(!same(&shot("before.png"), &shot("bag.png")));
+    assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
+    assert_eq!(blue("gun.png"), 0.0);
+    assert!(same(&shot("before.png"), &shot("window.png")));
+}
+
+/// Tucked away, a window comes along unseen, and E brings it out before it
+/// hangs it up. Nothing closes it, not even jumping out of the window.
+#[test]
+fn a_window_can_be_tucked_away() {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let steps = format!(
+                "windows 1; wait 300; look -90 0; key e; scroll 1; wait 600; screenshot {};
+                 look 90 0; {AT_A}; click; room {}; windows 1; key q; wait 300;
+                 key e; wait 600; screenshot {}; key e; look 0 0; wait 200; screenshot {}",
+                shot("tucked.png").display(),
+                tmp.path().join("room/a").display(),
+                shot("held.png").display(),
+                shot("hung.png").display(),
+            );
+            let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+                return;
+            };
+            let blue = |name| Picture::open(&shot(name)).share(is_blue);
+            assert_eq!(blue("tucked.png"), 0.0);
+            assert!((0.05..0.2).contains(&blue("held.png")));
+            assert!(blue("hung.png") > 0.01);
+            assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+        });
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let steps = format!(
+                "windows 1; wait 300; look -59 0; key e; scroll 1; look 59 0;
+                 {AT_THE_WINDOW}; click; wait 1500; screenshot {}; click; wait 5500; windows 1",
+                shot("sill.png").display(),
+            );
+            let home = Some("room");
+            let Some(log) = with_little_app_and_home(tmp.path(), home, false, &steps) else {
+                return;
+            };
+            assert!(lawn(&shot("sill.png")) > 0.25, "you are not at the window");
+            assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+        });
+    });
+}
+
+/// One shell, which stays where it was started while you go elsewhere. After it
+/// ends, the next starts where you are then.
+#[test]
+fn the_tablet_keeps_its_shell() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    fs::create_dir(&a).unwrap();
+    let steps = format!(
+        "wait 200; {AT_A}; {TABLET}; windows 1; wait 700;
+         type x=kept; key enter; wait 100; key right-ctrl; wait 100;
+         scroll 1; click; room {}; wait 200; scroll -1; click; wait 500;
+         type echo $x $PWD > {out}/one; key enter; wait 200; type exit; key enter; windows 0;
+         click; windows 1; wait 700; type echo $x $PWD > {out}/two; key enter; wait 300",
+        a.display(),
+        out = tmp.path().display(),
+    );
+    if !run(tmp.path(), &["--no-terminal", "--terminal", FOOT], &steps) {
+        return;
+    }
+    let read = |name: &str| fs::read_to_string(tmp.path().join(name)).unwrap();
+    let room = tmp.path().canonicalize().unwrap();
+    assert_eq!(read("one").trim(), format!("kept {}", room.display()));
+    assert_eq!(read("two").trim(), room.join("a").to_str().unwrap());
+}
+
+/// Locking in the middle of typing on the tablet hides it at once, and gives
+/// it back with the keyboard. G raises it without typing a g.
+#[test]
+fn locks_while_you_type_on_the_tablet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; scroll 1; scroll 1; key g; windows 1; wait 3200; type a; screenshot {};
+         {LOCK}; screenshot {}; wait 600; type hunter2; wait 300; screenshot {};
+         key esc; {UNLOCK}; screenshot {}; type b; wait 200",
+        shot("before.png").display(),
+        shot("first.png").display(),
+        shot("locked.png").display(),
+        shot("after.png").display(),
+    );
+    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+        return;
+    };
+    let first = Picture::open(&shot("first.png")).0;
+    let plain = first.chunks(4).all(|p| p == &first[..4]);
+    assert!(plain, "the first picture shows something");
+    assert!(Picture::open(&shot("before.png")).share(is_blue) > 0.3);
+    assert_eq!(Picture::open(&shot("locked.png")).share(is_blue), 0.0);
+    assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(
+        keys,
+        [
+            "key 30 on Some(Window)",
+            "key 97 on Some(Window)",
+            "key 48 on Some(Window)",
+        ]
+    );
+}
+
+/// Menus and dialogs work on it as they do on a wall, and as sharply.
+#[test]
+fn menus_and_dialogs_open_on_the_tablet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; look 77 90; {TABLET}; windows 1; wait 600; click; wait 200; screenshot {};
+         look 100 60; click; wait 200; look -60 -60;
+         type d; windows 2; wait 500; screenshot {}; type a;
+         look 220 0; click; wait 300; type b; wait 200",
+        shot("menu.png").display(),
+        shot("dialog.png").display(),
+    );
+    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+        return;
+    };
+    let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
+    assert!(
+        (29_800.0..=30_000.0).contains(&menu),
+        "{menu} pixels of menu"
+    );
+    let dialog = Picture::open(&shot("dialog.png")).red() * SCREEN;
+    assert!((59_500.0..=60_000.0).contains(&dialog), "{dialog} pixels");
+    assert!(log.iter().any(|l| l == "click on Some(Menu)"), "{log:?}");
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(
+        keys,
+        [
+            "key 32 on Some(Window)",
+            "key 30 on Some(Dialog)",
+            "key 48 on Some(Window)",
+        ]
+    );
+}
+
+/// Logging out asks what is on the tablet to close too.
+#[test]
+fn logging_out_asks_the_tablet_too() {
+    std::thread::scope(|scope| {
+        for stubborn in [false, true] {
+            scope.spawn(move || {
+                let tmp = tempfile::tempdir().unwrap();
+                let end = if stubborn {
+                    "windows 2; wait 1000; windows 2"
+                } else {
+                    "wait 1000; logged-out"
+                };
+                let steps = format!(
+                    "wait 200; {TABLET}; windows 1; wait 500; key right-ctrl; scroll 1;
+                     look 1428 0; click; {end}"
+                );
+                let log = with_little_app_on_tablet(tmp.path(), stubborn, &steps);
+                let asked = |l: &&String| *l == "asked to close Window";
+                assert!(log.is_none_or(|log| log.iter().filter(asked).count() == 1));
             });
         }
     });

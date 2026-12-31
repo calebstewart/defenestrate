@@ -3,6 +3,7 @@
 use crate::{
     files::Watch,
     gun::{Bolt, Gate},
+    hands::OpenBag,
     home::Rest,
     input::Held,
     lift::Holding,
@@ -17,6 +18,7 @@ use crate::{
         text::Text,
     },
     shutdown::Shutdown,
+    tablet::Tablet,
     wayland::Protocols,
     windows::AppWindow,
 };
@@ -29,6 +31,7 @@ use defenestrate_world::{
     carry::{Arms, Flight},
     focus::Focus,
     gun::Spot,
+    hands::{Hands, Item},
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
 };
@@ -63,6 +66,10 @@ pub enum Subject {
     Bed,
     /// The way down from the home room's window.
     Sill,
+    /// The bag at your side.
+    Bag,
+    /// What you hold up in front of you, while it has no window to show.
+    Raised,
 }
 
 /// What the crosshair is on.
@@ -127,8 +134,13 @@ pub struct App {
     pub popups: PopupManager,
     /// The open menu, if it asked for all clicks and keys.
     pub menu: Option<PopupGrab<App>>,
-    /// What you carry moves with these.
+    /// What you hold moves with these.
     pub arms: Arms,
+    pub hands: Hands,
+    pub bag: Option<OpenBag>,
+    /// How often you have looked in the bag.
+    pub tosses: u64,
+    pub tablet: Tablet,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, surface::Flat)>,
 
@@ -222,7 +234,9 @@ impl App {
 
     pub fn aimed(&self) -> Option<Aimed> {
         // With your hands full, windows, files and the bed are out of reach.
-        let carrying = self.carrying().is_some();
+        let carrying = self.hands.held() == Item::Window;
+        // The key and the tablet take every click. E and Q still reach windows.
+        let busy = matches!(self.hands.held(), Item::Key | Item::Tablet);
         let (at, way) = (self.camera.at, self.camera.forward());
         let mut found: Vec<(f32, Aimed)> = Vec::new();
         let exits: Vec<_> = self.room.exits().collect();
@@ -253,6 +267,9 @@ impl App {
             let hit = bed.and_then(|bed| bed.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Bed)));
         }
+        if busy {
+            found.retain(|(_, aimed)| matches!(aimed, Aimed::Window(..)));
+        }
         let nearest = found.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
         // A wall that hides the nearest hides everything beyond it too.
         nearest
@@ -277,7 +294,10 @@ impl App {
 
     /// The view square in front of a window.
     pub fn facing(&self, window: &AppWindow) -> Camera {
-        let place = self.face(window);
+        self.facing_place(self.face(window))
+    }
+
+    pub fn facing_place(&self, place: Place) -> Camera {
         let pixels = place.size * PIXELS_PER_METRE * self.scale as f32;
         Camera::facing(&self.room, &place, pixels.round(), self.view_size())
     }
@@ -312,6 +332,8 @@ impl App {
             || self.flying()
             || self.shooting()
             || self.living()
+            || self.rummaging()
+            || self.raising()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -344,17 +366,22 @@ impl App {
             0.0
         };
         self.arms.walk(walked, dt);
+        self.check_hands();
         let ride = self.trip.as_ref().and_then(Journey::ride);
-        // The gun is in the way more often than a window is.
-        let gun = self.carrying().is_none();
+        // Anything else is in the way more often than a window is.
+        let window = self.hands.held() == Item::Window;
         let away = match ride {
-            Some(ride) => gun || ride.hands_down(),
-            None => self
-                .focus
-                .on()
-                .is_some_and(|on| gun || *on == Subject::Board),
+            Some(ride) => !window || ride.hands_down(),
+            None => self.focus.on().is_some_and(|on| {
+                !(window || self.raised()) || matches!(on, Subject::Board | Subject::Bag)
+            }),
         };
-        self.arms.lower(away, dt);
+        self.arms.lower(away || self.hands.changing(), dt);
+        if self.arms.away() {
+            self.hands.swap();
+        }
+        self.rummage(dt);
+        self.work_tablet(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -475,6 +502,9 @@ impl App {
         contents.signs = self.door_signs();
         self.lift_contents(&mut contents);
         self.gun_contents(&mut contents);
+        self.hands_contents(&mut contents);
+        self.tablet_contents(&mut contents);
+        self.bag_contents(&mut contents);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -528,7 +558,7 @@ impl App {
             _ => None,
         };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
-        if self.walking() && self.carrying().is_some_and(|w| w.thrown.is_none()) {
+        if self.walking() && self.in_hand().is_some_and(|w| w.thrown.is_none()) {
             let hint = match aimed {
                 Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
@@ -545,7 +575,7 @@ impl App {
         caption = caption.or(leaving.map(str::to_owned));
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);
-            let ndc = self.camera.view_projection(size).project_point3(at);
+            let ndc = self.eye().view_projection(size).project_point3(at);
             contents.pointer = Some(vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * size);
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             contents.pointer = Some(self.cursor * size);
@@ -558,6 +588,11 @@ impl App {
             });
         } else if let Some(Subject::Board | Subject::Bed) = self.focus.on() {
             contents.pointer = Some(self.cursor * size);
+        } else if self.focus.on() == Some(&Subject::Bag) {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.bag_caption();
+        } else if self.focus.on() == Some(&Subject::Raised) {
+            contents.pointer = None;
         }
         let riding = self.trip.as_ref().and_then(Journey::ride);
         if self.focus.on() == Some(&Subject::Board) || riding.is_some_and(|r| !r.arrived()) {
@@ -690,7 +725,7 @@ impl App {
         let time = self.time();
         // Apps in other rooms rest until you come back, as they all do while
         // you are out.
-        let seen = self.here().filter(|_| !self.outside());
+        let seen = self.here().filter(|w| !self.outside() && !self.put_away(w));
         for window in seen {
             window
                 .window
@@ -710,18 +745,18 @@ impl App {
     }
 
     /// Open a terminal in this room's directory.
-    pub fn open_terminal(&mut self) {
+    pub fn open_terminal(&mut self) -> Option<u32> {
         let Some((program, args)) = self.terminal.split_first() else {
             self.notice("No terminal found");
-            return;
+            return None;
         };
         let mut command = Command::new(program);
         command.args(args);
-        self.launch(command);
+        self.launch(command)
     }
 
-    /// Start a program in this room. False if it would not start.
-    pub fn launch(&mut self, mut command: Command) -> bool {
+    /// Start a program in this room. Returns its process, if it would start.
+    pub fn launch(&mut self, mut command: Command) -> Option<u32> {
         command
             .current_dir(&self.room.path)
             .env("WAYLAND_DISPLAY", &self.socket)
@@ -731,13 +766,14 @@ impl App {
             .env_remove("XDG_ACTIVATION_TOKEN");
         match command.spawn() {
             Ok(child) => {
+                let pid = child.id();
                 self.children.push((child, self.room.path.clone()));
-                true
+                Some(pid)
             }
             Err(error) => {
                 let program = command.get_program().display();
                 self.notice(format!("Could not start {program}: {error}"));
-                false
+                None
             }
         }
     }

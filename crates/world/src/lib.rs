@@ -6,12 +6,14 @@
 //! side walls.
 
 pub mod aim;
+pub mod bag;
 pub mod board;
 pub mod cabinet;
 pub mod camera;
 pub mod carry;
 pub mod focus;
 pub mod gun;
+pub mod hands;
 pub mod home;
 pub mod jump;
 pub mod lift;

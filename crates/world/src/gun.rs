@@ -183,6 +183,10 @@ fn on_floor(room: &Room, at: Vec3) -> Spot {
     Spot::Floor(vec3(on.x, OFF_FLOOR, on.y))
 }
 
+/// From end to end, and from the foot of its grip to its top.
+const LONG: f32 = 0.195;
+const HIGH: f32 = 0.133;
+
 /// How the gun is turned and where, while you hold it.
 ///
 /// In its own terms x is to its right, y up, and z out of its muzzle.
@@ -195,6 +199,17 @@ pub struct Grip {
 }
 
 impl Grip {
+    /// Lying on its side, this large.
+    pub fn lying(on: &Quad) -> Grip {
+        let (ahead, up) = (on.across / LONG, -on.down / HIGH);
+        Grip {
+            at: on.centre - ahead * 0.0775 + up * 0.0085,
+            right: on.down.cross(on.across).normalize_or(Vec3::Y) * ahead.length(),
+            up,
+            ahead,
+        }
+    }
+
     pub fn point(&self, own: Vec3) -> Vec3 {
         self.at + self.right * own.x + self.up * own.y + self.ahead * own.z
     }

@@ -61,9 +61,9 @@ and floor numbers, which would change with every new directory.
 
 Chosen from a third mock-up, on 2026-12-30.
 
-- With empty hands you hold the gun. Right-click or G fires it, so a left click
-  that just misses a window never opens a portal. It is out of the way while you
-  type, browse the cabinet, ride the lift or carry a window.
+- You start with the gun in your hands. Right-click or G fires it, so a left
+  click that just misses a window never opens a portal. It is out of the way
+  while you type, browse the cabinet or ride the lift.
 - Its portal leads home, to the entrance of the home room. It is a ragged
   magenta swirl with a small house in it, and has no sign, so that it cannot be
   mistaken for a symlink. It is not one: nothing is written to disk.
@@ -71,11 +71,63 @@ Chosen from a third mock-up, on 2026-12-30.
   It opens in the floor too, because a full room has no such wall left.
 - It stays open until you fire again. The other end is in the foyer, signed with
   where it leads back to.
-- A window you carry comes along: fire first, then pick it up.
+- A window you carry comes along: fire first, then pick it up, or switch to the
+  gun and back.
 - A new door that needs its place closes it. At home the gun only fizzles.
 
 Not chosen: seeing home through the portal, which means drawing a second room
 every frame; and a house-shaped hole, more an icon than a portal.
+
+### What you hold
+
+Chosen from a sixth mock-up, on 2026-12-30.
+
+You have three things with you from the start: the portal gun, a key and a
+tablet. A window you carry is the fourth.
+
+| In hand | Left click | Right-click or G |
+| --- | --- | --- |
+| Gun | Touches the room: doors, windows, the cabinet | Fires |
+| Key | Locks | Locks |
+| Tablet | Raises it to type | Raises it to type |
+| Window | Hangs it up, or throws it out of the real window | Nothing |
+
+- **The wheel** goes from one to the next and round again. What you hold drops
+  out of view and the next comes up. Passing something never uses it.
+- **Tab** makes you look down into the bag at your side, where everything lies as
+  it happened to fall: differently each time, but never quite buried. Click
+  something, or press its number, and you look up with it in your hands. The
+  wheel and Enter work too. Tab, Esc or the release key looks up again, to
+  exactly where you looked before.
+- Both only work while you walk. A window you type in gets Tab and the wheel.
+- With the key or the tablet out, a click never reaches the room, so doors and
+  the rest lose their outline. Windows keep theirs, because E and Q still work.
+  You can still walk through a door.
+- **The key** leaves you two seconds to think again, like the one on the hook at
+  home. That one is a spare and always hangs there.
+- **A window you carry** is tucked away when you switch. E brings it back, and E
+  again hangs it. You can still only carry one. Tucked away, Q does not throw it.
+
+**The tablet** has one terminal in it, which goes where you go.
+
+- Raised, it is as large and as sharp as a window you snapped to, but you stay
+  where you stand. The release key lowers it.
+- The terminal starts the first time you raise it, in the room you are in. After
+  that it keeps its shell, wherever you go. What you start from it hangs on the
+  wall of the room you are in by then.
+- When its shell exits the screen goes dark. The next one starts where you are.
+- It stays on the tablet: it cannot be hung up or thrown out. T is for terminals
+  on the wall.
+- Locking hides it with everything else, and gives it back as it was. Logging out
+  asks it to close.
+
+The bag has room for more: the application launcher is to go in it too.
+
+Not chosen: a tray, or a bag with a pocket for everything, which is tidier but
+less silly; a ring around the crosshair, more a game's menu than a thing in the
+world; a laptop, whose keyboard would take a third of the lines; only right-click
+using what you hold, unlike the key on the hook; a shell for each room; and
+picking the key and the tablet up at home first.
 
 ### The home room
 
@@ -144,7 +196,7 @@ behind the glass, which could show what is on your screen.
 
 Chosen from a fourth mock-up, on 2026-12-30.
 
-- **Defenestrate yourself.** With empty hands, click the home room's window and
+- **Defenestrate yourself.** With the gun in your hands, click the home room's window and
   you climb up to it. Click again and you jump, past the floors below, towards a
   mattress on the lawn. The picture closes in a circle before you land.
 - **The big red button** is the plain way, on the knob side of the front door
@@ -155,8 +207,9 @@ Chosen from a fourth mock-up, on 2026-12-30.
   back or look away. A double click counts as one, and walking into either does
   nothing.
 - What you hold decides what the window does. A window in your hands is thrown
-  out, as anywhere. Other rooms' windows are shut, without steps or a sign, and
-  with empty hands they do nothing.
+  out, as anywhere. One in your bag stays there while you jump. The key and the
+  tablet do what they do anywhere. Other rooms' windows are shut, without steps
+  or a sign, and without a window in your hands they do nothing.
 - For now it only pretends. Your apps stay open, and after a moment of black you
   wake up in bed.
 - Once Defenestrate runs as a session of its own, the second click asks every

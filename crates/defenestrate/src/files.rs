@@ -256,7 +256,7 @@ impl App {
         if let Some((program, args)) = opener.split_first() {
             let mut command = Command::new(program);
             command.args(args).arg(&file.path);
-            if self.launch(command) {
+            if self.launch(command).is_some() {
                 self.notice(format!("Opening {}", file.name.display()));
             }
         }
@@ -285,11 +285,21 @@ impl App {
     }
 }
 
-fn parent_of(pid: u32) -> Option<u32> {
+pub fn parent_of(pid: u32) -> Option<u32> {
+    u32::try_from(stat(pid, 1)?).ok()
+}
+
+/// When a process started, in no particular unit.
+pub fn start_of(pid: u32) -> Option<u64> {
+    stat(pid, 19)
+}
+
+/// One of the numbers the kernel keeps on a process, counting from its state.
+fn stat(pid: u32, which: usize) -> Option<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The name comes second, in brackets, and may itself hold brackets.
     let (_, rest) = stat.rsplit_once(')')?;
-    rest.split_whitespace().nth(1)?.parse().ok()
+    rest.split_whitespace().nth(which)?.parse().ok()
 }
 
 #[cfg(test)]

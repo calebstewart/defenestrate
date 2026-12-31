@@ -16,8 +16,13 @@ It runs as a window on a Wayland desktop:
   Shift+click      the same, from where you stand
   Tap Right Ctrl   stop typing; tap again to get the mouse back
   T                open a terminal
-  Right-click, G   fire the portal gun: it opens a way home, and back again
-  E                pick up a window, and hang it up again
+  Wheel            switch what you hold: the portal gun, a key or a tablet
+  Tab              look in your bag, and click what you want to hold
+  Right-click, G   use it: the gun opens a way home, and back again, the key
+                   locks, and the tablet has a terminal that goes where you go.
+                   A left click uses the key and the tablet too
+  E                pick up a window, and hang it up again; if you switched to
+                   something else, it brings the window back first
   Q                throw a window out, which closes it
 
 Your home directory has a bed to lie down in, which only pretends to put the

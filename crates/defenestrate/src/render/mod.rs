@@ -2,6 +2,7 @@
 
 pub mod cozy;
 pub mod gun;
+pub mod hands;
 pub mod home;
 pub mod lift;
 pub mod mesh;

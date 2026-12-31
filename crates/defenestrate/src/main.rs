@@ -4,12 +4,14 @@ mod app;
 mod backend;
 mod files;
 mod gun;
+mod hands;
 mod home;
 mod input;
 mod lift;
 mod lock;
 mod render;
 mod shutdown;
+mod tablet;
 mod wayland;
 mod windows;
 
@@ -17,7 +19,7 @@ use anyhow::{Context, Result, bail};
 use app::App;
 use clap::Parser;
 use defenestrate_world::{
-    board::Board, camera::Camera, carry::Arms, focus::Focus, room::Room, scan::scan,
+    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, room::Room, scan::scan,
 };
 use glam::Vec2;
 use input::{Held, ReleaseKey};
@@ -261,6 +263,10 @@ fn start(
         popups: PopupManager::default(),
         menu: None,
         arms: Arms::default(),
+        hands: Hands::default(),
+        bag: None,
+        tosses: 0,
+        tablet: tablet::Tablet::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,

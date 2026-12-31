@@ -8,6 +8,7 @@ use crate::{
 use defenestrate_world::{
     camera::Camera,
     gun::{Spot, shoot},
+    hands::Item,
     room::{Place, Room},
     scan,
     travel::{Journey, Trip},
@@ -41,9 +42,8 @@ pub struct Bolt {
 }
 
 impl App {
-    /// The gun is in your hands whenever nothing else is.
     fn armed(&self) -> bool {
-        self.carrying().is_none()
+        self.hands.held() == Item::Gun
     }
 
     pub fn fire(&mut self) {
@@ -167,7 +167,7 @@ impl App {
             let grown = (gate.age / OPEN).min(1.0);
             draw::portal(m, &spot.quad(), end, grown, self.time().as_secs_f32());
         }
-        if !self.armed() || self.arms.away() {
+        if self.hands.shown() != Item::Gun || self.arms.away() {
             return;
         }
         let grip = self.arms.grip(&self.camera, self.kick);

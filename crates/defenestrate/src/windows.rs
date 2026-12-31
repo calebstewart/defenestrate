@@ -2,15 +2,17 @@
 //! them up, hanging them elsewhere and throwing them out.
 
 use crate::{
-    app::{App, Id},
+    app::{App, Id, Subject},
     render::{HANG, Leaf, surface},
+    tablet,
 };
 use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
+    hands::Item,
     room::{HEIGHT, PIXELS_PER_METRE, Place},
 };
-use glam::{Vec2, vec2};
+use glam::{Vec2, Vec3, vec2};
 use smithay::{
     desktop::{
         PopupKind, PopupManager, PopupUngrabStrategy, Window, utils::bbox_from_surface_tree,
@@ -44,8 +46,10 @@ pub enum Spot {
     Wall(usize),
     /// A dialog, in front of the window it belongs to.
     Over(Id),
-    /// In your hands.
+    /// In your hands, or in your bag.
     Carried,
+    /// On the tablet.
+    Tablet,
 }
 
 pub struct AppWindow {
@@ -124,7 +128,7 @@ impl App {
         self.windows.iter().find(|w| w.id == id)
     }
 
-    fn window_mut(&mut self, id: Id) -> Option<&mut AppWindow> {
+    pub fn window_mut(&mut self, id: Id) -> Option<&mut AppWindow> {
         self.windows.iter_mut().find(|w| w.id == id)
     }
 
@@ -137,12 +141,12 @@ impl App {
     pub fn hung(&self) -> impl Iterator<Item = &AppWindow> {
         self.here().filter(|window| {
             let drawn = window.picture.is_some() || matches!(window.spot, Spot::Wall(_));
-            drawn && self.root(window).spot != Spot::Carried
+            drawn && !matches!(self.root(window).spot, Spot::Carried | Spot::Tablet)
         })
     }
 
     /// The window a dialog belongs to in the end, or a window itself.
-    fn root<'a>(&'a self, window: &'a AppWindow) -> &'a AppWindow {
+    pub fn root<'a>(&'a self, window: &'a AppWindow) -> &'a AppWindow {
         let mut at = window;
         // Bounded, in case an app manages to make a circle.
         for _ in 0..16 {
@@ -159,6 +163,12 @@ impl App {
 
     pub fn carrying(&self) -> Option<&AppWindow> {
         self.windows.iter().find(|w| w.spot == Spot::Carried)
+    }
+
+    /// The window you carry, unless you hold something else for now.
+    pub fn in_hand(&self) -> Option<&AppWindow> {
+        self.carrying()
+            .filter(|_| self.hands.held() == Item::Window)
     }
 
     fn is_taken(&self, room: &Path, slot: usize) -> bool {
@@ -206,6 +216,7 @@ impl App {
         let root = self.root(window);
         let mut place = match root.spot {
             Spot::Wall(slot) => self.slot(slot),
+            Spot::Tablet => tablet::SCREEN,
             _ => self.slot(0),
         };
         let mut depth = 0;
@@ -226,15 +237,27 @@ impl App {
 
     /// The window's face, which hangs a little off the wall.
     pub fn face(&self, window: &AppWindow) -> Place {
-        self.place(window).raised(HANG)
+        let place = self.place(window);
+        let root = self.root(window);
+        if root.spot == Spot::Tablet && root.id != window.id {
+            // You cannot step back from the tablet to see a dialog sharply, so
+            // that is smaller by as much as it is nearer.
+            let screen = self.face(root);
+            let eye = self.facing_place(screen).at;
+            let size = place.size;
+            return Place { size, ..screen }.nearer(eye, place.centre.z);
+        }
+        place.raised(HANG)
     }
 
     /// Ask a window to be the size of its spot.
     fn fit(&self, window: &AppWindow) {
-        let Spot::Wall(slot) = window.spot else {
-            return;
+        let place = match window.spot {
+            Spot::Wall(slot) => self.slot(slot),
+            Spot::Tablet => tablet::SCREEN,
+            _ => return,
         };
-        let size = (self.slot(slot).size * PIXELS_PER_METRE).round();
+        let size = (place.size * PIXELS_PER_METRE).round();
         let toplevel = window.toplevel();
         toplevel.with_pending_state(|state| {
             state.size = Some((size.x as i32, size.y as i32).into());
@@ -258,12 +281,17 @@ impl App {
     pub fn add_window(&mut self, toplevel: ToplevelSurface, pid: Option<u32>) {
         let room = pid.and_then(|pid| self.room_of(pid));
         let room = room.unwrap_or_else(|| self.room.path.clone());
-        let slot = self.free_slot(&room);
+        let (room, spot) = if self.is_for_tablet(pid) {
+            (self.room.path.clone(), Spot::Tablet)
+        } else {
+            let slot = self.free_slot(&room);
+            (room, Spot::Wall(slot))
+        };
         let window = AppWindow {
             id: self.next_id,
             pid,
             room,
-            spot: Spot::Wall(slot),
+            spot,
             window: Window::new_wayland_window(toplevel),
             picture: None,
             last: None,
@@ -377,6 +405,12 @@ impl App {
 
     /// A window has something to show for the first time.
     fn opened(&mut self, id: Id) {
+        if self.window(id).is_some_and(|w| w.spot == Spot::Tablet) {
+            if self.focus.on() == Some(&Subject::Raised) {
+                self.select(id, Vec2::splat(0.5), true);
+            }
+            return;
+        }
         let Some(Spot::Over(parent)) = self.window(id).map(|w| w.spot) else {
             return;
         };
@@ -419,10 +453,17 @@ impl App {
                 }
                 .quad(),
             ),
-            Spot::Carried => Some(self.arms.hold(&self.camera, window.size)),
-            Spot::Over(_) => None,
+            // Tucked away, it goes unseen.
+            Spot::Carried => self
+                .in_hand()
+                .map(|_| self.arms.hold(&self.camera, window.size)),
+            // The screen only goes dark.
+            Spot::Tablet | Spot::Over(_) => None,
         };
         let window = self.windows.remove(index);
+        if window.spot == Spot::Carried {
+            self.lose_window();
+        }
         if window.room == self.room.path
             && let (Some(from), Some(picture)) = (from, window.picture.or(window.last))
         {
@@ -449,6 +490,7 @@ impl App {
         let root = self.root(window).id;
         if let Some(window) = self.window_mut(root) {
             window.spot = Spot::Carried;
+            self.hands.grab_window();
         }
         self.stale = true;
     }
@@ -472,16 +514,17 @@ impl App {
             if let Some(window) = self.window(id) {
                 self.fit(window);
             }
+            self.lose_window();
         }
         self.stale = true;
     }
 
-    /// What you carry comes along to another room, dialogs and all.
+    /// What you carry, and what is on your tablet, comes along to another room, dialogs and all.
     pub fn bring_along(&mut self, room: &Path) {
         let coming: Vec<Id> = self
             .windows
             .iter()
-            .filter(|w| self.root(w).spot == Spot::Carried)
+            .filter(|w| matches!(self.root(w).spot, Spot::Carried | Spot::Tablet))
             .map(|w| w.id)
             .collect();
         for window in &mut self.windows {
@@ -534,29 +577,16 @@ impl App {
     pub fn leaves(&self) -> Vec<Leaf> {
         let mut leaves = Vec::new();
         for window in self.hung() {
-            let (face, pixels) = (self.face(window), window.pixels());
-            for (i, menu) in window.menus.iter().enumerate() {
-                let from = vec2(menu.at.loc.x as f32, menu.at.loc.y as f32);
-                let size = vec2(menu.at.size.w as f32, menu.at.size.h as f32);
-                let place = Place {
-                    centre: face.point((from + size / 2.0) / pixels),
-                    size: size / PIXELS_PER_METRE,
-                    ..face
-                };
-                let out = MENU + MENU_STEP * i as f32;
-                leaves.push(Leaf {
-                    quad: place.nearer(self.camera.at, out).quad(),
-                    texture: menu.picture.id(),
-                    framed: false,
-                });
-            }
+            leaves.extend(self.menu_leaves(window, self.camera.at));
         }
         leaves.extend(self.flights.iter().map(|(flight, picture)| Leaf {
             quad: flight.quad(),
             texture: picture.id(),
             framed: true,
         }));
-        if let Some(window) = self.carrying() {
+        if let Some(window) = self.carrying()
+            && self.hands.shown() == Item::Window
+        {
             leaves.push(Leaf {
                 quad: self.arms.hold(&self.camera, window.pixels()),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
@@ -566,14 +596,33 @@ impl App {
         leaves
     }
 
+    /// A window's open menus, as seen from `eye`.
+    pub fn menu_leaves(&self, window: &AppWindow, eye: Vec3) -> impl Iterator<Item = Leaf> {
+        let (face, pixels) = (self.face(window), window.pixels());
+        window.menus.iter().enumerate().map(move |(i, menu)| {
+            let from = vec2(menu.at.loc.x as f32, menu.at.loc.y as f32);
+            let size = vec2(menu.at.size.w as f32, menu.at.size.h as f32);
+            let place = Place {
+                centre: face.point((from + size / 2.0) / pixels),
+                size: face.size * size / pixels,
+                ..face
+            };
+            Leaf {
+                quad: place.nearer(eye, MENU + MENU_STEP * i as f32).quad(),
+                texture: menu.picture.id(),
+                framed: false,
+            }
+        })
+    }
+
     /// The focused window with its parent and dialogs, and where they hang.
     fn family(&self) -> Vec<(Id, Place)> {
         let Some(focused) = self.focused() else {
             return Vec::new();
         };
         let root = self.root(focused).id;
-        self.hung()
-            .filter(|w| self.root(w).id == root)
+        self.here()
+            .filter(|w| w.picture.is_some() && self.root(w).id == root)
             .map(|w| (w.id, self.face(w)))
             .collect()
     }
@@ -598,8 +647,9 @@ impl App {
     pub fn relative_under_mouse(&self) -> Option<(Id, Vec2)> {
         let focused = self.focused()?;
         let family = self.family();
-        let way = self.face(focused).point(self.cursor) - self.camera.at;
-        let hit = along(self.camera.at, way, family.iter().map(|f| f.1))?;
+        let eye = self.eye().at;
+        let way = self.face(focused).point(self.cursor) - eye;
+        let hit = along(eye, way, family.iter().map(|f| f.1))?;
         let (id, _) = family[hit.index];
         (id != focused.id).then_some((id, hit.uv))
     }
@@ -617,8 +667,13 @@ impl App {
         let size = window.window.geometry().size;
         let view: Size<i32, Logical> = (self.view.0 / self.scale, self.view.1 / self.scale).into();
         let middle = self.place(window).centre.y;
-        let above = ((HEIGHT - middle) * PIXELS_PER_METRE) as i32;
-        let below = (middle * PIXELS_PER_METRE) as i32;
+        let (above, below) = if self.root(window).spot == Spot::Tablet {
+            // It has the whole picture to itself.
+            (view.h, view.h)
+        } else {
+            let below = middle * PIXELS_PER_METRE;
+            ((HEIGHT * PIXELS_PER_METRE - below) as i32, below as i32)
+        };
         let up = above.min(view.h / 2);
         let down = below.min(view.h / 2);
         Rectangle::new(

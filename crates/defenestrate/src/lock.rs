@@ -261,8 +261,12 @@ impl App {
             window.thrown = None;
         }
         let saying = self.window(id).map(|window| {
-            let room = crate::files::pretty(&window.room);
-            format!("{} in {room} is not ready to close", window.title())
+            let place = if window.spot == Spot::Tablet {
+                "on your tablet".into()
+            } else {
+                format!("in {}", crate::files::pretty(&window.room))
+            };
+            format!("{} {place} is not ready to close", window.title())
         });
         self.porch.stage = Some(Stage::Returning {
             time: 0.0,

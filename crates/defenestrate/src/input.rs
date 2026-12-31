@@ -4,7 +4,7 @@ use crate::{
     app::{Aimed, App, Id, Subject},
     backend::Event,
 };
-use defenestrate_world::cabinet::flick;
+use defenestrate_world::{cabinet::flick, hands::Item};
 use glam::{Vec2, vec2};
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState, Keycode},
@@ -23,6 +23,7 @@ const TURN: f64 = 0.0022;
 
 const LEFT_BUTTON: u32 = 0x110;
 const RIGHT_BUTTON: u32 = 0x111;
+const KEY_TAB: u32 = 15;
 const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
@@ -79,6 +80,10 @@ impl Held {
             release_key,
             tapping: false,
         }
+    }
+
+    pub fn release_key(&self) -> ReleaseKey {
+        self.release_key
     }
 
     /// Note a key. True if it completes a tap of the release key.
@@ -204,7 +209,7 @@ impl App {
         } else if self.asleep() || self.ending() {
             // Not now.
         } else if tapped {
-            if forward || browsing || boarding || resting || climbing {
+            if self.focus.on().is_some() {
                 self.release();
             } else {
                 self.free_mouse = true;
@@ -227,16 +232,25 @@ impl App {
                 KEY_DOWN => self.flick(-1),
                 _ => {}
             }
+        } else if self.focus.on() == Some(&Subject::Bag) {
+            if pressed {
+                self.bag_key(code);
+            }
         } else if pressed && self.walking() {
-            let held = self.carrying().map(|w| w.id);
+            let held = self.in_hand().map(|w| w.id);
             let aimed = match self.aimed() {
                 Some(Aimed::Window(id, _)) => Some(id),
                 _ => None,
             };
             match (code, held, aimed) {
-                (KEY_T, _, _) => self.open_terminal(),
-                (KEY_G, _, _) => self.fire(),
+                (KEY_T, _, _) => {
+                    self.open_terminal();
+                }
+                (KEY_TAB, _, _) => self.open_bag(),
+                (KEY_G, _, _) => self.use_item(),
                 (KEY_E, Some(_), _) => self.put_down(),
+                // You can only carry one.
+                (KEY_E, None, _) if self.carrying().is_some() => self.take(Item::Window),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
                 (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
                 _ => {}
@@ -253,13 +267,16 @@ impl App {
             let (from, to) = self.mouse_limits();
             self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
-        } else if let Some(Subject::Cabinet | Subject::Board | Subject::Bed) = self.focus.on() {
+        } else if let Some(Subject::Cabinet | Subject::Board | Subject::Bed | Subject::Bag) =
+            self.focus.on()
+        {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
             let moved = self.cursor + vec2(x as f32, y as f32) / view;
             self.cursor = moved.clamp(Vec2::ZERO, Vec2::ONE);
             if self.focus.on() == Some(&Subject::Board) {
                 self.point_at_board();
             }
+            self.point_in_bag();
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -346,7 +363,7 @@ impl App {
             pointer.button(self, &event);
             pointer.frame(self);
         } else if pressed && code == RIGHT_BUTTON {
-            self.fire();
+            self.use_item();
         } else if !pressed || code != LEFT_BUTTON {
             // Out here only those two do anything.
         } else if self.focus.on() == Some(&Subject::Cabinet) {
@@ -361,6 +378,10 @@ impl App {
             self.choose_in_bed();
         } else if self.focus.on() == Some(&Subject::Sill) {
             self.jump();
+        } else if self.focus.on() == Some(&Subject::Bag) {
+            self.click_in_bag();
+        } else if matches!(self.hands.held(), Item::Key | Item::Tablet) {
+            self.use_item();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, hit)) => {
@@ -370,13 +391,13 @@ impl App {
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
-                Some(Aimed::Outside) => match self.carrying().map(|w| w.id) {
+                Some(Aimed::Outside) => match self.in_hand().map(|w| w.id) {
                     Some(id) => self.throw_out(id),
                     None => self.climb_out(),
                 },
                 Some(Aimed::Button) => self.press_button(),
                 Some(Aimed::Key) => self.take_key(),
-                None if self.carrying().is_some() => self.put_down(),
+                None if self.in_hand().is_some() => self.put_down(),
                 None => {}
             }
         }
@@ -395,7 +416,7 @@ impl App {
             return;
         }
         if self.focused().is_none() {
-            return;
+            return self.turn_wheel(y);
         }
         let mut frame = AxisFrame::new(self.millis()).source(AxisSource::Wheel);
         for (axis, by) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {

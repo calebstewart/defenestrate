@@ -16,14 +16,18 @@ How Defenestrate is built, and why. What it should look and feel like is in
 
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
-and its furniture, the jump out of its window, the porch and its key, where a portal fits, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code
-that changes files.
+and its furniture, the jump out of its window, the porch and its key, where a
+portal fits, what you hold and the bag it comes from, and carrying and throwing
+windows. It knows nothing about Wayland or the GPU, and has no code that changes
+files.
 
 `crates/defenestrate` is the program:
 
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
+- `hands.rs`: switching what you hold, using it, and the bag
+- `tablet.rs`: the tablet and the terminal on it
 - `gun.rs`: the portal gun, and its portal
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
@@ -61,6 +65,23 @@ Apps draw at a whole-number scale: the largest at which the room's main window
 fits the screen. Snapping puts the camera where one window pixel covers one
 screen pixel (`Camera::facing`). The `snapping_is_pixel_for_pixel` test
 measures it in a finished picture.
+
+## The tablet
+
+The tablet's window hangs in no room. While you type on it, the program treats it
+as standing at the origin with an eye of its own in front (`App::eye`), so that
+the mouse, menus and dialogs work as on a wall. `world/src/hands.rs` then moves
+what that eye sees to where you are and shrinks it, so that it looks the same but
+is too near to poke through a wall. The bag and the key are drawn small and near
+for the same reason. `the_tablet_is_pixel_for_pixel` measures the result.
+
+The terminal that opens on it is the one whose process descends from the command
+we ran. Some terminals have one process for all their windows. For those it is
+the first new window, within five seconds, of a process older than the command.
+
+Something else to raise and type on, such as a launcher, can use `Subject::Raised`,
+which stands for a raised thing without a window. Another thing to hold is one
+more `Item`, with a size in `world/src/bag.rs` and a drawing.
 
 ## Our own nested backend
 
@@ -124,5 +145,6 @@ moves the camera (`world/src/jump.rs`).
    cabinet, and rooms that follow changes on disk.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
-   shutting down and locking, of which the last three only pretend
+   shutting down and locking, of which the last three only pretend. A bag with
+   the gun, a key and a tablet
 7. Later: a real session: monitors and input devices, a login entry, a NixOS module

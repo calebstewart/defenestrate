@@ -47,7 +47,7 @@ pub enum Step {
     Click {
         shift: bool,
     },
-    /// Fires the portal gun.
+    /// Uses what you hold: fires the portal gun, to begin with.
     RightClick,
     /// Wait until you have logged out.
     LoggedOut,
@@ -80,6 +80,7 @@ fn named_key(name: &str) -> Result<u32> {
         "backspace" => 14,
         "page-down" => 109,
         "esc" => 1,
+        "tab" => 15,
         "right-ctrl" => 97,
         "super" => 125,
         "up" => 103,

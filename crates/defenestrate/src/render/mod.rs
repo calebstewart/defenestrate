@@ -818,6 +818,26 @@ impl Scene {
         }
     }
 
+    /// The same for a buffer that a screen reads, which starts at the top. Of the
+    /// finished picture, or that of another display.
+    pub fn present_from_top(&self, gl: &glow::Context, id: Option<DisplayId>) {
+        let finished = match id {
+            None => self
+                .target
+                .as_ref()
+                .map(|target| (target.done, target.size)),
+            Some(id) => self.display_picture(id),
+        };
+        if let Some((framebuffer, (w, h))) = finished {
+            unsafe {
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(framebuffer));
+                let (colours, near) = (glow::COLOR_BUFFER_BIT, glow::NEAREST);
+                gl.blit_framebuffer(0, 0, w, h, 0, h, w, 0, colours, near);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+            }
+        }
+    }
+
     /// The finished picture as RGBA rows, from the bottom.
     pub fn read(&self, gl: &glow::Context) -> Option<(u32, u32, Vec<u8>)> {
         let target = self.target.as_ref()?;

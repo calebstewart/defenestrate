@@ -19,6 +19,7 @@ mod launcher;
 mod lens;
 mod lift;
 mod lock;
+mod log;
 mod luggage;
 mod notify;
 mod parcels;
@@ -34,7 +35,10 @@ mod windows;
 
 use anyhow::{Context, Result, bail};
 use app::App;
-use backend::window::Monitors;
+use backend::{
+    tty::{Scale, Wishes},
+    window::Monitors,
+};
 use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
@@ -80,7 +84,8 @@ const SLEEP_AFTER: Duration = Duration::from_secs(5 * 60);
 /// window with it to empty it for good.
 ///
 /// Click a window to type in it, or Shift+click to type from where you stand.
-/// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
+/// Tap Right Ctrl to stop typing, and again to get the mouse back. In a session of
+/// its own it is Super. T opens a
 /// terminal. Right-click uses what you hold: the portal gun opens a way home.
 /// Tab looks in your bag, where new windows go and the Rolodex opens every other
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
@@ -109,8 +114,9 @@ struct Args {
     opener: String,
 
     /// The key that takes the keyboard back from a window when tapped
-    #[arg(long, value_enum, default_value = "right-ctrl")]
-    release_key: ReleaseKey,
+    /// [default: super in a session, or right-ctrl, as a desktop may want super]
+    #[arg(long, value_enum)]
+    release_key: Option<ReleaseKey>,
 
     /// The D-Bus session bus for apps in here. Only on their own do notifications
     /// come to the beeper [default: own, or none if headless]
@@ -129,6 +135,28 @@ struct Args {
     /// Make no sound at all
     #[arg(long)]
     no_sound: bool,
+
+    /// Run as a session of its own, from a virtual terminal you logged in on, with
+    /// no desktop around it. Ctrl+Alt+Backspace quits at once, and Ctrl+Alt+F1 to
+    /// F12 show another terminal. Each run leaves a log in
+    /// ~/.local/state/defenestrate
+    #[arg(long, conflicts_with_all = ["headless", "monitors"])]
+    session: bool,
+
+    /// How many of a screen's pixels an app counts as one, in a session, for all
+    /// displays or for one: 1.5 or DP-1=2 [default: what suits the size of each]
+    #[arg(long, value_name = "[NAME=]SCALE", requires = "session")]
+    scale: Vec<Scale>,
+
+    /// The display to look through in a session, such as DP-1. The log has their names
+    /// [default: the laptop's own, or else the first]
+    #[arg(long, value_name = "NAME", requires = "session")]
+    main_display: Option<String>,
+
+    /// Quit the session by itself after this long, such as 60s or 5m. For a first
+    /// try on a computer
+    #[arg(long, value_name = "TIME", requires = "session")]
+    quit_after: Option<After>,
 
     /// Run without a display, as --do says
     #[arg(long)]
@@ -195,23 +223,65 @@ fn size(text: &str) -> Result<(i32, i32)> {
 }
 
 fn display(text: &str) -> Result<((i32, i32), f32)> {
-    let (pixels, scale) = text.split_once('@').unwrap_or((text, "1"));
-    let scale: f32 = scale.parse()?;
+    let (pixels, density) = text.split_once('@').unwrap_or((text, "1"));
+    Ok((size(pixels)?, scale(density)?))
+}
+
+fn scale(text: &str) -> Result<f32> {
+    let scale: f32 = text.parse()?;
     if !(0.5..=8.0).contains(&scale) {
         bail!("the scale must be from 0.5 to 8");
     }
-    Ok((size(pixels)?, scale))
+    Ok(scale)
 }
 
 fn main() -> Result<()> {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| "warn,defenestrate=info".into());
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
     let args = Args::parse();
+    if !args.session {
+        trace("warn,defenestrate=info", true);
+        return run(args, None);
+    }
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        bail!("there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3");
+    }
+    // SAFETY: there are no other threads yet.
+    unsafe {
+        // Apps go by these, and so do the entries for the Rolodex.
+        env::set_var("XDG_SESSION_TYPE", "wayland");
+        env::set_var("XDG_CURRENT_DESKTOP", "Defenestrate");
+    }
+    let log = log::Log::keep()?;
+    // What there is to know about the screen, but nothing of what you type.
+    trace(
+        "warn,defenestrate=info,smithay=info,\
+         smithay::backend::drm=debug,smithay::backend::session=debug",
+        false,
+    );
+    tracing::info!("Defenestrate {}", env!("CARGO_PKG_VERSION"));
+    let result = log.watchdog().and_then(|dog| run(args, Some(dog)));
+    log.close(&result);
+    if result.is_err() {
+        std::process::exit(1);
+    }
+    Ok(())
+}
 
+/// Write down what happens, on standard error.
+fn trace(usual: &str, colours: bool) {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env();
+    let trace = tracing_subscriber::fmt()
+        .with_env_filter(filter.unwrap_or_else(|_| usual.into()))
+        .with_writer(std::io::stderr);
+    if colours {
+        // Unless NO_COLOR says otherwise.
+        trace.init();
+    } else {
+        trace.with_ansi(false).init();
+    }
+}
+
+/// A watchdog comes with a session of our own.
+fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
     let walk_in = args.path.is_none();
     let path = match args.path {
         Some(path) => path,
@@ -229,6 +299,7 @@ fn main() -> Result<()> {
     } else {
         Which::Own
     };
+    let bus = args.bus.unwrap_or(usual);
     let may_erase = !args.headless || args.mounts.is_some();
     let mounts = match args.mounts {
         Some(file) => {
@@ -246,17 +317,23 @@ fn main() -> Result<()> {
         Some(After(after)) => after,
         None => (!args.headless).then_some(SLEEP_AFTER),
     };
+    let usual = if args.session {
+        ReleaseKey::Super
+    } else {
+        ReleaseKey::RightCtrl
+    };
+    let release_key = args.release_key.unwrap_or(usual);
     let setup = Setup {
         mounts,
         may_erase,
-        bus: args.bus.unwrap_or(usual),
+        bus,
         sounds,
         doze: Doze::new(after, args.headless),
         room,
         terminal,
         bare: args.no_terminal,
         opener,
-        held: Held::new(args.release_key),
+        held: Held::new(release_key),
         walk_in,
     };
 
@@ -271,8 +348,18 @@ fn main() -> Result<()> {
             app.plug(*view, *scale);
         }
         backend::headless::run(events, &mut app, &steps)
+    } else if let Some(watchdog) = session {
+        let quit_after = args.quit_after.and_then(|After(after)| after);
+        let wishes = Wishes {
+            scales: args.scale,
+            main: args.main_display,
+        };
+        let (mut host, renderer) = backend::tty::open(watchdog, wishes, quit_after)?;
+        let (view, monitor) = host.view().context("no display is connected")?;
+        let (events, mut app) = start(renderer, view, monitor, setup)?;
+        backend::tty::run(events, host, &mut app)
     } else {
-        let (mut host, winit, renderer) = backend::window::open(args.release_key.name())?;
+        let (mut host, winit, renderer) = backend::window::open(release_key.name())?;
         let monitor = host.monitor();
         let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
         host.stand_in(&winit, &mut app, args.monitors)?;

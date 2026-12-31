@@ -70,6 +70,10 @@ cargo run -- ~/some/directory
 
 </details>
 
+It can also run without a desktop around it. This is new and rough: log in on another
+terminal with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd>, and add `-- --session`.
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once.
+
 So far it has only been tried on NixOS. Apps that need X11 do not work.
 
 ## 🎮 Controls

@@ -1,0 +1,139 @@
+//! What a session of its own leaves behind to read, as nobody sees a terminal
+//! meanwhile: a log file for every run, with panics in it. And a watchdog, since a
+//! session that hangs takes the keyboard with it.
+
+use anyhow::{Context, Result};
+use std::{
+    backtrace::Backtrace,
+    env,
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+/// How many logs of earlier runs to keep.
+const KEPT: usize = 9;
+/// How many seconds nothing may move before we give up. Not too few, as a slow
+/// network disk holds us up as well.
+const PATIENCE: u32 = 20;
+
+/// What everything written to standard output and error goes to by now, also by
+/// apps and by the libraries that draw.
+pub struct Log {
+    path: PathBuf,
+    /// Where it went before.
+    terminal: File,
+}
+
+fn name(run: usize) -> String {
+    match run {
+        0 => "session.log".into(),
+        run => format!("session.{run}.log"),
+    }
+}
+
+/// Begin a log in this directory, and move those of earlier runs along.
+fn begin(dir: &Path) -> Result<(PathBuf, File)> {
+    fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    for run in (0..KEPT).rev() {
+        // Most of the time there are not that many.
+        let _ = fs::rename(dir.join(name(run)), dir.join(name(run + 1)));
+    }
+    let path = dir.join(name(0));
+    let file = File::create(&path).with_context(|| format!("making {}", path.display()))?;
+    Ok((path, file))
+}
+
+impl Log {
+    pub fn keep() -> Result<Log> {
+        let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
+        let state = state.filter(|state| state.is_absolute());
+        let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
+        let dir = state.context("no home directory")?.join("defenestrate");
+        let (path, file) = begin(&dir)?;
+        let terminal = File::from(rustix::io::dup(rustix::stdio::stderr())?);
+        rustix::stdio::dup2_stdout(&file)?;
+        rustix::stdio::dup2_stderr(&file)?;
+        let log = Log { path, terminal };
+        let terminal = log.terminal.try_clone()?;
+        std::panic::set_hook(Box::new(move |panic| {
+            // In one piece, as other threads write too.
+            eprint!("{panic}\n{}\n", Backtrace::force_capture());
+            let _ = writeln!(&terminal, "{panic}");
+        }));
+        Ok(log)
+    }
+
+    /// Give up if [`Watchdog::fed`] is not called for too long. When we go, the
+    /// system gives the keyboard and the screen back.
+    pub fn watchdog(&self) -> Result<Watchdog> {
+        let fed = Arc::new(AtomicU64::new(0));
+        let dog = Watchdog(fed.clone());
+        let mut terminal = self.terminal.try_clone()?;
+        let watch = move || {
+            let (mut last, mut hungry) = (0, 0);
+            // Counted in naps, so that a suspended computer is no reason.
+            while hungry < PATIENCE {
+                thread::sleep(Duration::from_secs(1));
+                let now = fed.load(Ordering::Relaxed);
+                hungry = if now == last { hungry + 1 } else { 0 };
+                last = now;
+            }
+            let _ = writeln!(terminal, "Defenestrate hung, and was stopped");
+            tracing::error!("nothing moved for {PATIENCE} seconds, giving up");
+            // Not `exit`, which may wait for whatever hangs. This also leaves a
+            // core dump that says where that was.
+            std::process::abort()
+        };
+        thread::Builder::new()
+            .name("watchdog".into())
+            .spawn(watch)?;
+        Ok(dog)
+    }
+
+    /// Say on the terminal how it went.
+    pub fn close(mut self, result: &Result<()>) {
+        if let Err(error) = result {
+            tracing::error!("{error:?}");
+            let _ = writeln!(self.terminal, "Error: {error:?}");
+        } else {
+            tracing::info!("the end");
+        }
+        let _ = writeln!(self.terminal, "The log is in {}", self.path.display());
+    }
+}
+
+/// Bites if it is not fed.
+pub struct Watchdog(Arc<AtomicU64>);
+
+impl Watchdog {
+    pub fn fed(&self) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_the_last_logs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("state/defenestrate");
+        for run in 0..KEPT + 5 {
+            let (path, mut file) = begin(&dir).unwrap();
+            assert_eq!(path, dir.join("session.log"));
+            write!(file, "{run}").unwrap();
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), KEPT + 1);
+        let read = |run| fs::read_to_string(dir.join(name(run))).unwrap();
+        assert_eq!(read(0), format!("{}", KEPT + 4));
+        assert_eq!(read(KEPT), "4");
+    }
+}

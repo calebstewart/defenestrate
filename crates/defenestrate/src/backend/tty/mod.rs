@@ -1,0 +1,311 @@
+//! Running as a session of its own, from a virtual terminal: we have the screens,
+//! the keyboard and the mouse to ourselves.
+//!
+//! libseat hands us the devices and takes them away again when you switch to
+//! another terminal. Whatever happens, Ctrl+Alt+Backspace quits and Ctrl+Alt+F1 to
+//! F12 switch, as long as `run` goes round. If it does not, the watchdog in
+//! `log.rs` ends the program.
+
+mod input;
+mod screen;
+
+pub use screen::{Scale, Wishes};
+
+use super::Event;
+use crate::{app::App, log::Watchdog};
+use anyhow::{Context, Result, bail};
+use defenestrate_world::monitor::Monitor;
+use input::{Act, Keys};
+use rustix::time::{ClockId, clock_gettime};
+use screen::Card;
+use smithay::{
+    backend::{
+        drm::{DrmDeviceNotifier, DrmEvent},
+        input::{InputEvent, Switch, SwitchState, SwitchToggleEvent},
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::glow::GlowRenderer,
+        session::{
+            Event as SessionEvent, Session,
+            libseat::{LibSeatSession, LibSeatSessionNotifier},
+        },
+        udev::{UdevBackend, UdevEvent},
+    },
+    reexports::{
+        calloop::{EventLoop, RegistrationToken},
+        drm::control::crtc,
+        input::{Device, Libinput},
+    },
+};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+/// A clock that jumps by more than this against another has seen a suspend.
+const SLEPT: Duration = Duration::from_secs(1);
+
+pub struct Host {
+    // Fields drop in order: the devices have to go before the session.
+    card: Card,
+    flips: Option<DrmDeviceNotifier>,
+    libinput: Libinput,
+    session: LibSeatSession,
+    switches: Option<LibSeatSessionNotifier>,
+    watchdog: Watchdog,
+    /// When to quit by itself, for a first try.
+    until: Option<Instant>,
+}
+
+/// What the event loop collects for `run`, in order.
+enum Happening {
+    Input(InputEvent<LibinputInputBackend>),
+    /// The session has the devices, or has not.
+    Active(bool),
+    /// A picture is on a screen.
+    Shown(crtc::Handle),
+    /// A display was plugged in or out, perhaps.
+    Plugged,
+}
+
+pub fn open(
+    watchdog: Watchdog,
+    wishes: Wishes,
+    quit_after: Option<Duration>,
+) -> Result<(Host, GlowRenderer)> {
+    let (mut session, switches) = LibSeatSession::new()
+        .context("taking the seat; run this from a virtual terminal you logged in on")?;
+    let seat = session.seat();
+    tracing::info!("seat {seat}");
+    if !session.is_active() {
+        bail!("this terminal is not the one on the screen");
+    }
+    let (card, flips, renderer) = Card::open(&mut session, wishes)?;
+    let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
+    if libinput.udev_assign_seat(&seat).is_err() {
+        bail!("no input devices on {seat}");
+    }
+    let host = Host {
+        card,
+        flips: Some(flips),
+        libinput,
+        session,
+        switches: Some(switches),
+        watchdog,
+        until: quit_after.map(|after| Instant::now() + after),
+    };
+    Ok((host, renderer))
+}
+
+/// How long the computer has been suspended since it started.
+fn suspended() -> Duration {
+    let read = |clock| Duration::try_from(clock_gettime(clock)).unwrap_or_default();
+    // In this order the difference can only be too small by the time between.
+    let running = read(ClockId::Monotonic);
+    read(ClockId::Boottime).saturating_sub(running)
+}
+
+impl Host {
+    /// The size and the monitor of the display you look through.
+    pub fn view(&mut self) -> Option<((i32, i32), Monitor)> {
+        let main = self.card.main()?;
+        Some((main.size, main.monitor))
+    }
+
+    /// Have the event loop collect everything there is to know.
+    fn listen(
+        &mut self,
+        events: &EventLoop<'static, App>,
+        happened: &Rc<RefCell<Vec<Happening>>>,
+    ) -> Result<Vec<RegistrationToken>> {
+        let failed = |error: String| anyhow::anyhow!("event loop: {error}");
+        let handle = events.handle();
+        let tell = |happened: &Rc<RefCell<Vec<Happening>>>| {
+            let happened = happened.clone();
+            move |happening| happened.borrow_mut().push(happening)
+        };
+        let mut tokens = Vec::new();
+        if let Some(flips) = self.flips.take() {
+            let tell = tell(happened);
+            let token = handle.insert_source(flips, move |event, _, _| match event {
+                DrmEvent::VBlank(crtc) => tell(Happening::Shown(crtc)),
+                DrmEvent::Error(error) => tracing::warn!("graphics card: {error}"),
+            });
+            tokens.push(token.map_err(|e| failed(e.to_string()))?);
+        }
+        let plugs = UdevBackend::new(self.session.seat()).context("watching for displays")?;
+        let plugged = tell(happened);
+        let token = handle.insert_source(plugs, move |event, _, _| {
+            if let UdevEvent::Changed { .. } = event {
+                plugged(Happening::Plugged);
+            }
+        });
+        tokens.push(token.map_err(|e| failed(e.to_string()))?);
+        let input = LibinputInputBackend::new(self.libinput.clone());
+        let heard = tell(happened);
+        let token = handle.insert_source(input, move |event, _, _| heard(Happening::Input(event)));
+        tokens.push(token.map_err(|e| failed(e.to_string()))?);
+        // Last, as closing the session takes all devices with it.
+        if let Some(switches) = self.switches.take() {
+            let tell = tell(happened);
+            let token = handle.insert_source(switches, move |event, _, _| {
+                tell(Happening::Active(matches!(
+                    event,
+                    SessionEvent::ActivateSession
+                )));
+            });
+            tokens.push(token.map_err(|e| failed(e.to_string()))?);
+        }
+        Ok(tokens)
+    }
+
+    fn go_round(
+        &mut self,
+        events: &mut EventLoop<'static, App>,
+        happened: &Rc<RefCell<Vec<Happening>>>,
+        app: &mut App,
+    ) -> Result<()> {
+        let mut keys = Keys::default();
+        let mut touchpads: Vec<Device> = Vec::new();
+        let mut resting = None;
+        let mut active = true;
+        let mut slept = suspended();
+        // Whether to look which displays there are.
+        let mut look = true;
+        loop {
+            self.watchdog.fed();
+            let news: Vec<Happening> = happened.borrow_mut().drain(..).collect();
+            for happening in news {
+                match happening {
+                    Happening::Input(InputEvent::DeviceAdded { mut device }) => {
+                        if input::welcome(&mut device) {
+                            touchpads.push(device);
+                            resting = None;
+                        }
+                    }
+                    Happening::Input(InputEvent::DeviceRemoved { device }) => {
+                        touchpads.retain(|touchpad| *touchpad != device);
+                    }
+                    Happening::Input(InputEvent::SwitchToggle { event }) => {
+                        if SwitchToggleEvent::switch(&event) == Some(Switch::Lid) {
+                            self.card.shut = SwitchToggleEvent::state(&event) == SwitchState::On;
+                            tracing::info!(shut = self.card.shut, "the lid moved");
+                            look = true;
+                        }
+                    }
+                    Happening::Input(event) => match keys.act(&event) {
+                        Some(Act::Quit) => {
+                            tracing::info!("asked to quit at once");
+                            return Ok(());
+                        }
+                        Some(Act::Switch(number)) => {
+                            tracing::info!("switching to terminal {number}");
+                            if let Err(error) = self.session.change_vt(number) {
+                                tracing::warn!(
+                                    "no terminal {number}, or no polkit to allow it: {error}"
+                                );
+                            }
+                        }
+                        Some(Act::Event(event)) if active => app.input(event),
+                        Some(Act::Event(_)) | None => {}
+                    },
+                    Happening::Active(false) => {
+                        tracing::info!("somebody else has the screens");
+                        active = false;
+                        self.libinput.suspend();
+                        self.card.pause();
+                        keys.let_go();
+                        app.input(Event::Lost);
+                    }
+                    Happening::Active(true) => {
+                        tracing::info!("the screens are ours again");
+                        active = true;
+                        if self.libinput.resume().is_err() {
+                            // Without it nobody could get out any more.
+                            bail!("the input devices did not come back");
+                        }
+                        self.card.resume();
+                        look = true;
+                    }
+                    Happening::Shown(crtc) => self.card.shown(crtc),
+                    Happening::Plugged => look = true,
+                }
+            }
+            if self.until.is_some_and(|until| Instant::now() >= until) {
+                tracing::info!("the time is up");
+                return Ok(());
+            }
+            let now = suspended();
+            if now > slept + SLEPT {
+                tracing::info!("the computer slept for {:?}", now - slept);
+                look = true;
+            }
+            slept = now;
+            if active
+                && std::mem::take(&mut look)
+                && let Err(error) = self.card.arrange(app)
+            {
+                // Perhaps we are just losing them to another terminal.
+                tracing::warn!("looking for displays: {error:#}");
+            }
+
+            let view = self.view();
+            if let Some((size, _)) = view {
+                app.resize(size);
+            }
+            app.settle(view.map(|(_, monitor)| monitor));
+            app.attend(active);
+            app.doze();
+            // There is no desktop to give it to.
+            app.free_mouse = false;
+            let typing = app.focus.on().is_some();
+            if resting != Some(typing) {
+                for touchpad in &mut touchpads {
+                    input::rest_while_typing(touchpad, typing);
+                }
+                resting = Some(typing);
+            }
+
+            let mut nap = Duration::from_millis(if app.settling() { 50 } else { 500 });
+            for screen in self.card.screens().filter(|_| active) {
+                if screen.wait().is_none() && screen.wanted(app) {
+                    match screen.id() {
+                        None => {
+                            app.draw()?;
+                            if app.quit {
+                                return Ok(());
+                            }
+                            screen.present(app)?;
+                            app.frame_done();
+                        }
+                        Some(id) => {
+                            app.draw_display(id)?;
+                            screen.present(app)?;
+                            app.display_done(id);
+                        }
+                    }
+                }
+                if screen.wanted(app) {
+                    // The screen says when it is ready, or nobody does.
+                    nap = nap.min(screen.wait().unwrap_or_default());
+                }
+            }
+            app.flush();
+            events.dispatch(nap, app)?;
+        }
+    }
+}
+
+/// `host` drops before `events`, which has the session.
+pub fn run(mut events: EventLoop<'static, App>, mut host: Host, app: &mut App) -> Result<()> {
+    let happened = Rc::default();
+    let tokens = host.listen(&events, &happened)?;
+    let result = host.go_round(&mut events, &happened, app);
+    tracing::info!("giving the screens back");
+    // The card first, which puts back what was on the screens before us.
+    drop(host);
+    for token in tokens {
+        events.handle().remove(token);
+    }
+    result
+}

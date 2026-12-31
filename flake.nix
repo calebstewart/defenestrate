@@ -44,7 +44,14 @@
         let
           packages = mkPackages pkgs;
         in
-        packages // { default = packages.defenestrate; }
+        packages
+        // {
+          default = packages.defenestrate;
+          # Not a check: it needs a virtual machine, so KVM, and some minutes.
+          session-test = pkgs.callPackage ./nix/session-test.nix {
+            inherit (packages) defenestrate;
+          };
+        }
       );
 
       overlays.default = final: _prev: mkPackages final;

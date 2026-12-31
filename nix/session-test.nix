@@ -1,0 +1,164 @@
+# The session on a virtual computer: a screen, a keyboard and a mouse of its own.
+# `nix build .#session-test` leaves pictures of its screen in result/. It cannot
+# be suspended, so that is for a real computer.
+{
+  testers,
+  defenestrate,
+  strace,
+}:
+testers.runNixOSTest {
+  name = "defenestrate-session";
+  # Mesa's software renderer draws, and needs the cores.
+  nodes.machine =
+    { pkgs, ... }:
+    {
+      virtualisation = {
+        cores = 8;
+        memorySize = 4096;
+        qemu.options = [
+          "-vga none -device virtio-gpu-pci,id=gpu,max_outputs=2,xres=1280,yres=800 -device virtio-mouse-pci"
+        ];
+      };
+      hardware.graphics.enable = true;
+      # logind asks it who may switch terminals. Any desktop has it.
+      security.polkit.enable = true;
+      users.users.alice = {
+        isNormalUser = true;
+        password = "alice";
+      };
+      services.getty.autologinUser = "alice";
+      fonts.packages = [ pkgs.dejavu_fonts ];
+      environment.systemPackages = [
+        defenestrate
+        pkgs.foot
+        strace
+      ];
+      programs.bash.loginShellInit = ''
+        # For the test to say what to run on the terminal.
+        if [ "$(tty)" = /dev/tty1 ]; then
+          while true; do
+            until [ -e /home/alice/go ]; do sleep 0.2; done
+            args=$(cat /home/alice/go)
+            rm -f /home/alice/go
+            defenestrate --session --no-sound $args
+            echo $? > /home/alice/ended
+          done
+        fi
+      '';
+    };
+
+  testScript = ''
+    LOG = "/home/alice/.local/state/defenestrate/session.log"
+
+    def start(args=""):
+        machine.succeed("rm -f /home/alice/ended")
+        machine.succeed(f"echo '{args}' > /home/alice/new")
+        machine.succeed("mv /home/alice/new /home/alice/go")
+
+    def said(text):
+        machine.wait_until_succeeds(f"grep -q '{text}' {LOG}", timeout=10)
+
+    def ended(status, within=10):
+        machine.wait_until_succeeds("test -e /home/alice/ended", timeout=within)
+        assert machine.succeed("cat /home/alice/ended").strip() == str(status)
+        # The keyboard and the screen are the terminal's again.
+        machine.succeed("test $(cat /sys/class/tty/tty0/active) = tty1")
+
+    def plug(number, on):
+        state = "on" if on else "off"
+        machine.succeed(f"echo {state} > /sys/class/drm/card0-Virtual-{number}/status")
+        # The kernel only tells by itself when a real plug moves.
+        machine.succeed("udevadm trigger --action=change /sys/class/drm/card0")
+
+    def second_screen(name):
+        path = driver.out_dir / f"{name}.ppm"
+        machine.send_monitor_command(f"screendump {path} gpu 1")
+
+    machine.wait_for_unit("multi-user.target")
+    machine.wait_until_succeeds("pgrep -u alice bash", timeout=10)
+
+    machine.sleep(1)
+    with subtest("It shows a picture and takes input"):
+        start()
+        said("showing 1280x800")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(3)
+        machine.screenshot("1-start")
+        machine.send_monitor_command("mouse_move 200 0")
+        machine.sleep(1)
+        machine.screenshot("2-looked-right")
+        machine.send_key("tab")
+        machine.sleep(2)
+        machine.screenshot("3-bag")
+        machine.send_key("esc")
+
+    with subtest("Another terminal and back"):
+        machine.send_key("ctrl-alt-f2")
+        said("somebody else has the screens")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty2")
+        machine.sleep(2)
+        machine.screenshot("4-other-terminal")
+        machine.send_key("ctrl-alt-f1")
+        said("the screens are ours again")
+        machine.sleep(2)
+        machine.screenshot("5-back")
+        machine.send_monitor_command("mouse_move -200 0")
+        machine.sleep(1)
+        machine.screenshot("6-looked-left")
+
+    with subtest("Displays come and go"):
+        plug(2, True)
+        said("showing 1024x768.*on Virtual-2")
+        machine.sleep(2)
+        second_screen("7-second")
+        machine.send_key("ctrl-alt-f2")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty2")
+        machine.sleep(1)
+        machine.send_key("ctrl-alt-f1")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty1")
+        machine.sleep(2)
+        machine.screenshot("8-both-back")
+        second_screen("8-second-back")
+        # The one you look through goes, and you look through the other.
+        plug(1, False)
+        said("you look through Virtual-2")
+        machine.sleep(2)
+        second_screen("9-only-second")
+        plug(2, False)
+        said("no display is left")
+        plug(1, True)
+        machine.sleep(3)
+        machine.screenshot("10-first-again")
+
+    with subtest("It quits at once"):
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+        said("the end")
+        machine.sleep(1)
+        machine.screenshot("11-quit")
+
+    with subtest("It quits by itself"):
+        start("--quit-after 5s --scale 1.25")
+        said("scale 1.25")
+        ended(0)
+
+    with subtest("It does not hang for good"):
+        start()
+        said("showing 1280x800")
+        machine.sleep(3)
+        machine.execute(
+            "strace -p $(pgrep -u alice -o defenestrate) -o /dev/null"
+            " -e inject=epoll_wait,epoll_pwait,epoll_pwait2:delay_enter=100000000"
+            " >/dev/null 2>&1 &"
+        )
+        machine.wait_until_succeeds(f"grep -q 'nothing moved' {LOG}", timeout=30)
+        # It holds on to the dead.
+        machine.succeed("pkill -KILL strace")
+        # 128 and SIGABRT. The core dump takes a moment.
+        ended(134, within=20)
+        machine.sleep(1)
+        machine.screenshot("12-hung")
+
+    machine.copy_from_machine("/home/alice/.local/state/defenestrate", "")
+  '';
+}

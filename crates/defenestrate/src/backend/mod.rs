@@ -1,6 +1,7 @@
 //! Where pictures go and input comes from.
 
 pub mod headless;
+pub mod tty;
 pub mod window;
 
 /// Input, however it arrived. Key and button codes are the kernel's

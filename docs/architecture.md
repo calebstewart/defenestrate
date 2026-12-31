@@ -16,6 +16,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Sound](#sound)
 - [Photos and tapes](#photos-and-tapes)
 - [Our own nested backend](#our-own-nested-backend)
+- [A session of its own](#a-session-of-its-own)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
 - [New windows](#new-windows)
@@ -79,6 +80,8 @@ that changes files.
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop, or several
+- `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse
+- `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
 
@@ -107,7 +110,8 @@ treated as moving on the window's own plane.
 `world/src/monitor.rs` works out the one size windows have off a display of their own, from the size and
 scale of the display. The nested backend asks the desktop which monitor its window
 is on, and waits for that before any app starts. A headless run is told, with
-`--display`. A window's scale on the wall follows from its spot
+`--display`. A session works it out from the size of the screen
+(`likely_scale`), or takes `--scale`, also for one display (`--scale DP-1=2`). A window's scale on the wall follows from its spot
 (`App::metres_per_pixel`), so nothing else may assume how many pixels go in a
 metre.
 
@@ -302,6 +306,46 @@ Smithay's winit backend drops relative mouse motion, which looking around
 needs. `backend/window.rs` replaces it. It could go once a Smithay release
 includes [pull request 2354](https://github.com/Smithay/smithay/pull/2354).
 
+## A session of its own
+
+`defenestrate --session`, on a virtual terminal you logged in on, has no desktop
+around it (`backend/tty/`). libseat hands us the graphics card and the input devices,
+and logind asks polkit whether we may switch terminals. There is no entry for a login
+screen yet, and only one graphics card is used.
+
+- **The picture** is copied, upside down, into a buffer that the screen reads. The next
+  is drawn once that one is on the screen, so the screen sets the pace. If the
+  screen never answers we go on after a second. If the one you look through refuses
+  pictures for five seconds we quit. Another one is asked again every second.
+- **Displays.** `Card::arrange` looks which there are, when the kernel says that
+  something was plugged, when the lid moves, and after a suspend or another terminal.
+  Each has its own `Screen`, at its own pace. You look through the one from
+  `--main-display`, or else the one you began with, which is the laptop's own if it
+  has one. If that goes you look through another until it is back. With none left the
+  world waits. A shut laptop's own display counts as gone while there is another.
+- **Input** comes from libinput, with the pointer acceleration that desktops use.
+  Touchpads take taps. While you walk they do not rest when a key is down, or you
+  could not look around with W held. While something has the keyboard they do.
+- **Order.** Sources in the event loop only note what happened (`Happening`), and
+  `Host::go_round` acts on it, in order. Devices are let go before the session is.
+- **Another terminal.** Input and drawing stop until you are back, and every key counts
+  as released. Then the screen is set up from scratch, whatever state it is in.
+
+Nobody may get stuck in here:
+
+- Ctrl+Alt+Backspace quits at once and Ctrl+Alt+F1 to F12 switch terminals. They are
+  taken out before the world sees any key (`Keys`), also while you are locked out.
+- They need the event loop. If that stands still for 20 seconds, the watchdog aborts,
+  and logind gives the screen and the keyboard back. Anything that blocks the main
+  thread for that long, such as a disk that hangs, ends the session.
+- `--quit-after 60s` ends it by itself, for a first try.
+- Each run writes `$XDG_STATE_HOME/defenestrate/session.log`, and nine older ones are
+  kept. Standard error goes there, so it has panics and what the libraries and apps
+  say. It must never have what you type: Smithay's traces of the keyboard stay off.
+
+`nix build .#session-test` runs it on a virtual computer and leaves pictures of the
+screen. It needs KVM, so it is not among the checks.
+
 ## Rooms and the disk
 
 You are in one room at a time, and only that one is built. It is watched with
@@ -446,4 +490,5 @@ moves the camera (`world/src/jump.rs`).
    the gun and a tablet, where new windows go. Nodding off, which locks
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
-9. Later: a real session: monitors and input devices, a login entry, a NixOS module
+9. A real session: under way. Displays that come and go, input, and switching
+   terminals. Later: a login entry, a NixOS module, a lock that locks

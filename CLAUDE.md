@@ -14,6 +14,9 @@ Inside `nix develop` (or direnv):
 - `nix flake check`: all of the above in a sandbox. Run it before a PR. New
   files must be known to git (`git add -N`) or the flake does not see them.
 
+- `nix build .#session-test`: runs `--session` on a virtual computer, with pictures of
+  its screen in `result/`. Needs KVM. Run it after touching `backend/tty/` or `log.rs`
+
 ## Seeing a change
 
 Look at a picture rather than guessing:

@@ -38,6 +38,9 @@ A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way.
 
+`--state DIR` lets a headless run remember whether your ear buds are in. Without it nothing is
+kept.
+
 `--volume 40` gives a headless run something to turn up, which only pretends: it never
 touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `volume 70` or
 `volume muted` is another program, `output Headphones 30` plugs those in, and

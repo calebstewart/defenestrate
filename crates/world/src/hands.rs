@@ -22,6 +22,8 @@ pub enum Item {
     Tablet,
     /// It opens applications.
     Rolodex,
+    /// Ear buds in a case, or the case alone while you wear them.
+    Buds,
     /// The camera or the camcorder.
     Lens(Lens),
     /// A window you carry, by its number.
@@ -40,12 +42,13 @@ impl Item {
     }
 
     /// The number key that takes it: 1 to 5 are always the workspaces, whether
-    /// you have their guns or not. 7 is nothing's. The camera and the camcorder
-    /// have none, nor has what comes and goes.
+    /// you have their guns or not. The camera and the camcorder have none, nor has
+    /// what comes and goes.
     pub fn digit(self) -> Option<u32> {
         match self {
             Item::Gun(Gun::Workspace(workspace)) => Some(workspace.number()).filter(|n| *n <= 5),
             Item::Gun(Gun::Home) => Some(6),
+            Item::Buds => Some(7),
             Item::Tablet => Some(8),
             Item::Rolodex => Some(9),
             Item::Lens(_) | Item::Window(_) | Item::File(_) | Item::Keepsake(_) => None,
@@ -59,7 +62,7 @@ impl Item {
 pub fn items(guns: &[Workspace], lenses: &[Lens], more: &[Item]) -> Vec<Item> {
     let guns = guns.iter().map(|w| Item::Gun(Gun::Workspace(*w)));
     let first = [Item::Gun(Gun::Home)].into_iter().chain(guns);
-    let others = [Item::Tablet, Item::Rolodex];
+    let others = [Item::Tablet, Item::Rolodex, Item::Buds];
     let lenses = lenses.iter().map(|lens| Item::Lens(*lens));
     let all = first.chain(others).chain(lenses);
     all.chain(more.iter().copied()).collect()
@@ -244,9 +247,10 @@ mod tests {
             along(&items(&[], &[], &windows), from, by)
         };
         assert_eq!(go(&[], GUN, 1), Item::Tablet);
-        assert_eq!(go(&[], Item::Rolodex, 1), GUN);
-        assert_eq!(go(&[], GUN, -1), Item::Rolodex);
-        assert_eq!(go(&[7, 3], Item::Rolodex, 1), Item::Window(7));
+        assert_eq!(go(&[], Item::Rolodex, 1), Item::Buds);
+        assert_eq!(go(&[], Item::Buds, 1), GUN);
+        assert_eq!(go(&[], GUN, -1), Item::Buds);
+        assert_eq!(go(&[7, 3], Item::Buds, 1), Item::Window(7));
         assert_eq!(go(&[7, 3], Item::Window(7), 1), Item::Window(3));
         assert_eq!(go(&[7, 3], Item::Window(3), 1), GUN);
         assert_eq!(go(&[7, 3], GUN, -1), Item::Window(3));
@@ -269,9 +273,9 @@ mod tests {
         let guns: Vec<_> = [2, 4].into_iter().filter_map(Workspace::numbered).collect();
         let all = items(&guns, &Lens::ALL, &[Item::Window(7)]);
         let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
-        let wanted = [Some(6), Some(2), Some(4), Some(8), Some(9)];
-        assert_eq!(digits[..5], wanted);
-        assert_eq!(digits[5..], [None; 3]);
+        let wanted = [Some(6), Some(2), Some(4), Some(8), Some(9), Some(7)];
+        assert_eq!(digits[..6], wanted);
+        assert_eq!(digits[6..], [None; 3]);
         assert_eq!(along(&all, GUN, 1), Item::Gun(Gun::Workspace(guns[0])));
         // One that you put back leaves the wheel where it starts.
         assert_eq!(along(&items(&[], &[], &[]), all[1], 1), Item::Tablet);

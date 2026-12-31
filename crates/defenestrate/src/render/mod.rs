@@ -1,6 +1,7 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod beeper;
+pub mod buds;
 pub mod clock;
 pub mod cozy;
 pub mod display;

@@ -52,7 +52,8 @@ fn begin(dir: &Path) -> Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
-fn logs() -> Result<PathBuf> {
+/// Where we keep what is not worth a setting.
+pub fn state() -> Result<PathBuf> {
     let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
     let state = state.filter(|state| state.is_absolute());
     let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
@@ -61,7 +62,7 @@ fn logs() -> Result<PathBuf> {
 
 /// Whether a session is running that still writes one of the logs.
 pub fn live() -> bool {
-    let Ok(dir) = logs() else { return false };
+    let Ok(dir) = state() else { return false };
     (0..=KEPT).any(|run| {
         let file = File::open(dir.join(name(run)));
         file.is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
@@ -70,7 +71,7 @@ pub fn live() -> bool {
 
 impl Log {
     pub fn keep() -> Result<Log> {
-        let (path, file) = begin(&logs()?)?;
+        let (path, file) = begin(&state()?)?;
         let claim = File::open(&path)?;
         if let Err(error) = claim.try_lock() {
             // It only serves to leave the log alone.
@@ -146,7 +147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_the_last_logs() {
+    fn keeps_the_last_state() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("state/defenestrate");
         for run in 0..KEPT + 5 {

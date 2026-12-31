@@ -53,6 +53,7 @@ impl App {
             Item::Gun(_) => self.fire(),
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
+            Item::Buds => self.use_buds(),
             Item::Window(_) => {}
             Item::File(id) => self.return_file(id),
             Item::Lens(_) => self.hold_up(),
@@ -83,6 +84,7 @@ impl App {
                 self.find_rolodex();
                 self.notice("Rolodex: right-click to open an app");
             }
+            Item::Buds => self.say_buds(),
             Item::Lens(lens) => {
                 let name = lens.name();
                 self.notice(format!("Right-click to look through the {name}"));
@@ -368,6 +370,8 @@ impl App {
             Item::Gun(Gun::Workspace(workspace)) => workspace_gun(workspace),
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
+            Item::Buds if self.buds.worn() => "Ear buds, in your ears".into(),
+            Item::Buds => "Ear buds".into(),
             Item::Lens(Lens::Camera) => "Camera".into(),
             Item::Lens(Lens::Camcorder) => "Camcorder".into(),
             Item::Keepsake(id) => self.keepsake_name(id)?,
@@ -415,6 +419,7 @@ impl App {
                     });
                 }
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
+                Item::Buds => self.lying_buds(contents, &quad),
                 Item::Lens(lens) => {
                     let runs = self.camcorder_lit(lens);
                     lens::lens(m, &Pose::lying(lens, &quad), lens, runs);

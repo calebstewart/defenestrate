@@ -2,6 +2,7 @@
 
 use crate::{
     beeper::Belt,
+    buds::Buds,
     clock::Clock,
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
@@ -197,6 +198,7 @@ pub struct App {
     pub parcels: Parcels,
     pub keepsakes: Keepsakes,
     pub optics: Optics,
+    pub buds: Buds,
     pub trash: Trash,
     pub belt: Belt,
     pub walkman: Walkman,
@@ -736,6 +738,7 @@ impl App {
             self.luggage_contents(&mut contents);
         }
         self.lens_contents(&mut contents, &aimed);
+        self.buds_contents(&mut contents);
         self.keepsake_contents(&mut contents);
         self.parcel_contents(&mut contents);
         self.trash_contents(&mut contents);

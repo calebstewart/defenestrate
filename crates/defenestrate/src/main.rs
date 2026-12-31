@@ -3,6 +3,7 @@
 mod app;
 mod backend;
 mod beeper;
+mod buds;
 mod bus;
 mod clock;
 mod desk;
@@ -42,6 +43,7 @@ use backend::{
     tty::{Scale, Wishes},
     window::Monitors,
 };
+use buds::Buds;
 use bus::Which;
 use clap::Parser;
 use clock::Clock;
@@ -99,6 +101,7 @@ const SLEEP_AFTER: Duration = Duration::from_secs(5 * 60);
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
 /// beeper on your belt, where notifications come in. V lifts the Walkman beside it,
 /// which is how loud the computer is. The keyboard's volume keys work too.
+/// The ear buds in your bag stop the background sound.
 ///
 /// A camera and a camcorder stand on the dresser at home. Click one to take it.
 /// Right-click raises and lowers it, and a click takes a picture, or starts and
@@ -226,6 +229,11 @@ struct Args {
     /// touches the computer's own volume
     #[arg(long, value_name = "PERCENT", requires = "headless")]
     volume: Option<u32>,
+
+    /// Where a headless run keeps whether your ear buds are in, for the next one. It
+    /// never touches your own [default: nowhere]
+    #[arg(long, value_name = "DIRECTORY", requires = "headless")]
+    state: Option<PathBuf>,
 
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
@@ -381,12 +389,18 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         ReleaseKey::RightCtrl
     };
     let release_key = args.release_key.unwrap_or(usual);
+    let state = if args.headless {
+        args.state
+    } else {
+        log::state().ok()
+    };
     let setup = Setup {
         mounts,
         may_erase,
         bus,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
+        buds: Buds::open(state),
         doze: Doze::new(after),
         clock: if args.headless {
             Clock::standing(args.time)
@@ -472,6 +486,7 @@ struct Setup {
     /// None for the computer's own.
     volume: Option<Volume>,
     doze: Doze,
+    buds: Buds,
     clock: Clock,
 }
 
@@ -583,6 +598,7 @@ fn start(
         parcels,
         keepsakes: keepsakes::Keepsakes::default(),
         optics,
+        buds: setup.buds,
         trash,
         belt,
         walkman,

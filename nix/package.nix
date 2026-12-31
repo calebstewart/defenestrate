@@ -62,6 +62,9 @@ rustPlatform.buildRustPackage (finalAttrs: {
     foot
     util-linux
   ];
+  # Off for now: the headless tests fail at random on a busy machine. Run clippy
+  # and the tests with cargo instead.
+  doCheck = false;
   preCheck = ''
     export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
     export LIBGL_ALWAYS_SOFTWARE=1

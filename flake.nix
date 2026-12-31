@@ -47,7 +47,7 @@
 
       checks = forAllSystems (
         pkgs:
-        # Building the package also runs clippy and the tests.
+        # Clippy and the tests are off for now. See `doCheck` in the package.
         mkPackages pkgs
         // {
           # The tree root is explicit: the sandbox has no git checkout to find

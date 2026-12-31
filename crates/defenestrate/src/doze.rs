@@ -612,7 +612,9 @@ impl App {
     }
 
     pub fn not_suspended(&mut self, why: String) {
-        if let Some(slumber) = self.slumber() {
+        // Or it was suspended by somebody else first.
+        let slumber = self.slumber().filter(|s| matches!(s.asked, Asked::To(_)));
+        if let Some(slumber) = slumber {
             slumber.wide_awake(why);
         }
     }
@@ -628,14 +630,21 @@ impl App {
             since: now,
             drawn: None,
         });
-        if self.shutting() {
-            self.think_again();
-        }
+        // Or it would go on when the lid is opened. Once the computer was told, that
+        // is up to it.
+        self.think_again();
         if let Some(slumber) = self.slumber() {
             slumber.hide();
             // Also if you were about to get up.
             slumber.part = Part::Asleep(SNORES[1] + 1.0);
+            // This is it. Do not ask for another.
+            slumber.tired = false;
+            slumber.asked = Asked::Not(None);
+            slumber.left_alone = now;
         } else if self.outside() {
+            if self.packing() {
+                self.unask(None);
+            }
             self.porch.shut();
         } else if !self.ending() {
             // Nobody dreams on through this.

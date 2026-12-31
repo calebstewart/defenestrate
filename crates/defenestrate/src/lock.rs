@@ -117,9 +117,15 @@ pub enum Stage {
 
 impl Porch {
     /// Whoever was about to come in is not, and a door that was being locked is.
+    /// Nobody logs out any more.
     pub fn shut(&mut self) {
-        if let Some(Stage::Locking { .. } | Stage::Unlocking { .. } | Stage::Returning { .. }) =
-            self.stage
+        if let Some(
+            Stage::Locking { .. }
+            | Stage::Unlocking { .. }
+            | Stage::Returning { .. }
+            | Stage::Leaving { .. }
+            | Stage::Packing { .. },
+        ) = self.stage
         {
             self.stage = Some(Stage::Locked {
                 typed: 0,

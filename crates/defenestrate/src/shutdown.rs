@@ -58,8 +58,8 @@ pub struct Shutdown {
     leave: Option<Leave>,
     trying: Option<Trying>,
     /// The windows whose apps did not answer the last time. The next time they
-    /// are left behind.
-    hung: Vec<Id>,
+    /// are left behind, unless they answer after all.
+    pub hung: Vec<Id>,
     ending: Option<Ending>,
 }
 
@@ -209,6 +209,26 @@ impl App {
         self.shutdown.trying.is_some() && self.focus.on() == Some(&Subject::Sill)
     }
 
+    /// It is black, and the apps have closed. Some open another window then, to ask
+    /// about your work.
+    fn turn_off(&mut self) {
+        let late = self.windows.iter().find(|window| {
+            !matches!(window.spot, Spot::Over(_)) && !self.shutdown.hung.contains(&window.id)
+        });
+        let late = late.map(|window| window.id);
+        let why = late
+            .and_then(|id| self.named_with_room(id))
+            .map(|window| format!("{window} is still open"))
+            .or_else(|| self.unfinished());
+        if let Some(why) = why {
+            self.shutdown = Shutdown::default();
+            self.wake_up(why);
+        } else if let Some(ending) = &mut self.shutdown.ending {
+            ending.told = Some(Instant::now());
+            self.power.tell(Deed::Off);
+        }
+    }
+
     /// The computer does not turn off after all. Do not stay in the dark.
     pub fn still_on(&mut self, why: &str) {
         let ending = self.shutdown.ending.as_ref();
@@ -324,11 +344,9 @@ impl App {
                 self.sounds.play(Noise::Light);
             }
             if ending.over() && self.power.real() {
-                match ending.told {
-                    None => {
-                        ending.told = Some(Instant::now());
-                        self.power.tell(Deed::Off);
-                    }
+                let told = ending.told;
+                match told {
+                    None => self.turn_off(),
                     Some(told) if told.elapsed() > STILL_ON => {
                         self.still_on("The computer is still on");
                     }
@@ -396,7 +414,7 @@ impl App {
             Some(Leave::Yes { others, .. }) => others.clone(),
             None => None,
         };
-        let unsaved = self.keepsakes.unsaved().map(|what| capital(&what));
+        let unsaved = self.unsaved().map(|what| capital(&what));
         let mut words: Vec<String> = unsaved.into_iter().chain(others).collect();
         words.push(format!("{click} turn the computer off"));
         // There is only so much room.

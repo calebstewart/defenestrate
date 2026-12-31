@@ -7,6 +7,7 @@
 mod little_app;
 mod notifier;
 
+use little_app::Closing;
 use notifier::Notifier;
 use std::{
     env,
@@ -536,20 +537,25 @@ fn opens_a_file_from_the_cabinet() {
 #[ignore = "the app the other tests open"]
 fn little_app() {
     if let Some(log) = env::var_os("LITTLE_APP_LOG") {
-        let stubborn = env::var_os("LITTLE_APP_STUBBORN").is_some();
+        let closing = match env::var("LITTLE_APP_CLOSING").as_deref() {
+            Err(_) => Closing::Quits,
+            Ok("asks") => Closing::Asks,
+            Ok("hangs") => Closing::Hangs,
+            Ok("naps") => Closing::Naps,
+            Ok("asks late") => Closing::AsksLate,
+            Ok(other) => panic!("{other}?"),
+        };
         let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
         let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
         let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
         let plays = env::var_os("LITTLE_APP_PLAYS").is_some();
-        let hangs = env::var_os("LITTLE_APP_HANGS").is_some();
         little_app::run(
             File::create(log).unwrap(),
-            stubborn,
+            closing,
             asked,
             frames,
             sizes,
             plays,
-            hangs,
         );
     }
 }
@@ -589,7 +595,7 @@ fn little_app_with(
         tmp.display(),
         log.display(),
         if stubborn {
-            "LITTLE_APP_STUBBORN=1"
+            "LITTLE_APP_CLOSING=asks"
         } else {
             ""
         },
@@ -1273,19 +1279,112 @@ fn a_shutdown_can_be_called_off() {
 /// An app that has hung keeps you in once, and the next time no more.
 #[test]
 fn a_hung_app_is_left_behind_the_second_time() {
-    let again = "look 0 0; click; wait 700; click; wait 8000";
-    each(&[("", ""), (again, "off")], |(again, wanted)| {
+    let again = "wait 1000; look 0 0; click; wait 700; click; wait 8000";
+    // One that came to its senses in between gets another warning.
+    let cases = [
+        ("hangs", "", ""),
+        ("hangs", again, "off"),
+        ("naps", again, ""),
+    ];
+    each(&cases, |(closing, again, wanted)| {
         let tmp = tempfile::tempdir().unwrap();
         let told_to = tmp.path().join("told");
-        fs::write(tmp.path().join("set"), "export LITTLE_APP_HANGS=1").unwrap();
+        let script = format!("export LITTLE_APP_CLOSING={closing}");
+        fs::write(tmp.path().join("set"), script).unwrap();
         let extra = ["--power-log", &told_to.display().to_string()];
         let steps = format!(
             "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 700; click; wait 5500; {again}"
         );
         if little_app_with(tmp.path(), Some("room"), false, &extra, &steps).is_some() {
-            assert_eq!(told(&told_to), *wanted);
+            assert_eq!(told(&told_to), *wanted, "{closing}");
         }
     });
+}
+
+/// It closes its window, and then thinks of something to ask while it goes dark.
+#[test]
+fn a_window_that_opens_late_keeps_the_computer_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
+    fs::write(
+        tmp.path().join("set"),
+        "export LITTLE_APP_CLOSING='asks late'",
+    )
+    .unwrap();
+    let extra = ["--power-log", &told_to.display().to_string()];
+    let steps = format!(
+        "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 700; click; windows 0; windows 1;
+         wait 6000; screenshot {}",
+        shot.display()
+    );
+    if little_app_with(tmp.path(), Some("room"), false, &extra, &steps).is_some() {
+        assert_eq!(told(&told_to), "");
+        assert!(black(&shot) < 0.5, "you are in the dark");
+    }
+}
+
+/// Whatever you were about to do, it is off, and the clock is there afterwards.
+#[test]
+fn closing_the_lid_calls_everything_off() {
+    let lid = "power lid; wait 7000";
+    let cases = [
+        // While it asks whether it may, while the apps close, and in the dark.
+        (
+            false,
+            format!("{AT_THE_BUTTON}; click; wait 700; power mute; click; {lid}"),
+        ),
+        (
+            false,
+            format!("{AT_THE_BUTTON}; click; wait 700; click; windows 0; wait 800; {lid}"),
+        ),
+        (
+            false,
+            format!("{AT_THE_WINDOW}; click; wait 900; click; windows 0; wait 300; {lid}"),
+        ),
+        (
+            true,
+            format!("{AT_THE_BUTTON}; click; wait 700; click; {lid}"),
+        ),
+    ];
+    each(&cases, |(stubborn, steps)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
+        let extra = ["--power-log", &told_to.display().to_string()];
+        let steps = format!(
+            "windows 1; wait 300; {steps}; screenshot {}",
+            shot.display()
+        );
+        if little_app_with(tmp.path(), Some("room"), *stubborn, &extra, &steps).is_some() {
+            assert_eq!(told(&told_to), "ready", "{steps}");
+            assert!(clock_shows(&shot), "{steps}");
+        }
+    });
+}
+
+/// Logging out as well: you are locked out, and not let in when an app stays.
+#[test]
+fn closing_the_lid_ends_logging_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
+    let locked = tmp.path().join("locked.png");
+    let extra = ["--power-log", &told_to.display().to_string()];
+    // The app has hung, so nothing but patience ends it.
+    fs::write(tmp.path().join("set"), "export LITTLE_APP_CLOSING=hangs").unwrap();
+    let steps = format!(
+        "windows 1; wait 300; look 1428 0; click; wait 2300; power lid; wait 500;
+         screenshot {}; wait 7000; screenshot {}",
+        locked.display(),
+        shot.display()
+    );
+    if little_app_with(tmp.path(), Some("room"), false, &extra, &steps).is_some() {
+        assert!(same(&locked, &shot), "somebody came in");
+    }
+}
+
+/// Whether the alarm clock is there to see.
+fn clock_shows(shot: &Path) -> bool {
+    let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
+    Picture::open(shot).share(dial) > 0.02
 }
 
 /// The bed suspends the computer once you have snored, and nodding off only on
@@ -1327,9 +1426,7 @@ fn sleeping_suspends_the_computer() {
             let told = told(&told_to);
             let first = told.split(' ').take(2).collect::<Vec<_>>().join(" ");
             assert_eq!(first, *wanted, "{steps}");
-            let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
-            let shown = Picture::open(&shot).share(dial) > 0.02;
-            assert_eq!(shown, *clock, "{steps}");
+            assert_eq!(clock_shows(&shot), *clock, "{steps}");
         }
     });
 }
@@ -2483,7 +2580,7 @@ fn a_window_opens_unseen_while_you_are_locked_out() {
 fn logging_out_asks_what_is_in_the_bag() {
     let desk = Desk::new();
     // In a session of its own, or it would end with the terminal.
-    let open = open_little(&desk).replace("type sh", "type LITTLE_APP_STUBBORN=1 setsid sh");
+    let open = open_little(&desk).replace("type sh", "type LITTLE_APP_CLOSING=asks setsid sh");
     let shot = desk.path("shot.png");
     let steps = format!(
         "{open}; windows 2; wait 300; key right-ctrl; wait 500; look 90 0;

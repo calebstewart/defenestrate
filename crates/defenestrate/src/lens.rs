@@ -126,6 +126,11 @@ impl Optics {
         self.up != up || self.wanted || self.shut.is_some()
     }
 
+    /// How many tapes run or are being wound up.
+    pub fn unsaved(&self) -> usize {
+        usize::from(self.tape.is_some()) + usize::from(self.last.is_some())
+    }
+
     /// For the tape, if one runs.
     pub fn reel(&mut self) -> Option<&mut Reel> {
         self.tape.as_mut().map(|tape| &mut tape.reel)

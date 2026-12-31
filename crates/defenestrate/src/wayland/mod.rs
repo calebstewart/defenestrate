@@ -225,6 +225,8 @@ impl XdgShellHandler for App {
         for window in &mut self.windows {
             if window.toplevel().client() == client {
                 window.silent = false;
+                let id = window.id;
+                self.shutdown.hung.retain(|hung| *hung != id);
             }
         }
     }

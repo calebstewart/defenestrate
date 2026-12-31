@@ -514,7 +514,7 @@ again, with what you typed.
 - Files on their way hold it off, and so does a program that asked for the computer to
   stay on. If it does not sleep, the clock says why before anything else.
 - Whoever suspends it, also the lid, it is dark here first. A door that was being
-  unlocked is locked again.
+  unlocked is locked again. Logging out or shutting down is called off.
 - When it wakes up the clock is there already. For now anything rings it, so **whoever
   opens the lid gets in**.
 
@@ -553,15 +553,20 @@ Chosen from a fourth mock-up, on 2026-12-30.
 2026-12-31.
 
 - The first click also finds out whether the computer may be turned off. The words say
-  that it is the computer, who else is logged in, and which photos and tapes are not saved.
+  that it is the computer, who else is logged in, and which photos and tapes are not
+  saved. A tape that still runs is one of those.
 - The second click asks every app to close, before you fall or the lights go out. Until
   then you stay on the sill, or the button stays in. Then the picture stays black.
 - An app that does not close within four seconds, or has a question, keeps you in and is
   named along with its room. So does a file on its way.
 - An app that has hung keeps you in once. Try again and it is left behind. One that still
-  answers us never is, as it may be asking about your work.
+  answers us never is, as it may be asking about your work. One that comes back in
+  between gets another warning.
 - Esc or the release key stops it until the picture has been black for a moment. If you
   were falling already, it was only a dream. Your apps have closed by then.
+- If a window opens while the picture goes dark, say to ask about your work, you wake up in
+  bed and are told.
+- Closing the lid before the computer was told to turn off calls it off, too.
 - If the computer may not be turned off, the second click only says why, such as the
   program that wants it on, and no app closes. If it refuses later, or is still on after
   30 seconds, you wake up in bed and are told.

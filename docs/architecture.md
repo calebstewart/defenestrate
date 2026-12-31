@@ -389,7 +389,7 @@ world gives up by itself, so it neither waits nor stays dark. zbus does a connec
 work on the thread that is in `block_on`, so that thread must not wait for orders in there.
 
 - **Leave.** We ask `CanPowerOff` or `CanSuspend` first, and name the program that is in
-  the way. polkit never asks for a password, and we override nobody. Others who are logged
+  the way. polkit never asks for a password, and we override nobody, even if logind would let us. Others who are logged
   in do not stop logind where polkit lets whoever sits at the screen do this, as on NixOS,
   so we say that they are there.
 - **Closing the apps** is shared with logging out (`ask_to_close` in `lock.rs`). Each is

@@ -812,7 +812,7 @@ impl App {
             contents.pointer = None;
         }
 
-        let unsaved = self.keepsakes.unsaved();
+        let unsaved = self.unsaved();
         let log_out = match &unsaved {
             Some(what) => format!("Click to log out. {}", capital(what)),
             None => "Click to log out".into(),

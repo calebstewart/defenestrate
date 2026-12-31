@@ -68,10 +68,7 @@ struct State {
     pointer_at: (f64, f64),
     keys_on: Option<WlSurface>,
     log: File,
-    /// Ask before closing, the first time.
-    stubborn: bool,
-    /// Hang for good when asked to close.
-    hangs: bool,
+    closing: Closing,
     /// Grows by a byte for each frame it may draw.
     frames: Option<File>,
     /// Gets a line for each size it is asked to be.
@@ -81,15 +78,29 @@ struct State {
     done: bool,
 }
 
+/// What it does when asked to close.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Closing {
+    #[default]
+    Quits,
+    /// Ask before that, the first time.
+    Asks,
+    /// Hang for good.
+    Hangs,
+    /// Hang for five seconds, and stay open.
+    Naps,
+    /// Close the window, and open another a little later.
+    AsksLate,
+}
+
 /// Once the file `asked` appears it opens another window, and deletes that.
 pub fn run(
     log: File,
-    stubborn: bool,
+    closing: Closing,
     asked: Option<PathBuf>,
     frames: Option<File>,
     sizes: Option<File>,
     plays: bool,
-    hangs: bool,
 ) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
@@ -107,8 +118,7 @@ pub fn run(
         pointer_at: (0.0, 0.0),
         keys_on: None,
         log,
-        stubborn,
-        hangs,
+        closing,
         frames,
         sizes,
         hidden: false,
@@ -284,7 +294,7 @@ impl Dispatch<XdgToplevel, ()> for State {
         toplevel: &XdgToplevel,
         event: xdg_toplevel::Event,
         _: &(),
-        _: &Connection,
+        connection: &Connection,
         handle: &QueueHandle<State>,
     ) {
         let mut all = state.shown.iter_mut();
@@ -301,7 +311,17 @@ impl Dispatch<XdgToplevel, ()> for State {
             xdg_toplevel::Event::Close => {
                 let part = shown.part;
                 state.say(format!("asked to close {part:?}"));
-                if state.hangs {
+                if state.closing == Closing::Naps {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    return;
+                }
+                if state.closing == Closing::AsksLate && part == Part::Window {
+                    state.close(part);
+                    connection.flush().unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(1000));
+                    return state.open(handle, Part::Another, (300, 200));
+                }
+                if state.closing == Closing::Hangs {
                     // Until whoever started us is gone.
                     let parent = std::os::unix::process::parent_id();
                     while std::os::unix::process::parent_id() == parent {
@@ -311,7 +331,7 @@ impl Dispatch<XdgToplevel, ()> for State {
                 }
                 if part == Part::Dialog {
                     state.close(Part::Dialog);
-                } else if std::mem::take(&mut state.stubborn) {
+                } else if std::mem::take(&mut state.closing) == Closing::Asks {
                     state.open(handle, Part::Dialog, (300, 200));
                 } else {
                     state.done = true;

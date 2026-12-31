@@ -281,7 +281,7 @@ impl Host {
             if active && std::mem::take(&mut app.doze.shaken) {
                 // It got as far as the graphics card, perhaps, but not to where the
                 // clocks stop.
-                self.card.resume();
+                self.card.reset();
                 look = true;
             }
             if active

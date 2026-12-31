@@ -188,9 +188,13 @@ async fn leave(logind: &Proxy<'_>, deed: Deed) -> Leave {
             Vec::new()
         }
     };
-    if can != "yes" {
+    // It also says yes to whoever may override a program. We never do. A weak lock does
+    // not bind you, so there its yes counts.
+    let sure = can == "yes";
+    let held = blocker(&locks, what, !sure);
+    if !sure || held.is_some() {
         // A program is something you can do something about, so it goes first.
-        return Leave::No(match blocker(&locks, what) {
+        return Leave::No(match held {
             Some((who, why)) => format!("The computer has to stay on. {who}: {why}"),
             None => match deed {
                 Deed::Off => "You are not allowed to turn this computer off".into(),
@@ -206,18 +210,19 @@ async fn leave(logind: &Proxy<'_>, deed: Deed) -> Leave {
     });
     Leave::Yes {
         others,
-        unasked: !plugged.unwrap_or(true) && blocker(&locks, "idle").is_none(),
+        unasked: !plugged.unwrap_or(true) && blocker(&locks, "idle", true).is_none(),
     }
 }
 
 /// What it keeps from happening, who does, why, how, their user and process.
 type Lock = (String, String, String, String, u32, u32);
 
-/// Who keeps this from happening, and why.
-fn blocker<'a>(locks: &'a [Lock], what: &str) -> Option<(&'a str, &'a str)> {
+/// Who keeps this from happening, and why. That may be a `weak` lock, too.
+fn blocker<'a>(locks: &'a [Lock], what: &str, weak: bool) -> Option<(&'a str, &'a str)> {
     let mut locks = locks.iter();
     let lock = locks.find(|(whats, _, _, how, ..)| {
-        how.starts_with("block") && whats.split(':').any(|other| other == what)
+        (how == "block" || (weak && how == "block-weak"))
+            && whats.split(':').any(|other| other == what)
     });
     lock.map(|(_, who, why, ..)| (who.as_str(), why.as_str()))
 }
@@ -482,6 +487,21 @@ mod tests {
         assert_eq!(test.next(), News::May(Deed::Off, Leave::No(why.clone())));
         test.logind.tell(Deed::Sleep);
         assert_eq!(test.next(), News::Refused(Deed::Sleep, why));
+    }
+
+    /// logind may say yes all the same, to those who may override it.
+    #[test]
+    fn it_overrides_nobody() {
+        for (how, may) in [("block", false), ("block-weak", true), ("delay", true)] {
+            let Some(mut test) = Test::new("yes", &[("shutdown", "Cook", "A cake", how)]) else {
+                return;
+            };
+            test.logind.ask(Deed::Off);
+            let News::May(Deed::Off, leave) = test.next() else {
+                panic!("not an answer");
+            };
+            assert_eq!(matches!(leave, Leave::Yes { .. }), may, "{how}");
+        }
     }
 
     #[test]

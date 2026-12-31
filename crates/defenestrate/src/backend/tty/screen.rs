@@ -393,6 +393,18 @@ impl Card {
         if let Err(error) = self.drm.activate(true) {
             tracing::warn!("taking the screens back: {error}");
         }
+        self.afresh();
+    }
+
+    /// They were ours all along, but something else may have changed them.
+    pub fn reset(&mut self) {
+        if let Err(error) = self.drm.reset_state() {
+            tracing::warn!("setting the screens up again: {error}");
+        }
+        self.afresh();
+    }
+
+    fn afresh(&mut self) {
         for screen in &mut self.screens {
             // Whatever was on its way is not coming.
             screen.shown();

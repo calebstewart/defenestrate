@@ -32,19 +32,21 @@ pub struct Folder {
 
 impl Room {
     /// The cabinet's front face.
-    pub fn cabinet_front(&self) -> Place {
+    pub fn cabinet_front(&self) -> Option<Place> {
         let body = Place {
-            centre: self.cabinet + Vec3::Y * CABINET.y / 2.0,
+            centre: self.cabinet? + Vec3::Y * CABINET.y / 2.0,
             angle: 0.0,
             size: vec2(CABINET.x, CABINET.y),
         };
-        body.raised(CABINET.z / 2.0)
+        Some(body.raised(CABINET.z / 2.0))
     }
 
     /// The folders showing when `first` files have been flicked past. The
     /// first is nearest to you.
     pub fn folders(&self, first: usize) -> Vec<Folder> {
-        let front = self.cabinet_front();
+        let Some(front) = self.cabinet_front() else {
+            return Vec::new();
+        };
         let base = Place {
             centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
             ..front
@@ -73,15 +75,15 @@ impl Room {
     }
 
     /// Standing at the open drawer, looking down into it.
-    pub fn at_cabinet(&self) -> Camera {
-        let front = self.cabinet_front();
+    pub fn at_cabinet(&self) -> Option<Camera> {
+        let front = self.cabinet_front()?;
         let mut at = front.centre + front.normal() * (REACH + 0.12);
         at.y = 2.18;
-        Camera {
+        Some(Camera {
             at,
             yaw: (-front.angle).rem_euclid(std::f32::consts::TAU),
             pitch: -0.98,
-        }
+        })
     }
 }
 
@@ -135,7 +137,7 @@ mod tests {
         for dirs in [0, 20] {
             for first in [0, 7] {
                 let room = room(40, dirs);
-                let camera = room.at_cabinet();
+                let camera = room.at_cabinet().unwrap();
                 let folders = room.folders(first);
                 assert_eq!(folders.len(), SHOWN);
                 let places = || folders.iter().flat_map(|f| [f.card, f.tab]);
@@ -156,7 +158,7 @@ mod tests {
     #[test]
     fn an_open_folder_is_in_the_picture_and_before_the_drawer() {
         let room = room(40, 0);
-        let camera = room.at_cabinet();
+        let camera = room.at_cabinet().unwrap();
         for view in [
             vec2(1280.0, 800.0),
             vec2(2560.0, 1080.0),

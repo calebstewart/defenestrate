@@ -4,6 +4,7 @@ use crate::{
     app::{Aimed, App, Id, Subject},
     backend::Event,
     beeper::KEY_R,
+    hands::{KEY_1, KEY_5},
     sound::Noise,
 };
 use defenestrate_world::{cabinet::flick, hands::Item};
@@ -287,6 +288,7 @@ impl App {
                 (KEY_TAB, _, _) => self.open_bag(),
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_R, _, _) => self.lift_beeper(),
+                (KEY_1..=KEY_5, _, _) => self.draw_gun(code),
                 (KEY_E, Some(_), _) => self.put_down(),
                 (KEY_E, None, None) if matches!(at, Some(Aimed::Trash)) => self.lift_can(),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
@@ -466,6 +468,7 @@ impl App {
                 Some(Aimed::Exit(exit)) => self.leave_by(&exit, false),
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
+                Some(Aimed::Rack(workspace)) => self.use_rack(workspace),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
                 Some(Aimed::Outside) if self.trash.in_hand() => self.empty_out(),
                 Some(Aimed::Outside) => match self.in_hand() {

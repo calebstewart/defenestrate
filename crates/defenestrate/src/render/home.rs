@@ -3,14 +3,17 @@
 use super::{
     Sign,
     cozy::{self, CREAM, FRAME, HIGHLIGHT, INK, WHITE},
+    gun::{Palette, gun, number},
     mesh::{Colour, Mesh, rgb},
     porch::key as draw_key,
     text::Text,
 };
 use defenestrate_world::{
-    home::{Choice, Home, Kind, Piece},
+    gun::{Grip, Gun},
+    home::{Choice, Home, Kind, Piece, Rack},
     porch::Key,
-    room::{Area, Place},
+    room::{Area, Place, Quad},
+    workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::FRAC_PI_2;
@@ -151,6 +154,86 @@ fn hook(m: &mut Mesh, place: &Place) {
     m.bar(wall, hang + place.normal() * 0.03, 0.022, rgb(0x5d5d60));
     let end = hang + place.normal() * 0.03;
     m.bar(end, end + Vec3::Y * 0.04, 0.022, rgb(0x5d5d60));
+}
+
+/// The board that the workspaces' guns hang on.
+pub fn rack(m: &mut Mesh, rack: &Rack) {
+    let board = rack.board;
+    let edge = Place {
+        size: board.size + 0.08,
+        ..board
+    };
+    m.slab(&edge, 0.03, rgb(0x6f4427));
+    m.slab(&board.raised(0.03), 0.012, rgb(0xc99a68));
+}
+
+/// One row of it: the number, the gun or the shape it left, and a lit pane for
+/// each window.
+pub fn rack_row(m: &mut Mesh, rack: &Rack, workspace: Workspace, taken: bool, windows: usize) {
+    const LIT: Colour = rgb(0xffe48a);
+    let row = rack.row(workspace);
+    let part = |x: f32, y: f32, size: Vec2| Place {
+        centre: row.point(vec2(x, y)),
+        size,
+        ..row
+    };
+    // A groove under it.
+    m.fill(&part(0.5, 1.0, vec2(row.size.x, 0.008)), rgb(0x9b6c40));
+    let plate = part(0.09, 0.5, vec2(0.17, 0.17));
+    m.fill(&plate, Palette::of(workspace).middle);
+    let digit = plate.raised(0.003).quad();
+    let digit = Quad {
+        down: digit.down * 0.7,
+        ..digit
+    };
+    number(m, &digit, workspace.number(), CREAM);
+
+    let hangs = rack.gun(workspace);
+    if taken {
+        gun_shape(m, &row, &hangs);
+    } else {
+        gun(m, &Grip::lying(&hangs), Gun::Workspace(workspace), false);
+    }
+    for i in 0..windows.min(10) {
+        let (x, y) = (i % 5, i / 5);
+        // One line in the middle, or two.
+        let y = if windows > 5 {
+            0.32 + 0.36 * y as f32
+        } else {
+            0.5
+        };
+        let pane = part(0.665 + 0.069 * x as f32, y, vec2(0.074, 0.06));
+        m.slab(&pane, 0.004, FRAME);
+        let glass = Place {
+            size: pane.size - 0.012,
+            ..pane
+        };
+        m.fill(&glass.raised(0.006), LIT);
+    }
+}
+
+/// Where a gun hung, in darker wood, and the pegs it hung on.
+fn gun_shape(m: &mut Mesh, row: &Place, hangs: &Quad) {
+    let grip = Grip::lying(hangs);
+    let flat = |own: Vec3| {
+        let at = grip.point(own);
+        at - row.normal() * ((at - row.centre).dot(row.normal()) - 0.002)
+    };
+    // In the gun's own terms: along it, and up.
+    for (from, to) in [
+        (vec2(-0.02, -0.02), vec2(0.08, 0.03)),
+        (vec2(-0.01, -0.075), vec2(0.022, -0.02)),
+        (vec2(0.08, -0.009), vec2(0.175, 0.023)),
+        (vec2(0.0, 0.03), vec2(0.008, 0.072)),
+    ] {
+        let corners = [from, vec2(to.x, from.y), to, vec2(from.x, to.y)];
+        let corners = corners.map(|at| flat(vec3(0.0, at.y, at.x)));
+        m.polygon(&corners, row.normal(), rgb(0x6a4526));
+    }
+    for along in [0.01, 0.1] {
+        let foot = flat(vec3(0.0, 0.0, along));
+        m.bar(foot, foot + row.normal() * 0.06, 0.02, INK);
+    }
 }
 
 fn bedside_rug(m: &mut Mesh, bed: &Area) {

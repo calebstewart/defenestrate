@@ -17,6 +17,7 @@ mod luggage;
 mod notify;
 mod parcels;
 mod properties;
+mod rack;
 mod render;
 mod shutdown;
 mod sound;
@@ -308,7 +309,7 @@ fn start(
     let scene = render::Scene::new(&gl)?;
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
-    let trash = trash::Trash::new(events.handle(), setup.mounts, &setup.room)?;
+    let trash = trash::Trash::new(events.handle(), setup.mounts)?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
     let belt = beeper::Belt::new(line, events.handle());
     let room = setup.room;
@@ -331,6 +332,9 @@ fn start(
         board: Board::default(),
         holding: None,
         refused: None,
+        left: None,
+        news: None,
+        guns: Vec::new(),
         notice: None,
         focus: Focus::default(),
         hop: Hop::default(),

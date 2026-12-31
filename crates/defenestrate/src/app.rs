@@ -3,7 +3,7 @@
 use crate::{
     beeper::Belt,
     files::Watch,
-    gun::{Bolt, Gate},
+    gun::{Bolt, Gate, Left},
     hands::OpenBag,
     home::Rest,
     input::Held,
@@ -14,7 +14,6 @@ use crate::{
     parcels::Parcels,
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
-        gun::End,
         home::{bed_outline, button_label, key_label, window_label},
         lift::grouped,
         mesh::Colour,
@@ -41,7 +40,7 @@ use defenestrate_world::{
     hop::Hop,
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
-    workspace::RoomId,
+    workspace::{RoomId, Workspace},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
@@ -93,6 +92,8 @@ pub enum Subject {
 pub enum Aimed {
     Window(Id, Hit),
     Exit(Exit),
+    /// A row of the rack.
+    Rack(Workspace),
     Cabinet,
     /// The real window: with something in your hands to throw out of it, or at
     /// home to climb out of.
@@ -145,6 +146,12 @@ pub struct App {
     /// Where the way out you last used leads. It does nothing more until you
     /// step away from it or stop walking.
     pub refused: Option<RoomId>,
+    /// Where the way out of a workspace leads.
+    pub left: Option<Left>,
+    /// What to say on arriving, if not where you are.
+    pub news: Option<String>,
+    /// The guns you took off the rack, in its order.
+    pub guns: Vec<Workspace>,
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
@@ -278,8 +285,8 @@ impl App {
         if let Some(hit) = aim(&self.camera, exits.iter().map(|e| e.place)) {
             found.push((hit.distance, Aimed::Exit(exits[hit.index].clone())));
         }
-        if let Some((spot, ..)) = self.gate_here()
-            && let Some((_, distance)) = onto(at, way, &spot.quad())
+        if let Some(gate) = self.gate_here()
+            && let Some((_, distance)) = onto(at, way, &gate.spot.quad())
         {
             found.push((distance, Aimed::Gate));
         }
@@ -294,17 +301,26 @@ impl App {
             let button = self.room.home.as_ref().map(|home| home.button);
             let hit = aim(&self.camera, button);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Button)));
-            let hit = aim(&self.camera, [self.room.cabinet_front()]);
+            let hit = aim(&self.camera, self.room.cabinet_front());
             found.extend(hit.map(|hit| (hit.distance, Aimed::Cabinet)));
             for (machine, aimed) in [
                 (self.room.trash(), Aimed::Trash),
                 (self.room.copier(), Aimed::Copier),
             ] {
-                let hit = machine.hit(at, way);
+                let hit = machine.and_then(|machine| machine.hit(at, way));
                 found.extend(hit.map(|distance| (distance, aimed)));
             }
             let window = self.aimed_window();
             found.extend(window.map(|(id, hit)| (hit.distance, Aimed::Window(id, hit))));
+            let rack = self.room.home.as_ref().map(|home| home.rack);
+            let rows = rack
+                .iter()
+                .flat_map(|rack| Workspace::all().map(|w| rack.row(w)));
+            let hit = aim(&self.camera, rows);
+            found.extend(hit.and_then(|hit| {
+                let row = Workspace::all().nth(hit.index)?;
+                Some((hit.distance, Aimed::Rack(row)))
+            }));
             let bed = self.room.home.as_ref().map(|home| home.bed());
             let hit = bed.and_then(|bed| bed.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Bed)));
@@ -539,12 +555,12 @@ impl App {
             };
             self.camera.walk(&self.room, ahead, right, dt * hurry);
         }
-        if let Some((spot, _, to)) = self.gate_here()
-            && spot.walked_into(&self.camera, ahead, right)
+        if let Some(gate) = self.gate_here()
+            && gate.spot.walked_into(&self.camera, ahead, right)
         {
-            if self.refused.as_ref() != Some(&to) {
+            if self.refused.as_ref() != Some(&gate.to) {
                 self.through_gate();
-                self.refused = Some(to);
+                self.refused = Some(gate.to);
             }
             return Ok(());
         }
@@ -569,7 +585,7 @@ impl App {
             vec2(offset.x, offset.z).length() < 1.5
         };
         let gate = self.gate_here();
-        gate.is_some_and(|(spot, _, to)| to == *room && near(spot.quad().centre))
+        gate.is_some_and(|gate| gate.to == *room && near(gate.spot.quad().centre))
             || (self.room.exits()).any(|exit| exit.to == *room && near(exit.place.centre))
     }
 
@@ -604,6 +620,7 @@ impl App {
         contents.signs = self.door_signs();
         self.lift_contents(&mut contents);
         self.gun_contents(&mut contents);
+        self.rack_contents(&mut contents);
         self.hands_contents(&mut contents);
         self.tablet_contents(&mut contents);
         self.launcher_contents(&mut contents, &aimed);
@@ -634,10 +651,12 @@ impl App {
             }
             Some(Aimed::Cabinet) => {
                 let front = self.room.cabinet_front();
-                contents.marks.push((front, Mark::Aimed));
+                contents
+                    .marks
+                    .extend(front.map(|front| (front, Mark::Aimed)));
             }
             Some(Aimed::Gate) => {
-                if let Some((Spot::Wall(place), ..)) = self.gate_here() {
+                if let Some(Spot::Wall(place)) = self.gate_here().map(|gate| gate.spot) {
                     contents.marks.push((place.raised(0.02), Mark::Aimed));
                 }
             }
@@ -654,6 +673,14 @@ impl App {
                 // At home, clear of the curtains.
                 let out = if self.room.home.is_some() { 0.2 } else { 0.05 };
                 contents.marks.push((place.raised(out), Mark::Aimed));
+            }
+            Some(Aimed::Rack(workspace)) => {
+                if let Some(home) = &self.room.home {
+                    // Within the board, which the rows fill.
+                    let mut row = home.rack.row(*workspace);
+                    row.size -= 0.05;
+                    contents.marks.push((row, Mark::Aimed));
+                }
             }
             Some(Aimed::Button) => {
                 if let Some(home) = &self.room.home {
@@ -691,6 +718,7 @@ impl App {
             caption = caption.or(hint.map(str::to_owned));
         } else {
             caption = self.shutdown_hint(&aimed, caption);
+            caption = caption.or_else(|| self.rack_hint(&aimed));
             caption = caption.or_else(|| self.file_hint(&aimed));
         }
         caption = caption.or(leaving.map(str::to_owned));
@@ -812,10 +840,16 @@ impl App {
             let text = text(vec![("Log out".into(), 64)]);
             Sign::hung(text, &over(&home.front_door), SIGN_DENSITY)
         });
-        // Only the end at home says where it goes. The other has a house on it.
-        let gate = self.gate_here().filter(|(_, end, _)| *end == End::Home);
-        let gate = gate.into_iter().filter_map(|(spot, _, to)| {
-            let Spot::Wall(place) = spot else { return None };
+        // Only the end that leads back says where it goes. The other has a house
+        // or a number on it.
+        let gate = self.gate_here().filter(|gate| gate.back);
+        let gate = gate.and_then(|gate| match gate.spot {
+            Spot::Wall(place) => Some((place, gate.to)),
+            Spot::Floor(_) => None,
+        });
+        let out = self.room.way_out.iter();
+        let out = out.map(|way| (way.place, RoomId::Dir(way.to.clone())));
+        let back = gate.into_iter().chain(out).map(|(place, to)| {
             let lines = match to.dir() {
                 Some(to) => {
                     let name = to.file_name().unwrap_or(to.as_os_str());
@@ -824,7 +858,7 @@ impl App {
                 }
                 None => vec![(crate::files::titled(&to), 60)],
             };
-            Some(Sign::hung(text(lines), &over(&place), SIGN_DENSITY))
+            Sign::hung(text(lines), &over(&place), SIGN_DENSITY)
         });
         let down = self.room.home.iter().flat_map(|home| {
             let label = |what, place: &Place, height| {
@@ -838,7 +872,7 @@ impl App {
             ]
         });
         let ways = doors.chain(portals).chain(lift);
-        ways.chain(front).chain(gate).chain(down).collect()
+        ways.chain(front).chain(back).chain(down).collect()
     }
 
     /// Put the top drawer in the picture, `open` from 0 to 1. Returns the folder
@@ -847,7 +881,7 @@ impl App {
         let mut folders = self.room.folders(self.drawer);
         let browsing = self.focus.on() == Some(&Subject::Cabinet) && !self.reading();
         let picked = self.picked(&folders).filter(|_| browsing);
-        let front = self.room.cabinet_front();
+        let front = self.room.cabinet_front()?;
         folders.retain_mut(|folder| {
             for place in [&mut folder.card, &mut folder.tab] {
                 *place = place.raised(REACH * (open - 1.0));

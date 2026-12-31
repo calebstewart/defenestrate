@@ -5,8 +5,9 @@ use crate::{
     aim::onto,
     camera::{BODY, Camera},
     carry::Arms,
-    room::{CABINET, HEIGHT, PORTAL, Place, Quad, Room, SIGN_WIDTH},
+    room::{Area, CABINET, HEIGHT, PORTAL, Place, Quad, Room, SIGN_WIDTH},
     travel::{before, out_of},
+    workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::PI;
@@ -19,6 +20,13 @@ const SLIDE: f32 = 1.0;
 const ACROSS: f32 = 1.5;
 /// Above the rug.
 const OFF_FLOOR: f32 = 0.03;
+
+/// Which gun it is, and so where its portal leads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gun {
+    Home,
+    Workspace(Workspace),
+}
 
 /// Where a portal is open.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,27 +121,69 @@ fn obstacles(room: &Room) -> Vec<Place> {
     };
     // The cabinet stands in a corner, against two walls.
     let front = room.cabinet_front();
-    let behind = front.raised(-CABINET.z);
-    let beside = Place {
-        centre: room.cabinet.with_x(room.floor.to.x),
+    let behind = front.map(|front| front.raised(-CABINET.z));
+    let beside = room.cabinet.map(|cabinet| Place {
+        centre: cabinet.with_x(room.floor.to.x),
         size: vec2(CABINET.z, CABINET.y),
         ..glass
-    };
+    });
     let machines = room.machines().map(|machine| {
         let front = machine.front();
         front.raised(front.centre.x - room.floor.to.x)
     });
+    let arch = room.home.iter().map(|home| Place {
+        size: home.arch.size + vec2(0.24, 0.0),
+        ..home.arch
+    });
+    let furniture = room.home.iter().flat_map(|home| &home.furniture);
+    let furniture = furniture.flat_map(|piece| in_the_way(room, &piece.floor));
+    let rack = room.home.iter().map(|home| home.rack.board);
     exits
-        .chain([glass, behind, beside])
+        .chain([glass])
+        .chain(behind)
+        .chain(beside)
         .chain(machines)
+        .chain(arch)
+        .chain(furniture)
+        .chain(rack)
         .collect()
+}
+
+/// The stretch of each wall that you could not walk up to, because this stands
+/// there.
+fn in_the_way(room: &Room, floor: &Area) -> impl Iterator<Item = Place> + use<> {
+    let corners = [
+        floor.from,
+        floor.to,
+        vec2(floor.from.x, floor.to.y),
+        vec2(floor.to.x, floor.from.y),
+    ]
+    .map(|at| vec3(at.x, 0.0, at.y));
+    room.walls().into_iter().filter_map(move |wall| {
+        let off = corners.map(|at| at - wall.centre);
+        let away = off.map(|off| off.dot(wall.normal()));
+        if away.into_iter().fold(f32::MAX, f32::min) > 2.0 * BODY + 0.1 {
+            return None;
+        }
+        let along = off.map(|off| off.dot(wall.right()));
+        let from = along.into_iter().fold(f32::MAX, f32::min);
+        let to = along.into_iter().fold(f32::MIN, f32::max);
+        Some(Place {
+            centre: wall.centre + wall.right() * (from + to) / 2.0,
+            size: vec2(to - from, HEIGHT),
+            ..wall
+        })
+    })
 }
 
 /// What a shot from here meets first, and the portal that opens there if there
 /// is room for one. `hung` are the windows on the walls.
 pub fn shoot(camera: &Camera, room: &Room, hung: &[Place]) -> (Vec3, Option<Spot>) {
     let way = camera.forward();
-    let walls = room.walls();
+    // The foyer is too small for a portal.
+    let foyer = room.home.as_ref().map(|home| &home.foyer);
+    let foyer = foyer.filter(|_| camera.at.z > room.floor.to.y);
+    let walls = foyer.map_or_else(|| room.walls(), Area::walls);
     let hit = walls
         .iter()
         .filter_map(|wall| {
@@ -143,11 +193,12 @@ pub fn shoot(camera: &Camera, room: &Room, hung: &[Place]) -> (Vec3, Option<Spot
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((wall, distance)) = hit {
         let at = camera.at + way * distance;
-        return (at, on_wall(room, wall, at, hung));
+        let spot = foyer.is_none().then(|| on_wall(room, wall, at, hung));
+        return (at, spot.flatten());
     }
     let level = if way.y < 0.0 { 0.0 } else { HEIGHT };
     let at = camera.at + way * ((level - camera.at.y) / way.y);
-    let spot = (way.y < 0.0).then(|| on_floor(room, at));
+    let spot = (way.y < 0.0 && foyer.is_none()).then(|| on_floor(room, at));
     (at, spot)
 }
 
@@ -175,22 +226,37 @@ fn on_wall(room: &Room, wall: &Place, at: Vec3, hung: &[Place]) -> Option<Spot> 
         .find(|spot| !taken.iter().any(|place| spot.covers(place)))
 }
 
-/// There is always room on the floor.
+/// There is always room on the floor, clear of whatever stands there.
 fn on_floor(room: &Room, at: Vec3) -> Spot {
-    let edge = Vec2::splat(ACROSS / 2.0 + 0.25);
-    let mut on = vec2(at.x, at.z).clamp(room.floor.from + edge, room.floor.to - edge);
-    // Out from under the cabinet.
-    let clear = room.cabinet.z + CABINET.z / 2.0 + ACROSS / 2.0 + 0.1;
-    if on.x > room.cabinet.x - CABINET.x / 2.0 - ACROSS / 2.0 && on.y < clear {
-        on.y = clear;
-    }
-    // And beside the trash can and the copier.
-    for machine in room.machines() {
-        let near = Vec2::splat(-ACROSS / 2.0 - 0.05);
-        if machine.floor.holds(on, near) {
-            on.x = machine.floor.from.x + near.x;
+    const STEP: f32 = 0.1;
+    let mut taken: Vec<Area> = room.machines().map(|machine| machine.floor).collect();
+    taken.extend(room.cabinet.map(|cabinet| {
+        let (middle, half) = (vec2(cabinet.x, cabinet.z), vec2(CABINET.x, CABINET.z) / 2.0);
+        Area {
+            from: middle - half,
+            to: middle + half,
         }
-    }
+    }));
+    let furniture = room.home.iter().flat_map(|home| &home.furniture);
+    taken.extend(furniture.map(|piece| piece.floor));
+    let clear = |on: &Vec2| {
+        let half = Vec2::splat(ACROSS / 2.0 + 0.05);
+        let apart =
+            |area: &Area| (*on - half).cmpge(area.to).any() || (*on + half).cmple(area.from).any();
+        taken.iter().all(apart)
+    };
+    let edge = Vec2::splat(ACROSS / 2.0 + 0.25);
+    let (low, high) = (room.floor.from + edge, room.floor.to - edge);
+    let wanted = vec2(at.x, at.z).clamp(low, high);
+    let steps = ((high - low) / STEP).ceil().as_ivec2();
+    let others = (0..=steps.x).flat_map(|x| (0..=steps.y).map(move |y| vec2(x as f32, y as f32)));
+    let others = others.map(|step| (low + step * STEP).min(high));
+    let on = [wanted]
+        .into_iter()
+        .chain(others)
+        .filter(clear)
+        .min_by(|a, b| a.distance(wanted).total_cmp(&b.distance(wanted)));
+    let on = on.unwrap_or(wanted);
     Spot::Floor(vec3(on.x, OFF_FLOOR, on.y))
 }
 
@@ -309,6 +375,82 @@ mod tests {
         assert!(place.normal().z > 0.99);
     }
 
+    fn home() -> Room {
+        Room::new(&Listing {
+            home: true,
+            ..listing(6, 3)
+        })
+    }
+
+    #[test]
+    fn at_home_it_keeps_clear_of_the_furniture() {
+        let room = home();
+        let home = room.home.as_ref().unwrap();
+        let mut opened = [0, 0];
+        for at in [
+            vec3(0.0, EYE, 7.5),
+            vec3(-1.5, EYE, 6.0),
+            vec3(1.0, EYE, 1.0),
+        ] {
+            for (mut camera, pitch) in all_round().flat_map(|c| [(c, 0.0), (c, -0.6), (c, -1.2)]) {
+                (camera.at, camera.pitch) = (at, pitch);
+                let Some(spot) = shoot(&camera, &room, &room.slots).1 else {
+                    continue;
+                };
+                let taken = home.furniture.iter().map(|piece| piece.floor);
+                let taken = taken.chain(room.machines().map(|machine| machine.floor));
+                let (low, high) = match spot {
+                    Spot::Wall(place) => {
+                        opened[0] += 1;
+                        assert!(spot.fits(&room) && !spot.covers(&home.rack.board));
+                        // Where you stand as you come out.
+                        let on = out_of(&place).at;
+                        let on = vec2(on.x, on.z);
+                        assert!(spot.after(&room).at.with_y(0.0) == vec3(on.x, 0.0, on.y));
+                        (on, on)
+                    }
+                    Spot::Floor(on) => {
+                        opened[1] += 1;
+                        let on = vec2(on.x, on.z);
+                        (on - ACROSS / 2.0, on + ACROSS / 2.0)
+                    }
+                };
+                for area in taken {
+                    let apart = low.cmpge(area.to).any() || high.cmple(area.from).any();
+                    assert!(apart, "{spot:?} is in {area:?}");
+                }
+            }
+        }
+        assert!(opened.iter().all(|count| *count > 0), "{opened:?}");
+    }
+
+    #[test]
+    fn nothing_opens_in_the_foyer() {
+        let room = home();
+        for (mut camera, pitch) in all_round().flat_map(|c| [(c, 0.0), (c, -0.9)]) {
+            (camera.at, camera.pitch) = (vec3(0.3, EYE, 10.8), pitch);
+            let (to, spot) = shoot(&camera, &room, &[]);
+            assert_eq!(spot, None);
+            assert!(to.is_finite() && to.distance(camera.at) < 5.0);
+        }
+    }
+
+    #[test]
+    fn a_workspace_has_walls_and_floor_for_it() {
+        let room = crate::room::tests::workspace();
+        let (mut walls, mut floors) = (0, 0);
+        for camera in all_round() {
+            if let Some(place) = wall(shoot(&camera, &room, &[])) {
+                walls += 1;
+                assert!(Spot::Wall(place).fits(&room));
+            }
+            let mut down = camera;
+            down.pitch = -0.8;
+            floors += matches!(shoot(&down, &room, &room.slots).1, Some(Spot::Floor(_))) as i32;
+        }
+        assert!(walls > 100 && floors == 200);
+    }
+
     #[test]
     fn never_overlaps_anything_and_stays_on_its_wall() {
         for (dirs, links) in [(0, 0), (3, 1), (6, 3), (9, 0), (9, 9)] {
@@ -347,7 +489,7 @@ mod tests {
                     panic!("no portal in the floor at {pitch}");
                 };
                 assert!(at.x.abs() < 4.3 && at.z.abs() < 4.3);
-                let cabinet = (at - room.cabinet).abs() - CABINET / 2.0;
+                let cabinet = (at - room.cabinet.unwrap()).abs() - CABINET / 2.0;
                 assert!(
                     cabinet.x > 0.7 || cabinet.z > 0.7,
                     "{at} is under the cabinet"

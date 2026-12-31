@@ -1,4 +1,5 @@
-//! The trash can and the copier, which stand in the same place in every room:
+//! The trash can and the copier, which stand in the same place wherever there
+//! is a cabinet:
 //! under the far end of the real window.
 //!
 //! No other floor near the cabinet is always free. The open drawer and the home
@@ -19,9 +20,9 @@ pub struct Machine {
     pub height: f32,
 }
 
-const TRASH: Machine = machine((4.475, -1.555), (4.885, -1.145), 0.58);
+pub(crate) const TRASH: Machine = machine((4.475, -1.555), (4.885, -1.145), 0.58);
 /// Off the wall, so that the home room's curtain hangs behind it.
-const COPIER: Machine = machine((4.28, -0.92), (4.8, -0.38), 0.92);
+pub(crate) const COPIER: Machine = machine((4.28, -0.92), (4.8, -0.38), 0.92);
 
 const fn machine(from: (f32, f32), to: (f32, f32), height: f32) -> Machine {
     let floor = Area {
@@ -65,16 +66,16 @@ impl Machine {
 }
 
 impl Room {
-    pub fn trash(&self) -> Machine {
-        TRASH
+    pub fn trash(&self) -> Option<Machine> {
+        self.cabinet.map(|_| TRASH)
     }
 
-    pub fn copier(&self) -> Machine {
-        COPIER
+    pub fn copier(&self) -> Option<Machine> {
+        self.cabinet.map(|_| COPIER)
     }
 
-    pub fn machines(&self) -> [Machine; 2] {
-        [self.trash(), self.copier()]
+    pub fn machines(&self) -> impl Iterator<Item = Machine> + use<> {
+        self.trash().into_iter().chain(self.copier())
     }
 }
 
@@ -241,10 +242,10 @@ mod tests {
                 .map(|e| around(&e.place, e.place.size.x.max(SIGN_WIDTH), 1.0));
             // Their frames stick out a little.
             let hung = room.slots.iter().map(|s| around(s, s.size.x + 0.12, 0.12));
-            let front = around(&room.cabinet_front(), CABINET.x, REACH + 0.05);
+            let front = around(&room.cabinet_front().unwrap(), CABINET.x, REACH + 0.05);
             let furniture = room.home.iter().flat_map(|h| &h.furniture).map(|p| p.floor);
             let taken: Vec<_> = exits.chain(hung).chain([front]).chain(furniture).collect();
-            let [trash, copier] = room.machines();
+            let (trash, copier) = (TRASH, COPIER);
             assert!(apart(&trash.floor, &copier.floor));
             for machine in [trash, copier] {
                 assert!(room.floor.holds(machine.floor.from, Vec2::ZERO));

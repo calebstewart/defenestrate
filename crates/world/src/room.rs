@@ -3,7 +3,7 @@
 use crate::{
     home::{BACK, Home},
     scan::{Kind, Listing, Role, crowded},
-    workspace::RoomId,
+    workspace::{RoomId, Workspace},
 };
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use std::{ffi::OsString, path::PathBuf};
@@ -205,6 +205,13 @@ pub struct File {
     pub look: Look,
 }
 
+/// Back from a workspace to the last directory you were in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WayOut {
+    pub to: PathBuf,
+    pub place: Place,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
     pub id: RoomId,
@@ -219,8 +226,11 @@ pub struct Room {
     pub doors: Vec<Door>,
     pub portals: Vec<Portal>,
     pub files: Vec<File>,
-    /// The middle of the cabinet's base.
-    pub cabinet: Vec3,
+    /// The middle of the cabinet's base. A workspace has none, nor the machines
+    /// that go with it, as there are no files.
+    pub cabinet: Option<Vec3>,
+    /// Only a workspace has this one.
+    pub way_out: Option<WayOut>,
     /// The real window, to the outside.
     pub outside: Place,
     /// Where app windows hang, best spot first.
@@ -250,6 +260,11 @@ fn on_wall(floor: &Area, wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
         angle,
         size,
     }
+}
+
+/// The real window is in the same place everywhere.
+fn outside(floor: &Area) -> Place {
+    on_wall(floor, Wall::Right, -2.25, 1.75, vec2(2.5, 1.9))
 }
 
 const LIFT_SPOT: f32 = -4.2;
@@ -369,9 +384,47 @@ impl Room {
             doors,
             portals,
             files,
-            cabinet: vec3(4.42, 0.0, -4.5),
-            outside: on_wall(Wall::Right, -2.25, 1.75, vec2(2.5, 1.9)),
+            cabinet: Some(vec3(4.42, 0.0, -4.5)),
+            way_out: None,
+            outside: outside(&floor),
             slots,
+        }
+    }
+
+    /// One that is not on disk. Its way out leads back to this directory.
+    pub fn workspace(which: Workspace, back: PathBuf) -> Room {
+        let floor = Area {
+            from: Vec2::splat(-HALF),
+            to: Vec2::splat(HALF),
+        };
+        let window = |wall, along, w, h| on_wall(&floor, wall, along, 1.7, vec2(w, h));
+        Room {
+            id: RoomId::Workspace(which),
+            floor,
+            home: None,
+            lift: None,
+            stops: Vec::new(),
+            doors: Vec::new(),
+            portals: Vec::new(),
+            files: Vec::new(),
+            cabinet: None,
+            way_out: Some(WayOut {
+                to: back,
+                place: on_wall(&floor, Wall::Back, 0.0, PORTAL.y / 2.0 + 0.11, PORTAL),
+            }),
+            outside: outside(&floor),
+            slots: vec![
+                window(Wall::Front, 0.0, 3.3, 2.1),
+                window(Wall::Front, -3.2, 2.4, 1.84),
+                window(Wall::Front, 3.2, 2.4, 1.84),
+                window(Wall::Left, -3.1, 2.4, 1.84),
+                window(Wall::Left, 0.0, 2.4, 1.84),
+                window(Wall::Left, 3.1, 2.4, 1.84),
+                window(Wall::Right, 0.6, 2.4, 1.84),
+                window(Wall::Right, 3.3, 2.4, 1.84),
+                window(Wall::Back, 2.75, 2.4, 1.84),
+                window(Wall::Back, -2.75, 2.4, 1.84),
+            ],
         }
     }
 
@@ -401,6 +454,11 @@ pub(crate) mod tests {
         }
     }
 
+    pub(crate) fn workspace() -> Room {
+        let which = Workspace::numbered(2).unwrap();
+        Room::workspace(which, "/some/where".into())
+    }
+
     /// As wide as its sign can be.
     fn signed(place: Place) -> Place {
         let size = vec2(place.size.x.max(SIGN_WIDTH), place.size.y);
@@ -416,6 +474,7 @@ pub(crate) mod tests {
             .chain(room.portals.iter().map(|p| signed(p.place)))
             .chain(room.slots.iter().copied())
             .chain(room.lift.map(|l| signed(l.place)))
+            .chain(room.way_out.iter().map(|w| signed(w.place)))
             .chain([room.outside]);
         places
             .map(|p| {
@@ -434,16 +493,36 @@ pub(crate) mod tests {
                 let mut listing = listing(dirs, links);
                 listing.crowded_above = dirs % 2 == 0;
                 let room = Room::new(&listing);
-                let items = on_walls(&room);
-                for (i, a) in items.iter().enumerate() {
-                    assert!(a.1.abs() + a.2 / 2.0 <= HALF, "{dirs}/{links}: {a:?}");
-                    for b in &items[i + 1..] {
-                        let apart = a.0 != b.0 || (a.1 - b.1).abs() >= (a.2 + b.2) / 2.0;
-                        assert!(apart, "{dirs} dirs, {links} links: {a:?} overlaps {b:?}");
-                    }
-                }
+                all_apart(&room, &format!("{dirs} dirs, {links} links"));
             }
         }
+        all_apart(&workspace(), "workspace");
+    }
+
+    fn all_apart(room: &Room, what: &str) {
+        let items = on_walls(room);
+        for (i, a) in items.iter().enumerate() {
+            assert!(a.1.abs() + a.2 / 2.0 <= HALF, "{what}: {a:?}");
+            for b in &items[i + 1..] {
+                let apart = a.0 != b.0 || (a.1 - b.1).abs() >= (a.2 + b.2) / 2.0;
+                assert!(apart, "{what}: {a:?} overlaps {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_workspace_is_all_windows() {
+        let (room, usual) = (workspace(), Room::new(&listing(3, 1)));
+        assert_eq!(room.id.dir(), None);
+        assert_eq!(room.slots.len(), 2 * usual.slots.len());
+        assert_eq!(room.outside, usual.outside);
+        // The largest first, straight ahead as you come in.
+        assert_eq!(room.slots[0].size, usual.slots[0].size);
+        assert_eq!(room.slots[0].centre.x, 0.0);
+        assert_eq!(room.exits().count(), 1);
+        assert_eq!(room.machines().count(), 0);
+        let exit = room.exits().next().unwrap();
+        assert!(exit.to.is("/some/where".as_ref()) && exit.place.normal().z < -0.99);
     }
 
     #[test]

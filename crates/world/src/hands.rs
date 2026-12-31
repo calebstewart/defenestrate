@@ -4,8 +4,10 @@
 use crate::{
     camera::{BODY, Camera},
     carry::Arms,
+    gun::Gun,
     porch::Key,
     room::Quad,
+    workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 
@@ -16,7 +18,7 @@ pub const SCREEN: Vec2 = vec2(3.3, 2.1);
 /// Something to hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
-    Gun,
+    Gun(Gun),
     /// It locks.
     Key,
     /// It has a terminal in it.
@@ -35,14 +37,28 @@ impl Item {
     fn passing(self) -> bool {
         matches!(self, Item::Window(_) | Item::File(_))
     }
+
+    /// The number key that takes it: 1 to 5 are always the workspaces, whether
+    /// you have their guns or not. Windows and files have none.
+    pub fn digit(self) -> Option<u32> {
+        match self {
+            Item::Gun(Gun::Workspace(workspace)) => Some(workspace.number()).filter(|n| *n <= 5),
+            Item::Gun(Gun::Home) => Some(6),
+            Item::Key => Some(7),
+            Item::Tablet => Some(8),
+            Item::Rolodex => Some(9),
+            Item::Window(_) | Item::File(_) => None,
+        }
+    }
 }
 
-/// What you always have, in the order the wheel goes through it.
-const ITEMS: [Item; 4] = [Item::Gun, Item::Key, Item::Tablet, Item::Rolodex];
-
-/// What you have with you: that, and then these windows and files.
-pub fn items(more: &[Item]) -> Vec<Item> {
-    ITEMS.iter().chain(more).copied().collect()
+/// What you have with you, in the order the wheel goes through it: what you
+/// always have, the guns you took off the rack, and then these windows and files.
+pub fn items(guns: &[Workspace], more: &[Item]) -> Vec<Item> {
+    let guns = guns.iter().map(|w| Item::Gun(Gun::Workspace(*w)));
+    let first = [Item::Gun(Gun::Home)].into_iter().chain(guns);
+    let others = [Item::Key, Item::Tablet, Item::Rolodex];
+    first.chain(others).chain(more.iter().copied()).collect()
 }
 
 /// The one `by` places further on, and round again.
@@ -65,9 +81,9 @@ pub struct Hands {
 impl Default for Hands {
     fn default() -> Hands {
         Hands {
-            held: Item::Gun,
-            shown: Item::Gun,
-            before: Item::Gun,
+            held: Item::Gun(Gun::Home),
+            shown: Item::Gun(Gun::Home),
+            before: Item::Gun(Gun::Home),
             turned: 0.0,
         }
     }
@@ -120,6 +136,16 @@ impl Hands {
             self.shown = self.held;
         }
         held
+    }
+
+    /// You have this no more, and it was yours to keep: you hold your first
+    /// gun instead, if you held it.
+    pub fn give_up(&mut self, item: Item) {
+        for held in [&mut self.held, &mut self.shown, &mut self.before] {
+            if *held == item {
+                *held = Item::Gun(Gun::Home);
+            }
+        }
     }
 
     /// A window goes by another number from now on.
@@ -227,26 +253,52 @@ mod tests {
     use super::*;
     use crate::room::Place;
 
+    const GUN: Item = Item::Gun(Gun::Home);
+
     #[test]
     fn goes_round_all_the_windows_you_carry() {
         let go = |windows: &[u32], from, by| {
             let windows: Vec<_> = windows.iter().map(|id| Item::Window(*id)).collect();
-            along(&items(&windows), from, by)
+            along(&items(&[], &windows), from, by)
         };
-        assert_eq!(go(&[], Item::Gun, 1), Item::Key);
-        assert_eq!(go(&[], Item::Rolodex, 1), Item::Gun);
-        assert_eq!(go(&[], Item::Gun, -1), Item::Rolodex);
+        assert_eq!(go(&[], GUN, 1), Item::Key);
+        assert_eq!(go(&[], Item::Rolodex, 1), GUN);
+        assert_eq!(go(&[], GUN, -1), Item::Rolodex);
         assert_eq!(go(&[7, 3], Item::Rolodex, 1), Item::Window(7));
         assert_eq!(go(&[7, 3], Item::Window(7), 1), Item::Window(3));
-        assert_eq!(go(&[7, 3], Item::Window(3), 1), Item::Gun);
-        assert_eq!(go(&[7, 3], Item::Gun, -1), Item::Window(3));
+        assert_eq!(go(&[7, 3], Item::Window(3), 1), GUN);
+        assert_eq!(go(&[7, 3], GUN, -1), Item::Window(3));
+    }
+
+    #[test]
+    fn nothing_brings_back_a_gun_you_gave_up() {
+        let gun = Item::Gun(Gun::Workspace(Workspace::numbered(1).unwrap()));
+        let mut hands = Hands::default();
+        hands.take(gun);
+        hands.grab_window(3);
+        hands.give_up(gun);
+        assert_eq!(hands.held(), Item::Window(3));
+        hands.lose(Item::Window(3));
+        assert_eq!((hands.held(), hands.shown()), (GUN, GUN));
+    }
+
+    #[test]
+    fn guns_off_the_rack_come_after_the_first() {
+        let guns: Vec<_> = [2, 4].into_iter().filter_map(Workspace::numbered).collect();
+        let all = items(&guns, &[Item::Window(7)]);
+        let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
+        let wanted = [Some(6), Some(2), Some(4), Some(7), Some(8), Some(9), None];
+        assert_eq!(digits, wanted);
+        assert_eq!(along(&all, GUN, 1), Item::Gun(Gun::Workspace(guns[0])));
+        // One that you put back leaves the wheel where it starts.
+        assert_eq!(along(&items(&[], &[]), all[1], 1), Item::Key);
     }
 
     #[test]
     fn acts_at_once_but_shows_it_once_it_is_up() {
         let mut hands = Hands::default();
         hands.take(Item::Key);
-        assert_eq!((hands.held(), hands.shown()), (Item::Key, Item::Gun));
+        assert_eq!((hands.held(), hands.shown()), (Item::Key, GUN));
         // Spun past: it never comes up.
         hands.take(Item::Tablet);
         hands.swap();

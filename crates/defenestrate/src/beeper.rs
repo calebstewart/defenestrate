@@ -7,7 +7,6 @@ use crate::{
     app::{App, Id, Subject},
     bus::{Bus, NOWHERE, Which},
     launcher::{app_id, descends},
-    lift::look_in,
     notify::{DEFAULT, News, Origin, Reason, Service},
     render::{Contents, beeper as draw, rolodex::Face},
     sound::Noise,
@@ -487,10 +486,9 @@ impl App {
         let (id, room) = (window.id, window.room.clone());
         match window.spot {
             Spot::Tablet => self.take(Item::Tablet),
-            Spot::Wall(slot) if choice == Choice::Go => match room.dir().map(look_in) {
-                Some(Ok(listing)) => self.stand_before(Room::new(&listing), slot),
-                Some(Err((why, _))) => self.notice(why),
-                None => {}
+            Spot::Wall(slot) if choice == Choice::Go => match self.look_into(&room) {
+                Ok(there) => self.stand_before(there, slot),
+                Err(why) => self.notice(why),
             },
             _ => {
                 let here = self.room.id.clone();
@@ -528,6 +526,9 @@ impl App {
         } else {
             self.camera
         };
+        if room.id != self.room.id {
+            self.remember(here);
+        }
         let mut trip = Trip::towards(&self.camera, here, room);
         trip.landing = Some(landing);
         self.trip = Some(Journey::Walk(trip));

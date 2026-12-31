@@ -8,6 +8,7 @@ use crate::{
     aim::onto,
     camera::{BODY, Camera, EYE},
     room::{Area, DOOR, LIFT, PORTAL, Place, Quad, Room},
+    workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -40,6 +41,57 @@ pub struct Home {
     /// Where the way back opens after you come home by portal.
     pub way_back: Place,
     pub furniture: Vec<Piece>,
+    /// Where the workspaces' guns hang, over the dresser.
+    pub rack: Rack,
+}
+
+/// A board with a row for each workspace: its number, its gun, and how many
+/// windows it has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rack {
+    pub board: Place,
+}
+
+/// Rows in a column, and the size of one.
+const ROWS: usize = 5;
+const ROW: Vec2 = vec2(1.3, 0.29);
+
+impl Rack {
+    fn new() -> Rack {
+        let columns = Workspace::all().len().div_ceil(ROWS);
+        let size = vec2(ROW.x * columns as f32, ROW.y * ROWS as f32 + 0.05);
+        Rack {
+            board: Place {
+                // More columns would go on over the desk.
+                centre: vec3(-5.0, 2.06, 5.05 + size.x / 2.0),
+                angle: FRAC_PI_2,
+                size,
+            },
+        }
+    }
+
+    pub fn row(&self, workspace: Workspace) -> Place {
+        let index = workspace.number() as usize - 1;
+        let (column, row) = (index / ROWS, index % ROWS);
+        let right = (column as f32 + 0.5) * ROW.x - self.board.size.x / 2.0;
+        let down = (row as f32 + 0.5 - ROWS as f32 / 2.0) * ROW.y;
+        Place {
+            centre: self.board.centre + self.board.right() * right - Vec3::Y * down,
+            size: ROW - vec2(0.04, 0.015),
+            ..self.board
+        }
+        .raised(0.045)
+    }
+
+    /// The gun in a row, seen from its side.
+    pub fn gun(&self, workspace: Workspace) -> Quad {
+        let row = self.row(workspace);
+        Quad {
+            centre: row.point(vec2(0.4, 0.5)) + row.normal() * 0.045,
+            across: row.right() * 0.37,
+            down: Vec3::NEG_Y * 0.2523,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +165,7 @@ impl Home {
                 angle: -FRAC_PI_2,
                 size: PORTAL,
             },
+            rack: Rack::new(),
             furniture: vec![
                 piece(Kind::Bed, (2.82, 5.36), (4.98, 7.04), 1.1),
                 piece(Kind::Nightstand, (4.5, 4.81), (4.98, 5.29), 1.03),
@@ -354,6 +407,44 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_rack_has_a_place_of_its_own() {
+        for room in kinds() {
+            let rack = room.home.as_ref().unwrap().rack;
+            let board = rack.board;
+            let others = room.exits().map(|e| Place {
+                size: e.place.size.with_x(e.place.size.x.max(SIGN_WIDTH)),
+                ..e.place
+            });
+            for other in others.chain(room.slots.clone()) {
+                let off = other.centre - board.centre;
+                let apart = other.normal().dot(board.normal()) < 0.9
+                    || off.dot(board.normal()).abs() > 0.5
+                    || off.dot(board.right()).abs() > (other.size.x + board.size.x) / 2.0;
+                assert!(apart, "{other:?}");
+            }
+            assert!(board.point(Vec2::ONE).y > 1.25 && board.point(Vec2::ZERO).y < HEIGHT);
+            // Every row can be picked, from close by and from the arch.
+            for at in [vec3(-2.8, EYE, 5.7), vec3(0.0, EYE, 8.5)] {
+                for (i, workspace) in Workspace::all().enumerate() {
+                    let to = rack.row(workspace).centre - at;
+                    let mut camera = home_view(at);
+                    camera.look(to.x.atan2(-to.z), (to.y / to.with_y(0.0).length()).atan());
+                    let hit = aim(&camera, Workspace::all().map(|w| rack.row(w))).unwrap();
+                    assert_eq!(hit.index, i);
+                }
+            }
+        }
+    }
+
+    fn home_view(at: Vec3) -> Camera {
+        Camera {
+            at,
+            yaw: 0.0,
+            pitch: 0.0,
         }
     }
 

@@ -432,7 +432,9 @@ impl App {
         );
         self.toss(id, Goal::Away, SWEEP / 2.0);
         self.parcels.sweep = Some(0.0);
-        self.hear(Noise::Copy, self.room.copier().top());
+        if let Some(copier) = self.room.copier() {
+            self.hear(Noise::Copy, copier.top());
+        }
         if let Some(parcel) = self.parcels.get_mut(id) {
             parcel.copy = true;
         }
@@ -548,12 +550,16 @@ impl App {
         }
     }
 
+    /// Where there is no can, it goes out of sight.
     fn trash_goal(&self) -> Goal {
-        Goal::Into(self.room.trash().top() - Vec3::Y * 0.27)
+        let can = self.room.trash();
+        can.map_or(Goal::Away, |can| Goal::Into(can.top() - Vec3::Y * 0.27))
     }
 
     fn drawer_goal(&self) -> Goal {
-        let front = self.room.cabinet_front();
+        let Some(front) = self.room.cabinet_front() else {
+            return Goal::Away;
+        };
         let mut into = front.centre + front.normal() * REACH * 0.55;
         into.y = TOP_DRAWER;
         Goal::Into(into)
@@ -646,7 +652,9 @@ impl App {
         }
         parcels.sweep.take_if(|time| *time > SWEEP);
         for noise in landed {
-            self.hear(noise, self.room.trash().top());
+            if let Some(can) = self.room.trash() {
+                self.hear(noise, can.top());
+            }
         }
         self.hear_drawer();
     }
@@ -661,7 +669,9 @@ impl App {
             } else {
                 Noise::DrawerShut
             };
-            self.hear(noise, self.room.cabinet_front().centre);
+            if let Some(front) = self.room.cabinet_front() {
+                self.hear(noise, front.centre);
+            }
         }
     }
 
@@ -742,8 +752,8 @@ impl App {
                 contents.faces.push((toss.quad(), face.clone()));
             }
         }
-        if let Some(time) = self.parcels.sweep {
-            folder::copier_light(&mut contents.props, &self.room.copier(), time / SWEEP);
+        if let (Some(time), Some(copier)) = (self.parcels.sweep, self.room.copier()) {
+            folder::copier_light(&mut contents.props, &copier, time / SWEEP);
         }
         if let Some(open) = &self.parcels.open {
             let quad = spread(&self.camera, self.view_size());
@@ -760,8 +770,8 @@ impl App {
     /// The outline around the trash can or the copier.
     pub fn machine_mark(&self, aimed: &Option<Aimed>) -> Option<defenestrate_world::room::Place> {
         let machine = match aimed {
-            Some(Aimed::Trash) => self.room.trash(),
-            Some(Aimed::Copier) => self.room.copier(),
+            Some(Aimed::Trash) => self.room.trash()?,
+            Some(Aimed::Copier) => self.room.copier()?,
             _ => return None,
         };
         // Close to it, so that it fits from the side too, and clear of the floor.

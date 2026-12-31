@@ -8,7 +8,6 @@ use crate::{
 };
 use defenestrate_world::{
     board::Board,
-    camera::Camera,
     room::{File, Look, Room},
     scan::{Listing, scan},
     travel::{self, Exit, Journey, Kind, Trip},
@@ -161,6 +160,7 @@ impl App {
             }
             Kind::LiftDown => return self.step_in(walked),
             Kind::FrontDoor => return self.log_out(),
+            Kind::WayOut => return self.way_out(&exit.place, to),
             Kind::Door | Kind::Portal | Kind::LiftUp => {}
         }
         match look_in(to) {
@@ -200,7 +200,8 @@ impl App {
         self.leave_files();
         self.leave_trash();
         self.camera = travel::arrive(&room, from);
-        self.notice(titled(&room.id));
+        let news = self.news.take();
+        self.notice(news.unwrap_or_else(|| titled(&room.id)));
         self.watch.follow(room.id.dir());
         self.drawer = 0;
         let below = |from: &&Path| from.parent() == room.id.dir();
@@ -294,7 +295,9 @@ impl App {
             self.notice("No files here");
             return;
         }
-        let view: Camera = self.room.at_cabinet();
+        let Some(view) = self.room.at_cabinet() else {
+            return;
+        };
         self.focus.snap(Subject::Cabinet, &self.camera, view);
         self.cursor = glam::vec2(0.5, 0.5);
     }
@@ -364,6 +367,7 @@ fn stat(pid: u32, which: usize) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use defenestrate_world::workspace::Workspace;
 
     #[test]
     fn finds_parents() {
@@ -372,5 +376,12 @@ mod tests {
             Some(std::os::unix::process::parent_id())
         );
         assert_eq!(parent_of(u32::MAX), None);
+    }
+
+    #[test]
+    fn a_workspace_goes_by_its_number() {
+        let room = RoomId::Workspace(Workspace::numbered(2).unwrap());
+        assert_eq!(called(&room), "workspace 2");
+        assert_eq!(titled(&room), "Workspace 2");
     }
 }

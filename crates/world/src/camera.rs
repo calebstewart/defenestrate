@@ -145,13 +145,13 @@ impl Camera {
 }
 
 fn blocked(room: &Room, at: Vec2) -> bool {
-    let from_cabinet = (at - vec2(room.cabinet.x, room.cabinet.z)).abs();
     let cabinet = vec2(CABINET.x, CABINET.z) / 2.0 + BODY;
+    let in_cabinet = |middle: Vec3| (at - vec2(middle.x, middle.z)).abs().cmplt(cabinet).all();
     let home = room.home.as_ref();
     let open = room.floor.holds(at, Vec2::splat(BODY)) || home.is_some_and(|h| h.open(at));
-    let mut machines = room.machines().into_iter();
+    let mut machines = room.machines();
     !open
-        || from_cabinet.cmplt(cabinet).all()
+        || room.cabinet.is_some_and(in_cabinet)
         || machines.any(|machine| machine.blocks(at))
         || home.is_some_and(|h| h.furnished(at))
 }

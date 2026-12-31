@@ -31,6 +31,8 @@ pub enum Kind {
     LiftUp,
     /// The lift with the board in it.
     LiftDown,
+    /// Out of a workspace.
+    WayOut,
     /// Out of the home room, and so out of this world.
     FrontDoor,
 }
@@ -62,7 +64,12 @@ impl Room {
             place: home.front_door,
             kind: Kind::FrontDoor,
         });
-        doors.chain(portals).chain(lift).chain(front)
+        let out = self.way_out.iter().map(|way| Exit {
+            to: way.to.clone().into(),
+            place: way.place,
+            kind: Kind::WayOut,
+        });
+        doors.chain(portals).chain(lift).chain(front).chain(out)
     }
 
     /// The way out you are walking into, if any.

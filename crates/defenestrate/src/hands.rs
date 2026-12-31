@@ -8,14 +8,16 @@ use crate::{
 };
 use defenestrate_world::{
     bag::Bag,
-    gun::Grip,
+    gun::{Grip, Gun},
     hands::{Item, along, items},
     room::Quad,
+    workspace::Workspace,
 };
 use glam::{Vec2, vec2};
 
 const KEY_ESC: u32 = 1;
-const KEY_1: u32 = 2;
+pub const KEY_1: u32 = 2;
+pub const KEY_5: u32 = 6;
 const KEY_9: u32 = 10;
 const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
@@ -24,6 +26,10 @@ const KEY_KEYPAD_ENTER: u32 = 96;
 
 /// Seconds for the bag to swing round from behind you.
 const SWING: f32 = 0.3;
+
+fn workspace_gun(workspace: Workspace) -> String {
+    format!("Workspace gun {}", workspace.number())
+}
 
 pub struct OpenBag {
     bag: Bag,
@@ -43,7 +49,7 @@ impl App {
             return self.put_can_back();
         }
         match self.hands.held() {
-            Item::Gun => self.fire(),
+            Item::Gun(_) => self.fire(),
             Item::Key => self.take_key(),
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
@@ -65,7 +71,11 @@ impl App {
         // A window says what to do with it for as long as you hold it.
         self.notice = None;
         match item {
-            Item::Gun => self.notice("Portal gun: right-click opens a way home"),
+            Item::Gun(Gun::Home) => self.notice("Portal gun: right-click opens a way home"),
+            Item::Gun(Gun::Workspace(workspace)) => {
+                let name = workspace_gun(workspace);
+                self.notice(format!("{name}: right-click opens the way there"));
+            }
             Item::Key => self.notice("Key: right-click to lock"),
             Item::Tablet => self.notice("Tablet: right-click to type"),
             Item::Rolodex => {
@@ -84,8 +94,18 @@ impl App {
         self.stale = true;
     }
 
+    /// A number key, while you walk, takes the gun for that workspace if you
+    /// have it.
+    pub fn draw_gun(&mut self, code: u32) {
+        let workspace = (KEY_1..=KEY_5).contains(&code).then(|| code - KEY_1 + 1);
+        let workspace = workspace.and_then(Workspace::numbered);
+        if let Some(workspace) = workspace.filter(|w| self.guns.contains(w)) {
+            self.take(Item::Gun(Gun::Workspace(workspace)));
+        }
+    }
+
     fn with_you(&self) -> Vec<Item> {
-        items(&self.belongings())
+        items(&self.guns, &self.belongings())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -139,10 +159,13 @@ impl App {
             }
             KEY_SPACE => self.jiggle(),
             KEY_1..=KEY_9 => {
-                let index = (code - KEY_1) as usize;
-                let count = self.bag.as_ref().map_or(0, |open| open.bag.things.len());
-                if index < count {
-                    self.take_out(Some(index));
+                let digit = Some(code - KEY_1 + 1);
+                let things = self.bag.iter().flat_map(|open| &open.bag.things);
+                let index = things
+                    .map(|thing| thing.item.digit())
+                    .position(|d| d == digit);
+                if index.is_some() {
+                    self.take_out(index);
                 }
             }
             _ => {}
@@ -323,18 +346,23 @@ impl App {
             }
             return Some("Pick something, or Space to jiggle".into());
         };
-        let name = match open.bag.things.get(index)?.item {
-            Item::Gun => "Portal gun".into(),
+        let item = open.bag.things.get(index)?.item;
+        let name = match item {
+            Item::Gun(Gun::Home) => "Portal gun".into(),
+            Item::Gun(Gun::Workspace(workspace)) => workspace_gun(workspace),
             Item::Key => "Key".into(),
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
             Item::Window(id) => self.name_of(id)?,
             Item::File(id) => {
                 let name = self.file_name(id)?;
-                return Some(format!("{}. {name}. Right-click to return it", index + 1));
+                return Some(format!("{name}. Right-click to return it"));
             }
         };
-        Some(format!("{}. {name}", index + 1))
+        Some(match item.digit() {
+            Some(digit) => format!("{digit}. {name}"),
+            None => name,
+        })
     }
 
     /// The key in your hand. Everything else has a place of its own.
@@ -366,7 +394,7 @@ impl App {
             };
             let m = &mut contents.props;
             match thing.item {
-                Item::Gun => gun::gun(m, &Grip::lying(&quad), false),
+                Item::Gun(which) => gun::gun(m, &Grip::lying(&quad), which, false),
                 Item::Key => draw::lying_key(m, &quad),
                 Item::Tablet => {
                     let texture = picture(self.on_tablet().map(|w| w.id));

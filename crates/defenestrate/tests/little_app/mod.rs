@@ -1,7 +1,8 @@
 //! An app with just enough in it to test with: a blue window, a green menu
 //! wherever you click it, and a red dialog when you press D. It writes what
 //! happens to it to a log, a line each. Like some browsers it can be asked for
-//! another window while it runs, a green one.
+//! another window while it runs, a green one. And it can be told to draw as
+//! often as it is let, which it notes in a file of its own.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
@@ -10,6 +11,7 @@ use wayland_client::{
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
+        wl_callback::{self, WlCallback},
         wl_compositor::WlCompositor,
         wl_keyboard::{self, WlKeyboard},
         wl_pointer::{self, WlPointer},
@@ -62,11 +64,13 @@ struct State {
     log: File,
     /// Ask before closing, the first time.
     stubborn: bool,
+    /// Grows by a byte for each frame it may draw.
+    frames: Option<File>,
     done: bool,
 }
 
 /// Once the file `asked` appears it opens another window, and deletes that.
-pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>) {
+pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>, frames: Option<File>) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
     let handle = queue.handle();
@@ -84,6 +88,7 @@ pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>) {
         keys_on: None,
         log,
         stubborn,
+        frames,
         done: false,
     };
     state.open(&handle, Part::Window, (300, 200));
@@ -217,7 +222,29 @@ impl Dispatch<XdgSurface, ()> for State {
         pool.destroy();
         shown.surface.attach(Some(&buffer), 0, 0);
         shown.surface.damage_buffer(0, 0, w, h);
+        if state.frames.is_some() && shown.part == Part::Window {
+            shown.surface.frame(handle, ());
+        }
         shown.surface.commit();
+    }
+}
+
+impl Dispatch<WlCallback, ()> for State {
+    fn event(
+        state: &mut State,
+        _: &WlCallback,
+        _: wl_callback::Event,
+        _: &(),
+        _: &Connection,
+        handle: &QueueHandle<State>,
+    ) {
+        if let Some(frames) = &mut state.frames {
+            frames.write_all(b".").unwrap();
+        }
+        let surface = &state.window().surface;
+        surface.damage_buffer(0, 0, 1, 1);
+        surface.frame(handle, ());
+        surface.commit();
     }
 }
 

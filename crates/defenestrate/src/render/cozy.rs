@@ -1,13 +1,16 @@
 //! The cozy office: warm wood, flat colours, daylight.
 
 use super::{
-    folder, home, lift,
+    folder,
+    gun::{Palette, number},
+    home, lift,
     mesh::{Colour, Mesh, rgb},
     outdoors::outdoors,
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, TOP_DRAWER},
-    room::{Area, CABINET, HEIGHT, Look, Place, Room},
+    room::{Area, CABINET, HEIGHT, Look, Place, Quad, Room},
+    workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::FRAC_PI_2;
@@ -41,7 +44,16 @@ pub fn room(room: &Room) -> Mesh {
     if let Some(home) = &room.home {
         home::home(&mut m, home, up);
     }
-    rug(&mut m);
+    match room.id.workspace() {
+        Some(workspace) => {
+            let palette = Palette::of(workspace);
+            for wall in room.walls() {
+                painted_skirting(&mut m, &wall, palette.middle);
+            }
+            numbered_rug(&mut m, workspace, &palette);
+        }
+        None => rug(&mut m),
+    }
     for (place, goes_up) in [(down, false), (up, true)] {
         if let Some(place) = place {
             lift::car(&mut m, &place, goes_up);
@@ -58,8 +70,12 @@ pub fn room(room: &Room) -> Mesh {
     } else {
         outside(&mut m, &room.outside);
     }
-    cabinet(&mut m, room);
-    folder::copier(&mut m, &room.copier());
+    if let Some(at) = room.cabinet {
+        cabinet(&mut m, at);
+    }
+    if let Some(copier) = room.copier() {
+        folder::copier(&mut m, &copier);
+    }
 
     // Sunlight last: it is see-through, and lies over the floorboards.
     let sun = room.outside;
@@ -124,12 +140,21 @@ pub fn wall(m: &mut Mesh, wall: &Place, colour: u32, hole: Option<Place>) {
 
 /// Along the foot of a wall, between these shares of its width.
 fn skirting(m: &mut Mesh, wall: &Place, from: f32, to: f32) {
+    skirting_board(m, wall, from, to, 0.02, SKIRTING);
+}
+
+/// A workspace's own, all along a wall and over the usual one.
+fn painted_skirting(m: &mut Mesh, wall: &Place, colour: Colour) {
+    skirting_board(m, wall, 0.0, 1.0, 0.024, colour);
+}
+
+fn skirting_board(m: &mut Mesh, wall: &Place, from: f32, to: f32, depth: f32, colour: Colour) {
     let board = Place {
         centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
-        size: vec2((to - from) * wall.size.x, 0.14),
+        size: vec2((to - from) * wall.size.x, 0.1 + depth * 2.0),
         ..*wall
     };
-    m.slab(&board, 0.02, SKIRTING);
+    m.slab(&board, depth, colour);
 }
 
 pub fn floor(m: &mut Mesh, floor: &Area) {
@@ -180,6 +205,28 @@ fn rug(m: &mut Mesh) {
         let centre = vec3(-0.6, 0.01 + i as f32 * 0.004, 0.9);
         m.floor_ellipse(centre, vec2(2.1, 1.5) * size, rgb(colour));
     }
+}
+
+/// With the workspace's number woven in, to be read as you come in.
+fn numbered_rug(m: &mut Mesh, workspace: Workspace, palette: &Palette) {
+    let layer = |i: i32| vec3(0.0, 0.01 + i as f32 * 0.004, 0.4);
+    for (i, (size, colour)) in [
+        (1.0, palette.deep),
+        (0.9, CREAM),
+        (0.84, palette.middle),
+        (0.5, CREAM),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        m.floor_ellipse(layer(i as i32), vec2(2.2, 1.6) * size, colour);
+    }
+    let on = Quad {
+        centre: layer(4),
+        across: Vec3::X,
+        down: Vec3::Z,
+    };
+    number(m, &on, workspace.number(), palette.deep);
 }
 
 pub fn door(m: &mut Mesh, place: &Place, colour: Colour) {
@@ -307,7 +354,9 @@ pub fn open_drawer(
     out: f32,
     is_out: impl Fn(usize) -> bool,
 ) {
-    let front = room.cabinet_front();
+    let Some(front) = room.cabinet_front() else {
+        return;
+    };
     let middle = front.centre + front.normal() * out / 2.0;
     let mid = vec3(middle.x, TOP_DRAWER, middle.z);
     let width = CABINET.x - 0.1;
@@ -363,7 +412,9 @@ pub fn open_drawer(
 /// The top drawer while it is shut. It is not part of the room, since that stays
 /// put.
 pub fn shut_drawer(m: &mut Mesh, room: &Room) {
-    let front = room.cabinet_front();
+    let Some(front) = room.cabinet_front() else {
+        return;
+    };
     let face = Place {
         centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
         size: vec2(CABINET.x - 0.1, DRAWER),
@@ -388,9 +439,9 @@ pub fn lifted(picked: bool) -> f32 {
 }
 
 /// The cabinet without its top drawer, which moves.
-fn cabinet(m: &mut Mesh, room: &Room) {
+fn cabinet(m: &mut Mesh, at: Vec3) {
     let body = Place {
-        centre: room.cabinet + Vec3::Y * CABINET.y / 2.0,
+        centre: at + Vec3::Y * CABINET.y / 2.0,
         angle: 0.0,
         size: vec2(CABINET.x, CABINET.y),
     };
@@ -407,7 +458,7 @@ fn cabinet(m: &mut Mesh, room: &Room) {
     }
 
     // A plant on top.
-    let top = room.cabinet + Vec3::Y * CABINET.y;
+    let top = at + Vec3::Y * CABINET.y;
     let pot = Place {
         centre: top + Vec3::Y * 0.12,
         size: vec2(0.26, 0.24),

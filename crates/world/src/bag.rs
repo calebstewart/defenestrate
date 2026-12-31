@@ -4,6 +4,7 @@ use crate::{
     aim::onto,
     cabinet::FOLDER,
     camera::{Camera, HALF_WIDTH},
+    gun::Gun,
     hands::{Item, basis},
     room::Quad,
 };
@@ -88,7 +89,12 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
         Item::Window(_) => (window * (0.42 / window.x).min(0.28 / window.y), None),
         Item::File(_) => (FOLDER * 0.264, None),
         Item::Tablet => (vec2(0.37, 0.2355), None),
-        Item::Gun => (vec2(0.36, 0.2455), Some(0.14)),
+        Item::Gun(Gun::Home) => (vec2(0.36, 0.2455), Some(0.14)),
+        // Smaller, or all of them would bury everything.
+        Item::Gun(Gun::Workspace(workspace)) => {
+            let height = 0.15 + 0.014 * (workspace.number() % 6) as f32;
+            (vec2(0.26, 0.1773), Some(height))
+        }
         Item::Rolodex => (vec2(0.25, 0.21), Some(0.18)),
         Item::Key => (vec2(0.34, 0.103), Some(0.22)),
     }
@@ -427,7 +433,9 @@ mod tests {
             _ => Vec2::ONE,
         };
         let windows: Vec<_> = ids.iter().map(|id| Item::Window(*id)).collect();
-        let items = items(&windows).into_iter().map(|item| (item, shape(item)));
+        let items = items(&[], &windows)
+            .into_iter()
+            .map(|item| (item, shape(item)));
         Bag::open(
             &camera(),
             items,
@@ -502,7 +510,7 @@ mod tests {
         assert!(
             before
                 .iter()
-                .filter(|t| t.item != Item::Gun)
+                .filter(|t| !matches!(t.item, Item::Gun(_)))
                 .all(|t| { matches!(t.item, Item::Key | Item::Rolodex) || t.lies.at.y < top })
         );
         nothing_sticks_out(&bag);

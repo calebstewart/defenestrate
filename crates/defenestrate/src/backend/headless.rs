@@ -2,9 +2,12 @@
 //! seeing what a change looks like.
 
 use super::Event;
-use crate::{app::App, files::titled};
+use crate::{app::App, files::called};
 use anyhow::{Context, Result, bail};
-use defenestrate_world::beeper::{Message, Urgency};
+use defenestrate_world::{
+    beeper::{Message, Urgency},
+    workspace::{RoomId, Workspace},
+};
 use smithay::{
     backend::{
         egl::{EGLContext, EGLDisplay, native::EGLSurfacelessDisplay},
@@ -41,6 +44,8 @@ pub enum Step {
     Messages(usize),
     /// Wait until you are in this directory.
     Room(PathBuf),
+    /// Wait until you are in the workspace with this number.
+    Workspace(u32),
     /// Hold a key down for this long.
     Key(u32, Duration),
     /// Hold the first key and tap the second.
@@ -138,6 +143,7 @@ impl FromStr for Step {
             ("menus", [count]) => Step::Menus(count.parse()?),
             ("messages", [count]) => Step::Messages(count.parse()?),
             ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
+            ("workspace", [number]) => Step::Workspace(number.parse()?),
             ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
             ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
@@ -189,6 +195,17 @@ impl Stage<'_> {
     fn run_for(&mut self, time: Duration) -> Result<()> {
         let end = Instant::now() + time;
         while Instant::now() < end {
+            self.frame()?;
+        }
+        Ok(())
+    }
+
+    fn arrive(&mut self, room: &RoomId) -> Result<()> {
+        let end = Instant::now() + Duration::from_secs(5);
+        while self.app.room.id != *room || self.app.trip.is_some() {
+            if Instant::now() > end {
+                bail!("still in {}", called(&self.app.room.id));
+            }
             self.frame()?;
         }
         Ok(())
@@ -269,15 +286,10 @@ impl Stage<'_> {
                     self.shifted(shift, |stage| stage.press(code, Duration::ZERO))?;
                 }
             }
-            Step::Room(path) => {
-                let path = path.canonicalize()?;
-                let end = Instant::now() + Duration::from_secs(5);
-                while !self.app.room.id.is(&path) || self.app.trip.is_some() {
-                    if Instant::now() > end {
-                        bail!("still in {}", titled(&self.app.room.id));
-                    }
-                    self.frame()?;
-                }
+            Step::Room(path) => self.arrive(&path.canonicalize()?.into())?,
+            Step::Workspace(number) => {
+                let workspace = Workspace::numbered(*number).context("no such workspace")?;
+                self.arrive(&RoomId::Workspace(workspace))?;
             }
             Step::Scroll(y) => self.app.input(Event::Scroll { x: 0.0, y: *y }),
             Step::Look(x, y) => self.app.input(Event::Motion { x: *x, y: *y }),

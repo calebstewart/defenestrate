@@ -7,7 +7,7 @@ use crate::{
     camera::{Camera, HALF_WIDTH},
     carry::Arms,
     hands::basis,
-    machines::Machine,
+    machines::{Machine, TRASH},
     room::{Area, Room},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -56,8 +56,8 @@ pub struct Pose {
 
 impl Pose {
     /// In its spot.
-    pub fn upright(room: &Room) -> Pose {
-        let middle = room.trash().floor.middle();
+    pub fn upright() -> Pose {
+        let middle = TRASH.floor.middle();
         Pose {
             base: vec3(middle.x, 0.0, middle.y),
             axis: Vec3::Y,
@@ -526,7 +526,7 @@ impl Shake {
             Pose::between(&self.held, &out, self.time / LEAN)
         } else {
             let back = (self.time - TURN) / (SHAKE - TURN - 0.05);
-            let mut pose = Pose::between(&out, &Pose::upright(room), back);
+            let mut pose = Pose::between(&out, &Pose::upright(), back);
             // It turns upright on the way, and must not touch the wall.
             pose.base.x -= 0.3 * (back.clamp(0.0, 1.0) * PI).sin().max(0.0);
             pose
@@ -656,6 +656,7 @@ impl Toss {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::machines::COPIER;
     use crate::scan::Listing;
 
     fn room(home: bool) -> Room {
@@ -702,7 +703,7 @@ mod tests {
         for room in [room(false), room(true)] {
             let steps = room.home.iter().flat_map(|home| &home.furniture);
             let mut taken: Vec<Area> = steps.map(|piece| piece.floor).collect();
-            taken.push(room.copier().floor);
+            taken.push(COPIER.floor);
             for (toss, count) in [1, 2, 9, 40, 340, 500].into_iter().enumerate() {
                 let mut pile = dump(count, toss as u64);
                 for _ in 0..3 {
@@ -838,7 +839,7 @@ mod tests {
             assert!(fell > 10, "{fell}");
             assert_eq!(shake.camera(), from);
             let end = shake.pose(&room).base;
-            assert!(end.distance(Pose::upright(&room).base) < 1e-5);
+            assert!(end.distance(Pose::upright().base) < 1e-5);
             assert_eq!(shake.left(), 0.0);
         }
     }

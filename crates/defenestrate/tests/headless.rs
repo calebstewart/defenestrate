@@ -414,7 +414,8 @@ fn little_app() {
     if let Some(log) = env::var_os("LITTLE_APP_LOG") {
         let stubborn = env::var_os("LITTLE_APP_STUBBORN").is_some();
         let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
-        little_app::run(File::create(log).unwrap(), stubborn, asked);
+        let frames = env::var_os("LITTLE_APP_FRAMES").map(|path| File::create(path).unwrap());
+        little_app::run(File::create(log).unwrap(), stubborn, asked, frames);
     }
 }
 
@@ -449,7 +450,8 @@ fn little_app_with(
     let log = tmp.join("log");
     let app = tmp.join("app");
     let script = format!(
-        "#!/bin/sh\nexport LITTLE_APP_LOG='{}' {}\nexec '{}' --exact --ignored little_app\n",
+        "#!/bin/sh\n[ -e '{0}/set' ] && . '{0}/set'\nexport LITTLE_APP_LOG='{1}' {2}\nexec '{3}' --exact --ignored little_app\n",
+        tmp.display(),
         log.display(),
         if stubborn {
             "LITTLE_APP_STUBBORN=1"
@@ -702,6 +704,130 @@ fn a_window_goes_home_with_you() {
         tmp.path().join("room").display(),
     );
     with_little_app_and_home(tmp.path(), Some("home"), false, &steps);
+}
+
+/// From the entrance of the home room, take the second gun off the rack and
+/// turn back.
+const TAKE_2: &str = "wait 200; look -487 -56; wait 100; click; wait 700; look 487 56";
+/// The same for the third.
+const TAKE_3: &str = "wait 200; look -487 -33; wait 100; click; wait 700; look 487 33";
+/// Through the portal you just shot into the second workspace.
+const INTO_2: &str = "click; workspace 2; wait 200";
+/// From where you arrive in a workspace.
+const WAY_OUT: &str = "look 1428 0; click";
+/// Home again by the way out, from a portal shot with `FIRE`, to the second
+/// row of the rack.
+const TO_THE_RACK: &str = "look 270 -27; wait 100";
+
+/// Run `steps` from the entrance of a home with `far/deep` in it.
+fn at_home(terminal: &str, steps: &str) -> Option<tempfile::TempDir> {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join("far/deep")).unwrap();
+    let extra = ["--no-terminal", "--terminal", terminal];
+    let steps = steps.replace("HOME", home.to_str().unwrap());
+    run_from(Some(&home), Some(&home), &extra, &steps).then_some(tmp)
+}
+
+/// A window in a workspace is there when you come back, also if you put the
+/// gun on the rack meanwhile. Programs there start in your home.
+#[test]
+fn a_workspace_keeps_its_windows() {
+    let steps = format!(
+        "{TAKE_2}; {FIRE}; {INTO_2}; windows 0; {ASK}; key e; wait 700; windows 1;
+         click; wait 500; type pwd > proof; key enter; wait 300; key right-ctrl; wait 500;
+         {WAY_OUT}; room HOME; windows 0; wait 300;
+         {TO_THE_RACK}; click; wait 300; key 2; right-click; wait 700;
+         click; wait 700; look -270 27; right-click; wait 700; {INTO_2}; windows 1"
+    );
+    let Some(tmp) = at_home(FOOT, &steps) else {
+        return;
+    };
+    let home = tmp.path().join("home").canonicalize().unwrap();
+    let proof = fs::read_to_string(home.join("proof")).unwrap();
+    assert_eq!(Path::new(proof.trim()), home);
+}
+
+/// With its gun on the rack there is no way into a workspace.
+#[test]
+fn a_gun_on_the_rack_is_not_in_your_hands() {
+    // Take it and put it back, then try to draw it. The home gun does nothing
+    // at home.
+    let steps = "wait 200; look -487 -56; wait 100; click; wait 700; click; wait 700;
+                 look 487 56; key 2; wait 500; look 60 0; right-click; wait 700; click;
+                 wait 1500; room HOME";
+    at_home(FOOT, steps);
+}
+
+/// From one workspace into another, and out of that to the directory you were
+/// in before both. If that is gone, to the nearest one above it.
+#[test]
+fn workspaces_lead_back_to_the_last_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let far = home.join("far");
+    let deep = far.join("deep");
+    let go = |middle: &str, end: &Path| {
+        fs::create_dir_all(&deep).unwrap();
+        // The portal gun home, both guns, back, and in with the second.
+        let steps = format!(
+            "wait 200; {FIRE}; click; room {home}; {TAKE_2}; {TAKE_3}; {WAY_BACK}; room {deep};
+             wait 300; key 2; wait 500; right-click; wait 700; {INTO_2};
+             key 3; wait 500; {FIRE}; click; workspace 3; wait 200; {middle}
+             {WAY_OUT}; room {end}",
+            home = home.display(),
+            deep = deep.display(),
+            end = end.display(),
+        );
+        let extra = ["--no-terminal", "--terminal", FOOT];
+        run_from(Some(&deep), Some(&home), &extra, &steps)
+    };
+    if !go("", &deep) {
+        return;
+    }
+    let remove = format!(
+        "{ASK}; key e; wait 700; click; wait 500; type rmdir far/deep; key enter; wait 500;
+         key right-ctrl; wait 500;"
+    );
+    go(&remove, &far);
+    assert!(!deep.exists());
+}
+
+/// Its own gun fizzles in a workspace, and the portal gun takes you home.
+#[test]
+fn a_workspace_has_no_way_to_itself() {
+    let steps = format!(
+        "{TAKE_2}; {FIRE}; {INTO_2}; {FIRE}; click; wait 1500; workspace 2;
+         scroll -1; wait 500; right-click; wait 700; click; room HOME"
+    );
+    at_home(FOOT, &steps);
+}
+
+/// An app in a workspace you left is not asked to draw. Logging out asks it
+/// all the same, and it can keep you in.
+#[test]
+fn an_app_in_a_workspace_rests_until_you_log_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let frames = tmp.path().join("frames");
+    let steps = format!(
+        "{TAKE_2}; {FIRE}; {INTO_2}; {ASK}; key e; wait 700; {WAY_OUT}; room {}; wait 3000",
+        tmp.path().join("room").display()
+    );
+    let script = format!("export LITTLE_APP_FRAMES='{}'", frames.display());
+    fs::write(tmp.path().join("set"), script).unwrap();
+    let before = ["--no-terminal"];
+    let Some(_) = little_app_with(tmp.path(), Some("room"), true, &before, &steps) else {
+        return;
+    };
+    let seen = fs::metadata(&frames).unwrap();
+    assert!(seen.len() > 10, "only {} frames", seen.len());
+    let rested = seen.modified().unwrap().elapsed().unwrap();
+    assert!(rested.as_millis() > 2500, "rested for {rested:?}");
+
+    let steps = format!("{steps}; look 48 10; click; wait 7000; windows 0");
+    let log = little_app_with(tmp.path(), Some("room"), true, &before, &steps).unwrap();
+    let asked = log.iter().filter(|l| *l == "asked to close Window");
+    assert_eq!(asked.count(), 1);
 }
 
 /// With no directory named, you start at the front door. Turn round.
@@ -1218,7 +1344,7 @@ fn the_bag_gives_you_what_you_pick() {
     let steps = format!(
         "windows 1; wait 300; look -90 0; key e; wait 3000; screenshot {};
          key tab; wait 700; screenshot {}; key tab; wait 700; screenshot {};
-         key tab; wait 100; key 1; wait 3500; screenshot {};
+         key tab; wait 100; key 6; wait 3500; screenshot {};
          key tab; wait 700; look -900 0; scroll -1; key enter; wait 700; screenshot {}",
         shot("before.png").display(),
         shot("bag.png").display(),
@@ -1491,7 +1617,7 @@ fn a_card_becomes_a_window_in_your_hands() {
     desk.install_little_app("0");
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
-        "wait 200; key tab; wait 700; key 4; wait 500; right-click; wait 600; type lit; screenshot {};
+        "wait 200; key tab; wait 700; key 9; wait 500; right-click; wait 600; type lit; screenshot {};
          key enter; windows 1; wait 2500; screenshot {}; key e; wait 700; screenshot {};
          right-click; wait 700; key enter; wait 1000",
         shot("open.png"),
@@ -1805,8 +1931,9 @@ fn the_bag_holds_many_windows() {
         "{open}; windows 2; type touch '{}'; key enter; windows 3; key right-ctrl; wait 500;
          look 90 0; {AT_A}; click; room {}; windows 2;
          key tab; wait 600; screenshot {}; key space; wait 700; screenshot {};
-         look 520 355; wait 100; click; wait 700; screenshot {}; key 6; wait 1000; screenshot {};
-         key tab; wait 600; key space; key 5; wait 1000; screenshot {}",
+         look 520 355; wait 100; click; wait 700; screenshot {}; scroll -1; key enter; wait 1000;
+         screenshot {};
+         key tab; wait 600; key space; scroll -1; scroll -1; key enter; wait 1000; screenshot {}",
         shot("asked"),
         desk.path("room/a").display(),
         shot("bag.png"),
@@ -2538,6 +2665,32 @@ fn a_message_leads_to_its_window() {
     }
 }
 
+/// Also to a workspace whose gun is back on the rack.
+#[test]
+fn a_message_leads_into_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = std::thread::spawn({
+        let tmp = tmp.path().to_owned();
+        move || {
+            let app = Notifier::new(&tmp)?;
+            let hints = [("desktop-entry", "foot".into())];
+            app.notify(0, ("Done", ""), &[], &hints, -1);
+            Some(())
+        }
+    });
+    let home = tmp.path().display();
+    let steps = format!(
+        "{TAKE_2}; {FIRE}; {INTO_2}; {ASK}; key e; messages 1; wait 700; {WAY_OUT}; room {home};
+         wait 300; {TO_THE_RACK}; click; wait 300; key r; wait 700; key enter; key enter;
+         workspace 2; windows 1; wait 500; {WAY_OUT}; room {home}"
+    );
+    let terminal = notifier::terminal(tmp.path());
+    let extra = ["--bus", "own", "--no-terminal", "--terminal", &terminal];
+    if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+        app.join().unwrap().expect("the program ended too early");
+    }
+}
+
 /// Unless you ask for a bus, a headless run has none, least of all yours.
 #[test]
 fn headless_apps_have_no_bus() {
@@ -2764,6 +2917,17 @@ fn the_ways_out_can_be_heard() {
             assert_eq!(Heard::read(&log).names().join(" "), *wanted, "{steps}");
         }
     });
+}
+
+#[test]
+fn the_rack_can_be_heard() {
+    let desk = Desk::new();
+    let (log, home) = (desk.path("sounds"), desk.path("home"));
+    let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+    let steps = format!("{TAKE_2}; look -487 -56; click; wait 700");
+    if run_from(Some(&home), Some(&home), &extra, &steps) {
+        assert_eq!(Heard::read(&log).names(), ["pick-up", "hang"]);
+    }
 }
 
 /// Out there nobody hears how long a password is, nor what goes on inside.

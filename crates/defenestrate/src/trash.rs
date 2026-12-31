@@ -28,7 +28,7 @@ use defenestrate_world::{
     apps::data_dirs,
     cabinet::spread,
     hands::{Item, between},
-    room::{Quad, Room},
+    room::Quad,
     trash::{Ball, FALLING, Pile, Pose, Shake, Toss, lying_can},
 };
 use glam::{Vec3, vec2, vec3};
@@ -315,11 +315,7 @@ fn emptied(all: usize, kept: &[(Key, Trouble)]) -> String {
 }
 
 impl Trash {
-    pub fn new(
-        events: LoopHandle<'static, App>,
-        mounts: Mounts,
-        room: &Room,
-    ) -> anyhow::Result<Trash> {
+    pub fn new(events: LoopHandle<'static, App>, mounts: Mounts) -> anyhow::Result<Trash> {
         let failed = |e: String| anyhow::anyhow!("event loop: {e}");
         let watch = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
         let source = Generic::new(watch.try_clone()?, Interest::READ, Mode::Level);
@@ -361,7 +357,7 @@ impl Trash {
             going: HashSet::new(),
             restoring: Vec::new(),
             stance: Stance::Spot,
-            from: Pose::upright(room),
+            from: Pose::upright(),
             moved: 1.0,
             carrying: None,
             shaking: None,
@@ -501,7 +497,7 @@ impl App {
             return shaking.shake.pose(&self.room);
         }
         let to = match trash.stance {
-            Stance::Spot => Pose::upright(&self.room),
+            Stance::Spot => Pose::upright(),
             Stance::Arms => Pose::held(&self.camera, &self.arms),
             Stance::Floor => Pose::lying(),
         };
@@ -532,7 +528,9 @@ impl App {
     /// Back to its spot, if you have it.
     pub fn put_can_back(&mut self) {
         if self.trash.carrying.take().is_some() {
-            self.hear(Noise::Can, self.room.trash().top());
+            if let Some(can) = self.room.trash() {
+                self.hear(Noise::Can, can.top());
+            }
             self.stand_can(Stance::Spot);
         }
     }
@@ -1203,7 +1201,9 @@ impl App {
                 draw::paper(m, &ball, shaking.kinds[ball.id as usize], false);
             }
         }
-        draw::can(m, &self.can_pose(), count);
+        if self.room.trash().is_some() {
+            draw::can(m, &self.can_pose(), count);
+        }
         if let Some(tossing) = &trash.tossing
             && let Some(ball) = tossing.toss.paper(&self.room, self.camera.at)
         {

@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 use std::{
     backtrace::Backtrace,
     env,
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
     sync::{
@@ -29,6 +29,8 @@ pub struct Log {
     path: PathBuf,
     /// Where it went before.
     terminal: File,
+    /// Locked for as long as we run. Apps do not inherit this one.
+    _claim: File,
 }
 
 fn name(run: usize) -> String {
@@ -50,17 +52,38 @@ fn begin(dir: &Path) -> Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
+fn logs() -> Result<PathBuf> {
+    let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
+    let state = state.filter(|state| state.is_absolute());
+    let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
+    Ok(state.context("no home directory")?.join("defenestrate"))
+}
+
+/// Whether a session is running that still writes one of the logs.
+pub fn live() -> bool {
+    let Ok(dir) = logs() else { return false };
+    (0..=KEPT).any(|run| {
+        let file = File::open(dir.join(name(run)));
+        file.is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+    })
+}
+
 impl Log {
     pub fn keep() -> Result<Log> {
-        let state = env::var_os("XDG_STATE_HOME").map(PathBuf::from);
-        let state = state.filter(|state| state.is_absolute());
-        let state = state.or_else(|| Some(env::home_dir()?.join(".local/state")));
-        let dir = state.context("no home directory")?.join("defenestrate");
-        let (path, file) = begin(&dir)?;
+        let (path, file) = begin(&logs()?)?;
+        let claim = File::open(&path)?;
+        if let Err(error) = claim.try_lock() {
+            // It only serves to leave the log alone.
+            eprintln!("locking the log: {error}");
+        }
         let terminal = File::from(rustix::io::dup(rustix::stdio::stderr())?);
         rustix::stdio::dup2_stdout(&file)?;
         rustix::stdio::dup2_stderr(&file)?;
-        let log = Log { path, terminal };
+        let log = Log {
+            path,
+            terminal,
+            _claim: claim,
+        };
         let terminal = log.terminal.try_clone()?;
         std::panic::set_hook(Box::new(move |panic| {
             // In one piece, as other threads write too.

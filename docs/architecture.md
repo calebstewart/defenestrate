@@ -317,8 +317,7 @@ includes [pull request 2354](https://github.com/Smithay/smithay/pull/2354).
 
 `defenestrate --session`, on a virtual terminal you logged in on, has no desktop
 around it (`backend/tty/`). libseat hands us the graphics card and the input devices,
-and logind asks polkit whether we may switch terminals. There is no entry for a login
-screen yet, and only one graphics card is used.
+and logind asks polkit whether we may switch terminals. Only one graphics card is used.
 
 - **The picture** is copied, upside down, into a buffer that the screen reads. The next
   is drawn once that one is on the screen, so the screen sets the pace. If the
@@ -347,11 +346,38 @@ Nobody may get stuck in here:
   thread for that long, such as a disk that hangs, ends the session.
 - `--quit-after 60s` ends it by itself, for a first try.
 - Each run writes `$XDG_STATE_HOME/defenestrate/session.log`, and nine older ones are
-  kept. Standard error goes there, so it has panics and what the libraries and apps
+  kept. It begins before anything that can fail, even a mistake in the arguments, as a
+  login screen shows no errors. Only a mistaken `--session` inside a desktop leaves the
+  log of a session that is still running alone. That one holds a lock on it. Standard error goes there, so it has panics and what the libraries and apps
   say. It must never have what you type: Smithay's traces of the keyboard stay off.
 
 `nix build .#session-test` runs it on a virtual computer and leaves pictures of the
 screen. It needs KVM, so it is not among the checks.
+
+### From a login screen
+
+`nix/module.nix` is `programs.defenestrate` for NixOS. It adds an entry to
+`services.displayManager.sessionPackages`, where login managers look.
+
+- **The entry** runs a script with `defenestrate --session` and `extraArgs`. It drops
+  the `WAYLAND_DISPLAY` that an earlier desktop may have left behind, which we would
+  refuse to start with, and passes on the keyboard of `services.xserver.xkb`. It ends in
+  `exec`, so whoever quits gets the login screen, not a shell.
+- **The seat.** A login manager may still be switching to our terminal when we start, so
+  we wait for it for five seconds.
+- **It comes last** in the list. Without a default session, NixOS starts the first one in
+  it for an automatic login.
+- **The bus** is our own here too. On the user's, the beeper would compete for its name
+  with the daemons of other desktops, and portals would start as systemd services that do
+  not know our display. The cost is no keyring and no portals. `--bus outside` gives apps
+  the user's bus, without the beeper.
+- **`graphical-session.target`** is not started. Other desktops hang their services on
+  it, such as their lock screen and their bar, and those would start in here. NixOS
+  starts it for sessions it does not know, with SDDM, LightDM and ly.
+  `X-NIXOS-SYSTEMD-AWARE` in the entry's `DesktopNames` prevents that.
+
+`nix/module-test.nix` is among the checks. `nix build .#login-test` logs in with greetd
+and ReGreet on a virtual computer, and needs KVM.
 
 ## Rooms and the disk
 
@@ -498,4 +524,4 @@ moves the camera (`world/src/jump.rs`).
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
 9. A real session: under way. Displays that come and go, input, and switching
-   terminals. Later: a login entry, a NixOS module, a lock that locks
+   terminals, a login entry and a NixOS module. Later: a lock that locks

@@ -9,6 +9,7 @@ pub mod aim;
 pub mod apps;
 pub mod bag;
 pub mod beeper;
+pub mod belt;
 pub mod board;
 pub mod cabinet;
 pub mod camera;
@@ -32,6 +33,7 @@ pub mod scan;
 mod search;
 pub mod trash;
 pub mod travel;
+pub mod walkman;
 pub mod workspace;
 
 pub use glam;

@@ -28,6 +28,7 @@ use crate::{
     sound::{Noise, Sounds},
     tablet::Tablet,
     trash::Trash,
+    walkman::Walkman,
     wayland::Protocols,
     windows::AppWindow,
 };
@@ -92,6 +93,8 @@ pub enum Subject {
     Rolodex,
     /// The beeper, held up to read.
     Beeper,
+    /// The Walkman, held up to turn.
+    Walkman,
 }
 
 /// What the crosshair is on.
@@ -171,7 +174,8 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet, a board, the Rolodex, the floor or the beeper: from (0, 0) to (1, 1).
+    /// the cabinet, a board, the Rolodex, the floor or what is on your belt: from (0, 0) to
+    /// (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -194,6 +198,7 @@ pub struct App {
     pub optics: Optics,
     pub trash: Trash,
     pub belt: Belt,
+    pub walkman: Walkman,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -463,7 +468,7 @@ impl App {
     pub fn wants_redraw(&self) -> bool {
         if self.outside() {
             // The room stands still.
-            return self.stale || self.porch.moving();
+            return self.stale || self.porch.moving() || self.walkman_moving();
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
@@ -484,6 +489,7 @@ impl App {
             || self.developing()
             || self.trash.moving()
             || self.beeping()
+            || self.walkman_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -564,7 +570,11 @@ impl App {
                 !(window || up)
                     || matches!(
                         on,
-                        Subject::Board | Subject::Bag | Subject::Beeper | Subject::Floor
+                        Subject::Board
+                            | Subject::Bag
+                            | Subject::Beeper
+                            | Subject::Walkman
+                            | Subject::Floor
                     )
             }),
         };
@@ -714,7 +724,7 @@ impl App {
         self.tablet_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
-        // Your bag, the beeper and your hands are not in the finder. Only the
+        // Your bag, your belt and your hands are not in the finder. Only the
         // corner of the bag comes up to it, when a photo drops in.
         let looking = self.looking_through();
         if !photo && looking != Some(Lens::Camcorder) {
@@ -727,6 +737,7 @@ impl App {
         self.bag_contents(&mut contents);
         if looking.is_none() {
             self.beeper_contents(&mut contents);
+            self.walkman_contents(&mut contents, &self.camera);
         }
         // While you are at the cabinet, its drawer comes with the caption below.
         if self.focus.on() != Some(&Subject::Cabinet) {
@@ -863,8 +874,9 @@ impl App {
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
             });
-        } else if let Some(Subject::Board | Subject::Bed | Subject::Rolodex | Subject::Beeper) =
-            self.focus.on()
+        } else if let Some(
+            Subject::Board | Subject::Bed | Subject::Rolodex | Subject::Beeper | Subject::Walkman,
+        ) = self.focus.on()
         {
             contents.pointer = Some(self.cursor * size);
         } else if self.focus.on() == Some(&Subject::Bag) {
@@ -895,7 +907,7 @@ impl App {
         }
         if let Some(caption) = caption {
             let mut caption = self.caption(caption);
-            caption.centre.y = (caption.centre.y - self.over_beeper()).round();
+            caption.centre.y = (caption.centre.y - self.over_belt()).round();
             contents.captions.push(caption);
         }
         contents

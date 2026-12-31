@@ -19,6 +19,7 @@ pub mod rolodex;
 pub mod surface;
 pub mod text;
 pub mod trash;
+pub mod walkman;
 
 use crate::{displays::DisplayId, doze::DARK};
 use anyhow::{Context, Result, anyhow};

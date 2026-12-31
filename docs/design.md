@@ -7,6 +7,34 @@ name is a pun on throwing things out of windows, and closing an app does that.
 The choices below were made on 2026-12-30 from an interactive mock-up. How it is
 built, and how far that has got, is in [architecture.md](architecture.md).
 
+## Contents
+
+- [The world](#the-world)
+  - [Getting around](#getting-around)
+  - [The lift](#the-lift)
+  - [The portal gun](#the-portal-gun)
+  - [What you hold](#what-you-hold)
+  - [New windows](#new-windows)
+  - [The Rolodex](#the-rolodex)
+  - [The beeper](#the-beeper)
+  - [The home room](#the-home-room)
+  - [The monitors on the desk](#the-monitors-on-the-desk)
+  - [Workspaces](#workspaces)
+  - [Leaving: lock or log out](#leaving-lock-or-log-out)
+  - [Shutting down](#shutting-down)
+  - [The camera and the camcorder](#the-camera-and-the-camcorder)
+  - [The filing cabinet](#the-filing-cabinet)
+  - [Moving, copying and trashing files](#moving-copying-and-trashing-files)
+  - [Emptying and exploring the trash](#emptying-and-exploring-the-trash)
+- [Visual style: cozy low-poly office](#visual-style-cozy-low-poly-office)
+- [Windows](#windows)
+  - [Focus](#focus)
+  - [Readable text](#readable-text)
+  - [Staying, carrying and closing](#staying-carrying-and-closing)
+  - [Menus and dialogs](#menus-and-dialogs)
+- [Sounds](#sounds)
+- [Not decided](#not-decided)
+
 ## The world
 
 | On disk | In the world |

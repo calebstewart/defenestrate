@@ -1,0 +1,101 @@
+<div align="center">
+
+# 🪟 Defenestrate
+
+**A desktop you walk around in.**<br>
+It's obnoxious and dumb, but it's funny and entertaining.
+
+![Runs on Linux](https://img.shields.io/badge/runs_on-Linux-3f7d6e?style=flat-square)
+![Speaks Wayland](https://img.shields.io/badge/speaks-Wayland-c9553a?style=flat-square)
+![Daily driver: no](https://img.shields.io/badge/daily_driver-no-c526a3?style=flat-square)
+[![License: MIT](https://img.shields.io/badge/license-MIT-8a5a3b?style=flat-square)](LICENSE)
+
+<img src="docs/images/home.png" alt="A cozy low-poly room with doors named after directories, a terminal hanging on the wall, a portal, a filing cabinet and an open window" width="850">
+
+</div>
+
+Defenestrate is a Wayland compositor that turns your computer into a
+first-person 3D world. Your apps are real, working windows, and they hang on the
+walls. To close one, you throw it out of the window.
+
+| On your computer | In here |
+| --- | --- |
+| 📁 Directory | A room, with a door to each subdirectory |
+| 🔗 Symlink | A portal |
+| 📄 Files | Folders in the filing cabinet |
+| 🖥️ App | A window on the wall |
+| ❌ Closing an app | Defenestration |
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/throw.png" alt="A terminal tumbling out of the window"></td>
+    <td width="33%"><img src="docs/images/portal.png" alt="A swirling magenta portal with a small house in it"></td>
+    <td width="33%"><img src="docs/images/bag.png" alt="Looking down into a bag with a key, a portal gun, a Rolodex, a tablet and a terminal in it"></td>
+  </tr>
+  <tr>
+    <td align="center">Closing a terminal</td>
+    <td align="center">Going home</td>
+    <td align="center">Finding your other terminal</td>
+  </tr>
+</table>
+
+> [!WARNING]
+> **This is just a silly toy.** The goal is to be funny, not useful. The lock
+> protects nothing, and shutting down only pretends to. Your files are real,
+> though: move one to another cabinet or drop it in the trash can, and that
+> happens on disk too.
+
+## 🚪 Come in
+
+You need Linux (x86_64 or aarch64), a Wayland desktop, and
+[Nix](https://nixos.org/download/) with
+[flakes](https://wiki.nixos.org/wiki/Flakes) enabled. It opens as a window on
+your desktop.
+
+```sh
+nix run github:calebstewart/defenestrate
+```
+
+You start in your home directory. Add `-- ~/some/directory` to start elsewhere.
+
+<details>
+<summary><b>Build it from source</b></summary>
+
+```sh
+git clone https://github.com/calebstewart/defenestrate
+cd defenestrate
+nix develop
+cargo run -- ~/some/directory
+```
+
+</details>
+
+So far it has only been tried on NixOS. Apps that need X11 do not work.
+
+## 🎮 Controls
+
+Click first, to capture the mouse.
+
+| Key | What it does |
+| --- | --- |
+| <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Walk, or run with <kbd>Shift</kbd> |
+| Click | Go through a door, open the cabinet, type in a window |
+| Tap <kbd>Right Ctrl</kbd> | Stop typing. Tap again to get the mouse back |
+| <kbd>T</kbd> | Open a terminal |
+| <kbd>E</kbd> | Pick up a window, or hang it up |
+| <kbd>Q</kbd> | Throw a window out |
+| <kbd>Tab</kbd> | Look in your bag |
+| Wheel | Switch what you hold |
+| Right-click | Use what you hold, such as the portal gun |
+
+`--help` gives away some of the rest.
+
+## 📚 Read more
+
+- **[Design](docs/design.md)**: how it looks, feels and behaves
+- **[Architecture](docs/architecture.md)**: how it is built, and why
+- **[Sound credits](crates/defenestrate/assets/sounds/SOURCES.md)**: where the noises come from
+
+## License
+
+[MIT](LICENSE)

@@ -3,6 +3,25 @@
 How Defenestrate is built, and why. What it should look and feel like is in
 [design.md](design.md).
 
+## Contents
+
+- [Choices](#choices)
+- [Layout](#layout)
+- [A frame](#a-frame)
+- [Sharp text](#sharp-text)
+- [The tablet](#the-tablet)
+- [Displays](#displays)
+- [The Rolodex](#the-rolodex)
+- [The beeper](#the-beeper)
+- [Sound](#sound)
+- [Photos and tapes](#photos-and-tapes)
+- [Our own nested backend](#our-own-nested-backend)
+- [Rooms and the disk](#rooms-and-the-disk)
+- [Changing files](#changing-files)
+- [New windows](#new-windows)
+- [The home room](#the-home-room)
+- [Order of work](#order-of-work)
+
 ## Choices
 
 | Choice | Why | Instead of |

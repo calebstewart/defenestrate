@@ -5,7 +5,7 @@ use super::{
     mesh::{Colour, Mesh, rgb},
     text::Writer,
 };
-use defenestrate_world::beeper::{Button, GREEN, KEY, PAD, RED, ROWS, SCREEN, SIZE, Sight};
+use defenestrate_world::beeper::{Button, GREEN, KEY, PAD, RED, SCREEN, SIZE, Sight, TOP};
 use glam::{Vec2, vec2};
 use resvg::tiny_skia::{Color, Pixmap};
 
@@ -24,25 +24,39 @@ const LAMP_OFF: Colour = rgb(0x5b2c24);
 
 /// The glass, and the letters behind it.
 const GLASS: Colour = rgb(0x8ed8a2);
+/// The small one has no light behind it.
+const TOP_GLASS: Colour = rgb(0xa9b89f);
 const INK: [u8; 3] = [0x16, 0x24, 0x1a];
 
 /// How many layers up the screen is.
 pub const ON_GLASS: f32 = 7.0;
 
-/// What the screen says. Also the name of its picture in the cache.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Glass {
+    Screen,
+    /// In the top edge.
+    Top,
+}
+
+/// What a screen says. Also the name of its picture in the cache.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Lines {
-    pub lines: [String; ROWS],
+    pub glass: Glass,
+    pub lines: Vec<String>,
     /// Pixels to a dot.
     pub dot: u8,
 }
 
-/// The screen, a whole number of pixels to each dot.
-pub fn screen(writer: &mut Writer, Lines { lines, dot }: &Lines) -> Pixmap {
+/// A screen, a whole number of pixels to each dot.
+pub fn screen(writer: &mut Writer, Lines { glass, lines, dot }: &Lines) -> Pixmap {
+    let (size, colour) = match glass {
+        Glass::Screen => (SCREEN.1, GLASS),
+        Glass::Top => (TOP.1, TOP_GLASS),
+    };
     let dot = u32::from((*dot).max(1));
-    let size = SCREEN.1.as_uvec2() * dot;
+    let size = size.as_uvec2() * dot;
     let mut picture = Pixmap::new(size.x, size.y).expect("neither empty nor huge");
-    let [r, g, b] = [16, 8, 0].map(|shift| (GLASS.0 >> shift & 0xff) as u8);
+    let [r, g, b] = [16, 8, 0].map(|shift| (colour.0 >> shift & 0xff) as u8);
     picture.fill(Color::from_rgba8(r, g, b, 255));
     // A gap shows between the dots once they are large enough.
     let solid = if dot > 2 { dot - 1 } else { dot };
@@ -99,6 +113,13 @@ pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>) {
         vec2(0.0, 7.0),
     ];
     face(&bevel, 4.0, BEVEL);
+    let (glass, inner) = (TOP.0 - vec2(2.0, 1.0), TOP.1 + vec2(4.0, 2.0));
+    face(
+        &cut(glass - vec2(1.0, 0.6), inner + vec2(2.0, 1.2), 0.0),
+        5.0,
+        GROOVE,
+    );
+    face(&cut(glass, inner, 1.0), 6.0, TOP_GLASS);
     face(&cut(vec2(6.0, 13.0), vec2(w - 12.0, 56.0), 3.0), 4.0, PLATE);
     let groove = [
         vec2(6.0, 13.0),

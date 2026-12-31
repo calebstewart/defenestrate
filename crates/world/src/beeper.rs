@@ -106,6 +106,8 @@ pub enum Space {
     None,
     /// You type, and it would cover what you type in.
     Tight,
+    /// You type, and there is room for its tip below that, but no more.
+    Low,
     /// You type, and there is room for it beside that.
     Beside,
     /// You are at a board, or in your bag.
@@ -420,9 +422,8 @@ impl Beeper {
         pressed
     }
 
-    /// What its screen says while you hold it up. `date` is for when there is
-    /// nothing to read.
-    pub fn page(&self, choices: &[Choice], clock: &str, date: &str) -> [String; ROWS] {
+    /// What its screen says while you hold it up.
+    pub fn page(&self, choices: &[Choice]) -> [String; ROWS] {
         let reading = self.reading.unwrap_or(Reading {
             id: None,
             top: 0,
@@ -434,7 +435,7 @@ impl Beeper {
                 0 => "No messages",
                 _ => "New message",
             };
-            return ["", clock, date, news].map(centred);
+            return ["", news, "", ""].map(centred);
         };
         let message = &self.messages[index];
         let count = format!("{}/{}", index + 1, self.messages.len());
@@ -480,25 +481,26 @@ impl Beeper {
         [message.head(&count), line(), line(), line()]
     }
 
-    /// How far up it belongs.
+    /// How far up it belongs. Its tip has the time, so that is always out unless
+    /// it would be in the way.
     pub fn level(&self, now: Duration, space: Space) -> f32 {
-        if space == Space::None || self.reading.is_some() || self.unread() == 0 {
+        if space == Space::None || self.reading.is_some() {
             return HIDDEN;
         }
-        let typing = matches!(space, Space::Tight | Space::Beside);
+        let rest = if space == Space::Tight { HIDDEN } else { TIP };
+        if self.unread() == 0 {
+            return rest;
+        }
+        let typing = matches!(space, Space::Tight | Space::Low | Space::Beside);
         let urged = self.urged.filter(|_| self.urgent());
         let urges = urged.is_some_and(|at| !typing || now < at + URGES);
         if urges || self.is_up(now, space) {
             return match space {
-                Space::Tight | Space::Half => TWO_LINES,
+                Space::Tight | Space::Low | Space::Half => TWO_LINES,
                 _ => ALL_LINES,
             };
         }
-        if space == Space::Tight && !self.urgent() {
-            HIDDEN
-        } else {
-            TIP
-        }
+        if self.urgent() { TIP } else { rest }
     }
 
     /// You see it again after you did not since then. What came meanwhile raises
@@ -510,7 +512,7 @@ impl Beeper {
     }
 
     fn is_up(&self, now: Duration, space: Space) -> bool {
-        let stays = if space == Space::Tight {
+        let stays = if matches!(space, Space::Tight | Space::Low) {
             BRIEFLY
         } else {
             STAYS
@@ -720,6 +722,10 @@ pub const SCREEN: (Vec2, Vec2) = (
     vec2(15.0, 23.0),
     vec2(COLUMNS as f32 * 6.0, ROWS as f32 * 9.0),
 );
+/// The letters on the small display in its top edge, which has the date and the
+/// time. They are capitals, so they need no room for tails.
+pub const TOP_COLUMNS: usize = 16;
+pub const TOP: (Vec2, Vec2) = (vec2(43.0, 2.0), vec2(TOP_COLUMNS as f32 * 6.0, 7.0));
 /// Where the green button is, and the pad with the arrows.
 pub const GREEN: Vec2 = vec2(14.0, 74.0);
 pub const RED: Vec2 = vec2(40.0, 74.0);
@@ -728,8 +734,10 @@ pub const PAD: Vec2 = vec2(88.0, 76.0);
 
 /// How far its top is above the bottom of the picture.
 pub const HIDDEN: f32 = -12.0;
-/// All you see of it while something is unread.
+/// All you see of it most of the time: the edge with the small display.
 pub const TIP: f32 = 13.0;
+/// How far its light sticks out over its top.
+pub const LIGHT: f32 = 3.0;
 const TWO_LINES: f32 = 41.0;
 pub const ALL_LINES: f32 = 67.0;
 /// How far it moves in a second.
@@ -857,7 +865,7 @@ mod tests {
     }
 
     fn page(beeper: &Beeper, choices: &[Choice]) -> [String; ROWS] {
-        beeper.page(choices, "12:00", "Thu 31 Dec")
+        beeper.page(choices)
     }
 
     const FULL: Space = Space::Full;
@@ -876,7 +884,7 @@ mod tests {
     #[test]
     fn comes_up_and_leaves_its_tip_until_you_read_it() {
         let mut beeper = Beeper::default();
-        assert_eq!(beeper.level(secs(1), FULL), HIDDEN);
+        assert_eq!(beeper.level(secs(1), FULL), TIP);
         assert!(!beeper.light(secs(0)));
         let (_, shakes) = beeper.receive(message(1, "Lunch?"), secs(10), true);
         assert!(shakes && beeper.shaken(secs(10)).is_some());
@@ -886,8 +894,30 @@ mod tests {
         assert_eq!(beeper.level(secs(17), Space::None), HIDDEN);
         beeper.open();
         beeper.close();
-        assert_eq!(beeper.level(secs(18), FULL), HIDDEN);
+        assert_eq!(beeper.level(secs(18), FULL), TIP);
         assert_eq!(beeper.unread(), 0);
+    }
+
+    #[test]
+    fn the_time_shows_wherever_it_covers_nothing() {
+        let mut beeper = with(1);
+        for read in [false, true] {
+            for space in [Space::Low, Space::Beside, Space::Half, Space::Full] {
+                assert_eq!(beeper.level(secs(60), space), TIP, "{space:?}, {read}");
+            }
+            for space in [Space::None, Space::Tight] {
+                assert_eq!(beeper.level(secs(60), space), HIDDEN, "{space:?}, {read}");
+            }
+            beeper.open();
+            assert_eq!(
+                beeper.level(secs(60), FULL),
+                HIDDEN,
+                "it is in front of you"
+            );
+            beeper.close();
+        }
+        // All of the small display is on the part that shows.
+        assert!(TOP.0.y + TOP.1.y < TIP && TOP.0.x + TOP.1.x < SIZE.x);
     }
 
     #[test]
@@ -895,6 +925,8 @@ mod tests {
         let beeper = with(1);
         assert_eq!(beeper.level(secs(3), Space::Tight), TWO_LINES);
         assert_eq!(beeper.level(secs(5), Space::Tight), HIDDEN);
+        assert_eq!(beeper.level(secs(3), Space::Low), TWO_LINES);
+        assert_eq!(beeper.level(secs(5), Space::Low), TIP);
         assert_eq!(beeper.level(secs(5), Space::Beside), ALL_LINES);
         assert_eq!(beeper.level(secs(7), Space::Beside), TIP);
     }
@@ -927,7 +959,8 @@ mod tests {
         assert_eq!(beeper.level(secs(11), Space::Tight), TIP);
         beeper.open();
         beeper.close();
-        assert_eq!(beeper.level(secs(12), FULL), HIDDEN);
+        assert_eq!(beeper.level(secs(12), FULL), TIP);
+        assert_eq!(beeper.level(secs(12), Space::Tight), HIDDEN);
     }
 
     #[test]
@@ -1070,7 +1103,7 @@ mod tests {
             assert_eq!(beeper.press(Button::Red, &[]), Pressed::Deleted(id));
         }
         assert_eq!(beeper.press(Button::Red, &[]), Pressed::Nothing);
-        assert_eq!(page(&beeper, &[])[3].trim(), "No messages");
+        assert_eq!(page(&beeper, &[])[1].trim(), "No messages");
         assert_eq!(beeper.press(Button::Green, &[]), Pressed::Done);
     }
 

@@ -15,8 +15,8 @@ use crate::{
 use anyhow::{Result, anyhow};
 use defenestrate_world::{
     beeper::{
-        ALL_LINES, Beeper, Button, Choice, HIDDEN, Message, Pressed, SCREEN, Sight, Space, TIP,
-        button_at, towards,
+        ALL_LINES, Beeper, Button, Choice, HIDDEN, LIGHT, Message, Pressed, SCREEN, Sight, Space,
+        TIP, TOP, button_at, towards,
     },
     camera::{Camera, EYE},
     hands::Item,
@@ -57,12 +57,6 @@ const PATIENCE: Duration = Duration::from_secs(1);
 const LOOK: f32 = 1.5;
 /// How much room there is between it and what you type in, in pixels to a dot.
 const AIR: f32 = 16.0;
-
-/// The local date or time.
-fn now_as(format: &str) -> String {
-    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
-    now.strftime(format).to_string()
-}
 
 /// What there is to talk to apps with.
 pub struct Line {
@@ -223,7 +217,7 @@ impl App {
     fn message(&mut self, message: Message, origin: Origin, lasts: Option<Duration>, quiet: bool) {
         let (now, id) = (self.time(), message.id);
         let message = Message {
-            time: now_as("%H:%M"),
+            time: self.clock.written("%H:%M"),
             expires: lasts.map(|lasts| now + lasts),
             ..message
         };
@@ -575,9 +569,18 @@ impl App {
             Some(Subject::Window(_)) => {
                 let view = self.view_size();
                 let dot = defenestrate_world::beeper::belt_dot(view);
-                let high = (ALL_LINES * dot + AIR) * 1280.0 / view.x;
-                let below = self.below_window().is_none_or(|(_, below)| below > high);
-                if below { Space::Beside } else { Space::Tight }
+                let below = self.below_window();
+                let fits = |level: f32| {
+                    let high = (level * dot + AIR) * 1280.0 / view.x;
+                    below.is_none_or(|(_, below)| below > high)
+                };
+                if fits(ALL_LINES) {
+                    Space::Beside
+                } else if fits(TIP + LIGHT) {
+                    Space::Low
+                } else {
+                    Space::Tight
+                }
             }
             Some(_) => Space::Half,
         }
@@ -603,7 +606,7 @@ impl App {
         }
         let (now, open) = (self.time(), self.belt.beeper.is_open());
         let to = self.beeper_level();
-        if to > HIDDEN {
+        if to > TIP {
             self.belt.lines = self.belt.beeper.arrival();
         }
         // Out of the way faster if you are waiting for it.
@@ -613,9 +616,7 @@ impl App {
             let by = if open { dt } else { -dt } / LIFT;
             self.belt.up = (self.belt.up + by).clamp(0.0, 1.0);
             if open {
-                let (time, date) = (now_as("%H:%M"), now_as("%a %-d %b"));
-                let (choices, beeper) = (self.choices(), &self.belt.beeper);
-                self.belt.lines = beeper.page(&choices, &time, &date);
+                self.belt.lines = self.belt.beeper.page(&self.choices());
             }
         }
         self.belt.pushed.take_if(|(_, at)| at.elapsed() > PUSH);
@@ -653,17 +654,22 @@ impl App {
         };
         let pushed = belt.pushed.map(|(button, _)| button);
         draw::body(&mut contents.props, &sight, belt.lit, pushed);
-        let (from, size) = SCREEN;
-        let at = |x: f32, y: f32| sight.point(from + size * vec2(x, y), draw::ON_GLASS);
-        let quad = Quad {
-            centre: at(0.5, 0.5),
-            across: at(1.0, 0.5) - at(0.0, 0.5),
-            down: at(0.5, 1.0) - at(0.5, 0.0),
-        };
-        let lines = draw::Lines {
-            lines: belt.lines.clone(),
-            dot: sight.dot as u8,
-        };
-        contents.faces.push((quad, Face::Beeper(lines)));
+        for ((from, size), glass, lines) in [
+            (SCREEN, draw::Glass::Screen, belt.lines.to_vec()),
+            (TOP, draw::Glass::Top, vec![self.clock.line()]),
+        ] {
+            let at = |x: f32, y: f32| sight.point(from + size * vec2(x, y), draw::ON_GLASS);
+            let quad = Quad {
+                centre: at(0.5, 0.5),
+                across: at(1.0, 0.5) - at(0.0, 0.5),
+                down: at(0.5, 1.0) - at(0.5, 0.0),
+            };
+            let lines = draw::Lines {
+                glass,
+                lines,
+                dot: sight.dot as u8,
+            };
+            contents.faces.push((quad, Face::Beeper(lines)));
+        }
     }
 }

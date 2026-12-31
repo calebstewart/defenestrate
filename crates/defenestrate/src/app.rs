@@ -2,6 +2,7 @@
 
 use crate::{
     beeper::Belt,
+    clock::Clock,
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
@@ -203,6 +204,7 @@ pub struct App {
     pub kick: f32,
     pub rest: Rest,
     pub doze: Doze,
+    pub clock: Clock,
     /// Where you wake up.
     pub bedroom: Bedroom,
     pub porch: Porch,
@@ -737,6 +739,7 @@ impl App {
                 None => cozy::shut_drawer(&mut contents.props, &self.room),
             }
         }
+        cozy::hands(&mut contents.props, &self.room, self.clock.hour());
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {

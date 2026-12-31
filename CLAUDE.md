@@ -29,6 +29,9 @@ asleep, which is the quickest way to lock. The steps are listed in
 `crates/defenestrate/src/backend/headless.rs`. While walking, a typed
 T opens another terminal, so check that a click hit its window before typing.
 
+Every clock stands still at 10:10 on 2026-12-31, so that pictures can be compared.
+`--time "2026-12-31 17:20"` and the step `time 17:21` put them at another time.
+
 A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way.

@@ -1,8 +1,10 @@
 //! An app with just enough in it to test with: a blue window, a green menu
 //! wherever you click it, and a red dialog when you press D. It writes what
-//! happens to it to a log, a line each.
+//! happens to it to a log, a line each. Like some browsers it can be asked for
+//! another window while it runs, a green one.
 
-use std::{fs::File, io::Write, os::fd::AsFd};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -36,6 +38,7 @@ enum Part {
     Window,
     Dialog,
     Menu,
+    Another,
 }
 
 struct Shown {
@@ -62,7 +65,8 @@ struct State {
     done: bool,
 }
 
-pub fn run(log: File, stubborn: bool) {
+/// Once the file `asked` appears it opens another window, and deletes that.
+pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
     let handle = queue.handle();
@@ -84,7 +88,26 @@ pub fn run(log: File, stubborn: bool) {
     };
     state.open(&handle, Part::Window, (300, 200));
     while !state.done {
-        queue.blocking_dispatch(&mut state).unwrap();
+        let Some(asked) = &asked else {
+            queue.blocking_dispatch(&mut state).unwrap();
+            continue;
+        };
+        queue.flush().unwrap();
+        if let Some(guard) = queue.prepare_read() {
+            let mut fds = [PollFd::new(&connection, PollFlags::IN)];
+            let patience = Timespec {
+                tv_sec: 0,
+                tv_nsec: 50_000_000,
+            };
+            if poll(&mut fds, Some(&patience)).unwrap() > 0 {
+                guard.read().unwrap();
+            }
+        }
+        queue.dispatch_pending(&mut state).unwrap();
+        if asked.exists() {
+            fs::remove_file(asked).unwrap();
+            state.open(&handle, Part::Another, (300, 200));
+        }
     }
 }
 
@@ -108,6 +131,7 @@ impl State {
         let xdg = self.shell.get_xdg_surface(&surface, handle, ());
         let toplevel = xdg.get_toplevel(handle, ());
         toplevel.set_title(format!("{part:?}"));
+        toplevel.set_app_id("little-app".into());
         if part == Part::Dialog {
             toplevel.set_parent(self.window().toplevel.as_ref());
         }
@@ -180,7 +204,7 @@ impl Dispatch<XdgSurface, ()> for State {
         let colour = match shown.part {
             Part::Window => BLUE,
             Part::Dialog => RED,
-            Part::Menu => GREEN,
+            Part::Menu | Part::Another => GREEN,
         };
         let (w, h) = shown.size;
         let pixels = colour.to_le_bytes().repeat((w * h) as usize);

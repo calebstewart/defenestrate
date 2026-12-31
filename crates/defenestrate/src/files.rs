@@ -149,6 +149,7 @@ impl App {
     /// Be in `room`, having come from `from`.
     pub fn enter(&mut self, room: Room, from: &Path) -> anyhow::Result<()> {
         self.bring_along(&room.path);
+        self.bring_cards(&room.path);
         self.flights.clear();
         self.camera = travel::arrive(&room, from);
         self.notice(pretty(&room.path));
@@ -225,6 +226,7 @@ impl App {
                 }
             }
         }
+        self.evacuate_cards(&old, &listing.path);
         self.trip = None;
         self.gate.take_if(|gate| gate.room == old);
         self.enter(Room::new(&listing), &old)?;

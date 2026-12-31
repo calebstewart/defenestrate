@@ -126,17 +126,31 @@ impl Arms {
     }
 }
 
+/// How many windows may hang in front of each other.
+const LAYERS: usize = 64;
+
 impl Room {
     /// Which spot you mean to hang a window in: the free one nearest to where
-    /// you look. `None` if all are taken.
+    /// you look. With none free it goes in front of the window you look at, and
+    /// the number is that of its spot plus the room's spots for every window it
+    /// hangs in front of. `None` if nothing can hang here at all.
     pub fn free_spot(&self, camera: &Camera, taken: impl Fn(usize) -> bool) -> Option<usize> {
-        let straight = |slot: &Place| {
-            let way = (slot.centre - camera.at).normalize_or_zero();
+        let straight = |i: &usize| {
+            let way = (self.slots[*i].centre - camera.at).normalize_or_zero();
             way.dot(camera.forward())
         };
-        (0..self.slots.len())
-            .filter(|i| !taken(*i))
-            .max_by(|a, b| straight(&self.slots[*a]).total_cmp(&straight(&self.slots[*b])))
+        let count = self.slots.len();
+        let nearest = |a: &usize, b: &usize| straight(a).total_cmp(&straight(b));
+        let free = (0..count).filter(|i| !taken(*i)).max_by(nearest);
+        free.or_else(|| {
+            let in_front = |i: usize| {
+                (1..LAYERS)
+                    .map(|layer| i + layer * count)
+                    .find(|i| !taken(*i))
+            };
+            let open = (0..count).filter(|i| in_front(*i).is_some());
+            open.max_by(nearest).and_then(in_front)
+        })
     }
 }
 
@@ -229,6 +243,29 @@ mod tests {
             }
             let camera = Camera::entering(&room);
             assert_eq!(room.free_spot(&camera, |_| true), None);
+        }
+    }
+
+    #[test]
+    fn hangs_in_front_of_what_you_look_at_if_nothing_is_free() {
+        let room = room(9);
+        let count = room.slots.len();
+        for (i, slot) in room.slots.iter().enumerate() {
+            let mut camera = Camera::entering(&room);
+            camera.at.z = slot.centre.z.clamp(-3.0, 3.0);
+            let way = slot.centre - camera.at;
+            camera.yaw = way.x.atan2(-way.z);
+            let spot = |taken: &dyn Fn(usize) -> bool| room.free_spot(&camera, taken);
+            assert_eq!(spot(&|s| s < count), Some(i + count));
+            assert_eq!(spot(&|s| s < count || s == i + count), Some(i + 2 * count));
+            // The one in front of another spot does not matter.
+            assert_eq!(
+                spot(&|s| s < count || s == (i + 1) % count + count),
+                Some(i + count)
+            );
+            // Nothing may hang before the gun's portal.
+            let elsewhere = spot(&|s| s < count || s % count == i).unwrap();
+            assert_ne!(elsewhere % count, i);
         }
     }
 

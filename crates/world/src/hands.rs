@@ -21,12 +21,20 @@ pub enum Item {
     Key,
     /// It has a terminal in it.
     Tablet,
+    /// It opens applications.
+    Rolodex,
     /// The window you carry, if you do.
     Window,
 }
 
 /// Everything there can be, in the order the wheel goes through it.
-const ITEMS: [Item; 4] = [Item::Gun, Item::Key, Item::Tablet, Item::Window];
+const ITEMS: [Item; 5] = [
+    Item::Gun,
+    Item::Key,
+    Item::Tablet,
+    Item::Rolodex,
+    Item::Window,
+];
 
 /// What you have with you.
 pub fn items(window: bool) -> &'static [Item] {
@@ -125,13 +133,14 @@ impl Hands {
     }
 }
 
-/// The key is this much smaller and nearer than it looks, like the gun.
-const NEARER: f32 = 0.55;
+/// The key and the Rolodex are this much smaller and nearer than they look, like
+/// the gun.
+pub(crate) const NEARER: f32 = 0.55;
 /// How far away something raised is.
 const RAISED: f32 = 0.27;
 
 /// Your right, up, and ahead.
-fn basis(camera: &Camera) -> [Vec3; 3] {
+pub(crate) fn basis(camera: &Camera) -> [Vec3; 3] {
     let (sin, cos) = camera.yaw.sin_cos();
     let right = vec3(cos, 0.0, sin);
     let ahead = camera.forward();
@@ -203,9 +212,9 @@ mod tests {
     fn goes_round_and_skips_a_window_you_do_not_carry() {
         let go = |window, from, by| along(items(window), from, by);
         assert_eq!(go(false, Item::Gun, 1), Item::Key);
-        assert_eq!(go(false, Item::Tablet, 1), Item::Gun);
-        assert_eq!(go(false, Item::Gun, -1), Item::Tablet);
-        assert_eq!(go(true, Item::Tablet, 1), Item::Window);
+        assert_eq!(go(false, Item::Rolodex, 1), Item::Gun);
+        assert_eq!(go(false, Item::Gun, -1), Item::Rolodex);
+        assert_eq!(go(true, Item::Rolodex, 1), Item::Window);
         assert_eq!(go(true, Item::Window, 1), Item::Gun);
     }
 

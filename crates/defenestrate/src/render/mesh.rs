@@ -128,6 +128,31 @@ impl Mesh {
         self.cuboid(&middle, size.z, colour);
     }
 
+    /// A box of something you hold, in terms of its own that `point` places. So
+    /// near, the room's light is too even to tell its sides apart, so they are
+    /// shaded here.
+    pub fn held_block(&mut self, point: &impl Fn(Vec3) -> Vec3, a: Vec3, b: Vec3, colour: Colour) {
+        let middle = (a + b) / 2.0;
+        let half = (b - a) / 2.0;
+        for (out, u, v, light) in [
+            (Vec3::NEG_Z, Vec3::X, Vec3::Y, 1.0),
+            (Vec3::Z, Vec3::X, Vec3::Y, 0.8),
+            (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.84),
+            (Vec3::X, Vec3::Z, Vec3::Y, 0.95),
+            (Vec3::Y, Vec3::X, Vec3::Z, 1.08),
+            (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.7),
+        ] {
+            let corner = |x: f32, y: f32| point(middle + (out + u * x + v * y) * half);
+            let corners = [
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
+            ];
+            self.polygon(&corners, Vec3::Y, colour.lit(light));
+        }
+    }
+
     /// A square bar from `a` to `b`, at any angle.
     pub fn bar(&mut self, a: Vec3, b: Vec3, width: f32, colour: Colour) {
         let along = (b - a).normalize_or(Vec3::Y);

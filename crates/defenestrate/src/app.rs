@@ -6,6 +6,7 @@ use crate::{
     hands::OpenBag,
     home::Rest,
     input::Held,
+    launcher::{Cargo, Launcher},
     lift::Holding,
     lock::Porch,
     render::{
@@ -68,8 +69,10 @@ pub enum Subject {
     Sill,
     /// The bag at your side.
     Bag,
-    /// What you hold up in front of you, while it has no window to show.
+    /// The tablet, held up in front of you, while it has no window to show.
     Raised,
+    /// The Rolodex, open in front of you.
+    Rolodex,
 }
 
 /// What the crosshair is on.
@@ -126,7 +129,7 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet or a board: from (0, 0) to (1, 1).
+    /// the cabinet, a board or the Rolodex: from (0, 0) to (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -141,8 +144,9 @@ pub struct App {
     /// How often you have looked in the bag.
     pub tosses: u64,
     pub tablet: Tablet,
+    pub launcher: Launcher,
     /// Closed windows on their way out.
-    pub flights: Vec<(Flight, surface::Flat)>,
+    pub flights: Vec<(Flight, Cargo)>,
 
     pub gate: Option<Gate>,
     pub bolt: Option<Bolt>,
@@ -235,8 +239,6 @@ impl App {
     pub fn aimed(&self) -> Option<Aimed> {
         // With your hands full, windows, files and the bed are out of reach.
         let carrying = self.hands.held() == Item::Window;
-        // The key and the tablet take every click. E and Q still reach windows.
-        let busy = matches!(self.hands.held(), Item::Key | Item::Tablet);
         let (at, way) = (self.camera.at, self.camera.forward());
         let mut found: Vec<(f32, Aimed)> = Vec::new();
         let exits: Vec<_> = self.room.exits().collect();
@@ -266,9 +268,6 @@ impl App {
             let bed = self.room.home.as_ref().map(|home| home.bed());
             let hit = bed.and_then(|bed| bed.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Bed)));
-        }
-        if busy {
-            found.retain(|(_, aimed)| matches!(aimed, Aimed::Window(..)));
         }
         let nearest = found.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
         // A wall that hides the nearest hides everything beyond it too.
@@ -334,6 +333,7 @@ impl App {
             || self.living()
             || self.rummaging()
             || self.raising()
+            || self.launching()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -373,15 +373,19 @@ impl App {
         let away = match ride {
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
-                !(window || self.raised()) || matches!(on, Subject::Board | Subject::Bag)
+                let up = self.raised() || *on == Subject::Rolodex;
+                !(window || up) || matches!(on, Subject::Board | Subject::Bag)
             }),
         };
+        // One Rolodex at a time.
+        let away = away || (self.sinking() && !window);
         self.arms.lower(away || self.hands.changing(), dt);
         if self.arms.away() {
             self.hands.swap();
         }
         self.rummage(dt);
         self.work_tablet(dt);
+        self.work_launcher(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -486,16 +490,11 @@ impl App {
         };
         contents.panes = self
             .hung()
+            .filter(|window| !self.has_card(window.id))
             .map(|window| Pane {
                 place: self.place(window),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
-                mark: if self.focus.on() == Some(&Subject::Window(window.id)) {
-                    Mark::Focused
-                } else if matches!(aimed, Some(Aimed::Window(id, _)) if id == window.id) {
-                    Mark::Aimed
-                } else {
-                    Mark::None
-                },
+                mark: self.mark(window.id, &aimed),
             })
             .collect();
         contents.leaves = self.leaves();
@@ -504,6 +503,7 @@ impl App {
         self.gun_contents(&mut contents);
         self.hands_contents(&mut contents);
         self.tablet_contents(&mut contents);
+        self.launcher_contents(&mut contents, &aimed);
         self.bag_contents(&mut contents);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
@@ -558,7 +558,7 @@ impl App {
             _ => None,
         };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
-        if self.walking() && self.in_hand().is_some_and(|w| w.thrown.is_none()) {
+        if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
                 Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
@@ -586,7 +586,7 @@ impl App {
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
             });
-        } else if let Some(Subject::Board | Subject::Bed) = self.focus.on() {
+        } else if let Some(Subject::Board | Subject::Bed | Subject::Rolodex) = self.focus.on() {
             contents.pointer = Some(self.cursor * size);
         } else if self.focus.on() == Some(&Subject::Bag) {
             contents.pointer = Some(self.cursor * size);
@@ -606,6 +606,17 @@ impl App {
             contents.captions.push(self.caption(caption));
         }
         contents
+    }
+
+    /// How a window, or the card in its place, stands out.
+    pub fn mark(&self, id: Id, aimed: &Option<Aimed>) -> Mark {
+        if self.focus.on() == Some(&Subject::Window(id)) {
+            Mark::Focused
+        } else if matches!(aimed, Some(Aimed::Window(aimed, _)) if *aimed == id) {
+            Mark::Aimed
+        } else {
+            Mark::None
+        }
     }
 
     /// Something to say at the bottom of the screen.
@@ -734,8 +745,19 @@ impl App {
                 });
         }
         self.popups.cleanup();
+        let mut ended = Vec::new();
         self.children
-            .retain_mut(|(child, _)| matches!(child.try_wait(), Ok(None)));
+            .retain_mut(|(child, _)| match child.try_wait() {
+                Ok(None) => true,
+                status => {
+                    let well = status.is_ok_and(|s| s.is_some_and(|s| s.success()));
+                    ended.push((child.id(), well));
+                    false
+                }
+            });
+        for (pid, well) in ended {
+            self.child_ended(pid, well);
+        }
     }
 
     pub fn flush(&mut self) {
@@ -756,14 +778,31 @@ impl App {
     }
 
     /// Start a program in this room. Returns its process, if it would start.
-    pub fn launch(&mut self, mut command: Command) -> Option<u32> {
+    pub fn launch(&mut self, command: Command) -> Option<u32> {
+        let room = self.room.path.clone();
+        self.launch_in(command, &room, None)
+    }
+
+    /// The same in another directory, and with a token for its window to show.
+    pub fn launch_in(
+        &mut self,
+        mut command: Command,
+        dir: &Path,
+        token: Option<&str>,
+    ) -> Option<u32> {
         command
-            .current_dir(&self.room.path)
+            .current_dir(dir)
             .env("WAYLAND_DISPLAY", &self.socket)
             // Or apps could open on the desktop outside instead.
             .env_remove("DISPLAY")
-            .env_remove("WAYLAND_SOCKET")
-            .env_remove("XDG_ACTIVATION_TOKEN");
+            .env_remove("WAYLAND_SOCKET");
+        // Toolkits differ in which they read.
+        for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+            match token {
+                Some(token) => command.env(name, token),
+                None => command.env_remove(name),
+            };
+        }
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id();

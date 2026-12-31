@@ -34,7 +34,7 @@ const KEY_PAGE_DOWN: u32 = 109;
 const PATIENCE: Duration = Duration::from_millis(350);
 const REPEAT: Duration = Duration::from_millis(35);
 
-/// A key held down at the board.
+/// A key held down at the board or the Rolodex.
 pub struct Holding {
     code: u32,
     typed: Option<char>,
@@ -59,8 +59,8 @@ impl App {
         self.stale = true;
     }
 
-    /// A key at the board, and what it types if anything.
-    pub fn board_key(&mut self, code: u32, typed: Option<char>, pressed: bool) {
+    /// A key at the board or the Rolodex, and what it types if anything.
+    pub fn search_key(&mut self, code: u32, typed: Option<char>, pressed: bool) {
         if !pressed {
             self.holding.take_if(|held| held.code == code);
             return;
@@ -70,12 +70,20 @@ impl App {
             typed,
             next: Instant::now() + PATIENCE,
         });
-        self.board_press(code, typed);
+        self.search_press(code, typed);
+    }
+
+    fn search_press(&mut self, code: u32, typed: Option<char>) {
+        match self.focus.on() {
+            Some(Subject::Board) => self.board_press(code, typed),
+            Some(Subject::Rolodex) => self.rolodex_press(code, typed),
+            _ => {}
+        }
     }
 
     /// Press the held key again, if it is time.
     pub fn repeat_key(&mut self) {
-        if self.focus.on() != Some(&Subject::Board) {
+        if !matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex)) {
             self.holding = None;
         }
         let now = Instant::now();
@@ -86,7 +94,7 @@ impl App {
         let (code, typed) = (held.code, held.typed);
         // These would act on whatever comes after.
         if !matches!(code, KEY_ESC | KEY_ENTER | KEY_KEYPAD_ENTER) {
-            self.board_press(code, typed);
+            self.search_press(code, typed);
         }
     }
 

@@ -17,8 +17,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
-portal fits, what you hold and the bag it comes from, and carrying and throwing
-windows. It knows nothing about Wayland or the GPU, and has no code that changes
+portal fits, what you hold and the bag it comes from, the Rolodex and which
+applications are installed, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code that changes
 files.
 
 `crates/defenestrate` is the program:
@@ -28,6 +28,7 @@ files.
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `hands.rs`: switching what you hold, using it, and the bag
 - `tablet.rs`: the tablet and the terminal on it
+- `launcher.rs`: the Rolodex, and the cards that become windows
 - `gun.rs`: the portal gun, and its portal
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
@@ -79,9 +80,34 @@ The terminal that opens on it is the one whose process descends from the command
 we ran. Some terminals have one process for all their windows. For those it is
 the first new window, within five seconds, of a process older than the command.
 
-Something else to raise and type on, such as a launcher, can use `Subject::Raised`,
-which stands for a raised thing without a window. Another thing to hold is one
-more `Item`, with a size in `world/src/bag.rs` and a drawing.
+`Subject::Raised` stands for the raised tablet while it has no window. Something
+else to raise needs a `Subject` of its own, as the Rolodex has. Another thing to
+hold is one more `Item`, with a size in `world/src/bag.rs` and a drawing.
+
+## The Rolodex
+
+`world/src/apps.rs` reads the desktop entries in `$XDG_DATA_HOME` and
+`$XDG_DATA_DIRS` each time the Rolodex opens. It leaves out hidden ones and those
+for one particular desktop. Icons come from the hicolor and Adwaita themes and
+from `pixmaps`, whatever theme you use elsewhere. `resvg` reads and scales them,
+and paints the cards (`render/rolodex.rs`). An app without an icon gets its first
+letter.
+
+A card you pulled out counts as a window from then on (`launcher.rs`): it can be
+carried, takes up a spot and goes from room to room. Its app's window takes its
+place. We find that window by, in this order:
+
+1. its process: it descends from the one we started, or it has a window already
+   that calls itself what the card says
+2. the activation token we gave the app, if it shows that (xdg-activation)
+3. its app id, if that is the entry's `StartupWMClass`, its name on disk or its
+   program
+
+The last two only come after the window has opened, so it may hang on a wall for
+a moment, or be taken for the tablet's terminal. Activation does nothing else: no
+app can take the keyboard with it.
+
+Each app from a card gets a process group of its own, so that Q stops all of it.
 
 ## Our own nested backend
 
@@ -147,4 +173,5 @@ moves the camera (`world/src/jump.rs`).
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
    shutting down and locking, of which the last three only pretend. A bag with
    the gun, a key and a tablet
-7. Later: a real session: monitors and input devices, a login entry, a NixOS module
+7. Applications: done. The Rolodex
+8. Later: a real session: monitors and input devices, a login entry, a NixOS module

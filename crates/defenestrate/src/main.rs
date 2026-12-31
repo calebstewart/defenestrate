@@ -7,6 +7,7 @@ mod gun;
 mod hands;
 mod home;
 mod input;
+mod launcher;
 mod lift;
 mod lock;
 mod render;
@@ -48,7 +49,8 @@ use std::{
 ///
 /// Click a window to type in it, or Shift+click to type from where you stand.
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
-/// terminal, and right-click opens a portal home.
+/// terminal. Right-click uses what you hold: the portal gun opens a way home.
+/// Tab looks in your bag, where the Rolodex opens every other app.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -267,6 +269,7 @@ fn start(
         bag: None,
         tosses: 0,
         tablet: tablet::Tablet::default(),
+        launcher: launcher::Launcher::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,

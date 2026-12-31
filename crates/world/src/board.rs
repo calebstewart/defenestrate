@@ -1,6 +1,9 @@
 //! The directory board in a lift: every place it goes, narrowed by typing.
 
-use crate::room::{Look, Place, Stop};
+use crate::{
+    room::{Look, Place, Stop},
+    search::{find, lowercase},
+};
 use glam::{Vec2, vec2, vec3};
 use std::{
     collections::HashSet,
@@ -220,34 +223,6 @@ impl Board {
     }
 }
 
-fn lowercase(text: &str) -> Vec<char> {
-    text.chars().flat_map(char::to_lowercase).collect()
-}
-
-/// Where `query`, in lower case, first is in `name`, in any case. In bytes.
-fn find(name: &str, query: &[char]) -> Option<Range<usize>> {
-    let ends_at = |start: usize| {
-        let mut left = query;
-        for (at, c) in name[start..].char_indices() {
-            if left.is_empty() {
-                return Some(start + at);
-            }
-            for lower in c.to_lowercase() {
-                // The end of the query may be only part of what one letter
-                // becomes in lower case.
-                match left.split_first() {
-                    Some((first, rest)) if *first == lower => left = rest,
-                    None => break,
-                    _ => return None,
-                }
-            }
-        }
-        left.is_empty().then_some(name.len())
-    };
-    let mut starts = name.char_indices().map(|(at, _)| at);
-    starts.find_map(|start| Some(start..ends_at(start)?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,17 +272,6 @@ mod tests {
         assert!(board.clear(&stops));
         assert!(!board.clear(&stops));
         assert_eq!(names(&board, &stops).len(), 4);
-    }
-
-    #[test]
-    fn finds_letters_of_any_length() {
-        let find = |name, query| super::find(name, &lowercase(query));
-        assert_eq!(find("Große Übung", "üb"), Some(7..10));
-        // One letter that becomes two characters in lower case.
-        assert_eq!(find("aİb", "i"), Some(1..3));
-        assert_eq!(find("abc", "bcd"), None);
-        assert_eq!(find("", "a"), None);
-        assert_eq!(find("x", ""), Some(0..0));
     }
 
     #[test]

@@ -175,7 +175,8 @@ impl App {
         };
         let forward = self.focused().is_some() && !outside && !kept;
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
-        let boarding = self.focus.on() == Some(&Subject::Board);
+        // The board and the Rolodex are both for typing in.
+        let searching = matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex));
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
         let serial = SERIAL_COUNTER.next_serial();
         // Everything passes through here, so that the modifiers are right
@@ -214,8 +215,8 @@ impl App {
             } else {
                 self.free_mouse = true;
             }
-        } else if boarding {
-            self.board_key(code, typed.flatten(), pressed);
+        } else if searching {
+            self.search_key(code, typed.flatten(), pressed);
         } else if pressed && resting {
             if code == KEY_ESC {
                 self.release();
@@ -237,7 +238,7 @@ impl App {
                 self.bag_key(code);
             }
         } else if pressed && self.walking() {
-            let held = self.in_hand().map(|w| w.id);
+            let held = self.in_hand();
             let aimed = match self.aimed() {
                 Some(Aimed::Window(id, _)) => Some(id),
                 _ => None,
@@ -250,7 +251,7 @@ impl App {
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_E, Some(_), _) => self.put_down(),
                 // You can only carry one.
-                (KEY_E, None, _) if self.carrying().is_some() => self.take(Item::Window),
+                (KEY_E, None, _) if self.carried().is_some() => self.take(Item::Window),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
                 (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
                 _ => {}
@@ -267,14 +268,17 @@ impl App {
             let (from, to) = self.mouse_limits();
             self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
-        } else if let Some(Subject::Cabinet | Subject::Board | Subject::Bed | Subject::Bag) =
-            self.focus.on()
+        } else if let Some(
+            Subject::Cabinet | Subject::Board | Subject::Bed | Subject::Bag | Subject::Rolodex,
+        ) = self.focus.on()
         {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
             let moved = self.cursor + vec2(x as f32, y as f32) / view;
             self.cursor = moved.clamp(Vec2::ZERO, Vec2::ONE);
             if self.focus.on() == Some(&Subject::Board) {
                 self.point_at_board();
+            } else if self.focus.on() == Some(&Subject::Rolodex) {
+                self.point_at_rolodex();
             }
             self.point_in_bag();
         } else if self.walking() {
@@ -362,6 +366,12 @@ impl App {
             let pointer = self.pointer.clone();
             pointer.button(self, &event);
             pointer.frame(self);
+        } else if pressed
+            && matches!(code, LEFT_BUTTON | RIGHT_BUTTON)
+            && self.focus.on() == Some(&Subject::Rolodex)
+        {
+            // A right click opened it, so that picks a card too.
+            self.click_rolodex();
         } else if pressed && code == RIGHT_BUTTON {
             self.use_item();
         } else if !pressed || code != LEFT_BUTTON {
@@ -380,10 +390,11 @@ impl App {
             self.jump();
         } else if self.focus.on() == Some(&Subject::Bag) {
             self.click_in_bag();
-        } else if matches!(self.hands.held(), Item::Key | Item::Tablet) {
-            self.use_item();
         } else if self.walking() {
             match self.aimed() {
+                Some(Aimed::Window(id, _)) if self.window(id).is_none() => {
+                    self.notice("Nothing to type in yet");
+                }
                 Some(Aimed::Window(id, hit)) => {
                     self.select(id, hit.uv, self.keyboard.modifier_state().shift);
                 }
@@ -391,7 +402,7 @@ impl App {
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
-                Some(Aimed::Outside) => match self.in_hand().map(|w| w.id) {
+                Some(Aimed::Outside) => match self.in_hand() {
                     Some(id) => self.throw_out(id),
                     None => self.climb_out(),
                 },
@@ -414,6 +425,9 @@ impl App {
         if self.focus.on() == Some(&Subject::Board) {
             self.board.scroll((y * 3.0).round() as isize);
             return;
+        }
+        if self.focus.on() == Some(&Subject::Rolodex) {
+            return self.flip(y);
         }
         if self.focused().is_none() {
             return self.turn_wheel(y);

@@ -61,6 +61,7 @@ fn lying(item: Item, window: Vec2) -> (Vec2, f32) {
         Item::Window => (window * (0.42 / window.x).min(0.28 / window.y), 0.025),
         Item::Tablet => (vec2(0.37, 0.2355), 0.07),
         Item::Gun => (vec2(0.36, 0.2455), 0.14),
+        Item::Rolodex => (vec2(0.25, 0.21), 0.18),
         Item::Key => (vec2(0.34, 0.103), 0.22),
     }
 }
@@ -218,7 +219,7 @@ mod tests {
         for toss in 0..300 {
             for shape in [SHAPE, vec2(1.0, 2.0), vec2(4.0, 0.8)] {
                 let bag = Bag::open(&camera(), items(true), shape, toss);
-                assert_eq!(bag.things.len(), 4, "toss {toss}: something is missing");
+                assert_eq!(bag.things.len(), 5, "toss {toss}: something is missing");
                 assert!(bag.is_fine(), "toss {toss}");
             }
         }

@@ -5,7 +5,7 @@
 //! dialogs work as they do on a wall. Only drawing it moves it to where you are.
 
 use crate::{
-    app::{App, Subject},
+    app::{App, Id, Subject},
     files::{parent_of, start_of},
     render::{Contents, HANG, Leaf, hands as draw, surface::Flat},
     windows::{AppWindow, Spot},
@@ -35,6 +35,9 @@ pub struct Tablet {
     /// How far it is raised, from 0 to 1.
     up: f32,
     coming: Option<Coming>,
+    /// A window we took for the terminal without being sure, and what we were
+    /// waiting for.
+    guess: Option<(Id, Coming)>,
 }
 
 /// The terminal on its way.
@@ -121,8 +124,25 @@ impl App {
         let older = pid.and_then(start_of).zip(coming.started);
         let shared = older.is_none_or(|(theirs, ours)| theirs < ours);
         let ours = shared && coming.since.elapsed() < PATIENCE;
-        self.tablet.coming.take_if(|_| ours);
+        if let Some(coming) = self.tablet.coming.take_if(|_| ours) {
+            self.tablet.guess = Some((self.next_id, coming));
+        }
         ours
+    }
+
+    pub fn is_guess(&self, id: Id) -> bool {
+        self.tablet
+            .guess
+            .as_ref()
+            .is_some_and(|(guess, _)| *guess == id)
+    }
+
+    /// This window belongs to a card. If we took it for the terminal, that is
+    /// still to come.
+    pub fn not_for_tablet(&mut self, id: Id) {
+        if let Some((_, coming)) = self.tablet.guess.take_if(|(guess, _)| *guess == id) {
+            self.tablet.coming = Some(coming);
+        }
     }
 
     /// Move it on by `dt` seconds.

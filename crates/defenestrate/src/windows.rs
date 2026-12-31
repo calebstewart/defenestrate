@@ -3,6 +3,7 @@
 
 use crate::{
     app::{App, Id, Subject},
+    launcher::Cargo,
     render::{HANG, Leaf, surface},
     tablet,
 };
@@ -42,7 +43,8 @@ const MENU_STEP: f32 = 0.01;
 /// Where a window is in its room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spot {
-    /// In one of the room's spots, by number. Past the last, in front of it.
+    /// In one of the room's spots, by number. Past the last they start over, in
+    /// front of what hangs there.
     Wall(usize),
     /// A dialog, in front of the window it belongs to.
     Over(Id),
@@ -69,6 +71,7 @@ pub struct AppWindow {
     pub menus: Vec<Menu>,
     /// The app has drawn since the pictures were made.
     pub changed: bool,
+    pub opened: Instant,
     /// When we asked it to close.
     pub thrown: Option<Instant>,
 }
@@ -97,6 +100,22 @@ impl AppWindow {
     pub fn pixels(&self) -> Vec2 {
         let size = self.window.geometry().size;
         vec2(size.w.max(1) as f32, size.h.max(1) as f32)
+    }
+
+    /// Ask it to be this large, in metres on the wall.
+    pub fn ask_size(&self, size: Vec2) {
+        let size = (size * PIXELS_PER_METRE).round();
+        let toplevel = self.toplevel();
+        toplevel.with_pending_state(|state| {
+            state.size = Some((size.x as i32, size.y as i32).into());
+            // Tiled windows fill their size exactly, with no rounded corners.
+            for edge in EDGES {
+                state.states.set(edge);
+            }
+        });
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
+        }
     }
 
     /// Everything the mouse can reach: the window and its menus, in the
@@ -165,27 +184,33 @@ impl App {
         self.windows.iter().find(|w| w.spot == Spot::Carried)
     }
 
-    /// The window you carry, unless you hold something else for now.
-    pub fn in_hand(&self) -> Option<&AppWindow> {
-        self.carrying()
-            .filter(|_| self.hands.held() == Item::Window)
-    }
-
     fn is_taken(&self, room: &Path, slot: usize) -> bool {
         let gate = self.gate.as_ref().filter(|gate| gate.room == room);
         let wanted = Spot::Wall(slot);
-        gate.is_some_and(|gate| gate.covers.contains(&slot))
+        let behind = if room == self.room.path {
+            slot % self.room.slots.len()
+        } else {
+            slot
+        };
+        gate.is_some_and(|gate| gate.covers.contains(&behind))
+            || self.is_promised(room, wanted)
             || self
                 .windows
                 .iter()
                 .any(|w| w.room == room && w.spot == wanted)
     }
 
-    /// The first spot in a room that no window has taken.
+    /// The first spot in a room that no window has taken. If all of this one's
+    /// are, it is in front of the window you look at.
     pub fn free_slot(&self, room: &Path) -> usize {
-        (0..)
+        let first = (0..)
             .find(|slot| !self.is_taken(room, *slot))
-            .expect("there are more numbers than windows")
+            .expect("there are more numbers than windows");
+        if room == self.room.path && first >= self.room.slots.len() {
+            self.hanging_spot().0
+        } else {
+            first
+        }
     }
 
     /// Hang nothing in front of another window here while there is a spot free.
@@ -202,13 +227,43 @@ impl App {
                 }
             }
         }
+        self.move_cards(|app, slot| {
+            let free = app.free_slot(&app.room.path);
+            (slot >= app.room.slots.len() && free < app.room.slots.len()).then_some(free)
+        });
+        self.close_ranks();
     }
 
-    /// A numbered spot, whether or not the room has that many.
-    fn slot(&self, slot: usize) -> Place {
+    /// Something left the wall: what hung in front of it moves back.
+    pub fn close_ranks(&mut self) {
+        let here = self.room.path.clone();
+        let count = self.room.slots.len();
+        let back = |app: &App, slot: usize| {
+            let nearer = (1..).map_while(|by| slot.checked_sub(by * count));
+            nearer.take_while(|slot| !app.is_taken(&here, *slot)).last()
+        };
+        // The one furthest back goes first.
+        let mut hung: Vec<(usize, usize)> = (self.windows.iter().enumerate())
+            .filter(|(_, w)| w.room == here)
+            .filter_map(|(index, w)| match w.spot {
+                Spot::Wall(slot) => Some((slot, index)),
+                _ => None,
+            })
+            .collect();
+        hung.sort();
+        for (slot, index) in hung {
+            if let Some(slot) = back(self, slot) {
+                self.windows[index].spot = Spot::Wall(slot);
+            }
+        }
+        self.move_cards(back);
+    }
+
+    /// A numbered spot, however many the room has.
+    pub fn slot(&self, slot: usize) -> Place {
         let slots = &self.room.slots;
-        let extra = (slot + 1).saturating_sub(slots.len());
-        slots[slot.min(slots.len() - 1)].raised(extra as f32 * 0.15)
+        let in_front = slot / slots.len();
+        slots[slot % slots.len()].raised(in_front as f32 * 0.15)
     }
 
     /// Where a window hangs, at the size the app chose to be.
@@ -257,18 +312,7 @@ impl App {
             Spot::Tablet => tablet::SCREEN,
             _ => return,
         };
-        let size = (place.size * PIXELS_PER_METRE).round();
-        let toplevel = window.toplevel();
-        toplevel.with_pending_state(|state| {
-            state.size = Some((size.x as i32, size.y as i32).into());
-            // Tiled windows fill their size exactly, with no rounded corners.
-            for edge in EDGES {
-                state.states.set(edge);
-            }
-        });
-        if toplevel.is_initial_configure_sent() {
-            toplevel.send_pending_configure();
-        }
+        window.ask_size(place.size);
     }
 
     /// The room is new, or not the shape it was.
@@ -281,7 +325,9 @@ impl App {
     pub fn add_window(&mut self, toplevel: ToplevelSurface, pid: Option<u32>) {
         let room = pid.and_then(|pid| self.room_of(pid));
         let room = room.unwrap_or_else(|| self.room.path.clone());
-        let (room, spot) = if self.is_for_tablet(pid) {
+        // Of these two only the tablet may have to guess.
+        let card = self.card_for(pid);
+        let (room, spot) = if card.is_none() && self.is_for_tablet(pid) {
             (self.room.path.clone(), Spot::Tablet)
         } else {
             let slot = self.free_slot(&room);
@@ -298,11 +344,16 @@ impl App {
             size: Vec2::ONE,
             menus: Vec::new(),
             changed: false,
+            opened: Instant::now(),
             thrown: None,
         };
+        let id = window.id;
         self.next_id += 1;
         self.fit(&window);
         self.windows.push(window);
+        if let Some(card) = card {
+            self.claim(card, id);
+        }
     }
 
     /// A window says it is another's dialog: hang it in front, at whatever size
@@ -322,6 +373,11 @@ impl App {
         // Never in front of itself, however roundabout.
         if self.root(&self.windows[parent]).id == self.windows[child].id {
             return;
+        }
+        // An app that runs already may ask you something first.
+        let own = self.windows[child].id;
+        if !self.give_back(own) {
+            self.drop_card(own);
         }
         let window = &mut self.windows[child];
         window.spot = Spot::Over(id);
@@ -454,22 +510,30 @@ impl App {
                 .quad(),
             ),
             // Tucked away, it goes unseen.
-            Spot::Carried => self
-                .in_hand()
-                .map(|_| self.arms.hold(&self.camera, window.size)),
+            Spot::Carried => {
+                let size = self.carried_shape();
+                let size = if self.has_card(id) { size } else { window.size };
+                self.in_hand().map(|_| self.arms.hold(&self.camera, size))
+            }
             // The screen only goes dark.
             Spot::Tablet | Spot::Over(_) => None,
         };
+        // An app may try a window before it opens the real one.
+        let waits = window.thrown.is_none() && self.give_back(id);
+        let face = self.take_face(id);
         let window = self.windows.remove(index);
-        if window.spot == Spot::Carried {
+        if window.spot == Spot::Carried && !waits {
             self.lose_window();
         }
+        let picture = window.picture.or(window.last).map(Cargo::Window);
         if window.room == self.room.path
-            && let (Some(from), Some(picture)) = (from, window.picture.or(window.last))
+            && !waits
+            && let (Some(from), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
         {
             self.flights
-                .push((Flight::new(from, self.room.outside), picture));
+                .push((Flight::new(from, self.room.outside), cargo));
         }
+        self.close_ranks();
         // Dialogs outlive their window only by an app's mistake.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
@@ -483,6 +547,11 @@ impl App {
 
     /// Take the window under the crosshair off the wall.
     pub fn pick_up(&mut self, id: Id) {
+        self.stale = true;
+        if self.pick_up_card(id) {
+            self.close_ranks();
+            return;
+        }
         let Some(window) = self.window(id) else {
             return;
         };
@@ -491,8 +560,8 @@ impl App {
         if let Some(window) = self.window_mut(root) {
             window.spot = Spot::Carried;
             self.hands.grab_window();
+            self.close_ranks();
         }
-        self.stale = true;
     }
 
     /// Where the carried window would go, and the spot that is.
@@ -500,13 +569,18 @@ impl App {
         let room = &self.room.path;
         let free = |slot| self.is_taken(room, slot);
         let slot = self.room.free_spot(&self.camera, free);
-        let slot = slot.unwrap_or_else(|| self.free_slot(room));
+        // Only if a portal takes up all of the room.
+        let slot = slot.unwrap_or(0);
         (slot, self.slot(slot))
     }
 
     /// Hang up what you carry.
     pub fn put_down(&mut self) {
-        let (slot, _) = self.hanging_spot();
+        self.stale = true;
+        let (slot, place) = self.hanging_spot();
+        if self.put_down_card(slot, place.size) {
+            return;
+        }
         let held = self.windows.iter_mut().find(|w| w.spot == Spot::Carried);
         if let Some(window) = held {
             window.spot = Spot::Wall(slot);
@@ -516,7 +590,6 @@ impl App {
             }
             self.lose_window();
         }
-        self.stale = true;
     }
 
     /// What you carry, and what is on your tablet, comes along to another room, dialogs and all.
@@ -536,6 +609,9 @@ impl App {
 
     /// Ask an app to close a window. It flies out once the app agrees.
     pub fn throw_out(&mut self, id: Id) {
+        if self.throw_out_card(id) {
+            return;
+        }
         if let Some(window) = self.window_mut(id) {
             window.toplevel().send_close();
             window.thrown = Some(Instant::now());
@@ -579,12 +655,18 @@ impl App {
         for window in self.hung() {
             leaves.extend(self.menu_leaves(window, self.camera.at));
         }
-        leaves.extend(self.flights.iter().map(|(flight, picture)| Leaf {
-            quad: flight.quad(),
-            texture: picture.id(),
-            framed: true,
+        leaves.extend(self.flights.iter().filter_map(|(flight, cargo)| {
+            let Cargo::Window(picture) = cargo else {
+                return None;
+            };
+            Some(Leaf {
+                quad: flight.quad(),
+                texture: picture.id(),
+                framed: true,
+            })
         }));
         if let Some(window) = self.carrying()
+            && !self.has_card(window.id)
             && self.hands.shown() == Item::Window
         {
             leaves.push(Leaf {
@@ -656,9 +738,12 @@ impl App {
 
     /// The window under the crosshair.
     pub fn aimed_window(&self) -> Option<(Id, Hit)> {
-        let windows: Vec<_> = self.hung().collect();
-        let hit = aim(&self.camera, windows.iter().map(|w| self.face(w)))?;
-        Some((windows[hit.index].id, hit))
+        let hung = self.hung().map(|w| (w.id, self.face(w)));
+        let cards = self.waiting_here().into_iter();
+        let cards = cards.map(|(id, place)| (id, place.raised(HANG)));
+        let all: Vec<_> = hung.chain(cards).collect();
+        let hit = aim(&self.camera, all.iter().map(|(_, place)| *place))?;
+        Some((all[hit.index].0, hit))
     }
 
     /// Where a menu may go: what you see when snapped to its window, less the

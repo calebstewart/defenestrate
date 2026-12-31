@@ -18,6 +18,7 @@ const OFF_WALL: f32 = 0.026;
 /// In your hand.
 pub fn gun(m: &mut Mesh, grip: &Grip, just_fired: bool) {
     let muzzle = if just_fired { PALE } else { PINK };
+    let point = |own| grip.point(own);
     for (from, to, colour) in [
         ([-0.013, -0.075, -0.01], [0.013, -0.012, 0.022], 0x8a5636),
         ([-0.027, -0.02, -0.02], [0.027, 0.03, 0.08], 0xfbf0dc),
@@ -26,34 +27,10 @@ pub fn gun(m: &mut Mesh, grip: &Grip, just_fired: bool) {
         ([-0.008, 0.052, 0.013], [0.008, 0.058, 0.035], 0xffd6f2),
         ([-0.016, -0.009, 0.07], [0.016, 0.023, 0.155], 0x5a4632),
     ] {
-        block(m, grip, from.into(), to.into(), rgb(colour));
+        m.held_block(&point, from.into(), to.into(), rgb(colour));
     }
     let (from, to) = (vec3(-0.011, -0.004, 0.15), vec3(0.011, 0.018, 0.175));
-    block(m, grip, from, to, muzzle);
-}
-
-/// A box in the gun's own terms. So near, the room's light is too even to tell
-/// its sides apart, so they are shaded here.
-fn block(m: &mut Mesh, grip: &Grip, a: Vec3, b: Vec3, colour: Colour) {
-    let middle = (a + b) / 2.0;
-    let half = (b - a) / 2.0;
-    for (out, u, v, light) in [
-        (Vec3::NEG_Z, Vec3::X, Vec3::Y, 1.0),
-        (Vec3::Z, Vec3::X, Vec3::Y, 0.8),
-        (Vec3::NEG_X, Vec3::Z, Vec3::Y, 0.84),
-        (Vec3::X, Vec3::Z, Vec3::Y, 0.95),
-        (Vec3::Y, Vec3::X, Vec3::Z, 1.08),
-        (Vec3::NEG_Y, Vec3::X, Vec3::Z, 0.7),
-    ] {
-        let corner = |x: f32, y: f32| grip.point(middle + (out + u * x + v * y) * half);
-        let corners = [
-            corner(-1.0, -1.0),
-            corner(1.0, -1.0),
-            corner(1.0, 1.0),
-            corner(-1.0, 1.0),
-        ];
-        m.polygon(&corners, Vec3::Y, colour.lit(light));
-    }
+    m.held_block(&point, from, to, muzzle);
 }
 
 /// On its way to the wall, seen from `eye`.

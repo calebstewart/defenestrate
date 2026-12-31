@@ -1,0 +1,879 @@
+//! The Rolodex that opens applications, and the cards pulled out of it.
+//!
+//! A card stands in for its app's window from the moment you pull it out. You
+//! can carry it, hang it up or throw it away before there is a window at all.
+//! Once there is one, the card takes that window's number, and goes when it has
+//! turned over to show it.
+
+use crate::{
+    app::{Aimed, App, Id, Subject},
+    files::parent_of,
+    render::{
+        Contents, FRAME, HANG, Leaf, Pane, backing, leaf_edge,
+        rolodex::{Face, Note, Shows, rolodex},
+        surface::Flat,
+    },
+    windows::{AppWindow, Spot},
+};
+use defenestrate_world::{
+    apps::{self, Entry},
+    carry::Flight,
+    hands::Item,
+    rolodex::{Pull, Rolodex, front},
+    room::{PIXELS_PER_METRE, Place, Quad},
+};
+use glam::{Vec2, vec2};
+use rustix::process::{Pid, Signal, kill_process_group};
+use smithay::{
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    wayland::{compositor::with_states, shell::xdg::XdgToplevelSurfaceData},
+};
+use std::{
+    f32::consts::PI,
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const KEY_ESC: u32 = 1;
+const KEY_BACKSPACE: u32 = 14;
+const KEY_ENTER: u32 = 28;
+const KEY_KEYPAD_ENTER: u32 = 96;
+const KEY_HOME: u32 = 102;
+const KEY_UP: u32 = 103;
+const KEY_PAGE_UP: u32 = 104;
+const KEY_LEFT: u32 = 105;
+const KEY_RIGHT: u32 = 106;
+const KEY_END: u32 = 107;
+const KEY_DOWN: u32 = 108;
+const KEY_PAGE_DOWN: u32 = 109;
+
+/// Seconds for the Rolodex to come up in front of you and open.
+const OPEN: f32 = 0.3;
+/// Seconds for a card to turn over.
+const TURN: f32 = 0.4;
+/// How long an app has to open a window.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// An app that quits sooner than this never got going.
+const AT_ONCE: Duration = Duration::from_secs(2);
+/// How long you can read what is stamped on a card.
+const FAILED: Duration = Duration::from_secs(4);
+const NO_WINDOW: Duration = Duration::from_millis(3600);
+
+#[derive(Default)]
+pub struct Launcher {
+    rolodex: Rolodex,
+    /// How far it is open, from 0 to 1.
+    open: f32,
+    /// Seconds since it began to drop, once your hands were needed for a card.
+    sinking: Option<f32>,
+    /// You moved the mouse since you last pressed a key.
+    pointing: bool,
+    cards: Vec<Card>,
+}
+
+/// A card you pulled out.
+struct Card {
+    /// The number of its app's window, once there is one.
+    id: Id,
+    has_window: bool,
+    entry: Entry,
+    /// Where it is, until it has a window. Then that knows.
+    room: PathBuf,
+    spot: Spot,
+    /// In metres, on the wall.
+    size: Vec2,
+    /// The process we started, and whether it ended well once it has.
+    pid: Option<u32>,
+    ended: Option<bool>,
+    /// What tells the app's window that it is the one.
+    token: String,
+    started: Instant,
+    state: State,
+    /// It is on its way out of the Rolodex, where it had this number.
+    pull: Option<(usize, Pull)>,
+    /// Seconds since it began to turn over.
+    turned: f32,
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    Starting,
+    Failed(Instant),
+    NoWindow(Instant),
+}
+
+impl Card {
+    fn face(&self, size: Vec2, time: Duration) -> Face {
+        let note = match self.state {
+            State::Starting => Note::Starting((time.as_millis() / 333 % 3) as u8),
+            State::Failed(_) => Note::Failed,
+            State::NoWindow(_) => Note::NoWindow,
+        };
+        Face::App {
+            name: self.entry.name.clone(),
+            what: self.entry.what.clone(),
+            icon: self.entry.icon.clone(),
+            found: None,
+            note,
+            width: Face::width(size),
+        }
+    }
+}
+
+/// Whether a process is this one, or was started by it.
+fn descends(mut pid: u32, from: u32) -> bool {
+    for _ in 0..32 {
+        if pid == from {
+            return true;
+        }
+        match parent_of(pid).filter(|parent| *parent > 1) {
+            Some(parent) => pid = parent,
+            None => return false,
+        }
+    }
+    false
+}
+
+fn app_id(window: &AppWindow) -> Option<String> {
+    with_states(window.toplevel().wl_surface(), |states| {
+        let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
+        data.lock().ok()?.app_id.clone()
+    })
+}
+
+/// Using the Rolodex.
+impl App {
+    fn fill_rolodex(&mut self) {
+        let entries = apps::installed(&apps::data_dirs(), &apps::languages());
+        self.launcher.rolodex.fill(entries);
+    }
+
+    /// You are about to see it for the first time.
+    pub fn find_rolodex(&mut self) {
+        if self.launcher.rolodex.count().1 == 0 {
+            self.fill_rolodex();
+        }
+    }
+
+    pub fn open_rolodex(&mut self) {
+        // Something may have been installed since.
+        self.fill_rolodex();
+        self.launcher.sinking = None;
+        self.launcher.pointing = false;
+        for card in &mut self.launcher.cards {
+            card.pull = None;
+        }
+        self.focus.stand(Subject::Rolodex);
+        // On the front card, where a click does what Enter does, but below
+        // what it says.
+        let view = self.view_size();
+        let pose = self.arms.hold_rolodex(&self.camera, 1.0, view);
+        let card = pose.quad(&front());
+        let at = card.centre + card.down * 0.38;
+        let ndc = self.camera.view_projection(view).project_point3(at);
+        self.cursor = vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0;
+        self.notice = None;
+        self.stale = true;
+    }
+
+    fn at_rolodex(&self) -> bool {
+        self.focus.on() == Some(&Subject::Rolodex)
+    }
+
+    pub fn rolodex_press(&mut self, code: u32, typed: Option<char>) {
+        const PAGE: isize = 12;
+        let rolodex = &mut self.launcher.rolodex;
+        self.launcher.pointing = false;
+        match code {
+            KEY_ESC => {
+                if !rolodex.clear() {
+                    self.release();
+                }
+            }
+            KEY_ENTER | KEY_KEYPAD_ENTER => self.pull_out(self.launcher.rolodex.picked()),
+            KEY_BACKSPACE => rolodex.erase(),
+            KEY_UP => rolodex.step(-1),
+            KEY_DOWN => rolodex.step(1),
+            KEY_LEFT => rolodex.letter(false),
+            KEY_RIGHT => rolodex.letter(true),
+            KEY_PAGE_UP => rolodex.step(-PAGE),
+            KEY_PAGE_DOWN => rolodex.step(PAGE),
+            KEY_HOME => rolodex.step(isize::MIN),
+            KEY_END => rolodex.step(isize::MAX),
+            _ => {
+                if let Some(c) = typed {
+                    rolodex.put(c);
+                }
+            }
+        }
+        self.stale = true;
+    }
+
+    /// The wheel turned while it is open.
+    pub fn flip(&mut self, y: f64) {
+        let by = self.hands.turn(y);
+        self.launcher.pointing = false;
+        self.launcher.rolodex.step(by);
+    }
+
+    /// The card under the mouse.
+    fn card_under_mouse(&self) -> Option<usize> {
+        let view = self.view_size();
+        let pose = self.arms.hold_rolodex(&self.camera, 1.0, view);
+        let way = self.camera.through(self.cursor, view);
+        self.launcher.rolodex.pointed(&pose, self.camera.at, way)
+    }
+
+    pub fn point_at_rolodex(&mut self) {
+        self.launcher.pointing = true;
+    }
+
+    pub fn click_rolodex(&mut self) {
+        // The second half of a double click opens nothing.
+        if self.launcher.open < 1.0 {
+            return;
+        }
+        match self.card_under_mouse() {
+            Some(index) => self.pull_out(index),
+            None => self.release(),
+        }
+    }
+
+    /// Take out a card and start its app.
+    fn pull_out(&mut self, index: usize) {
+        let Some(entry) = self.launcher.rolodex.entry(index).cloned() else {
+            return;
+        };
+        // One far away may still be flying by.
+        let card = self.launcher.rolodex.cards().find(|c| c.index == index);
+        let pull = card.map(|card| (index, Pull::new(&card)));
+        self.launcher.rolodex.used(index);
+        self.release();
+        // Letters you typed do not walk you.
+        self.held.let_go();
+
+        let full = self.carried().is_some();
+        let (slot, place) = self.hanging_spot();
+        let token = self.protocols.token();
+        let pid = self.start_app(&entry, &token);
+        let now = Instant::now();
+        self.launcher.cards.push(Card {
+            id: self.next_id,
+            has_window: false,
+            entry,
+            room: self.room.path.clone(),
+            spot: if full {
+                Spot::Wall(slot)
+            } else {
+                Spot::Carried
+            },
+            size: place.size,
+            pid,
+            ended: None,
+            token,
+            started: now,
+            state: if pid.is_some() {
+                State::Starting
+            } else {
+                State::Failed(now)
+            },
+            pull,
+            turned: 0.0,
+        });
+        self.next_id += 1;
+        if !full {
+            self.hands.grab_window();
+            self.launcher.sinking = Some(0.0);
+            self.launcher.open = 0.0;
+        }
+        self.stale = true;
+    }
+
+    fn start_app(&mut self, entry: &Entry, token: &str) -> Option<u32> {
+        let mut words = entry.exec.clone();
+        if entry.terminal {
+            if self.terminal.is_empty() {
+                self.notice(format!(
+                    "{} needs a terminal, and there is none",
+                    entry.name
+                ));
+                return None;
+            }
+            let around = self.terminal.iter().cloned().chain(["-e".into()]);
+            words.splice(0..0, around);
+        }
+        let (program, args) = words.split_first()?;
+        let mut command = Command::new(program);
+        // A group of its own, so that all of it can be stopped.
+        command.args(args).stdin(Stdio::null()).process_group(0);
+        let dir = entry.dir.as_ref().filter(|dir| dir.is_dir());
+        let dir = dir.unwrap_or(&self.room.path).clone();
+        self.launch_in(command, &dir, Some(token))
+    }
+
+    /// Move the Rolodex and the cards on by `dt` seconds.
+    pub fn work_launcher(&mut self, dt: f32) {
+        let up = self.at_rolodex() && self.hands.shown() == Item::Rolodex;
+        let launcher = &mut self.launcher;
+        let by = if up { dt } else { -dt } / OPEN;
+        launcher.open = (launcher.open + by).clamp(0.0, 1.0);
+        launcher.sinking = launcher
+            .sinking
+            .map(|time| time + dt)
+            .filter(|time| *time < 1.0);
+        launcher.rolodex.advance(dt);
+        for card in &mut launcher.cards {
+            card.pull.take_if(|(_, pull)| !pull.advance(dt));
+        }
+        let pulling = launcher.cards.iter().any(|card| card.pull.is_some());
+        if !self.at_rolodex()
+            && !pulling
+            && self.launcher.open == 0.0
+            && self.launcher.sinking.is_none()
+            && !self.launcher.rolodex.query().is_empty()
+        {
+            self.launcher.rolodex.reset();
+        }
+        let ids: Vec<Id> = self.launcher.cards.iter().map(|card| card.id).collect();
+        for id in ids {
+            self.work_card(id, dt);
+        }
+    }
+
+    fn work_card(&mut self, id: Id, dt: f32) {
+        let running = self.card(id).and_then(|card| card.pid).is_some_and(|pid| {
+            let mut children = self.children.iter();
+            children.any(|(child, _)| child.id() == pid)
+        });
+        let drawn = self.window(id).is_some_and(|w| w.picture.is_some());
+        let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
+            return;
+        };
+        if card.has_window {
+            if drawn && card.pull.is_none() {
+                card.turned += dt;
+            }
+            if card.turned >= TURN {
+                self.launcher.cards.retain(|card| card.id != id);
+            }
+            return;
+        }
+        let name = card.entry.name.clone();
+        let now = Instant::now();
+        match card.state {
+            State::Starting if card.ended == Some(false) => {
+                card.state = State::Failed(now);
+                let when = if card.started.elapsed() < AT_ONCE {
+                    "at once "
+                } else {
+                    ""
+                };
+                self.notice(format!("{name} did not start: it quit {when}with an error"));
+            }
+            State::Starting if card.started.elapsed() > PATIENCE => {
+                card.state = State::NoWindow(now);
+                self.notice(if running {
+                    format!("{name} is running but has opened no window")
+                } else {
+                    format!("{name} ended without opening a window")
+                });
+            }
+            State::Failed(since) if since.elapsed() > FAILED => self.discard(id, true),
+            State::NoWindow(since) if since.elapsed() > NO_WINDOW => self.discard(id, false),
+            _ => {}
+        }
+    }
+
+    /// Whether there is something to see that moves.
+    pub fn launching(&self) -> bool {
+        let up = self.at_rolodex() && self.hands.shown() == Item::Rolodex;
+        self.launcher.open != up as u8 as f32
+            || self.launcher.sinking.is_some()
+            || self.launcher.rolodex.flipping()
+            // One in another room turns over when you get there.
+            || self.launcher.cards.iter().any(|card| {
+                let window = self.window(card.id);
+                window.is_none_or(|window| window.room == self.room.path)
+            })
+    }
+
+    /// Whether the Rolodex is still dropping out of view.
+    pub fn sinking(&self) -> bool {
+        self.launcher.sinking.is_some_and(|time| time < 0.7)
+    }
+}
+
+/// The cards you pulled out.
+impl App {
+    fn card(&self, id: Id) -> Option<&Card> {
+        self.launcher.cards.iter().find(|card| card.id == id)
+    }
+
+    /// Whether a card stands in for this window, or for one that is to come.
+    pub fn has_card(&self, id: Id) -> bool {
+        self.card(id).is_some()
+    }
+
+    /// The cards that have no window yet.
+    fn waiting(&self) -> impl Iterator<Item = &Card> {
+        self.launcher.cards.iter().filter(|card| !card.has_window)
+    }
+
+    fn waiting_mut(&mut self) -> impl Iterator<Item = &mut Card> {
+        let cards = self.launcher.cards.iter_mut();
+        cards.filter(|card| !card.has_window)
+    }
+
+    /// What you carry, be it a window or a card that is to become one.
+    pub fn carried(&self) -> Option<Id> {
+        let card = self.waiting().find(|card| card.spot == Spot::Carried);
+        card.map(|card| card.id)
+            .or_else(|| Some(self.carrying()?.id))
+    }
+
+    /// The same, unless you hold something else for now.
+    pub fn in_hand(&self) -> Option<Id> {
+        self.carried().filter(|_| self.hands.held() == Item::Window)
+    }
+
+    /// Whether what you hold is ready to be told where to go.
+    pub fn ready_to_hang(&self) -> bool {
+        let Some(id) = self.in_hand() else {
+            return false;
+        };
+        let arrived = self.card(id).is_none_or(|card| {
+            let there = card.pull.as_ref();
+            matches!(card.state, State::Starting) && there.is_none_or(|(_, p)| p.nearly_there())
+        });
+        arrived && self.window(id).is_none_or(|w| w.thrown.is_none())
+    }
+
+    /// The name and the shape of what you carry.
+    pub fn carried_name(&self) -> Option<String> {
+        let id = self.carried()?;
+        let card = self.card(id).map(|card| card.entry.name.clone());
+        card.or_else(|| Some(self.window(id)?.title()))
+    }
+
+    pub fn carried_shape(&self) -> Vec2 {
+        let id = self.carried();
+        let card = id.and_then(|id| self.card(id));
+        match (card, self.carrying()) {
+            (Some(card), _) => self.card_size(card),
+            (None, Some(window)) => window.pixels(),
+            _ => Vec2::ONE,
+        }
+    }
+
+    /// Whether a card waits in this spot.
+    pub fn is_promised(&self, room: &Path, spot: Spot) -> bool {
+        self.waiting()
+            .any(|card| card.room == room && card.spot == spot)
+    }
+
+    fn whereabouts(&self, card: &Card) -> (Spot, PathBuf) {
+        match self.window(card.id) {
+            Some(window) => (window.spot, window.room.clone()),
+            None => (card.spot, card.room.clone()),
+        }
+    }
+
+    /// In metres, on the wall.
+    fn card_size(&self, card: &Card) -> Vec2 {
+        let window = self.window(card.id).filter(|w| w.picture.is_some());
+        window.map_or(card.size, |w| w.pixels() / PIXELS_PER_METRE)
+    }
+
+    /// Where a card hangs, if it does so in this room.
+    fn card_place(&self, card: &Card) -> Option<Place> {
+        let (spot, room) = self.whereabouts(card);
+        let Spot::Wall(slot) = spot else {
+            return None;
+        };
+        (room == self.room.path).then(|| Place {
+            size: self.card_size(card),
+            ..self.slot(slot)
+        })
+    }
+
+    /// Where a card is once it has arrived, if you can see it there, and how
+    /// wide its frame is.
+    fn card_rest(&self, card: &Card) -> Option<(Quad, f32)> {
+        if let Some(place) = self.card_place(card) {
+            return Some((place.raised(HANG + 0.002).quad(), FRAME));
+        }
+        let held = self.whereabouts(card).0 == Spot::Carried;
+        (held && self.hands.shown() == Item::Window).then(|| {
+            let quad = self.arms.hold(&self.camera, self.card_size(card));
+            (quad, leaf_edge(&quad))
+        })
+    }
+
+    /// The cards that hang in this room without a window, and where.
+    pub fn waiting_here(&self) -> Vec<(Id, Place)> {
+        self.waiting()
+            .filter(|card| card.pull.is_none())
+            .filter_map(|card| Some((card.id, self.card_place(card)?)))
+            .collect()
+    }
+
+    /// Pick up a card that has no window yet. False if there is none.
+    pub fn pick_up_card(&mut self, id: Id) -> bool {
+        let Some(card) = self.waiting_mut().find(|card| card.id == id) else {
+            return false;
+        };
+        card.spot = Spot::Carried;
+        card.pull = None;
+        self.hands.grab_window();
+        true
+    }
+
+    /// Hang up the card you carry, or cut short the way of one whose window you
+    /// hang up. True if there is no window yet.
+    pub fn put_down_card(&mut self, slot: usize, size: Vec2) -> bool {
+        let Some(id) = self.carried() else {
+            return false;
+        };
+        let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
+            return false;
+        };
+        card.pull = None;
+        card.size = size;
+        if card.has_window {
+            return false;
+        }
+        card.spot = Spot::Wall(slot);
+        self.lose_window();
+        true
+    }
+
+    /// Throw out a card and stop its app. False if it has a window, which gets
+    /// asked instead.
+    pub fn throw_out_card(&mut self, id: Id) -> bool {
+        let Some(card) = self.waiting().find(|card| card.id == id) else {
+            return false;
+        };
+        let pid = card.pid.filter(|_| card.ended.is_none());
+        if let Some(pid) = pid.and_then(|pid| Pid::from_raw(pid as i32))
+            && let Err(error) = kill_process_group(pid, Signal::TERM)
+        {
+            tracing::warn!("could not stop an app: {error}");
+        }
+        self.discard(id, true);
+        true
+    }
+
+    /// A card is of no more use. It may fly out of the window.
+    fn discard(&mut self, id: Id, fly: bool) {
+        let cards = &self.launcher.cards;
+        let Some(index) = cards.iter().position(|card| card.id == id) else {
+            return;
+        };
+        let card = &self.launcher.cards[index];
+        let carried = self.whereabouts(card).0 == Spot::Carried;
+        let rest = self.card_rest(card).filter(|_| fly);
+        let face = card.face(self.card_size(card), self.time());
+        let card = self.launcher.cards.remove(index);
+        self.protocols.forget(&card.token);
+        if let Some((quad, _)) = rest {
+            let flight = Flight::new(quad, self.room.outside);
+            self.flights.push((flight, Cargo::Card(face)));
+        }
+        if carried {
+            self.lose_window();
+        }
+        self.close_ranks();
+        self.stale = true;
+    }
+
+    /// What there is to throw when a window goes before it has shown anything.
+    pub fn take_face(&mut self, id: Id) -> Option<Face> {
+        let card = self.card(id)?;
+        let face = card.face(self.card_size(card), self.time());
+        self.launcher.cards.retain(|card| card.id != id);
+        Some(face)
+    }
+
+    /// Finish the way of whatever comes out of the Rolodex.
+    pub fn cut_short(&mut self) {
+        self.launcher.sinking = None;
+        for card in &mut self.launcher.cards {
+            card.pull = None;
+        }
+    }
+
+    /// Cards you carry come along, and others follow a room that moved.
+    pub fn bring_cards(&mut self, room: &Path) {
+        for card in self.waiting_mut().filter(|c| c.spot == Spot::Carried) {
+            card.room = room.to_owned();
+        }
+        for card in &mut self.launcher.cards {
+            card.pull = None;
+        }
+    }
+
+    pub fn evacuate_cards(&mut self, old: &Path, new: &Path) {
+        let ids: Vec<Id> = self
+            .waiting()
+            .filter(|card| card.room == old)
+            .map(|card| card.id)
+            .collect();
+        for id in ids {
+            let slot = self.free_slot(new);
+            for card in self.waiting_mut().filter(|card| card.id == id) {
+                card.room = new.to_owned();
+                if matches!(card.spot, Spot::Wall(_)) {
+                    card.spot = Spot::Wall(slot);
+                }
+            }
+        }
+    }
+
+    /// Move the cards that wait on this room's walls to other spots.
+    pub fn move_cards(&mut self, to: impl Fn(&App, usize) -> Option<usize>) {
+        let here = self.room.path.clone();
+        for index in 0..self.launcher.cards.len() {
+            let card = &self.launcher.cards[index];
+            if let Spot::Wall(slot) = card.spot
+                && !card.has_window
+                && card.room == here
+                && let Some(slot) = to(self, slot)
+            {
+                self.launcher.cards[index].spot = Spot::Wall(slot);
+            }
+        }
+    }
+
+    /// A process we started ended, well or not.
+    pub fn child_ended(&mut self, pid: u32, well: bool) {
+        for card in &mut self.launcher.cards {
+            if card.pid == Some(pid) {
+                card.ended = Some(well);
+            }
+        }
+    }
+}
+
+/// Which window belongs to which card.
+impl App {
+    /// The card that waits for a new window of this process.
+    pub fn card_for(&self, pid: Option<u32>) -> Option<Id> {
+        let pid = pid?;
+        let own = |card: &&Card| card.pid.is_some_and(|from| descends(pid, from));
+        // An app that runs already gets another window for the asking. The card
+        // is its own if it calls itself what the card says.
+        let names: Vec<String> = self
+            .windows
+            .iter()
+            .filter(|w| w.pid == Some(pid))
+            .filter_map(app_id)
+            .collect();
+        let same = |card: &&Card| names.iter().any(|name| card.entry.calls_itself(name));
+        let mut waiting = self.waiting();
+        waiting
+            .find(own)
+            .or_else(|| self.waiting().find(same))
+            .map(|card| card.id)
+    }
+
+    /// Whether a window that has a spot by now may still turn out to be the
+    /// one a card waits for.
+    fn may_claim(&self, card: &Card, window: &AppWindow) -> bool {
+        // Not a terminal you opened in the meantime, say, unless that program
+        // was there before and only got another window.
+        let elsewhere = window.pid.is_some_and(|pid| {
+            let mut children = self.children.iter().map(|(child, _)| child.id());
+            let another = children.any(|child| Some(child) != card.pid && descends(pid, child));
+            let alone = self.windows.iter().filter(|w| w.pid == Some(pid)).count() < 2;
+            another && alone
+        });
+        let free = match window.spot {
+            Spot::Wall(_) => true,
+            Spot::Tablet => self.is_guess(window.id),
+            _ => false,
+        };
+        free && !elsewhere
+            && !self.has_card(window.id)
+            && window.opened >= card.started
+            && window.thrown.is_none()
+            && self.focused().is_none_or(|w| w.id != window.id)
+    }
+
+    /// An app says which of our cards this window came from.
+    pub fn answers(&mut self, token: &str, surface: &WlSurface) {
+        let window = (self.windows.iter()).find(|w| w.toplevel().wl_surface() == surface);
+        let card = self.waiting().find(|card| card.token == token);
+        if let (Some(card), Some(window)) = (card, window)
+            && self.may_claim(card, window)
+        {
+            self.claim(card.id, window.id);
+        }
+    }
+
+    /// A window says which app it belongs to.
+    pub fn named(&mut self, surface: &WlSurface) {
+        let window = (self.windows.iter()).find(|w| w.toplevel().wl_surface() == surface);
+        let Some((window, name)) = window.and_then(|w| Some((w, app_id(w)?))) else {
+            return;
+        };
+        let id = window.id;
+        let card = self
+            .waiting()
+            .find(|card| card.entry.calls_itself(&name) && self.may_claim(card, window))
+            .map(|card| card.id);
+        if let Some(card) = card {
+            self.claim(card, id);
+        }
+    }
+
+    /// This is the window that a card stands for.
+    pub fn claim(&mut self, card: Id, id: Id) {
+        let Some(card) = self.waiting_mut().find(|c| c.id == card) else {
+            return;
+        };
+        card.id = id;
+        card.has_window = true;
+        card.state = State::Starting;
+        let (room, spot, size) = (card.room.clone(), card.spot, card.size);
+        let token = card.token.clone();
+        self.protocols.forget(&token);
+        self.not_for_tablet(id);
+        if let Some(window) = self.window_mut(id) {
+            (window.room, window.spot) = (room, spot);
+        }
+        if let Some(window) = self.window(id) {
+            window.ask_size(size);
+        }
+        self.close_ranks();
+        self.stale = true;
+    }
+
+    /// That was not its window after all, or it closed before it showed a
+    /// thing. True if the card waits on.
+    pub fn give_back(&mut self, id: Id) -> bool {
+        let Some(window) = self.window(id).filter(|w| w.picture.is_none()) else {
+            return false;
+        };
+        let (room, spot) = (window.room.clone(), window.spot);
+        let next = self.next_id;
+        let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
+            return false;
+        };
+        (card.room, card.spot) = (room, spot);
+        (card.id, card.has_window) = (next, false);
+        self.next_id += 1;
+        true
+    }
+
+    /// Without its card, a window is on its own.
+    pub fn drop_card(&mut self, id: Id) {
+        self.launcher.cards.retain(|card| card.id != id);
+    }
+}
+
+/// What flies out of the window.
+pub enum Cargo {
+    Window(Flat),
+    Card(Face),
+}
+
+/// Drawing them.
+impl App {
+    pub fn launcher_contents(&self, contents: &mut Contents, aimed: &Option<Aimed>) {
+        let view = self.view_size();
+        let launcher = &self.launcher;
+        let pull = launcher.cards.iter().find_map(|card| card.pull.as_ref());
+        let open = self.at_rolodex();
+        let mut shows = Shows {
+            rolodex: &launcher.rolodex,
+            open,
+            pointed: (open && launcher.pointing)
+                .then(|| self.card_under_mouse())
+                .flatten(),
+            gone: pull.map(|(index, _)| *index),
+        };
+        let (m, faces) = (&mut contents.props, &mut contents.faces);
+        if self.hands.shown() == Item::Rolodex && !self.arms.away() {
+            let pose = self.arms.hold_rolodex(&self.camera, launcher.open, view);
+            rolodex(m, faces, &pose, &shows);
+        }
+        let pose = self.arms.hold_rolodex(&self.camera, 1.0, view);
+        if let Some(sunk) = launcher.sinking.and_then(|time| pose.sinking(time)) {
+            shows.open = true;
+            rolodex(m, faces, &sunk, &shows);
+        }
+        if open && self.carried().is_some() {
+            // The card will go there.
+            let (_, place) = self.hanging_spot();
+            contents.marks.push((place, crate::render::Mark::Aimed));
+        }
+
+        for card in &launcher.cards {
+            let Some((rest, edge)) = self.card_rest(card) else {
+                continue;
+            };
+            let face = |shape| card.face(shape, self.time());
+            let size = self.card_size(card);
+            if let Some((_, pull)) = &card.pull {
+                let quad = pull.quad(&pose, &rest);
+                let shape = vec2(quad.across.length(), quad.down.length());
+                let edge = edge * pull.share() * shape.x / rest.across.length();
+                backing(m, &quad, edge);
+                faces.push((quad, face(shape)));
+                continue;
+            }
+            match self.card_place(card) {
+                Some(place) => contents.panes.push(Pane {
+                    place,
+                    texture: None,
+                    mark: self.mark(card.id, aimed),
+                }),
+                None => backing(m, &rest, edge),
+            }
+            // It turns about its middle, but gets no nearer to the wall.
+            let turned = (card.turned / TURN).min(1.0) * PI;
+            let quad = Quad {
+                across: rest.across * turned.cos().abs().max(0.02),
+                ..rest
+            };
+            if turned < PI / 2.0 {
+                faces.push((quad, face(size)));
+            } else {
+                let window = self.window(card.id);
+                contents.leaves.push(Leaf {
+                    quad,
+                    texture: window.and_then(|w| w.picture.as_ref()).and_then(Flat::id),
+                    framed: false,
+                });
+            }
+        }
+        for (flight, cargo) in &self.flights {
+            if let Cargo::Card(face) = cargo {
+                let quad = flight.quad();
+                backing(m, &quad, leaf_edge(&quad));
+                faces.push((quad, face.clone()));
+            }
+        }
+    }
+
+    /// The Rolodex as it lies in the bag.
+    pub fn lying_rolodex(&self, contents: &mut Contents, quad: &Quad) {
+        let shows = Shows {
+            rolodex: &self.launcher.rolodex,
+            open: false,
+            pointed: None,
+            gone: None,
+        };
+        let pose = defenestrate_world::rolodex::Pose::lying(quad);
+        rolodex(&mut contents.props, &mut contents.faces, &pose, &shows);
+    }
+
+    /// The card you carry, as long as its app has shown nothing.
+    pub fn carried_face(&self) -> Option<Face> {
+        let card = self.card(self.carried()?)?;
+        let drawn = self.window(card.id).is_some_and(|w| w.picture.is_some());
+        (!drawn).then(|| card.face(self.card_size(card), self.time()))
+    }
+}

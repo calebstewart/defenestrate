@@ -10,7 +10,7 @@ use smithay::{
     },
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output,
     delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
-    delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, Window, find_popup_root_surface,
         get_popup_toplevel_coords,
@@ -52,6 +52,9 @@ use smithay::{
         },
         shm::{ShmHandler, ShmState},
         viewporter::ViewporterState,
+        xdg_activation::{
+            XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
+        },
     },
 };
 
@@ -63,6 +66,7 @@ pub struct Protocols {
     pub seat: SeatState<App>,
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
+    activation: XdgActivationState,
     // Held only to keep them on offer.
     _decoration: XdgDecorationState,
     _outputs: OutputManagerState,
@@ -79,10 +83,21 @@ impl Protocols {
             seat: SeatState::new(),
             data_device: DataDeviceState::new::<App>(display),
             primary_selection: PrimarySelectionState::new::<App>(display),
+            activation: XdgActivationState::new::<App>(display),
             _decoration: XdgDecorationState::new::<App>(display),
             _outputs: OutputManagerState::new_with_xdg_output::<App>(display),
             _viewporter: ViewporterState::new::<App>(display),
         }
+    }
+
+    /// Something for an app to show, so that we know its window.
+    pub fn token(&mut self) -> String {
+        let (token, _) = self.activation.create_external_token(None);
+        token.to_string()
+    }
+
+    pub fn forget(&mut self, token: &str) {
+        self.activation.remove_token(&token.to_owned().into());
     }
 }
 
@@ -193,6 +208,10 @@ impl XdgShellHandler for App {
         self.close_window(&toplevel);
     }
 
+    fn app_id_changed(&mut self, toplevel: ToplevelSurface) {
+        self.named(toplevel.wl_surface());
+    }
+
     fn parent_changed(&mut self, toplevel: ToplevelSurface) {
         self.adopt(&toplevel);
     }
@@ -265,6 +284,26 @@ impl App {
             state.geometry = geometry;
             state.positioner = positioner;
         });
+    }
+}
+
+impl XdgActivationHandler for App {
+    fn activation_state(&mut self) -> &mut XdgActivationState {
+        &mut self.protocols.activation
+    }
+
+    /// Apps may not send you to a window. So only our own tokens count.
+    fn token_created(&mut self, _: XdgActivationToken, _: XdgActivationTokenData) -> bool {
+        false
+    }
+
+    fn request_activation(
+        &mut self,
+        token: XdgActivationToken,
+        _: XdgActivationTokenData,
+        surface: WlSurface,
+    ) {
+        self.answers(token.as_str(), &surface);
     }
 }
 
@@ -355,6 +394,7 @@ impl OutputHandler for App {}
 
 delegate_compositor!(App);
 delegate_xdg_shell!(App);
+delegate_xdg_activation!(App);
 delegate_xdg_decoration!(App);
 delegate_shm!(App);
 delegate_dmabuf!(App);

@@ -3,14 +3,14 @@
 
 use crate::{
     app::{App, Id, Subject},
-    render::{Contents, Leaf, gun, hands as draw, porch, surface::Flat},
+    render::{Contents, Leaf, backing, gun, hands as draw, leaf_edge, porch, surface::Flat},
 };
 use defenestrate_world::{
     bag::Bag,
     gun::Grip,
     hands::{Item, along, items},
 };
-use glam::{Vec2, vec2};
+use glam::vec2;
 
 const KEY_ESC: u32 = 1;
 const KEY_1: u32 = 2;
@@ -40,6 +40,7 @@ impl App {
             Item::Gun => self.fire(),
             Item::Key => self.take_key(),
             Item::Tablet => self.raise_tablet(),
+            Item::Rolodex => self.open_rolodex(),
             Item::Window => {}
         }
     }
@@ -50,19 +51,24 @@ impl App {
             return;
         }
         self.hands.take(item);
+        self.cut_short();
         // A window says what to do with it for as long as you hold it.
         self.notice = None;
         match item {
             Item::Gun => self.notice("Portal gun: right-click opens a way home"),
-            Item::Key => self.notice("Key: click to lock"),
-            Item::Tablet => self.notice("Tablet: click to type"),
+            Item::Key => self.notice("Key: right-click to lock"),
+            Item::Tablet => self.notice("Tablet: right-click to type"),
+            Item::Rolodex => {
+                self.find_rolodex();
+                self.notice("Rolodex: right-click to open an app");
+            }
             Item::Window => {}
         }
         self.stale = true;
     }
 
     fn with_you(&self) -> &'static [Item] {
-        items(self.carrying().is_some())
+        items(self.carried().is_some())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -96,13 +102,14 @@ impl App {
     /// A window can stop being yours without closing, as when its app makes it
     /// another's dialog.
     pub fn check_hands(&mut self) {
-        if self.carrying().is_none() {
+        if self.carried().is_none() {
             self.lose_window();
         }
     }
 
     pub fn open_bag(&mut self) {
-        let window = self.carrying().map_or(Vec2::ONE, |w| w.pixels());
+        let window = self.carried_shape();
+        self.find_rolodex();
         self.tosses += 1;
         let mut bag = Bag::open(&self.camera, self.with_you(), window, self.tosses);
         bag.behind = 1.0;
@@ -201,13 +208,13 @@ impl App {
             Item::Gun => "Portal gun".into(),
             Item::Key => "Key".into(),
             Item::Tablet => "Tablet".into(),
-            Item::Window => self.carrying()?.title(),
+            Item::Rolodex => "Rolodex".into(),
+            Item::Window => self.carried_name()?,
         };
         Some(format!("{}. {name}", index + 1))
     }
 
-    /// The key in your hand. The gun, the window and the tablet have places of
-    /// their own.
+    /// The key in your hand. Everything else has a place of its own.
     pub fn hands_contents(&self, contents: &mut Contents) {
         if self.hands.shown() == Item::Key && !self.arms.away() {
             let (key, scale) = self.arms.hold_key(&self.camera);
@@ -219,8 +226,7 @@ impl App {
         let Some(OpenBag { bag, picked, .. }) = &self.bag else {
             return;
         };
-        let m = &mut contents.props;
-        draw::bag(m, bag);
+        draw::bag(&mut contents.props, bag);
         let looking = self.focus.on() == Some(&Subject::Bag);
         for (index, thing) in bag.things.iter().enumerate() {
             // You took that one out.
@@ -232,6 +238,7 @@ impl App {
                 let window = id.and_then(|id| self.window(id));
                 window.and_then(|w| w.picture.as_ref()).and_then(Flat::id)
             };
+            let m = &mut contents.props;
             match thing.item {
                 Item::Gun => gun::gun(m, &Grip::lying(&quad), false),
                 Item::Key => draw::lying_key(m, &quad),
@@ -244,14 +251,21 @@ impl App {
                         framed: false,
                     });
                 }
-                Item::Window => contents.leaves.push(Leaf {
-                    quad,
-                    texture: picture(self.carrying().map(|w| w.id)),
-                    framed: true,
-                }),
+                Item::Rolodex => self.lying_rolodex(contents, &quad),
+                Item::Window => match self.carried_face() {
+                    Some(face) => {
+                        backing(m, &quad, leaf_edge(&quad));
+                        contents.faces.push((quad, face));
+                    }
+                    None => contents.leaves.push(Leaf {
+                        quad,
+                        texture: picture(self.carried()),
+                        framed: true,
+                    }),
+                },
             }
             if *picked == Some(index) && looking {
-                draw::outline(m, &quad);
+                draw::outline(&mut contents.props, &quad);
             }
         }
     }

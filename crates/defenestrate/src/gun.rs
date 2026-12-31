@@ -50,7 +50,8 @@ impl App {
         if !self.walking() || !self.armed() || self.bolt.is_some() {
             return;
         }
-        let hung: Vec<Place> = self.hung().map(|w| self.place(w)).collect();
+        let cards = self.waiting_here().into_iter().map(|(_, place)| place);
+        let hung: Vec<Place> = self.hung().map(|w| self.place(w)).chain(cards).collect();
         let (to, spot) = shoot(&self.camera, &self.room, &hung);
         self.kick = 1.0;
         self.bolt = Some(if self.room.home.is_some() {

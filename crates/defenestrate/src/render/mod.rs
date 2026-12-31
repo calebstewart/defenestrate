@@ -8,6 +8,7 @@ pub mod lift;
 pub mod mesh;
 mod outdoors;
 pub mod porch;
+pub mod rolodex;
 pub mod surface;
 pub mod text;
 
@@ -19,13 +20,14 @@ use defenestrate_world::{
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
 use mesh::{Colour, Mesh, Vertex, rgb};
+use rolodex::{Face, Painter};
 use std::collections::HashMap;
 use text::{Text, Writer};
 
 const SAMPLES: i32 = 4;
 /// How far a hung window stands out from the wall, and its frame from that.
 pub const HANG: f32 = 0.03;
-const FRAME: f32 = 0.06;
+pub const FRAME: f32 = 0.06;
 
 const COLOUR_VERTEX: &str = "#version 300 es
 layout(location = 0) in vec3 at;
@@ -144,6 +146,8 @@ pub struct Contents {
     /// The farthest first.
     pub leaves: Vec<Leaf>,
     pub signs: Vec<Sign>,
+    /// Cards, and where they are.
+    pub faces: Vec<(Quad, Face)>,
     /// Things that move, lit like the room.
     pub props: Mesh,
     /// Outlines other than the panes' own.
@@ -175,6 +179,8 @@ struct Label {
 
 /// Labels kept for next time, beyond those in use.
 const SPARE_LABELS: usize = 256;
+/// The same for cards, which are much larger.
+const SPARE_FACES: usize = 24;
 
 struct Target {
     size: (i32, i32),
@@ -193,6 +199,8 @@ pub struct Scene {
     label: glow::Program,
     writer: Writer,
     labels: HashMap<Text, Label>,
+    painter: Painter,
+    faces: HashMap<Face, Label>,
     room: Buffer,
     /// Rebuilt every frame: frames, outlines, the crosshair.
     moving: Buffer,
@@ -338,6 +346,8 @@ impl Scene {
                 label: program(gl, WINDOW_VERTEX, LABEL_FRAGMENT).context("label shader")?,
                 writer: Writer::new(),
                 labels: HashMap::new(),
+                painter: Painter::new(),
+                faces: HashMap::new(),
                 room: Buffer::new(gl)?,
                 moving: Buffer::new(gl)?,
                 empty: gl.create_vertex_array().map_err(gl_err)?,
@@ -360,6 +370,7 @@ impl Scene {
         let Contents { panes, .. } = contents;
         unsafe {
             self.write_labels(gl, contents)?;
+            self.paint_faces(gl, contents)?;
             if self.target.as_ref().is_none_or(|t| t.size != size) {
                 if let Some(old) = self.target.take() {
                     old.delete(gl);
@@ -405,7 +416,7 @@ impl Scene {
                 }
             }
             for leaf in contents.leaves.iter().filter(|l| l.framed) {
-                backing(&mut frames, &leaf.quad);
+                backing(&mut frames, &leaf.quad, leaf_edge(&leaf.quad));
             }
             self.moving.upload(gl, &frames, glow::STREAM_DRAW);
             self.moving.draw(gl);
@@ -426,6 +437,11 @@ impl Scene {
                 .map(|pane| (pane.place.raised(HANG).quad(), pane.texture));
             self.draw_windows(gl, &view, hung);
             self.draw_labels(gl, &view, &contents.signs);
+            let faces = contents.faces.iter().map(|(quad, face)| {
+                let label = self.faces.get(face);
+                (*quad, label.map(|label| label.texture))
+            });
+            self.draw_windows(gl, &view, faces);
             let leaves = contents.leaves.iter().map(|l| (l.quad, l.texture));
             self.draw_windows(gl, &view, leaves);
 
@@ -503,26 +519,8 @@ impl Scene {
                 continue;
             }
             let bitmap = self.writer.write(&sign.text);
-            let texture = unsafe {
-                let texture = gl.create_texture().map_err(gl_err)?;
-                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-                gl.tex_image_2d(
-                    glow::TEXTURE_2D,
-                    0,
-                    glow::RG8 as i32,
-                    bitmap.width,
-                    bitmap.height,
-                    0,
-                    glow::RG,
-                    glow::UNSIGNED_BYTE,
-                    glow::PixelUnpackData::Slice(Some(&bitmap.ink)),
-                );
-                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
-                surface::smooth(gl);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-                texture
-            };
+            let size = (bitmap.width, bitmap.height);
+            let texture = unsafe { upload(gl, size, glow::RG8, glow::RG, &bitmap.ink)? };
             let label = Label {
                 texture,
                 size: vec2(bitmap.width as f32, bitmap.height as f32),
@@ -532,6 +530,37 @@ impl Scene {
         }
         if self.labels.len() > SPARE_LABELS {
             self.labels.retain(|_, label| {
+                if !label.used {
+                    unsafe { gl.delete_texture(label.texture) };
+                }
+                label.used
+            });
+        }
+        Ok(())
+    }
+
+    /// The same for the cards.
+    unsafe fn paint_faces(&mut self, gl: &glow::Context, contents: &Contents) -> Result<()> {
+        for label in self.faces.values_mut() {
+            label.used = false;
+        }
+        for (_, face) in &contents.faces {
+            if let Some(label) = self.faces.get_mut(face) {
+                label.used = true;
+                continue;
+            }
+            let picture = self.painter.paint(&mut self.writer, face);
+            let size = (picture.width() as i32, picture.height() as i32);
+            let label = Label {
+                texture: unsafe { upload(gl, size, glow::RGBA8, glow::RGBA, picture.data())? },
+                size: vec2(size.0 as f32, size.1 as f32),
+                used: true,
+            };
+            self.faces.insert(face.clone(), label);
+        }
+        let used = self.faces.values().filter(|label| label.used).count();
+        if self.faces.len() > used + SPARE_FACES {
+            self.faces.retain(|_, label| {
                 if !label.used {
                     unsafe { gl.delete_texture(label.texture) };
                 }
@@ -636,6 +665,36 @@ impl Scene {
     }
 }
 
+/// A texture of these pixels, with mipmaps.
+unsafe fn upload(
+    gl: &glow::Context,
+    (width, height): (i32, i32),
+    inside: u32,
+    format: u32,
+    pixels: &[u8],
+) -> Result<glow::Texture> {
+    unsafe {
+        let texture = gl.create_texture().map_err(gl_err)?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            inside as i32,
+            width,
+            height,
+            0,
+            format,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(Some(pixels)),
+        );
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+        surface::smooth(gl);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        Ok(texture)
+    }
+}
+
 unsafe fn blit(gl: &glow::Context, (w, h): (i32, i32)) {
     unsafe {
         gl.blit_framebuffer(
@@ -653,10 +712,14 @@ unsafe fn blit(gl: &glow::Context, (w, h): (i32, i32)) {
     }
 }
 
+/// How wide the frame of a loose window is.
+pub fn leaf_edge(quad: &Quad) -> f32 {
+    quad.across.length().min(quad.down.length()) * 0.05
+}
+
 /// A wooden board just behind a loose window, sticking out as a frame.
-fn backing(m: &mut Mesh, quad: &Quad) {
+pub fn backing(m: &mut Mesh, quad: &Quad, edge: f32) {
     let normal = quad.down.cross(quad.across).normalize_or_zero();
-    let edge = quad.across.length().min(quad.down.length()) * 0.05;
     let across = quad.across / 2.0 + quad.across.normalize_or_zero() * edge;
     let down = quad.down / 2.0 + quad.down.normalize_or_zero() * edge;
     let c = quad.centre - normal * edge * 0.1;

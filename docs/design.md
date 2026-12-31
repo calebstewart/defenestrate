@@ -82,14 +82,15 @@ every frame; and a house-shaped hole, more an icon than a portal.
 
 Chosen from a sixth mock-up, on 2026-12-30.
 
-You have three things with you from the start: the portal gun, a key and a
-tablet. A window you carry is the fourth.
+You have four things with you from the start: the portal gun, a key, a tablet
+and a Rolodex. A window you carry is the fifth.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
 | Gun | Touches the room: doors, windows, the cabinet | Fires |
-| Key | Locks | Locks |
-| Tablet | Raises it to type | Raises it to type |
+| Key | Touches the room | Locks |
+| Tablet | Touches the room | Raises it to type |
+| Rolodex | Touches the room | Opens it to find an app |
 | Window | Hangs it up, or throws it out of the real window | Nothing |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
@@ -100,9 +101,8 @@ tablet. A window you carry is the fourth.
   wheel and Enter work too. Tab, Esc or the release key looks up again, to
   exactly where you looked before.
 - Both only work while you walk. A window you type in gets Tab and the wheel.
-- With the key or the tablet out, a click never reaches the room, so doors and
-  the rest lose their outline. Windows keep theirs, because E and Q still work.
-  You can still walk through a door.
+- Right-click uses what you hold, so a left click still reaches windows, doors
+  and the rest. Only a window in your hands changes that.
 - **The key** leaves you two seconds to think again, like the one on the hook at
   home. That one is a spare and always hangs there.
 - **A window you carry** is tucked away when you switch. E brings it back, and E
@@ -121,13 +121,61 @@ tablet. A window you carry is the fourth.
 - Locking hides it with everything else, and gives it back as it was. Logging out
   asks it to close.
 
-The bag has room for more: the application launcher is to go in it too.
-
 Not chosen: a tray, or a bag with a pocket for everything, which is tidier but
 less silly; a ring around the crosshair, more a game's menu than a thing in the
-world; a laptop, whose keyboard would take a third of the lines; only right-click
-using what you hold, unlike the key on the hook; a shell for each room; and
-picking the key and the tablet up at home first.
+world; a laptop, whose keyboard would take a third of the lines; a left click
+that uses the key, the tablet or the Rolodex too, which was tried but kept you
+from clicking windows; a shell for each room; and picking the key and the tablet up at home
+first.
+
+### The Rolodex
+
+Chosen from a seventh mock-up, on 2026-12-30.
+
+It opens every application but the terminals that T and the tablet give you. It
+has a card for each one that asks to be shown in menus, with its name, icon and
+a few words on what it is.
+
+- Take it out of the bag, where it is number 4, or turn the wheel to it.
+  Right-click, and it opens in front of you, at the app you opened last. You stay
+  where you stand.
+- **Type part of a name** to narrow the cards down. T and the rest are only
+  letters here. Names that start with it come first, then those with a word that
+  does, then those with it anywhere, then what only its description or keywords
+  say.
+- The wheel and the up and down arrows flip one card, left and right go to the
+  previous or next letter, and Page Up, Page Down, Home and End go further.
+- **Enter or a click on a card pulls it out**, with either button. A click beside it, Esc or the
+  release key puts the Rolodex away. Esc first clears what you typed.
+- It forgets which app you opened last when Defenestrate quits, because nothing
+  is written to disk.
+
+**The card is the window.** It slides out, the Rolodex drops away, and the card
+grows a wooden frame on its way to your side: just under a second, in which you
+can already walk. It says "Starting" until the app has something to show. Then it
+turns over, and the app is on its back.
+
+- You carry it like any window, and E hangs it, also before the app is ready.
+  After that you hold the Rolodex again, ready for the next app.
+- **If you already carry a window**, also in the bag, the card flies to the wall
+  instead. A dashed outline shows where, behind the open Rolodex.
+- **An app that quits with an error** gets "Did not start" stamped on its card,
+  which flies out of the window after four seconds.
+- **An app that opens no window** within ten seconds gets "No window". The card
+  goes away and the app keeps running. A window it opens later hangs itself.
+- **Q while it starts** throws the card out and stops the app.
+- An app that runs already, such as a browser, may open the new window itself.
+  The card still gets it, wherever the first one hangs. If an app opens two at
+  once, the second hangs itself.
+
+Apps that need X11 do not work yet. They are in there, but end with one of the
+stamps.
+
+Not chosen: a shelf of boxes in every room, which takes up a wall and holds only
+a few; the computer on the desk at home, which is a walk away from wherever you
+are; hanging the new window straight on the wall, which saves a key but makes
+you choose the spot before you choose the app; R to open it from anywhere, since
+the bag and the wheel are enough; and a list of recent apps on disk.
 
 ### The home room
 
@@ -196,9 +244,9 @@ behind the glass, which could show what is on your screen.
 
 Chosen from a fourth mock-up, on 2026-12-30.
 
-- **Defenestrate yourself.** With the gun in your hands, click the home room's window and
-  you climb up to it. Click again and you jump, past the floors below, towards a
-  mattress on the lawn. The picture closes in a circle before you land.
+- **Defenestrate yourself.** Click the home room's window and you climb up to it. Click again and you jump, past the
+  floors below, towards a mattress on the lawn. The picture closes in a circle
+  before you land.
 - **The big red button** is the plain way, on the knob side of the front door
   like a light switch. Click to lift its cover, and again to press it. The
   lights go out in three steps, and the button glows last.
@@ -206,10 +254,9 @@ Chosen from a fourth mock-up, on 2026-12-30.
   release key takes you back from the window. The cover falls shut if you step
   back or look away. A double click counts as one, and walking into either does
   nothing.
-- What you hold decides what the window does. A window in your hands is thrown
-  out, as anywhere. One in your bag stays there while you jump. The key and the
-  tablet do what they do anywhere. Other rooms' windows are shut, without steps
-  or a sign, and without a window in your hands they do nothing.
+- With a window in your hands, a click throws that out instead, as anywhere. One
+  in your bag stays there while you jump. Other rooms' windows are shut, without
+  steps or a sign, and without a window in your hands they do nothing.
 - For now it only pretends. Your apps stay open, and after a moment of black you
   wake up in bed.
 - Once Defenestrate runs as a session of its own, the second click asks every
@@ -293,6 +340,8 @@ mid-room.
   towards you, and it swings with your arms as you walk. It keeps running, and
   comes with you through doors. A dashed outline shows the free spot it would go
   in, and E or a click hangs it there.
+- When every spot is taken, a window hangs in front of the one you look at. Once
+  either goes, the other is back on the wall.
 - Q throws out the window you carry or aim at. So does clicking the room's real
   window with one in your hands.
 - Closing a window throws it out of the room's real window, so every room has
@@ -309,10 +358,10 @@ mid-room.
 
 ## Not decided
 
-- What Defenestrate still needs before it can run on its own: a way to open apps
-  other than terminals, to find a window in another room, to go to a directory
-  by name, notifications, a clock and other status, and a lock that checks
-  passwords.
+- What Defenestrate still needs before it can run on its own: a way to find a
+  window in another room, to go to a directory by name, notifications, a clock
+  and other status, and a lock that checks passwords.
+- Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
 - What to show when a new window opens in a spot behind you.

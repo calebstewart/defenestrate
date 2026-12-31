@@ -24,10 +24,21 @@ fn run(room: &Path, extra: &[&str], steps: &str) -> bool {
 /// The same, with a home directory of your own. You start in `room`, or if
 /// there is none, at the front door.
 fn run_from(room: Option<&Path>, home: Option<&Path>, extra: &[&str], steps: &str) -> bool {
+    run_with(room, home, &[], extra, steps)
+}
+
+fn run_with(
+    room: Option<&Path>,
+    home: Option<&Path>,
+    set: &[(&str, std::path::PathBuf)],
+    extra: &[&str],
+    steps: &str,
+) -> bool {
     let mut command = Command::new(env!("CARGO_BIN_EXE_defenestrate"));
     if let Some(home) = home {
         command.env("HOME", home);
     }
+    command.envs(set.iter().map(|(name, value)| (name, value)));
     // There are only so many names for sockets in one directory.
     let sockets = tempfile::tempdir().unwrap();
     command.env("XDG_RUNTIME_DIR", sockets.path());
@@ -339,7 +350,8 @@ fn opens_a_file_from_the_cabinet() {
 fn little_app() {
     if let Some(log) = env::var_os("LITTLE_APP_LOG") {
         let stubborn = env::var_os("LITTLE_APP_STUBBORN").is_some();
-        little_app::run(File::create(log).unwrap(), stubborn);
+        let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
+        little_app::run(File::create(log).unwrap(), stubborn, asked);
     }
 }
 
@@ -1006,7 +1018,7 @@ fn turning_back_closes_nothing() {
 }
 
 /// From the gun to the tablet, and up with it.
-const TABLET: &str = "scroll 1; scroll 1; click";
+const TABLET: &str = "scroll 1; scroll 1; right-click";
 /// At the door to `a`, from the entrance of a room with only that.
 const AT_A: &str = "look -191 23";
 
@@ -1030,8 +1042,8 @@ fn the_tablet_is_pixel_for_pixel() {
     }
 }
 
-/// The key locks where the gun would go through a door, and takes you back to
-/// just where you were, still holding it. From any room.
+/// The key locks wherever you look, and takes you back to just where you were,
+/// still holding it. From any room.
 #[test]
 fn the_key_locks_from_any_room() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1039,7 +1051,7 @@ fn the_key_locks_from_any_room() {
     fs::create_dir(&a).unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; {AT_A}; scroll 1; wait 3200; screenshot {}; click; screenshot {}; wait 500;
+        "wait 200; {AT_A}; scroll 1; wait 3200; screenshot {}; right-click; screenshot {}; wait 500;
          key esc; wait 1200; wait 3000; screenshot {};
          key g; wait 2500; screenshot {}; {UNLOCK}; scroll -1; click; room {}",
         shot("before.png").display(),
@@ -1056,6 +1068,28 @@ fn the_key_locks_from_any_room() {
     assert!(plain, "the first picture shows something");
     assert!(same(&shot("before.png"), &shot("back.png")), "you moved");
     assert!(!same(&shot("before.png"), &shot("locked.png")));
+}
+
+/// Like the gun, the other things you hold leave the left button to the room.
+#[test]
+fn a_left_click_reaches_the_room_whatever_you_hold() {
+    std::thread::scope(|scope| {
+        for wheel in ["scroll 1", "scroll 1; scroll 1", "scroll -1"] {
+            scope.spawn(move || {
+                let tmp = tempfile::tempdir().unwrap();
+                let steps = format!(
+                    "windows 1; wait 300; {wheel}; wait 500; look -90 0; click; wait 500; key b;
+                     key right-ctrl; wait 500; look 90 0; {AT_A}; click; room {}",
+                    tmp.path().join("room/a").display()
+                );
+                let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+                    return;
+                };
+                let typed = log.iter().any(|l| l == "key 48 on Some(Window)");
+                assert!(typed, "{wheel}: {log:?}");
+            });
+        }
+    });
 }
 
 /// A window you type in gets Tab and the wheel. Neither changes what you hold:
@@ -1156,9 +1190,9 @@ fn the_tablet_keeps_its_shell() {
     let steps = format!(
         "wait 200; {AT_A}; {TABLET}; windows 1; wait 700;
          type x=kept; key enter; wait 100; key right-ctrl; wait 100;
-         scroll 1; click; room {}; wait 200; scroll -1; click; wait 500;
+         scroll 1; scroll 1; click; room {}; wait 200; scroll -1; scroll -1; right-click; wait 500;
          type echo $x $PWD > {out}/one; key enter; wait 200; type exit; key enter; windows 0;
-         click; windows 1; wait 700; type echo $x $PWD > {out}/two; key enter; wait 300",
+         right-click; windows 1; wait 700; type echo $x $PWD > {out}/two; key enter; wait 300",
         a.display(),
         out = tmp.path().display(),
     );
@@ -1254,7 +1288,7 @@ fn logging_out_asks_the_tablet_too() {
                     "wait 1000; logged-out"
                 };
                 let steps = format!(
-                    "wait 200; {TABLET}; windows 1; wait 500; key right-ctrl; scroll 1;
+                    "wait 200; {TABLET}; windows 1; wait 500; key right-ctrl; scroll 1; scroll 1;
                      look 1428 0; click; {end}"
                 );
                 let log = with_little_app_on_tablet(tmp.path(), stubborn, &steps);
@@ -1263,4 +1297,309 @@ fn logging_out_asks_the_tablet_too() {
             });
         }
     });
+}
+
+/// Applications to find in the Rolodex, and a room to do it in.
+struct Desk {
+    tmp: tempfile::TempDir,
+}
+
+impl Desk {
+    fn new() -> Desk {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("share/applications")).unwrap();
+        fs::create_dir_all(tmp.path().join("room/a")).unwrap();
+        fs::create_dir_all(tmp.path().join("home")).unwrap();
+        Desk { tmp }
+    }
+
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.tmp.path().join(name)
+    }
+
+    /// Install an application that runs this script.
+    fn install(&self, name: &str, script: &str) {
+        let program = self.path(name);
+        fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName={name}\nExec=sh \"{}\"\n\
+             StartupWMClass=little-app\n",
+            program.display()
+        );
+        let file = format!("share/applications/{name}.desktop");
+        fs::write(self.path(&file), entry).unwrap();
+    }
+
+    /// Install the little app, which starts after this many seconds.
+    fn install_little_app(&self, after: &str) {
+        self.install(
+            "Little",
+            &format!(
+                "echo x >> '{}'; sleep {after}\nexport LITTLE_APP_LOG='{}' LITTLE_APP_ASKED='{}'\n\
+                 exec '{}' --exact --ignored little_app",
+                self.path("started").display(),
+                self.path("log").display(),
+                self.path("asked").display(),
+                env::current_exe().unwrap().display(),
+            ),
+        );
+    }
+
+    fn started(&self) -> usize {
+        let started = fs::read_to_string(self.path("started"));
+        started.map_or(0, |text| text.lines().count())
+    }
+
+    /// False if this machine cannot run the test.
+    fn run(&self, extra: &[&str], steps: &str) -> bool {
+        let home = self.path("home");
+        run_with(
+            Some(&self.path("room")),
+            Some(&home),
+            &[
+                ("XDG_DATA_HOME", self.path("share")),
+                ("XDG_DATA_DIRS", home.clone()),
+            ],
+            extra,
+            steps,
+        )
+    }
+
+    fn picture(&self, name: &str) -> Picture {
+        Picture::open(&self.path(name))
+    }
+}
+
+/// Take the Rolodex out with the wheel and open it.
+const ROLODEX: &str = "scroll -1; wait 500; right-click; wait 600";
+const NO_TERMINAL: &[&str] = &["--no-terminal"];
+
+fn is_stamped(r: u8, g: u8, b: u8) -> bool {
+    (r, g, b) == (0xc4, 0x38, 0x1f)
+}
+
+/// Out of the bag, a card becomes a window in your hands, and once that hangs
+/// you hold the Rolodex again. Letters there are only letters, also T.
+#[test]
+fn a_card_becomes_a_window_in_your_hands() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; key tab; wait 700; key 4; wait 500; right-click; wait 600; type lit; screenshot {};
+         key enter; windows 1; wait 2500; screenshot {}; key e; wait 700; screenshot {};
+         right-click; wait 700; key enter; wait 1000",
+        shot("open.png"),
+        shot("held.png"),
+        shot("hung.png"),
+    );
+    let terminal = format!("touch {}", shot("terminal"));
+    if !desk.run(&["--no-terminal", "--terminal", &terminal], &steps) {
+        return;
+    }
+    assert_eq!(desk.picture("open.png").share(is_blue), 0.0);
+    let (held, hung) = (desk.picture("held.png"), desk.picture("hung.png"));
+    let low = |picture: &Picture| {
+        let half = picture.0.len() / 10 * 7;
+        Picture(picture.0[half / 4 * 4..].to_vec()).share(is_blue)
+    };
+    assert!(low(&held) > 0.05, "held low on the right");
+    assert_eq!(low(&hung), 0.0, "not in your hands any more");
+    assert!(hung.share(is_blue) > 0.005, "but on the wall");
+    assert_eq!(desk.started(), 2, "you held the Rolodex, at the last app");
+    assert!(!desk.path("terminal").exists(), "T is only a letter there");
+}
+
+/// You need not wait for the app: hang its card, or put it in your bag.
+#[test]
+fn a_card_can_be_hung_or_tucked_away_before_its_window_comes() {
+    for (then, after) in [
+        // Halfway through its way out of the Rolodex.
+        ("wait 300; key e", "wait 100"),
+        ("wait 1200; scroll 1", "wait 700; key e; wait 700; key e"),
+        ("wait 1200; key q", "wait 1500"),
+    ] {
+        let desk = Desk::new();
+        desk.install_little_app("2");
+        let shot = desk.path("shot.png");
+        let gone = then.contains("key q");
+        let comes = if gone { "" } else { "windows 1; wait 1500;" };
+        let steps = format!(
+            "wait 200; {ROLODEX}; key enter; {then}; {comes} {after}; wait 700; screenshot {}",
+            shot.display()
+        );
+        if !desk.run(NO_TERMINAL, &steps) {
+            return;
+        }
+        assert_eq!(desk.started(), 1);
+        let blue = Picture::open(&shot).share(is_blue);
+        assert_eq!(blue > 0.005, !gone, "{then}: {blue}");
+        assert_eq!(desk.path("log").exists(), !gone, "Q stops the app");
+    }
+}
+
+/// An app that fails says so on its card, which then leaves. One without a
+/// window goes on running.
+#[test]
+fn a_card_says_what_went_wrong() {
+    let desk = Desk::new();
+    desk.install("Broken", "exit 3");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; {ROLODEX}; key enter; wait 1500; screenshot {}; wait 6000; screenshot {}",
+        shot("failed.png"),
+        shot("after.png"),
+    );
+    if !desk.run(NO_TERMINAL, &steps) {
+        return;
+    }
+    assert!(desk.picture("failed.png").share(is_stamped) > 0.002);
+    assert_eq!(desk.picture("after.png").share(is_stamped), 0.0);
+}
+
+#[test]
+fn an_app_without_a_window_keeps_running() {
+    let desk = Desk::new();
+    let done = desk.path("done");
+    let script = format!("sleep 15; touch '{}'", done.display());
+    desk.install("Quiet", &script);
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; {ROLODEX}; key enter; wait 9000; screenshot {}; wait 2500; screenshot {};
+         wait 5000; screenshot {}",
+        shot("starting.png"),
+        shot("nothing.png"),
+        shot("after.png"),
+    );
+    if !desk.run(NO_TERMINAL, &steps) {
+        return;
+    }
+    // The stamp is grey, and the icon beneath it pale.
+    let grey = |name| {
+        desk.picture(name)
+            .share(|r, g, b| (r, g, b) == (0x5d, 0x5d, 0x60))
+    };
+    assert_eq!(grey("starting.png"), 0.0);
+    assert!(grey("nothing.png") > 0.001);
+    assert_eq!(grey("after.png"), 0.0);
+    assert!(done.exists(), "it was not stopped");
+}
+
+/// An app that runs already opens another window from the same process. That
+/// comes to your hands, wherever you are, not to the room of the first.
+#[test]
+fn a_running_app_hands_over_another_window() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    desk.install(
+        "Zecond",
+        &format!("touch '{}'", desk.path("asked").display()),
+    );
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; {ROLODEX}; type lit; key enter; windows 1; wait 1500; key e; wait 700;
+         scroll 1; {AT_A}; click; room {}; wait 500; {ROLODEX}; type zec; key enter;
+         windows 1; wait 2000; screenshot {}",
+        desk.path("room/a").display(),
+        shot("held.png"),
+    );
+    if !desk.run(NO_TERMINAL, &steps) {
+        return;
+    }
+    let held = desk.picture("held.png");
+    assert!(held.share(is_green) > 0.05, "{}", held.share(is_green));
+    assert_eq!(held.share(is_blue), 0.0);
+}
+
+/// You can only carry one window, so with that the card goes to the wall.
+#[test]
+fn with_your_hands_full_the_card_goes_to_the_wall() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    let shot = |name| desk.path(name).display().to_string();
+    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 300; look 90 0; {ROLODEX}; key enter;
+         windows 2; wait 2000; screenshot {}; key e; wait 700; screenshot {}",
+        shot("hung.png"),
+        shot("both.png"),
+    );
+    if !desk.run(&["--terminal", terminal], &steps) {
+        return;
+    }
+    let hung = desk.picture("hung.png");
+    assert!(hung.share(is_blue) > 0.005 && hung.red() == 0.0);
+    let both = desk.picture("both.png");
+    assert!(both.share(is_blue) > 0.002, "{}", both.share(is_blue));
+    assert!(both.red() > 0.05, "you still carry the other");
+}
+
+/// With every spot taken, a window hangs in front of the one you look at, and
+/// the one behind is still there once it is gone.
+#[test]
+fn a_full_wall_takes_one_more_in_front() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    let shot = |name| desk.path(name).display().to_string();
+    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    // More than there are spots in any room.
+    let many = "key t; wait 50; ".repeat(15);
+    let steps = format!(
+        "windows 1; {many} windows 16; look 60 0; wait 500; screenshot {}; {ROLODEX}; key enter;
+         windows 17; wait 1500; key e; wait 700; screenshot {}; key q; windows 16; wait 1500;
+         screenshot {}",
+        shot("before.png"),
+        shot("front.png"),
+        shot("after.png"),
+    );
+    if !desk.run(&["--terminal", terminal], &steps) {
+        return;
+    }
+    assert_eq!(desk.picture("before.png").share(is_blue), 0.0);
+    assert!(desk.picture("front.png").share(is_blue) > 0.005);
+    assert_eq!(desk.picture("after.png").share(is_blue), 0.0);
+    assert!(desk.picture("after.png").red() > 0.01);
+}
+
+/// A terminal for the tablet and an app for a card can start at the same time
+/// and both end up where they belong.
+#[test]
+fn the_tablet_and_a_card_do_not_mix_up_their_windows() {
+    let desk = Desk::new();
+    desk.install_little_app("1");
+    let shot = |name| desk.path(name).display().to_string();
+    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let steps = format!(
+        "wait 200; {ROLODEX}; key enter; wait 100; key e; wait 100; scroll -1; right-click; windows 2;
+         wait 1500; screenshot {}; key right-ctrl; wait 700; scroll -1; wait 700; screenshot {}",
+        shot("tablet.png"),
+        shot("wall.png"),
+    );
+    if !desk.run(&["--no-terminal", "--terminal", terminal], &steps) {
+        return;
+    }
+    let tablet = desk.picture("tablet.png");
+    assert!(tablet.red() > 0.3 && tablet.share(is_blue) == 0.0);
+    assert!(desk.picture("wall.png").share(is_blue) > 0.005);
+}
+
+/// Locked with the Rolodex open, nothing you type reaches it, and it is as you
+/// left it when you come back.
+#[test]
+fn locks_with_the_rolodex_open() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    desk.install("Other", "exit 0");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; {ROLODEX}; type lit; wait 200; screenshot {}; chord right-ctrl l; wait 500;
+         {UNLOCK}; wait 1500; screenshot {}; key enter; windows 1",
+        shot("before.png"),
+        shot("after.png"),
+    );
+    if !desk.run(NO_TERMINAL, &steps) {
+        return;
+    }
+    assert!(same(&desk.path("before.png"), &desk.path("after.png")));
+    assert_eq!(desk.started(), 1);
 }

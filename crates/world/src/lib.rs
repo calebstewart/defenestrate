@@ -6,6 +6,7 @@
 //! side walls.
 
 pub mod aim;
+pub mod apps;
 pub mod bag;
 pub mod board;
 pub mod cabinet;
@@ -18,8 +19,10 @@ pub mod home;
 pub mod jump;
 pub mod lift;
 pub mod porch;
+pub mod rolodex;
 pub mod room;
 pub mod scan;
+mod search;
 pub mod travel;
 
 pub use glam;

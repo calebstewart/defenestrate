@@ -14,6 +14,8 @@ use std::{
     io::BufReader,
     path::Path,
     process::Command,
+    sync::{Condvar, Mutex},
+    thread,
 };
 
 const SIZE: (u32, u32) = (800, 500);
@@ -27,6 +29,31 @@ fn run(room: &Path, extra: &[&str], steps: &str) -> bool {
 /// there is none, at the front door.
 fn run_from(room: Option<&Path>, home: Option<&Path>, extra: &[&str], steps: &str) -> bool {
     run_with(room, home, &[], extra, steps)
+}
+
+/// Leave to run the program. Too many at once, and the apps in them take longer
+/// than the steps wait.
+struct Turn;
+
+static RUNNING: Mutex<usize> = Mutex::new(0);
+static DONE: Condvar = Condvar::new();
+
+impl Turn {
+    fn wait() -> Turn {
+        let most = thread::available_parallelism().map_or(1, usize::from);
+        let running = RUNNING.lock().unwrap();
+        *DONE
+            .wait_while(running, |running| *running >= most)
+            .unwrap() += 1;
+        Turn
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap() -= 1;
+        DONE.notify_one();
+    }
 }
 
 fn run_with(
@@ -45,6 +72,9 @@ fn run_with(
     // There are only so many names for sockets in one directory.
     let sockets = tempfile::tempdir().unwrap();
     command.env("XDG_RUNTIME_DIR", sockets.path());
+    // Drawing without a GPU would take a thread for every core, each time.
+    command.env("LP_NUM_THREADS", "1");
+    let turn = Turn::wait();
     let output = command
         .args(room)
         .args(["--headless", "--size", &format!("{}x{}", SIZE.0, SIZE.1)])
@@ -54,6 +84,7 @@ fn run_with(
         .env("SHELL", "/bin/sh")
         .output()
         .unwrap();
+    drop(turn);
     if output.status.success() {
         return true;
     }
@@ -457,9 +488,9 @@ fn menus_open_and_take_clicks() {
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
         "windows 1; wait 300; look -90 0; click; wait 500;
-         click; wait 200; screenshot {}; look 100 60; click; wait 200;
-         click; wait 200; look -60 -60; click; wait 200;
-         click; wait 200; key right-ctrl; wait 500; screenshot {}",
+         click; menus 1; screenshot {}; look 100 60; click; menus 0;
+         click; menus 1; look -60 -60; click; menus 0;
+         click; menus 1; key right-ctrl; wait 500; screenshot {}",
         shot("menu.png").display(),
         shot("after.png").display(),
     );
@@ -1318,8 +1349,8 @@ fn menus_and_dialogs_open_on_the_tablet() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; look 77 90; {TABLET}; windows 1; wait 600; click; wait 200; screenshot {};
-         look 100 60; click; wait 200; look -60 -60;
+        "wait 200; look 77 90; {TABLET}; windows 1; wait 600; click; menus 1; screenshot {};
+         look 100 60; click; menus 0; look -60 -60;
          type d; windows 2; wait 500; screenshot {}; type a;
          look 220 0; click; wait 300; type b; wait 200",
         shot("menu.png").display(),

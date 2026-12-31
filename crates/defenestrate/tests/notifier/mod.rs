@@ -42,7 +42,8 @@ pub type Heard = (String, u32, String);
 impl Notifier {
     /// Once the terminal has started. `None` if it never does.
     pub fn new(tmp: &Path) -> Option<Notifier> {
-        let end = Instant::now() + Duration::from_secs(20);
+        // The program may have to wait for its turn.
+        let end = Instant::now() + Duration::from_secs(300);
         let address = loop {
             match fs::read_to_string(tmp.join("address")) {
                 Ok(address) => break address,

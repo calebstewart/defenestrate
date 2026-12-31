@@ -58,6 +58,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The world moves on by this much at a time at most, however long a picture took.
+const LONGEST_FRAME: Duration = Duration::from_millis(50);
+
 /// A window's number, for as long as it is open.
 pub type Id = u32;
 
@@ -355,6 +358,11 @@ impl App {
         self.here().filter(|w| w.picture.is_some()).count()
     }
 
+    /// How many menus have something to show.
+    pub fn menus_shown(&self) -> usize {
+        self.windows.iter().map(|w| w.menus.len()).sum()
+    }
+
     pub fn wants_redraw(&self) -> bool {
         if self.outside() {
             // The room stands still.
@@ -384,7 +392,7 @@ impl App {
     /// Draw a frame, moving you along by the time since the last one.
     pub fn draw(&mut self) -> Result<()> {
         // After a rest the last frame is long gone, but you only just set off.
-        let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
+        let dt = self.last_frame.elapsed().min(LONGEST_FRAME).as_secs_f32();
         self.last_frame = Instant::now();
         self.stale = false;
         if self.outside() {
@@ -398,6 +406,31 @@ impl App {
             self.wait_outside(dt);
             return Ok(());
         }
+        self.advance(dt)?;
+        self.picture_windows()?;
+
+        let contents = self.contents();
+        let gl = self.renderer.with_context(Arc::clone)?;
+        self.scene.draw(&gl, self.view, &self.camera, &contents)
+    }
+
+    /// Move on by all the time that has passed since the last picture, without
+    /// drawing. For steps that go by the clock, on a machine too busy to keep up.
+    pub fn catch_up(&mut self) -> Result<()> {
+        while self.last_frame.elapsed() > LONGEST_FRAME {
+            self.last_frame += LONGEST_FRAME;
+            let dt = LONGEST_FRAME.as_secs_f32();
+            if self.outside() {
+                self.wait_outside(dt);
+            } else {
+                self.advance(dt)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Everything that happens by itself in `dt` seconds.
+    fn advance(&mut self, dt: f32) -> Result<()> {
         self.wait_outside(dt);
         let (at, room) = (self.camera.at, self.room.path.clone());
         self.move_along(dt)?;
@@ -441,11 +474,7 @@ impl App {
         self.fly(dt);
         self.work_gun(dt);
         self.live(dt);
-        self.picture_windows()?;
-
-        let contents = self.contents();
-        let gl = self.renderer.with_context(Arc::clone)?;
-        self.scene.draw(&gl, self.view, &self.camera, &contents)
+        Ok(())
     }
 
     /// Move for `dt` seconds: along a glide or a trip, or by walking.

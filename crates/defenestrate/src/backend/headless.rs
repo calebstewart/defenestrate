@@ -35,6 +35,8 @@ pub enum Step {
     Wait(Duration),
     /// Wait until exactly this many windows have something to show.
     Windows(usize),
+    /// The same for menus, in all of them.
+    Menus(usize),
     /// Wait until the beeper has exactly this many messages.
     Messages(usize),
     /// Wait until you are in this directory.
@@ -133,6 +135,7 @@ impl FromStr for Step {
         Ok(match (verb, &words[..]) {
             ("wait", [time]) => Step::Wait(ms(time)?),
             ("windows", [count]) => Step::Windows(count.parse()?),
+            ("menus", [count]) => Step::Menus(count.parse()?),
             ("messages", [count]) => Step::Messages(count.parse()?),
             ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
             ("scroll", [y]) => Step::Scroll(y.parse()?),
@@ -178,7 +181,7 @@ impl Stage<'_> {
             self.events.dispatch(left, self.app)?;
             self.app.flush();
             if left.is_zero() {
-                return Ok(());
+                return self.app.catch_up();
             }
         }
     }
@@ -227,6 +230,15 @@ impl Stage<'_> {
                 while self.app.windows_shown() != *count {
                     if Instant::now() > end {
                         bail!("waited 20 seconds for {count} windows");
+                    }
+                    self.frame()?;
+                }
+            }
+            Step::Menus(count) => {
+                let end = Instant::now() + Duration::from_secs(20);
+                while self.app.menus_shown() != *count {
+                    if Instant::now() > end {
+                        bail!("waited 20 seconds for {count} menus");
                     }
                     self.frame()?;
                 }

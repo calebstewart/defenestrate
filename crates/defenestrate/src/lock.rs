@@ -4,12 +4,14 @@
 //! While you are there the room is not drawn, and stands still. Only your apps
 //! go on. Coming back, you find it as you left it.
 //!
-//! The lock only pretends. It counts what is typed and never keeps it, and
-//! opens for anything. Nothing here protects the computer.
+//! In a session of its own the lock is real: see `guard.rs` for what is typed and who
+//! checks it. Elsewhere it only pretends. From being locked there is no way in but
+//! `Verdict::Right`, or anything at all if it pretends.
 
 use crate::{
     app::{App, Id},
     doze::{DARK, Slumber},
+    guard::{Lock, Verdict},
     home::Rest,
     render::{
         Contents,
@@ -23,10 +25,11 @@ use defenestrate_world::{
     camera::{Camera, EYE},
     hop::Hop,
     porch::{
-        self, LOCKING, OPENING, PULLING, Pose, RATTLING, TEETH, UNLOCKING, flood, share, swing,
+        self, INSERTED, LOCKING, OPENING, PULLING, Pose, RATTLING, TEETH, UNLOCKING, flood, share,
+        swing,
     },
 };
-use smithay::utils::SERIAL_COUNTER;
+use smithay::{input::keyboard::Keysym, utils::SERIAL_COUNTER};
 use std::{
     f32::consts::PI,
     time::{Duration, Instant},
@@ -49,10 +52,16 @@ const TWITCH: f32 = 0.12;
 /// When it gets light after the light goes off, and how long that takes.
 const DAWN: f32 = 0.5;
 const DAY: f32 = 1.0;
+/// How long the lock may take to answer before we say that it is thinking.
+const PONDERING: f32 = 0.5;
+/// Just before the key is in, to go on from there with its sounds.
+const JUST_IN: f32 = INSERTED - 0.001;
 
 #[derive(Default)]
 pub struct Porch {
     pub stage: Option<Stage>,
+    /// With what was typed, also in your sleep.
+    pub lock: Lock,
     /// How dark it still is, from 1 to 0.
     dark: f32,
     /// How much light there still is in your eyes once inside, from 1 to 0.
@@ -76,10 +85,13 @@ pub enum Stage {
         time: f32,
     },
     Locked {
-        /// How many characters have been typed. What they were is not kept.
-        typed: usize,
-        /// Seconds since the last.
+        /// Seconds since something was typed.
         since: f32,
+    },
+    /// The key is in the lock, with this many teeth, until we know whether it fits.
+    Checking {
+        time: f32,
+        typed: usize,
     },
     /// The key does not fit.
     Rattling {
@@ -119,18 +131,17 @@ impl Porch {
     /// Whoever was about to come in is not, and a door that was being locked is.
     /// Nobody logs out any more.
     pub fn shut(&mut self) {
+        self.lock.shut();
         if let Some(
             Stage::Locking { .. }
+            | Stage::Checking { .. }
             | Stage::Unlocking { .. }
             | Stage::Returning { .. }
             | Stage::Leaving { .. }
             | Stage::Packing { .. },
         ) = self.stage
         {
-            self.stage = Some(Stage::Locked {
-                typed: 0,
-                since: TWITCH,
-            });
+            self.stage = Some(Stage::Locked { since: TWITCH });
         }
     }
 
@@ -140,7 +151,7 @@ impl Porch {
             || self.dazzle > 0.0
             || match &self.stage {
                 None => false,
-                Some(Stage::Locked { since, .. }) => *since < TWITCH,
+                Some(Stage::Locked { since }) => *since < TWITCH,
                 Some(Stage::Asleep(slumber)) => slumber.moving(),
                 Some(_) => true,
             }
@@ -194,8 +205,11 @@ impl App {
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();
+        let mut lock = self.guard.lock();
+        lock.layout = self.layout();
         self.porch = Porch {
             stage: Some(stage),
+            lock,
             // Your eyes are shut already.
             dark: if asleep { 0.0 } else { 1.0 },
             dazzle: 0.0,
@@ -209,6 +223,7 @@ impl App {
         let asleep = matches!(self.porch.stage, Some(Stage::Asleep(_)));
         self.porch = Porch {
             stage: None,
+            lock: Lock::default(),
             dark: 0.0,
             dazzle: if asleep { 0.0 } else { 1.0 },
         };
@@ -249,24 +264,29 @@ impl App {
         self.stale = true;
     }
 
-    /// A key went down on the porch. Of what it types, only whether it does.
-    pub fn porch_key(&mut self, code: u32, types: bool) {
+    /// A key went down on the porch, which stands for this symbol.
+    pub fn porch_key(&mut self, code: u32, key: Option<Keysym>) {
+        let lock = &mut self.porch.lock;
         match &mut self.porch.stage {
-            Some(Stage::Locked { typed, since }) => {
+            Some(Stage::Locked { since }) => {
                 match code {
                     KEY_ENTER | KEY_KEYPAD_ENTER => {
-                        let (time, typed) = (0.0, *typed);
+                        let (time, typed) = (0.0, lock.count());
                         self.sounds.play(Noise::KeyIn);
-                        self.porch.stage = Some(if typed > 0 {
-                            Stage::Unlocking { time, typed }
-                        } else {
+                        self.porch.stage = Some(if typed == 0 {
                             Stage::Rattling { time }
+                        } else if lock.real() {
+                            self.guard.check(lock);
+                            Stage::Checking { time, typed }
+                        } else {
+                            lock.forget();
+                            Stage::Unlocking { time, typed }
                         });
                         return;
                     }
-                    KEY_ESC => *typed = 0,
-                    KEY_BACKSPACE => *typed = typed.saturating_sub(1),
-                    _ if types => *typed += 1,
+                    KEY_ESC => lock.forget(),
+                    KEY_BACKSPACE => lock.pop(),
+                    _ if lock.types(key) => {}
                     _ => return,
                 }
                 *since = 0.0;
@@ -274,13 +294,14 @@ impl App {
             // Not S here: a password may start with it.
             Some(Stage::Locking { .. }) if code == KEY_ESC => self.turn_back(),
             // Whoever types will not turn back, and need not wait.
-            Some(Stage::Locking { .. }) if types => {
-                self.porch.stage = Some(Stage::Locked {
-                    typed: 1,
-                    since: 0.0,
-                });
+            Some(Stage::Locking { .. }) if lock.types(key) => {
+                self.porch.stage = Some(Stage::Locked { since: 0.0 });
             }
-            Some(Stage::Asleep(slumber)) => slumber.key(code, types),
+            Some(Stage::Asleep(slumber)) => {
+                if slumber.key(code, key, lock) {
+                    self.guard.check(lock);
+                }
+            }
             // Back is back, in either sense.
             Some(Stage::Leaving { .. }) if matches!(code, KEY_ESC | KEY_S | KEY_DOWN) => {
                 self.turn_back();
@@ -395,9 +416,32 @@ impl App {
         }
     }
 
+    /// The lock has made up its mind, and the key is in.
+    fn see_whether_it_fits(&mut self) {
+        let porch = &mut self.porch;
+        match &mut porch.stage {
+            Some(Stage::Checking { time, typed }) if *time >= INSERTED => {
+                let (time, typed) = (JUST_IN, *typed);
+                porch.stage = match porch.lock.verdict() {
+                    None => return,
+                    Some(Verdict::Right) => Some(Stage::Unlocking { time, typed }),
+                    Some(_) => Some(Stage::Rattling { time }),
+                };
+            }
+            Some(Stage::Asleep(slumber)) if slumber.waiting() => {
+                if let Some(verdict) = porch.lock.verdict() {
+                    slumber.told(verdict == Verdict::Right);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Move the porch, or the light it leaves in your eyes, on by `dt` seconds.
     pub fn wait_outside(&mut self, dt: f32) {
         let unfinished = self.unfinished();
+        // First, so that the next stage begins with its first sounds.
+        self.see_whether_it_fits();
         self.hear_lock(dt);
         // Also out here you may want it quieter.
         self.work_walkman(dt);
@@ -409,20 +453,15 @@ impl App {
             Some(Stage::Locking { time }) => {
                 *time += dt;
                 if *time >= LOCKING {
-                    porch.stage = Some(Stage::Locked {
-                        typed: 0,
-                        since: TWITCH,
-                    });
+                    porch.stage = Some(Stage::Locked { since: TWITCH });
                 }
             }
-            Some(Stage::Locked { since, .. }) => *since += dt,
+            Some(Stage::Locked { since }) => *since += dt,
+            Some(Stage::Checking { time, .. }) => *time += dt,
             Some(Stage::Rattling { time }) => {
                 *time += dt;
                 if *time >= RATTLING {
-                    porch.stage = Some(Stage::Locked {
-                        typed: 0,
-                        since: 0.0,
-                    });
+                    porch.stage = Some(Stage::Locked { since: 0.0 });
                 }
             }
             Some(Stage::Unlocking { time, .. }) => {
@@ -508,26 +547,30 @@ impl App {
             None | Some(Stage::Asleep(_)) => {}
             Some(Stage::Locking { time }) => {
                 key = Some((Pose::locking(*time).key(), blanking(*time)));
-                caption = Some("Locking. Esc to go back in");
+                caption = Some("Locking. Esc to go back in".into());
             }
-            Some(Stage::Locked { typed, since }) => {
+            Some(Stage::Locked { since }) => {
                 let mut held = Pose::default().key();
                 held.bow.y += (share(*since, 0.0, TWITCH) * PI).sin() * 0.02;
-                key = Some((held, *typed));
-                caption = Some("Type a password. Only pretending: anything opens it");
+                key = Some((held, self.porch.lock.count()));
+                caption = Some(self.password_prompt("opens"));
+            }
+            Some(Stage::Checking { time, typed }) => {
+                key = Some((Pose::unlocking(time.min(INSERTED)).key(), *typed));
+                caption = (*time >= PONDERING).then(|| "Trying it".into());
             }
             Some(Stage::Rattling { time }) => {
                 key = Some((Pose::rattling(*time).key(), 0));
-                caption = Some("That is not it");
+                caption = Some(self.porch.lock.refusal());
             }
             Some(Stage::Unlocking { time, typed }) => {
                 key = Some((Pose::unlocking(*time).key(), *typed));
             }
             Some(Stage::Leaving { time }) => {
                 key = Some((Pose::locking(*time).key(), TEETH));
-                caption = Some("Logging out. Step back to stay");
+                caption = Some("Logging out. Step back to stay".into());
             }
-            Some(Stage::Packing { .. }) => caption = Some("Closing your windows"),
+            Some(Stage::Packing { .. }) => caption = Some("Closing your windows".into()),
             Some(Stage::Gone { time }) => {
                 light = false;
                 let day = share(*time, DAWN, DAY) * 0.9;
@@ -556,7 +599,7 @@ impl App {
         };
         draw::porch(&mut contents.props, &mut contents.signs, &view);
         self.walkman_contents(&mut contents, &self.porch_view());
-        let caption = caption.map(|text| self.caption_over_belt(text.into()));
+        let caption = caption.map(|text| self.caption_over_belt(text));
         // Even the words wait for the first plain picture.
         contents
             .captions

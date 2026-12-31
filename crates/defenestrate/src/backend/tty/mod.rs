@@ -2,12 +2,13 @@
 //! the keyboard and the mouse to ourselves.
 //!
 //! libseat hands us the devices and takes them away again when you switch to
-//! another terminal. Whatever happens, Ctrl+Alt+Backspace quits and Ctrl+Alt+F1 to
-//! F12 switch, as long as `run` goes round. If it does not, the watchdog in
-//! `log.rs` ends the program.
+//! another terminal. Whatever happens, Ctrl+Alt+F1 to F12 switch, and unless you are
+//! locked out Ctrl+Alt+Backspace quits, as long as `run` goes round. If it does not, the
+//! watchdog in `log.rs` ends the program.
 
 mod input;
 mod logind;
+pub mod pam;
 mod screen;
 pub mod userbus;
 
@@ -16,6 +17,7 @@ pub use screen::{Scale, Wishes};
 use super::Event;
 use crate::{
     app::App,
+    guard::{Answer, Checker},
     log::Watchdog,
     power::{Machine, News},
 };
@@ -23,6 +25,7 @@ use anyhow::{Context, Result, bail};
 use defenestrate_world::monitor::Monitor;
 use input::{Act, Keys};
 use logind::Logind;
+use pam::Pam;
 use rustix::time::{ClockId, clock_gettime};
 use screen::Card;
 use smithay::{
@@ -156,6 +159,11 @@ impl Host {
         Claim::new(&self.session, broom)
     }
 
+    /// Somebody who knows your password. Only a session has that, too.
+    pub fn checker(&self, answers: channel::Sender<Answer>) -> Result<Box<dyn Checker>> {
+        Ok(Box::new(Pam::new(&self.session, answers)?))
+    }
+
     /// Have the event loop collect everything there is to know.
     fn listen(
         &mut self,
@@ -237,7 +245,7 @@ impl Host {
                             look = true;
                         }
                     }
-                    Happening::Input(event) => match keys.act(&event) {
+                    Happening::Input(event) => match keys.act(&event, app.locked()) {
                         Some(Act::Quit) => {
                             tracing::info!("asked to quit at once");
                             return Ok(());
@@ -283,6 +291,8 @@ impl Host {
             if now > slept + SLEPT {
                 tracing::info!("the computer slept for {:?}", now - slept);
                 look = true;
+                // In case logind did not say so before.
+                app.lock_now();
             }
             slept = now;
             if active && std::mem::take(&mut app.doze.shaken) {
@@ -306,6 +316,16 @@ impl Host {
             app.settle(view.map(|(_, monitor)| monitor));
             app.attend(active);
             app.doze();
+            if app.doze.leaving() {
+                // On another terminal there is nothing of ours to see.
+                let dark = !active || self.card.dark(app.doze.darkened());
+                if !dark && app.doze.overdue() {
+                    self.card.switch_off();
+                }
+                if dark || app.doze.overdue() {
+                    app.gone_dark();
+                }
+            }
             // There is no desktop to give it to.
             app.free_mouse = false;
             let typing = app.focus.on().is_some();

@@ -1570,6 +1570,214 @@ fn a_blank_key_opens_nothing() {
     assert!(!same(&shot("locked.png"), &shot("inside.png")));
 }
 
+/// What opens a real lock in the tests below. It takes Shift, and a space.
+const WORD: &str = "Pa55 word";
+
+/// A real lock opens for the password, and for nothing else. Until then no key
+/// gets to the app, and afterwards they all do.
+#[test]
+fn a_real_lock_opens_only_for_the_password() {
+    let right = format!("type {WORD}; key enter; wait 2200");
+    let cases = [
+        (format!("{right}; type b"), true),
+        (format!("type {WORD}!; key enter; wait 2500; type b"), false),
+        ("type Pa55; key enter; wait 2500; type b".into(), false),
+        ("key enter; wait 2500; type b".into(), false),
+        // What was wrong is gone, and the next try is a new one.
+        (
+            format!("type no; key enter; wait 2500; {right}; type b"),
+            true,
+        ),
+        (format!("type no; key esc; {right}; type b"), true),
+        (
+            format!("type {WORD}x; key backspace; key enter; wait 2200; type b"),
+            true,
+        ),
+        // Nothing is listening meanwhile, not even to the right one.
+        (
+            format!(
+                "lock slow 900; type no; key enter; type {WORD}; wait 2500; key enter; wait 2500; type b"
+            ),
+            false,
+        ),
+        (
+            format!("lock slow 900; type {WORD}; key enter; key esc; wait 3200; type b"),
+            true,
+        ),
+        (format!("lock broken; {right}; type b"), false),
+        (format!("lock mute; {right}; type b"), false),
+        // What it was as you locked it is what counts.
+        (format!("lock gone; {right}; type b"), true),
+        (
+            "lock gone; type no; key enter; wait 2500; type b".into(),
+            false,
+        ),
+    ];
+    each(&cases, |(then, opens)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; click; wait 700; {LOCK}; wait 300; {then}; wait 200"
+        );
+        let extra = ["--password-is", WORD];
+        let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+            return;
+        };
+        let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+        let wanted: &[&str] = if *opens {
+            &["key 48 on Some(Window)"]
+        } else {
+            &[]
+        };
+        assert_eq!(keys, wanted, "{then}");
+    });
+}
+
+/// The same at the front door, where you can see whether you are in.
+#[test]
+fn a_real_key_turns_only_for_the_password() {
+    let cases = [
+        (format!("type {WORD}; key enter; wait 2200"), true),
+        (
+            format!("lock slow 1500; type {WORD}; key enter; wait 3500"),
+            true,
+        ),
+        ("type nope; key enter; wait 2500".into(), false),
+        (
+            "lock broken; type nope; key enter; wait 2500; type x; key esc; wait 300".into(),
+            false,
+        ),
+        (
+            "lock says No more; type nope; key enter; wait 2500; type x; key esc; wait 300".into(),
+            false,
+        ),
+    ];
+    each(&cases, |(then, opens)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "wait 200; {LOCK_UP}; wait 500; screenshot {}; {then}; screenshot {}",
+            shot("locked.png").display(),
+            shot("then.png").display(),
+        );
+        let extra = ["--no-terminal", "--password-is", WORD];
+        if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+            let still = same(&shot("locked.png"), &shot("then.png"));
+            assert_eq!(still, !opens, "{then}");
+        }
+    });
+}
+
+/// Where there is nobody to ask it says that it pretends, and does.
+#[test]
+fn a_lock_that_cannot_check_locks_nobody_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "lock gone; {LOCK}; wait 300; {UNLOCK}; screenshot {}",
+        shot.display()
+    );
+    let extra = ["--no-terminal", "--password-is", WORD];
+    if run(tmp.path(), &extra, &steps) {
+        assert!(!clock_shows(&shot));
+        assert!(black(&shot) < 0.6, "still asleep");
+    }
+}
+
+/// Whatever was about to let you in, or out, does not once the lid was shut or logind
+/// said to lock. An answer that comes late is for a try that is over.
+#[test]
+fn nothing_opens_a_door_that_was_locked_meanwhile() {
+    let try_it = format!("type {WORD}; key enter");
+    let late = format!("lock slow 900; {try_it}; wait 500");
+    let cases = [
+        // At the clock: while it thinks, as it rings, and as you get up.
+        (format!("{LOCK}; wait 300; {late}"), true, false),
+        (format!("{LOCK}; wait 300; {try_it}; wait 300"), true, true),
+        (format!("{LOCK}; wait 300; {try_it}; wait 1100"), true, true),
+        // On the porch: before it is locked, while it thinks, and as the door opens.
+        ("look 1289 28; click; wait 900".into(), false, true),
+        (format!("{LOCK_UP}; {late}"), false, false),
+        (format!("{LOCK_UP}; {try_it}; wait 700"), false, true),
+        // Anywhere else you are put to sleep.
+        ("wait 300".into(), true, true),
+        (
+            format!("{AT_THE_BUTTON}; click; wait 700; click; wait 800"),
+            true,
+            true,
+        ),
+    ];
+    for how in ["power lid", "lock now"] {
+        each(&cases, |(before, clock, by_logind)| {
+            // Somebody who is locked out already stays where they are.
+            if how == "lock now" && !by_logind {
+                return;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let log = shot("told").display().to_string();
+            // The rest of that password would open it if it still counted.
+            let steps = format!(
+                "wait 300; {before}; {how}; wait 1800; key enter; wait 1600; key esc; wait 400;
+                 screenshot {}; key s; key esc; wait 1500; screenshot {}",
+                shot("shut.png").display(),
+                shot("still.png").display(),
+            );
+            let extra = ["--no-terminal", "--password-is", WORD, "--power-log", &log];
+            if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+                assert_eq!(clock_shows(&shot("shut.png")), *clock, "{before}; {how}");
+                assert!(
+                    same(&shot("shut.png"), &shot("still.png")),
+                    "{before}; {how}"
+                );
+            }
+        });
+    }
+}
+
+/// Nor does a real lock tell how long the password is, once the key is full.
+#[test]
+fn a_real_lock_does_not_count_for_others() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shots: Vec<_> = [LOCK_UP, LOCK]
+        .into_iter()
+        .flat_map(|lock| {
+            let typed = ["0123456789", "correct horse x"];
+            typed.map(|typed| {
+                let shot = tmp
+                    .path()
+                    .join(format!("{}-{}.png", lock.len(), typed.len()));
+                let steps = format!(
+                    "wait 300; {lock}; wait 300; type {typed}; wait 1500; screenshot {}",
+                    shot.display()
+                );
+                let extra = ["--no-terminal", "--password-is", WORD];
+                run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps).then_some(shot)
+            })
+        })
+        .collect();
+    if let [Some(porch), Some(longer), Some(clock), Some(more)] = &shots[..] {
+        assert!(same(porch, longer), "the key is longer");
+        assert!(same(clock, more), "the clock is wound further");
+    }
+}
+
+/// A display that is plugged in while you are locked out is as dark as the others.
+#[test]
+fn a_new_display_is_dark_while_you_are_locked_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("second.png");
+    let steps = format!(
+        "wait 300; {LOCK}; wait 300; plug 800x500; wait 300; screenshot 2 {}",
+        shot.display()
+    );
+    let extra = ["--no-terminal", "--password-is", WORD];
+    if run(tmp.path(), &extra, &steps) {
+        let picture = Picture::open(&shot).0;
+        assert!(picture.chunks(4).all(|p| p == &picture[..4]));
+        assert!(black(&shot) > 0.99);
+    }
+}
+
 /// The key beside the door locks, whatever is in your hands, and closes
 /// nothing. Halfway through a door you do not nod off, but arrive.
 #[test]

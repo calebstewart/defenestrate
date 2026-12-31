@@ -1,14 +1,15 @@
 //! Falling asleep, because you did nothing for a while or because you chose to,
 //! and the alarm clock that wakes you.
 //!
-//! Asleep you are as far away as on the porch: see `App::outside`. Like the lock
-//! there, this only pretends: what is typed is counted and never kept.
+//! Asleep you are as far away as on the porch: see `App::outside`. The clock rings for
+//! what would open the lock there: see `guard.rs`.
 //!
 //! If the world was given a computer (see `power.rs`), that is suspended meanwhile.
 //! Every suspend goes through `App::before_sleep` first, whoever asked for it.
 
 use crate::{
     app::{App, Subject},
+    guard::Lock,
     home::Rest,
     lock::{Back, Stage},
     power::{self, Deed, Leave},
@@ -16,19 +17,21 @@ use crate::{
         Contents, clock as draw, cozy,
         mesh::{Colour, Mesh},
     },
+    shutdown::Shutdown,
     sound::{Noise, passed},
 };
 use anyhow::{Context as _, Result};
 use defenestrate_world::{
     camera::Camera,
     doze::{
-        CLOSING, CLUNK, CLUNKING, GLOWING, JARRED, NODDING, RINGING, RISING, UP, WARNED, Winding,
-        closing, clunking, jarred, nodding, ringing, rising,
+        CLOSING, CLUNK, CLUNKING, COCKED, GLOWING, JARRED, NODDING, RINGING, RISING, UP, WARNED,
+        Winding, closing, clunking, jarred, nodding, ringing, rising,
     },
     room::Room,
     scan::Listing,
 };
 use smithay::{
+    input::keyboard::Keysym,
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     wayland::compositor::get_parent,
 };
@@ -56,10 +59,11 @@ const SNORED: Duration = Duration::from_millis(4200);
 const AGAIN: Duration = Duration::from_secs(60);
 /// How long the computer has to begin with it.
 const SLOW: Duration = Duration::from_secs(10);
-/// How long the dark has to be on the screens before a suspend, and how long to
-/// wait for a screen that takes no picture.
-const DARKENED: Duration = Duration::from_millis(100);
-const BLIND: Duration = Duration::from_secs(1);
+/// How long to wait before a suspend for a screen that does not go dark. logind waits
+/// five seconds, unless it was told otherwise.
+const BLIND: Duration = Duration::from_secs(4);
+/// How long the clock may take over a password before it says so.
+const PONDERING: f32 = 0.5;
 /// How many seconds the clock says why the computer did not sleep.
 const EXCUSED: f32 = 4.0;
 
@@ -107,8 +111,8 @@ pub struct Doze {
 /// The computer is about to be suspended, and waits for us.
 struct Leaving {
     since: Instant,
-    /// When the first dark picture was drawn.
-    drawn: Option<Instant>,
+    /// There has been a picture since, with nothing of the room in it.
+    drawn: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -144,8 +148,19 @@ impl Doze {
     /// There is a new picture, with nothing of the room in it.
     pub fn drawn(&mut self) {
         if let Some(leaving) = &mut self.leaving {
-            leaving.drawn.get_or_insert_with(Instant::now);
+            leaving.drawn = true;
         }
+    }
+
+    /// Whether the computer waits for that picture to get to the screens.
+    pub fn darkened(&self) -> bool {
+        self.leaving.as_ref().is_some_and(|leaving| leaving.drawn)
+    }
+
+    /// Whether it cannot wait any longer.
+    pub fn overdue(&self) -> bool {
+        let leaving = self.leaving.as_ref();
+        leaving.is_some_and(|leaving| leaving.since.elapsed() >= BLIND)
     }
 
     /// How open your eyes are, if not all the way.
@@ -194,8 +209,6 @@ pub struct Slumber {
     /// You lay down yourself, and get up there.
     pub in_bed: bool,
     part: Part,
-    /// How much has been typed. What it was is not kept.
-    typed: usize,
     key: Winding,
     /// Seconds since the clock came out of the dark, if it has, and when it was
     /// last touched.
@@ -222,6 +235,8 @@ enum Asked {
 enum Part {
     /// For this many seconds.
     Asleep(f32),
+    /// The hammer is held back until we know whether that is the password.
+    Checking(f32),
     /// That does not wake you.
     Clunking(f32),
     Ringing(f32),
@@ -238,7 +253,6 @@ impl Slumber {
             excuse: None,
             in_bed,
             part: Part::Asleep(0.0),
-            typed: 0,
             key: Winding::default(),
             clock: None,
         }
@@ -264,12 +278,12 @@ impl Slumber {
         self.left_alone = Instant::now();
     }
 
-    /// Into the dark again, with what was typed.
+    /// Into the dark again. What was typed has to go too.
     fn hide(&mut self) {
         if self.clock.take().is_some_and(|(time, _)| time >= EXCUSED) {
             self.excuse = None;
         }
-        self.forget();
+        self.key.cock(false);
     }
 
     /// Whether you lie there in the dark, and nothing is going on.
@@ -286,15 +300,33 @@ impl Slumber {
         self.left_alone = Instant::now();
     }
 
-    fn forget(&mut self) {
-        self.typed = 0;
-        self.key.cock(false);
+    /// Whether the clock has yet to find out if that is the password.
+    pub fn waiting(&self) -> bool {
+        matches!(self.part, Part::Checking(_))
     }
 
-    /// A key went down. Of what it types, only whether it does.
-    pub fn key(&mut self, code: u32, types: bool) {
+    /// It has.
+    pub fn told(&mut self, right: bool) {
+        self.touch();
+        self.key.cock(false);
+        self.part = if right {
+            Part::Ringing(0.0)
+        } else {
+            // From where the hammer is.
+            Part::Clunking(COCKED)
+        };
+    }
+
+    /// Whether the clock has rung, so that you may get up.
+    pub fn rung(&self) -> bool {
+        matches!(self.part, Part::Ringing(_) | Part::Rising(_))
+    }
+
+    /// A key went down, which stands for this symbol. True if the lock has to be
+    /// checked.
+    pub fn key(&mut self, code: u32, key: Option<Keysym>, lock: &mut Lock) -> bool {
         if !matches!(self.part, Part::Asleep(_)) {
-            return;
+            return false;
         }
         let dark = self.clock.is_none();
         self.touch();
@@ -302,27 +334,36 @@ impl Slumber {
             // People reach for these to wake a screen.
             KEY_ENTER | KEY_KEYPAD_ENTER | KEY_SPACE if dark => {}
             KEY_ENTER | KEY_KEYPAD_ENTER => {
-                self.part = if self.typed > 0 {
-                    Part::Ringing(0.0)
+                if lock.count() == 0 {
+                    self.part = Part::Clunking(0.0);
+                } else if lock.real() {
+                    self.part = Part::Checking(0.0);
+                    return true;
                 } else {
-                    Part::Clunking(0.0)
-                };
-                self.forget();
+                    self.part = Part::Ringing(0.0);
+                }
+                lock.forget();
+                self.key.cock(false);
             }
-            KEY_ESC => self.forget(),
-            KEY_BACKSPACE if self.typed > 0 => {
-                self.typed -= 1;
-                self.key.wind(true);
-                self.key.cock(self.typed > 0);
+            KEY_ESC => {
+                lock.forget();
+                self.key.cock(false);
             }
-            KEY_BACKSPACE => {}
-            _ if types => {
-                self.typed += 1;
+            KEY_BACKSPACE => {
+                let before = lock.count();
+                lock.pop();
+                if lock.count() < before {
+                    self.key.wind(true);
+                    self.key.cock(lock.count() > 0);
+                }
+            }
+            _ if lock.types(key) => {
                 self.key.wind(false);
                 self.key.cock(true);
             }
             _ => {}
         }
+        false
     }
 
     /// The rest of the sounds, and what happens by itself. True once you are up.
@@ -331,8 +372,11 @@ impl Slumber {
         if let Some((time, _)) = &mut self.clock {
             *time += dt;
         }
-        let (Part::Asleep(time) | Part::Clunking(time) | Part::Ringing(time) | Part::Rising(time)) =
-            &mut self.part;
+        let (Part::Asleep(time)
+        | Part::Checking(time)
+        | Part::Clunking(time)
+        | Part::Ringing(time)
+        | Part::Rising(time)) = &mut self.part;
         *time += dt;
         let time = *time;
         let now = |at| passed(time, dt, at);
@@ -345,6 +389,7 @@ impl Slumber {
                     play(Noise::Snore);
                 }
             }
+            Part::Checking(_) => {}
             Part::Clunking(_) => {
                 if now(CLUNK) {
                     play(Noise::Clunk);
@@ -466,13 +511,12 @@ impl App {
                 && (slumber.clock).is_some_and(|(_, touched)| touched.elapsed() >= SHOWN)
             {
                 slumber.hide();
+                self.forget_typed();
                 self.stale = true;
             }
-            self.let_go();
             self.drift_off();
             return;
         }
-        self.let_go();
         if self.busy() {
             self.doze.rested = now;
         }
@@ -548,6 +592,14 @@ impl App {
         if self.doze.closing() {
             self.jar();
             self.release();
+        }
+    }
+
+    /// Wipe what was typed at the door or to the clock.
+    pub fn forget_typed(&mut self) {
+        self.porch.lock.forget();
+        if let Some(slumber) = self.slumber() {
+            slumber.key.cock(slumber.waiting());
         }
     }
 
@@ -633,17 +685,29 @@ impl App {
     /// The computer is about to be suspended, because of us, the lid, or anybody
     /// else. It waits until `let_go`, though not for long.
     ///
-    /// Everything that has to happen before it sleeps goes here. That is where a
-    /// lock that means it belongs: what you see on waking is decided now.
+    /// Everything that has to happen before it sleeps goes here.
     pub fn before_sleep(&mut self) {
-        let now = Instant::now();
         self.doze.leaving = Some(Leaving {
-            since: now,
-            drawn: None,
+            since: Instant::now(),
+            drawn: false,
         });
-        // Or it would go on when the lid is opened. Once the computer was told, that
-        // is up to it.
+        self.lock_up();
+    }
+
+    /// logind says to lock, or the computer slept without a word of it.
+    pub fn lock_now(&mut self) {
+        // Somebody may be at the clock already.
+        if !self.shut_out() {
+            self.lock_up();
+        }
+    }
+
+    /// From here on only a password gets you in, whatever you were doing.
+    fn lock_up(&mut self) {
+        let now = Instant::now();
+        // Or it would go on when the lid is opened.
         self.think_again();
+        self.porch.lock.shut();
         if let Some(slumber) = self.slumber() {
             slumber.hide();
             // Also if you were about to get up.
@@ -657,7 +721,10 @@ impl App {
                 self.unask(None);
             }
             self.porch.shut();
-        } else if !self.ending() {
+        } else {
+            // The computer may have been told to turn off. If it does not, it is not to
+            // let anybody in.
+            self.shutdown = Shutdown::default();
             // Nobody dreams on through this.
             self.rest = Rest::default();
             let in_bed = self.focus.on() == Some(&Subject::Bed);
@@ -666,13 +733,9 @@ impl App {
         self.stale = true;
     }
 
-    /// Let the computer go to sleep once there is nothing left to see.
-    fn let_go(&mut self) {
-        let gone = self.doze.leaving.take_if(|leaving| {
-            leaving.since.elapsed() >= BLIND
-                || leaving.drawn.is_some_and(|at| at.elapsed() >= DARKENED)
-        });
-        if gone.is_some() {
+    /// There is nothing left to see on any screen. Let the computer go to sleep.
+    pub fn gone_dark(&mut self) {
+        if self.doze.leaving.take().is_some() {
             self.power.ready();
         }
     }
@@ -745,12 +808,15 @@ impl App {
             glow: (shown / GLOWING).min(1.0),
         };
         let excuse = slumber.excuse.as_deref().filter(|_| shown < EXCUSED);
-        let mut caption =
-            Some(excuse.unwrap_or("Type a password. Only pretending: anything rings it"));
+        let prompt = || self.password_prompt("rings");
+        let mut caption = Some(excuse.map_or_else(prompt, str::to_owned));
         match slumber.part {
+            Part::Checking(time) => {
+                caption = (time >= PONDERING).then(|| "Trying it".into());
+            }
             Part::Clunking(time) => {
                 clock.hammer = clunking(time);
-                caption = Some("That is not it");
+                caption = Some(self.porch.lock.refusal());
             }
             Part::Ringing(time) => {
                 clock.hammer = ringing(time);
@@ -764,10 +830,7 @@ impl App {
         contents.overlay = face;
         // Only once there is something to read it by.
         let caption = caption.filter(|_| clock.glow >= 1.0);
-        contents.captions = caption
-            .map(|text| self.caption(text.into()))
-            .into_iter()
-            .collect();
+        contents.captions = caption.map(|text| self.caption(text)).into_iter().collect();
         contents
     }
 }
@@ -790,22 +853,24 @@ mod tests {
 
     #[test]
     fn only_something_typed_rings_the_clock() {
-        const KEY_A: u32 = 30;
-        let rings = |keys: &[(u32, bool)]| {
-            let mut slumber = Slumber::new(false);
-            for (code, types) in keys {
-                slumber.key(*code, *types);
+        let rings = |keys: &[(u32, Keysym)]| {
+            let (mut slumber, mut lock) = (Slumber::new(false), Lock::default());
+            for (code, key) in keys {
+                slumber.key(*code, Some(*key), &mut lock);
             }
-            slumber.key(KEY_ENTER, false);
-            matches!(slumber.part, Part::Ringing(_))
+            // Nobody has to check a lock that pretends.
+            assert!(!slumber.key(KEY_ENTER, Some(Keysym::Return), &mut lock));
+            slumber.rung()
         };
+        let a = (30, Keysym::a);
+        let space = (KEY_SPACE, Keysym::space);
         // The first character counts, even typed in the dark.
-        assert!(rings(&[(KEY_A, true)]));
-        assert!(rings(&[(KEY_ENTER, false), (KEY_SPACE, true)]));
+        assert!(rings(&[a]));
+        assert!(rings(&[(KEY_ENTER, Keysym::Return), space]));
         assert!(!rings(&[]));
-        assert!(!rings(&[(KEY_SPACE, true)]), "that only lit the clock");
-        assert!(!rings(&[(42, false)]));
-        assert!(!rings(&[(KEY_A, true), (KEY_BACKSPACE, false)]));
-        assert!(!rings(&[(KEY_A, true), (KEY_ESC, false)]));
+        assert!(!rings(&[space]), "that only lit the clock");
+        assert!(!rings(&[(42, Keysym::Shift_L)]));
+        assert!(!rings(&[a, (KEY_BACKSPACE, Keysym::BackSpace)]));
+        assert!(!rings(&[a, (KEY_ESC, Keysym::Escape)]));
     }
 }

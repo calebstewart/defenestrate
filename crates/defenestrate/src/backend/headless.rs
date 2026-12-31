@@ -7,6 +7,7 @@ use crate::{
     display,
     displays::DisplayId,
     files::called,
+    guard::{Answer, Checker, Secret, Verdict},
     power::{Deed, Leave, Machine, News},
     render::png,
     volume::Output,
@@ -34,6 +35,7 @@ use std::{
     rc::Rc,
     str::FromStr,
     sync::Arc,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -98,6 +100,8 @@ pub enum Step {
     Unplug(usize),
     /// This display becomes another size or scale.
     Display(usize, (i32, i32), f32),
+    /// What the lock that `--password-is` makes real is like from now on.
+    Lock(Mood),
     /// What the computer that `--power-log` stands in for is like from now on.
     Power(Whim),
 }
@@ -119,6 +123,79 @@ pub enum Whim {
     Restless,
     /// Now somebody shuts the lid.
     Lid,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mood {
+    /// It answers at once, as to begin with.
+    Fine,
+    /// It thinks for this long.
+    Slow(Duration),
+    /// It never answers.
+    Mute,
+    /// It cannot tell.
+    Broken,
+    /// It says this besides if it is wrong.
+    Says(String),
+    /// It cannot be asked, so that locks from now on pretend.
+    Gone,
+    /// It is a terminal that this was started from.
+    Shell,
+    /// Now logind says to lock.
+    Now,
+}
+
+/// Somebody who knows a word, and that it is the password.
+pub struct Keeper {
+    word: String,
+    mood: RefCell<Mood>,
+    answers: Sender<Answer>,
+}
+
+impl Checker for Rc<Keeper> {
+    fn ready(&self) -> bool {
+        *self.mood.borrow() != Mood::Gone
+    }
+
+    fn check(&self, number: u64, secret: Secret) -> bool {
+        let right = secret.bytes() == Some(self.word.as_bytes());
+        let wrong = |said: &str| Verdict::Wrong(said.into());
+        let verdict = match &*self.mood.borrow() {
+            Mood::Mute => return true,
+            Mood::Broken => Verdict::Broken,
+            _ if right => Verdict::Right,
+            Mood::Says(said) => wrong(said),
+            _ => wrong(""),
+        };
+        let answers = self.answers.clone();
+        if let Mood::Slow(time) = *self.mood.borrow() {
+            thread::spawn(move || {
+                thread::sleep(time);
+                let _ = answers.send((number, verdict));
+            });
+            return true;
+        }
+        answers.send((number, verdict)).is_ok()
+    }
+}
+
+/// Have the world lock with this word.
+pub fn lock_with(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    word: String,
+) -> Result<Rc<Keeper>> {
+    let mut given = None;
+    app.arm(&events.handle(), false, |answers| {
+        let keeper = Rc::new(Keeper {
+            word,
+            mood: RefCell::new(Mood::Fine),
+            answers,
+        });
+        given = Some(keeper.clone());
+        Ok(Box::new(keeper))
+    })?;
+    given.context("no lock")
 }
 
 /// A computer that does nothing but write down what it is told.
@@ -337,6 +414,20 @@ impl FromStr for Step {
                     _ => bail!("a computer cannot be {rest:?}"),
                 })
             }
+            ("lock", [mood, words @ ..]) => {
+                let words = words.join(" ");
+                Step::Lock(match (*mood, &*words) {
+                    ("fine", "") => Mood::Fine,
+                    ("slow", time) => Mood::Slow(ms(time)?),
+                    ("mute", "") => Mood::Mute,
+                    ("broken", "") => Mood::Broken,
+                    ("says", said) if !said.is_empty() => Mood::Says(said.into()),
+                    ("gone", "") => Mood::Gone,
+                    ("shell", "") => Mood::Shell,
+                    ("now", "") => Mood::Now,
+                    _ => bail!("a lock cannot be {rest:?}"),
+                })
+            }
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
         })
@@ -355,6 +446,7 @@ pub fn parse(steps: &str) -> Result<Vec<Step>> {
 
 struct Stage<'a> {
     computer: Option<Rc<Computer>>,
+    keeper: Option<Rc<Keeper>>,
     events: EventLoop<'static, App>,
     app: &'a mut App,
 }
@@ -371,6 +463,10 @@ impl Stage<'_> {
                 self.app.draw_display(id)?;
                 self.app.display_done(id);
             }
+        }
+        if self.app.doze.darkened() {
+            // All of them are, and there are no real screens to wait for.
+            self.app.gone_dark();
         }
         self.app.flush();
         loop {
@@ -572,6 +668,13 @@ impl Stage<'_> {
                 let id = self.numbered(*number)?;
                 self.app.display_is(id, *view, *scale);
             }
+            Step::Lock(Mood::Now) => self.app.lock_now(),
+            Step::Lock(Mood::Shell) => self.app.guard.shell = true,
+            Step::Lock(mood) => {
+                let keeper = self.keeper.as_ref();
+                let keeper = keeper.context("there is no --password-is")?;
+                *keeper.mood.borrow_mut() = mood.clone();
+            }
             Step::Power(whim) => {
                 let computer = self.computer.as_ref();
                 let computer = computer.context("there is no --power-log")?;
@@ -589,10 +692,12 @@ pub fn run(
     events: EventLoop<'static, App>,
     app: &mut App,
     computer: Option<Rc<Computer>>,
+    keeper: Option<Rc<Keeper>>,
     steps: &[Step],
 ) -> Result<()> {
     let mut stage = Stage {
         computer,
+        keeper,
         events,
         app,
     };
@@ -642,6 +747,15 @@ mod tests {
                 Step::Power(Whim::Refuses("foot: busy".into())),
             ]
         );
+        assert_eq!(
+            parse("lock slow 300; lock says No more tries; lock now").unwrap(),
+            [
+                Step::Lock(Mood::Slow(Duration::from_millis(300))),
+                Step::Lock(Mood::Says("No more tries".into())),
+                Step::Lock(Mood::Now),
+            ]
+        );
+        assert!(parse("lock slow; lock tight").is_err());
         assert!(parse("power refuses").is_err());
         let time = jiff::civil::time(17, 5, 0, 0);
         assert_eq!(parse("time 17:05").unwrap(), [Step::Time(time)]);

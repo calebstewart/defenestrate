@@ -89,7 +89,8 @@ pub struct Screen {
     built_in: bool,
     /// Which of the world's displays it is. None for the one you look through.
     id: Option<DisplayId>,
-    surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>,
+    /// Each picture comes with whether it is plain.
+    surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, bool>,
     crtc: crtc::Handle,
     pub monitor: Monitor,
     pub size: (i32, i32),
@@ -98,6 +99,8 @@ pub struct Screen {
     refusal: Option<Refusal>,
     /// It does not have the world's last picture, whatever the world thinks.
     blank: bool,
+    /// The picture on it has nothing of the inside of the world, as far as we know.
+    plain: bool,
 }
 
 /// The card takes no pictures for a display.
@@ -355,6 +358,7 @@ impl Card {
             flipping: None,
             refusal: None,
             blank: true,
+            plain: false,
         })
     }
 
@@ -364,7 +368,7 @@ impl Card {
         mode: Mode,
         crtc: crtc::Handle,
         fits: impl Fn(&Format) -> bool,
-    ) -> Result<GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, ()>> {
+    ) -> Result<GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, bool>> {
         let surface = self.drm.create_surface(crtc, mode, &[connector.handle()])?;
         let flags = GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT;
         Ok(GbmBufferedSurface::new(
@@ -380,6 +384,29 @@ impl Card {
     pub fn shown(&mut self, crtc: crtc::Handle) {
         if let Some(screen) = self.screens.iter_mut().find(|s| s.crtc == crtc) {
             screen.shown();
+        }
+    }
+
+    /// Whether every screen has a picture on it with nothing of the inside. The one
+    /// you look through may have an older one of those until the world has `drawn`.
+    pub fn dark(&mut self, drawn: bool) -> bool {
+        // One with a picture on its way may be about to show it.
+        let dark = |screen: &Screen| screen.plain && screen.flipping.is_none();
+        (drawn || self.main().is_none()) && self.screens.iter().all(dark)
+    }
+
+    /// Turn off every screen that may still show something. The next picture turns
+    /// it on again.
+    pub fn switch_off(&mut self) {
+        for screen in self.screens.iter_mut() {
+            if screen.plain && screen.flipping.is_none() {
+                continue;
+            }
+            tracing::warn!("{} did not go dark, and is switched off", screen.name);
+            if let Err(error) = screen.surface.surface().clear() {
+                tracing::warn!("nor did it do that: {error}");
+            }
+            screen.blank = true;
         }
     }
 
@@ -407,7 +434,7 @@ impl Card {
     fn afresh(&mut self) {
         for screen in &mut self.screens {
             // Whatever was on its way is not coming.
-            screen.shown();
+            screen.lost();
             screen.refusal = None;
             screen.blank = true;
         }
@@ -422,9 +449,17 @@ impl Screen {
 
     fn shown(&mut self) {
         self.flipping = None;
-        if let Err(error) = self.surface.frame_submitted() {
-            self.refuse(&error);
+        match self.surface.frame_submitted() {
+            Ok(Some(plain)) => self.plain = plain,
+            Ok(None) => {}
+            Err(error) => self.refuse(&error),
         }
+    }
+
+    /// Nobody will tell what became of the last picture.
+    fn lost(&mut self) {
+        self.shown();
+        self.plain = false;
     }
 
     fn refuse(&mut self, error: &dyn std::fmt::Display) {
@@ -451,7 +486,7 @@ impl Screen {
                 return Some(LOST);
             }
             tracing::warn!("the last picture for {} got lost", self.name);
-            self.shown();
+            self.lost();
         }
         let refusal = self.refusal.as_ref()?;
         let often = refusal.since.elapsed() < REFUSAL;
@@ -501,7 +536,7 @@ impl Screen {
             frame.with_context(|gl| app.scene.present_from_top(gl, self.id))?;
             frame.finish()?
         };
-        Ok(self.surface.queue_buffer(Some(done), None, ())?)
+        Ok(self.surface.queue_buffer(Some(done), None, app.plain)?)
     }
 }
 

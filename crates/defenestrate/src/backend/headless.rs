@@ -38,6 +38,8 @@ pub enum Step {
     Room(PathBuf),
     /// Hold a key down for this long.
     Key(u32, Duration),
+    /// Hold the first key and tap the second.
+    Chord(u32, u32),
     Type(String),
     Look(f64, f64),
     /// Wheel notches, down.
@@ -109,6 +111,7 @@ impl FromStr for Step {
             ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
             ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
+            ("chord", [held, name]) => Step::Chord(named_key(held)?, named_key(name)?),
             ("type", [_, ..]) => Step::Type(rest.to_owned()),
             ("look", [x, y]) => Step::Look(x.parse()?, y.parse()?),
             ("click", []) => Step::Click { shift: false },
@@ -201,6 +204,16 @@ impl Stage<'_> {
                 }
             }
             Step::Key(code, time) => self.press(*code, *time)?,
+            Step::Chord(held, code) => {
+                let set = |stage: &mut Self, pressed| {
+                    let code = *held;
+                    stage.app.input(Event::Key { code, pressed });
+                };
+                set(self, true);
+                // No picture yet, so that the next is the first.
+                self.press(*code, Duration::ZERO)?;
+                set(self, false);
+            }
             Step::Type(text) => {
                 for c in text.chars() {
                     let (code, shift) = key_for(c).with_context(|| format!("no key for {c:?}"))?;

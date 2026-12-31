@@ -516,10 +516,6 @@ impl App {
     /// Move on what is in the air. Call every frame.
     pub fn fly(&mut self, dt: f32) {
         self.flights.retain_mut(|(flight, _)| flight.advance(dt));
-        if self.packing() {
-            // Then it is not only about this one window.
-            return;
-        }
         let late = |w: &&AppWindow| w.thrown.is_some_and(|at| at.elapsed() > PATIENCE);
         let late: Vec<Id> = self.windows.iter().filter(late).map(|w| w.id).collect();
         for id in late {

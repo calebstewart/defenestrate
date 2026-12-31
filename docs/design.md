@@ -83,14 +83,16 @@ Your home directory is a normal room with a bedroom built onto the back, 4 m
 longer than any other. The front part is unchanged, and only the two window
 spots on the back wall move. The furniture stays clear of every window spot and
 of your view of it. Each way out means one thing: the bed is for sleeping, the
-front door logs out, and the window and the red button shut down.
+front door logs out, the key beside it locks, and the window and the red button
+shut down.
 
 - **The bed** has its headboard against the right-hand wall and a nightstand on
   each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
   the lights go down. Esc or the release key gets you up. For now sleeping only
   pretends: the lights go out and you wake up.
 - **The window** stands open, with curtains, two steps up to it and a sign.
-- **The red button** is in the foyer, beside the front door.
+- **The red button** is in the foyer, beside the front door. **The key** hangs on
+  the door's other side.
 - **The dresser and the desk**, with a CRT computer and a chair, stand opposite.
   They do nothing yet.
 - **The foyer** is a small hall behind the room, through a wide arch. The front
@@ -98,10 +100,45 @@ front door logs out, and the window and the red button shut down.
   lift, coming down in it brings you out here.
 - With no directory named, you start just inside the front door.
 
-Logging out quits Defenestrate. The picture fades to daylight for two seconds,
-and stepping back in that time means you stay. Then every app is asked to close.
-One that does not, say because of unsaved work, keeps you in and is named along
-with its room.
+### Leaving: lock or log out
+
+Chosen from a fifth mock-up, on 2026-12-30.
+
+Both take you out to the porch, where you see your own front door shut and a
+light behind its frosted glass. **Light on means your apps are still running.**
+
+- **The key** hangs on a hook beside the door. Click it and it locks the door
+  behind you, which takes two seconds. Until then Esc or the release key takes
+  you back in without a password. S does not, since a password may start with it.
+  Typing ends the wait and counts. Nothing is closed.
+- **The release key and L** lock from any room, whatever you are doing, at once
+  and with no way back: that is for when you walk away.
+- The key is blank. Each character of your password cuts a tooth. Enter puts it
+  in the lock, where it turns, and the door opens. A wrong one rattles and comes
+  out blank. Esc starts over.
+- You come back to exactly where you were: the room, the spot, the window you
+  typed in or carried, and halfway through a door if that is where you were.
+- **The door** logs out, clicked or walked into. The key locks it behind you,
+  which takes two seconds. S, Esc or the release key stops it, and you go back
+  in. After that every app is asked to close, and the light goes off when the
+  last one has. The picture fades to daylight and Defenestrate quits.
+- An app that does not close, say because of unsaved work, keeps you in and is
+  named along with its room.
+
+The porch gives nothing away:
+
+- The room and its windows are not drawn at all. The glow is always the same.
+- The first picture after locking is plain dark. Only then does the porch appear.
+- The teeth have the same depths whatever you type. There is room for ten, so
+  nobody can count a longer password.
+- There is no way to log out from it, or a passer-by could close your work.
+
+For now the lock only pretends. Any character opens it, and the screen says so,
+to keep people from typing a real password. What you type is counted, never kept.
+
+Not chosen: signs that hang down when you click the door, which take two clicks
+for either; dots on a card, which is a text box on a door; and a blurred room
+behind the glass, which could show what is on your screen.
 
 ### Shutting down
 
@@ -221,7 +258,8 @@ mid-room.
 
 - What Defenestrate still needs before it can run on its own: a way to open apps
   other than terminals, to find a window in another room, to go to a directory
-  by name, notifications, a clock and other status, and locking.
+  by name, notifications, a clock and other status, and a lock that checks
+  passwords.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
 - What to show when a new window opens in a spot behind you.

@@ -16,7 +16,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
-and its furniture, the jump out of its window, where a portal fits, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code
+and its furniture, the jump out of its window, the porch and its key, where a portal fits, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
 
 `crates/defenestrate` is the program:
@@ -25,7 +25,8 @@ that changes files.
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `gun.rs`: the portal gun, and its portal
-- `home.rs`: the bed, and logging out
+- `home.rs`: the bed
+- `lock.rs`: the porch, where you are when locked out or logging out
 - `shutdown.rs`: the way out of the window, and the red button
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
@@ -97,10 +98,17 @@ arch, is all that can hide something from the crosshair (`Room::in_sight`).
 The gun's portal belongs to the program, not to a directory: rooms are rebuilt
 from the disk, and it is not on the disk. Only one is open at a time.
 
+The porch is a scene of its own (`world/src/porch.rs`, `render/porch.rs`). While
+you are out there `App::outside` holds, the frame leaves out the room, and nothing
+in the room moves on: focus, trips and what you carry stay as they are, which is
+how you find them again. No app gets keys, clicks or requests to draw. Anything
+new that gives an app the keyboard must ask `outside` first.
+
 Logging out sends every window a normal close request and quits once none are
 left. An app that has not closed within a few seconds keeps you in. The bed, the
 window and the red button contain no code that suspends or shuts down anything,
-and do not ask apps to close. That belongs with a real session.
+and do not ask apps to close. The lock checks nothing, and protects nothing while
+nested in another desktop. All that belongs with a real session.
 
 Other rooms have a view painted on the wall. The home room's window is a hole,
 with a sky, a lawn and the outside of the building behind it
@@ -116,5 +124,5 @@ moves the camera (`world/src/jump.rs`).
    cabinet, and rooms that follow changes on disk.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
-   and shutting down, which only pretends
+   shutting down and locking, of which the last three only pretend
 7. Later: a real session: monitors and input devices, a login entry, a NixOS module

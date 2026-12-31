@@ -108,13 +108,14 @@ impl Host {
     }
 
     fn set_title(&mut self) {
+        let name = match self.room.as_str() {
+            "" => "Defenestrate".to_owned(),
+            room => format!("{room} - Defenestrate"),
+        };
         self.window.set_title(&if self.captured {
-            format!(
-                "{} - Defenestrate (tap {} to get the mouse back)",
-                self.room, self.release_key
-            )
+            format!("{name} (tap {} to get the mouse back)", self.release_key)
         } else {
-            format!("{} - Defenestrate (click to look around)", self.room)
+            format!("{name} (click to look around)")
         });
     }
 
@@ -262,7 +263,12 @@ pub fn run(
             if app.quit {
                 break;
             }
-            let room = pretty(&app.room.path);
+            // The desktop around this one shows it to anybody.
+            let room = if app.outside() {
+                String::new()
+            } else {
+                pretty(&app.room.path)
+            };
             if host.room != room {
                 host.room = room;
                 host.set_title();

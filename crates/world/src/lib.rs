@@ -15,6 +15,7 @@ pub mod gun;
 pub mod home;
 pub mod jump;
 pub mod lift;
+pub mod porch;
 pub mod room;
 pub mod scan;
 pub mod travel;

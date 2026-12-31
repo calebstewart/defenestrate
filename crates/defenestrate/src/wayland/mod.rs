@@ -218,8 +218,8 @@ impl XdgShellHandler for App {
         let root = find_popup_root_surface(&kind).ok();
         let Some(root) = root.filter(|root| {
             // Only of the window you are using.
-            self.focused()
-                .is_some_and(|w| w.toplevel().wl_surface() == root)
+            let yours = |w: &crate::windows::AppWindow| w.toplevel().wl_surface() == root;
+            !self.outside() && self.focused().is_some_and(yours)
         }) else {
             popup.send_popup_done();
             return;

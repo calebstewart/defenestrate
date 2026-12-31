@@ -7,6 +7,7 @@ mod gun;
 mod home;
 mod input;
 mod lift;
+mod lock;
 mod render;
 mod shutdown;
 mod wayland;
@@ -265,7 +266,7 @@ fn start(
         bolt: None,
         kick: 0.0,
         rest: home::Rest::default(),
-        leaving: None,
+        porch: lock::Porch::default(),
         shutdown: shutdown::Shutdown::default(),
         quit: false,
         terminal: setup.terminal,

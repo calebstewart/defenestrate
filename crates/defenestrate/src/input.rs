@@ -27,6 +27,7 @@ const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
 const KEY_S: u32 = 31;
+const KEY_L: u32 = 38;
 const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
 const KEY_UP: u32 = 103;
@@ -61,6 +62,9 @@ pub struct Held {
     keys: HashSet<u32>,
     /// Mouse buttons an app has seen go down.
     sent: HashSet<u32>,
+    /// Keys that went down on the porch, or took you there. No app hears of
+    /// them, even when they come up.
+    kept: HashSet<u32>,
     release_key: ReleaseKey,
     /// The release key went down, and nothing else has been touched since.
     tapping: bool,
@@ -71,6 +75,7 @@ impl Held {
         Held {
             keys: HashSet::new(),
             sent: HashSet::new(),
+            kept: HashSet::new(),
             release_key,
             tapping: false,
         }
@@ -86,6 +91,16 @@ impl Held {
             self.keys.remove(&code);
         }
         tapped
+    }
+
+    /// Whether this key locks: L with the release key held down.
+    fn locks(&self, code: u32) -> bool {
+        code == KEY_L && self.keys.iter().any(|held| self.release_key.matches(*held))
+    }
+
+    /// Forget the keys that walk.
+    pub fn let_go(&mut self) {
+        self.keys.clear();
     }
 
     /// Ahead and right, each -1, 0 or 1. By position, so WASD works on any
@@ -141,7 +156,19 @@ impl App {
         } else {
             KeyState::Released
         };
-        let forward = self.focused().is_some();
+        // Before anything else, whatever you are doing.
+        let locking = pressed && self.held.locks(code);
+        if locking {
+            self.lock();
+        }
+        let outside = self.outside();
+        let kept = if pressed && outside {
+            self.held.kept.insert(code);
+            true
+        } else {
+            self.held.kept.remove(&code)
+        };
+        let forward = self.focused().is_some() && !outside && !kept;
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
         let boarding = self.focus.on() == Some(&Subject::Board);
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
@@ -167,7 +194,14 @@ impl App {
         );
         let resting = self.focus.on() == Some(&Subject::Bed);
         let climbing = self.focus.on() == Some(&Subject::Sill);
-        if self.asleep() || self.ending() {
+        if outside {
+            let types = typed.flatten().is_some_and(|c| !c.is_control());
+            if tapped {
+                self.porch_release();
+            } else if pressed && !locking {
+                self.porch_key(code, types);
+            }
+        } else if self.asleep() || self.ending() {
             // Not now.
         } else if tapped {
             if forward || browsing || boarding || resting || climbing {
@@ -211,7 +245,9 @@ impl App {
     }
 
     fn motion(&mut self, x: f64, y: f64) {
-        if let Some(window) = self.focused() {
+        if self.outside() {
+            // There is nothing to point at.
+        } else if let Some(window) = self.focused() {
             let pixels = window.pixels() * self.scale as f32;
             let moved = self.cursor + vec2(x as f32, y as f32) / pixels;
             let (from, to) = self.mouse_limits();
@@ -236,7 +272,7 @@ impl App {
 
     /// Tell the focused window where the mouse is.
     pub fn point(&mut self) {
-        let Some(window) = self.focused() else {
+        let Some(window) = self.focused().filter(|_| !self.outside()) else {
             return;
         };
         let geometry = window.window.geometry().to_f64();
@@ -278,6 +314,9 @@ impl App {
 
     fn button(&mut self, code: u32, pressed: bool) {
         self.held.tapping = false;
+        if pressed && self.outside() {
+            return;
+        }
         // Between a window and its dialogs, a click moves the keyboard too.
         if pressed
             && self.menu_ended()
@@ -336,6 +375,7 @@ impl App {
                     None => self.climb_out(),
                 },
                 Some(Aimed::Button) => self.press_button(),
+                Some(Aimed::Key) => self.take_key(),
                 None if self.carrying().is_some() => self.put_down(),
                 None => {}
             }
@@ -343,6 +383,9 @@ impl App {
     }
 
     fn scroll(&mut self, x: f64, y: f64) {
+        if self.outside() {
+            return;
+        }
         if self.focus.on() == Some(&Subject::Cabinet) {
             self.flick((-y * 3.0).round() as i32);
             return;
@@ -386,6 +429,10 @@ impl App {
             self.focus.snap(Subject::Window(id), &self.camera, view);
         }
         self.cursor = uv.min(Vec2::splat(0.9999));
+        if self.outside() {
+            // It gets them when you come back in.
+            return;
+        }
         let keyboard = self.keyboard.clone();
         keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         self.point();
@@ -412,6 +459,12 @@ impl App {
         self.dismiss_menus();
         self.leave();
         self.focus.release(&self.camera);
+        self.silence();
+        self.stale = true;
+    }
+
+    /// Take the keyboard and the mouse away from whichever app has them.
+    pub fn silence(&mut self) {
         let keyboard = self.keyboard.clone();
         keyboard.set_focus(self, None, SERIAL_COUNTER.next_serial());
         let event = MotionEvent {
@@ -422,7 +475,6 @@ impl App {
         let pointer = self.pointer.clone();
         pointer.motion(self, None, &event);
         pointer.frame(self);
-        self.stale = true;
     }
 }
 
@@ -441,6 +493,17 @@ mod tests {
         held.key(46, true);
         held.key(46, false);
         assert!(!held.key(97, false));
+    }
+
+    #[test]
+    fn the_release_key_and_l_lock() {
+        let mut held = Held::new(ReleaseKey::RightCtrl);
+        assert!(!held.locks(KEY_L));
+        held.key(97, true);
+        assert!(held.locks(KEY_L) && !held.locks(KEY_T));
+        held.key(KEY_L, true);
+        assert!(!held.key(97, false), "that was no tap");
+        assert!(!held.locks(KEY_L));
     }
 
     #[test]

@@ -28,6 +28,9 @@ fn run_from(room: Option<&Path>, home: Option<&Path>, extra: &[&str], steps: &st
     if let Some(home) = home {
         command.env("HOME", home);
     }
+    // There are only so many names for sockets in one directory.
+    let sockets = tempfile::tempdir().unwrap();
+    command.env("XDG_RUNTIME_DIR", sockets.path());
     let output = command
         .args(room)
         .args(["--headless", "--size", &format!("{}x{}", SIZE.0, SIZE.1)])
@@ -777,4 +780,212 @@ fn throwing_a_window_out_at_home_shuts_nothing_down() {
     let asked = log.iter().filter(|l| *l == "asked to close Window");
     assert_eq!(asked.count(), 1);
     assert!(lawn(&shot) > 0.25, "you are not at the window");
+}
+
+/// From the entrance of the home room.
+const AT_THE_KEY: &str = "look 1289 28";
+const LOCK: &str = "chord right-ctrl l";
+/// Long enough for the key to turn, the door to open and the light to clear.
+const UNLOCK: &str = "type x; key enter; wait 2200";
+
+fn same(a: &Path, b: &Path) -> bool {
+    Picture::open(a).0 == Picture::open(b).0
+}
+
+/// In the middle of typing. The very next picture shows nothing at all, no key
+/// gets through, and afterwards the window has the keyboard again.
+#[test]
+fn locks_while_you_type_and_gives_it_all_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 3000; type a; screenshot {};
+         {LOCK}; screenshot {}; wait 600; click; look 50 50; type hunter2; wait 300;
+         screenshot {}; key esc; {UNLOCK}; screenshot {}; type b; wait 200; windows 1",
+        shot("before.png").display(),
+        shot("first.png").display(),
+        shot("locked.png").display(),
+        shot("after.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    let first = Picture::open(&shot("first.png")).0;
+    let plain = first.chunks(4).all(|p| p == &first[..4]);
+    assert!(plain, "the first picture shows something");
+    let window = |name| Picture::open(&shot(name)).share(is_blue);
+    assert_eq!(window("locked.png"), 0.0);
+    assert!(window("before.png") > 0.1, "no window to come back to");
+    assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    // The release key goes down before anyone can know what it is for.
+    assert_eq!(
+        keys,
+        [
+            "key 30 on Some(Window)",
+            "key 97 on Some(Window)",
+            "key 48 on Some(Window)",
+        ]
+    );
+}
+
+/// The porch gives nothing away: not what is open, nor where you are, nor what
+/// you type, nor how long that is once the key is full.
+#[test]
+fn the_porch_looks_the_same_to_everyone() {
+    let shoot = |tmp: &Path, name: &str, app: bool, typed: &str| {
+        let steps = format!(
+            "wait 300; {LOCK}; wait 500; type {typed}; wait 300; screenshot {}",
+            tmp.join(name).display()
+        );
+        if app {
+            let steps = format!("windows 1; look -90 0; click; {steps}");
+            with_little_app(tmp, false, &steps).is_some()
+        } else {
+            run(tmp, &["--no-terminal"], &steps)
+        }
+    };
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fs::create_dir(b.path().join("secret plans")).unwrap();
+    let (one, two) = std::thread::scope(|scope| {
+        let one = scope.spawn(|| shoot(a.path(), "one.png", true, "correct horse"));
+        let two = scope.spawn(|| shoot(b.path(), "two.png", false, "0123456789"));
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    if one && two {
+        let (one, two) = (a.path().join("one.png"), b.path().join("two.png"));
+        assert!(same(&one, &two));
+    }
+}
+
+/// Enter with nothing typed rattles the key and leaves you out.
+#[test]
+fn a_blank_key_opens_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; {LOCK}; wait 500; screenshot {}; key enter; wait 500; screenshot {};
+         wait 1500; screenshot {}; {UNLOCK}; screenshot {}",
+        shot("locked.png").display(),
+        shot("rattling.png").display(),
+        shot("still.png").display(),
+        shot("inside.png").display(),
+    );
+    if !run(tmp.path(), &["--no-terminal"], &steps) {
+        return;
+    }
+    assert!(!same(&shot("locked.png"), &shot("rattling.png")));
+    assert!(same(&shot("locked.png"), &shot("still.png")));
+    assert!(!same(&shot("locked.png"), &shot("inside.png")));
+}
+
+/// The key beside the door locks, whatever is in your hands, and closes
+/// nothing. Halfway through a door the hotkey does too, and you go on after.
+#[test]
+fn locks_with_your_hands_full_and_on_the_way() {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let steps = format!(
+                "windows 1; wait 300; look -59 0; key e; look 59 0; {AT_THE_KEY}; wait 3000;
+                 screenshot {}; click; wait 500; screenshot {}; {UNLOCK}; wait 500;
+                 screenshot {}; windows 1",
+                shot("before.png").display(),
+                shot("locked.png").display(),
+                shot("after.png").display(),
+            );
+            let home = Some("room");
+            let Some(log) = with_little_app_and_home(tmp.path(), home, false, &steps) else {
+                return;
+            };
+            let held = |name| Picture::open(&shot(name)).share(is_blue);
+            assert!(held("before.png") > 0.05, "nothing in your hands");
+            assert_eq!(held("locked.png"), 0.0);
+            assert!((held("before.png") - held("after.png")).abs() < 0.001);
+            assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+        });
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            fs::create_dir(tmp.path().join("a")).unwrap();
+            let steps = format!(
+                "wait 200; look -191 23; click; wait 100; {LOCK}; wait 1500; {UNLOCK}; room {}",
+                tmp.path().join("a").display()
+            );
+            run(tmp.path(), &["--no-terminal"], &steps);
+        });
+    });
+}
+
+/// Taking the key hides the room at once, but until it has turned you can go
+/// back in without a password. Not after that, nor after the hotkey.
+#[test]
+fn the_key_leaves_a_moment_to_think_again() {
+    let wood = |r: u8, g: u8, b: u8| r > 200 && r > g && g > b;
+    std::thread::scope(|scope| {
+        for (steps, inside) in [
+            ("click; wait 1000; key esc", true),
+            ("click; wait 1000; key right-ctrl", true),
+            ("click; wait 1000; key s", false),
+            ("click; wait 2400; key esc", false),
+            ("click; wait 500; chord right-ctrl l; key esc", false),
+            ("chord right-ctrl l; wait 500; key esc", false),
+            // The first character is not lost.
+            ("click; wait 500; type x; key enter", true),
+        ] {
+            scope.spawn(move || {
+                let tmp = tempfile::tempdir().unwrap();
+                let shot = |name: &str| tmp.path().join(name);
+                // Only the click comes before the first picture.
+                let (first, rest) = steps.split_once("; ").unwrap();
+                let steps = format!(
+                    "wait 200; {AT_THE_KEY}; {first}; screenshot {}; {rest}; wait 2500;
+                     screenshot {}",
+                    shot("first.png").display(),
+                    shot("end.png").display()
+                );
+                let home = Some(tmp.path());
+                if !run_from(home, home, &["--no-terminal"], &steps) {
+                    return;
+                }
+                let first = Picture::open(&shot("first.png")).0;
+                let plain = first.chunks(4).all(|p| p == &first[..4]);
+                assert!(plain, "{rest}: the first picture shows something");
+                let seen = Picture::open(&shot("end.png")).share(wood);
+                assert_eq!(seen > 0.3, inside, "{rest}: {seen}");
+            });
+        }
+    });
+}
+
+/// While the key still turns you can go back in, and no app hears of it. The
+/// hotkey turns leaving into locking.
+#[test]
+fn turning_back_closes_nothing() {
+    const LEAVE: &str = "look 1428 0; click";
+    let shot = |tmp: &Path| tmp.join("inside.png");
+    std::thread::scope(|scope| {
+        for back in ["key esc", "key right-ctrl", "key s", "chord right-ctrl l"] {
+            scope.spawn(move || {
+                let tmp = tempfile::tempdir().unwrap();
+                let unlock = if back.starts_with("chord") {
+                    UNLOCK
+                } else {
+                    "wait 1"
+                };
+                let steps = format!(
+                    "windows 1; wait 300; {LEAVE}; wait 1000; {back}; wait 2500; {unlock};
+                     screenshot {}; windows 1",
+                    shot(tmp.path()).display()
+                );
+                let home = Some("room");
+                let log = with_little_app_and_home(tmp.path(), home, false, &steps);
+                let Some(log) = log else { return };
+                assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+                let wood = |r: u8, g: u8, b: u8| r > 200 && r > g && g > b;
+                let inside = Picture::open(&shot(tmp.path())).share(wood);
+                assert!(inside > 0.3, "after {back} you are not back in: {inside}");
+            });
+        }
+    });
 }

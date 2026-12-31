@@ -6,6 +6,7 @@ pub mod home;
 pub mod lift;
 pub mod mesh;
 mod outdoors;
+pub mod porch;
 pub mod surface;
 pub mod text;
 
@@ -136,6 +137,8 @@ impl Sign {
 /// Everything in a picture that is not the room itself.
 #[derive(Default)]
 pub struct Contents {
+    /// You are not in the room at all, so leave it out.
+    pub outside: bool,
     pub panes: Vec<Pane>,
     /// The farthest first.
     pub leaves: Vec<Leaf>,
@@ -386,7 +389,9 @@ impl Scene {
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
             self.set_view(gl, &view, true);
-            self.room.draw(gl);
+            if !contents.outside {
+                self.room.draw(gl);
+            }
 
             self.moving.upload(gl, &contents.props, glow::STREAM_DRAW);
             self.moving.draw(gl);

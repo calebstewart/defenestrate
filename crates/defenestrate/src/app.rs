@@ -3,13 +3,14 @@
 use crate::{
     files::Watch,
     gun::{Bolt, Gate},
-    home::{Leaving, Rest},
+    home::Rest,
     input::Held,
     lift::Holding,
+    lock::Porch,
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
         gun::End,
-        home::{bed_outline, button_label, window_label},
+        home::{bed_outline, button_label, key_label, window_label},
         lift::grouped,
         mesh::Colour,
         surface,
@@ -29,7 +30,7 @@ use defenestrate_world::{
     focus::Focus,
     gun::Spot,
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
-    travel::{Exit, Journey},
+    travel::{Exit, Journey, Kind},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
@@ -74,6 +75,8 @@ pub enum Aimed {
     Outside,
     /// The one that shuts down.
     Button,
+    /// The one that locks.
+    Key,
     /// The portal you opened yourself.
     Gate,
     Bed,
@@ -134,7 +137,7 @@ pub struct App {
     /// How far the gun has jumped back: 1 just after a shot, 0 at rest.
     pub kick: f32,
     pub rest: Rest,
-    pub leaving: Option<Leaving>,
+    pub porch: Porch,
     pub shutdown: Shutdown,
     /// You have logged out. It is time to stop.
     pub quit: bool,
@@ -214,7 +217,7 @@ impl App {
 
     /// Whether keys and mouse move you about.
     pub fn walking(&self) -> bool {
-        self.focus.walking() && self.trip.is_none() && !self.packing() && !self.ending()
+        self.focus.walking() && self.trip.is_none() && !self.outside() && !self.ending()
     }
 
     pub fn aimed(&self) -> Option<Aimed> {
@@ -235,6 +238,9 @@ impl App {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
+        let key = self.room.home.as_ref().map(|home| home.key);
+        let hit = aim(&self.camera, key);
+        found.extend(hit.map(|hit| (hit.distance, Aimed::Key)));
         if !carrying {
             let button = self.room.home.as_ref().map(|home| home.button);
             let hit = aim(&self.camera, button);
@@ -294,6 +300,10 @@ impl App {
     }
 
     pub fn wants_redraw(&self) -> bool {
+        if self.outside() {
+            // The room stands still.
+            return self.stale || self.porch.moving();
+        }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
             || self.focus.gliding()
@@ -302,6 +312,7 @@ impl App {
             || self.flying()
             || self.shooting()
             || self.living()
+            || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
     }
@@ -312,6 +323,18 @@ impl App {
         let dt = self.last_frame.elapsed().as_secs_f32().min(0.05);
         self.last_frame = Instant::now();
         self.stale = false;
+        if self.outside() {
+            // Apps may come and go, but nothing else happens in there.
+            self.picture_windows()?;
+            let contents = self.porch_contents();
+            let gl = self.renderer.with_context(Arc::clone)?;
+            let view = defenestrate_world::porch::view();
+            self.scene.draw(&gl, self.view, &view, &contents)?;
+            // Only now, so that the first picture is plain dark.
+            self.wait_outside(dt);
+            return Ok(());
+        }
+        self.wait_outside(dt);
         let (at, room) = (self.camera.at, self.room.path.clone());
         self.move_along(dt)?;
         // The floor you covered, however you did, but not from room to room.
@@ -367,11 +390,7 @@ impl App {
             }
             return Ok(());
         }
-        if self.focus.advance(&mut self.camera, dt)
-            || !self.focus.walking()
-            || self.packing()
-            || self.ending()
-        {
+        if self.focus.advance(&mut self.camera, dt) || !self.focus.walking() || self.ending() {
             return Ok(());
         }
 
@@ -495,13 +514,23 @@ impl App {
                     contents.marks.push((home.button, Mark::Aimed));
                 }
             }
+            Some(Aimed::Key) => {
+                if let Some(home) = &self.room.home {
+                    contents.marks.push((home.key.raised(0.02), Mark::Aimed));
+                }
+            }
             _ => {}
         }
 
+        let leaving = match &aimed {
+            Some(Aimed::Key) => Some("Click to lock"),
+            Some(Aimed::Exit(exit)) if exit.kind == Kind::FrontDoor => Some("Click to log out"),
+            _ => None,
+        };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
         if self.walking() && self.carrying().is_some_and(|w| w.thrown.is_none()) {
             let hint = match aimed {
-                Some(Aimed::Exit(_) | Aimed::Gate) => None,
+                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
                 _ => {
                     let (_, place) = self.hanging_spot();
@@ -513,6 +542,7 @@ impl App {
         } else {
             caption = self.shutdown_hint(&aimed, caption);
         }
+        caption = caption.or(leaving.map(str::to_owned));
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);
             let ndc = self.camera.view_projection(size).project_point3(at);
@@ -534,23 +564,29 @@ impl App {
             // It would cover the board, which speaks for itself.
             caption = None;
         }
-        if let Some(farewell) = self.farewell() {
-            caption = Some(farewell.into());
+        if let Some(light) = self.dazzled() {
+            contents.veil = Some(light);
         }
         if let Some(caption) = caption {
-            let height = (size.y / 36.0).clamp(16.0, 64.0);
-            contents.captions.push(Sign {
-                text: Text::line(caption, height as u16, (size.x * 0.8) as u16),
-                centre: vec3(size.x / 2.0, size.y - height * 2.0, 0.0).round(),
-                before: 0.5,
-                right: Vec3::X,
-                down: Vec3::Y,
-                paper: cozy::INK,
-                ink: cozy::CREAM,
-                marker: cozy::INK,
-            });
+            contents.captions.push(self.caption(caption));
         }
         contents
+    }
+
+    /// Something to say at the bottom of the screen.
+    pub fn caption(&self, text: String) -> Sign {
+        let size = self.view_size();
+        let height = (size.y / 36.0).clamp(16.0, 64.0);
+        Sign {
+            text: Text::line(text, height as u16, (size.x * 0.8) as u16),
+            centre: vec3(size.x / 2.0, size.y - height * 2.0, 0.0).round(),
+            before: 0.5,
+            right: Vec3::X,
+            down: Vec3::Y,
+            paper: cozy::INK,
+            ink: cozy::CREAM,
+            marker: cozy::INK,
+        }
     }
 
     /// Names over the doors and portals near enough to read.
@@ -604,13 +640,14 @@ impl App {
             Some(Sign::hung(text, &over(&place), SIGN_DENSITY))
         });
         let down = self.room.home.iter().flat_map(|home| {
-            let label = |place: &Place, height| {
-                let text = Text::line("Shut down", height, (SIGN_WIDTH * SIGN_DENSITY) as u16);
+            let label = |what, place: &Place, height| {
+                let text = Text::line(what, height, (SIGN_WIDTH * SIGN_DENSITY) as u16);
                 Sign::hung(text, place, SIGN_DENSITY)
             };
             [
-                label(&window_label(&self.room.outside), 64),
-                label(&button_label(&home.button), 56),
+                label("Shut down", &window_label(&self.room.outside), 64),
+                label("Shut down", &button_label(&home.button), 56),
+                label("Lock", &key_label(&home.key), 56),
             ]
         });
         let ways = doors.chain(portals).chain(lift);
@@ -651,8 +688,10 @@ impl App {
     /// The frame is on its way to the screen: apps may draw their next.
     pub fn frame_done(&mut self) {
         let time = self.time();
-        // Apps in other rooms rest until you come back.
-        for window in self.here() {
+        // Apps in other rooms rest until you come back, as they all do while
+        // you are out.
+        let seen = self.here().filter(|_| !self.outside());
+        for window in seen {
             window
                 .window
                 .send_frame(&self.output, time, Some(Duration::ZERO), |_, _| {

@@ -22,8 +22,9 @@ const FOYER_WIDTH: f32 = 3.4;
 const FOYER_BACK: f32 = 12.2;
 /// Where along the foyer `../` and the portal face each other.
 const ASIDE: f32 = 10.6;
-const FRONT_DOOR: Vec2 = vec2(1.3, 2.34);
+pub(crate) const FRONT_DOOR: Vec2 = vec2(1.3, 2.34);
 const BUTTON: Vec2 = vec2(0.62, 0.62);
+const KEY: Vec2 = vec2(0.42, 0.74);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
@@ -34,6 +35,8 @@ pub struct Home {
     pub front_door: Place,
     /// Shuts down. On the front door's knob side, like a light switch.
     pub button: Place,
+    /// On a hook on the door's other side. It locks.
+    pub key: Place,
     /// Where the way back opens after you come home by portal.
     pub way_back: Place,
     pub furniture: Vec<Piece>,
@@ -99,6 +102,11 @@ impl Home {
                 centre: vec3(-1.24, 1.4, FOYER_BACK),
                 angle: PI,
                 size: BUTTON,
+            },
+            key: Place {
+                centre: vec3(1.2, 1.43, FOYER_BACK),
+                angle: PI,
+                size: KEY,
             },
             way_back: Place {
                 centre: vec3(half, PORTAL.y / 2.0 + 0.11, ASIDE),
@@ -371,6 +379,27 @@ mod tests {
             let places = room.exits().map(|e| e.place).chain([button]);
             let hit = aim(&camera, places).unwrap();
             assert_eq!(hit.index, room.exits().count());
+        }
+    }
+
+    #[test]
+    fn the_key_has_a_place_of_its_own() {
+        for room in kinds() {
+            let home = room.home.as_ref().unwrap();
+            let key = home.key;
+            let beside = (key.centre.x - home.front_door.centre.x).abs();
+            assert!(beside - (key.size.x + home.front_door.size.x) / 2.0 > 0.15);
+            let back = home.way_back;
+            assert!(key.centre.x + key.size.x / 2.0 < back.centre.x);
+            assert!(key.centre.z - back.centre.z > SIGN_WIDTH / 2.0 + 0.5);
+
+            // From where you come out of the portal, once you turn round.
+            let mut camera = home.in_foyer();
+            let to = key.centre - camera.at;
+            camera.look(to.x.atan2(-to.z), (to.y / to.with_y(0.0).length()).atan());
+            let others = room.exits().map(|e| e.place).chain([back, home.button]);
+            let hit = aim(&camera, others.chain([key])).unwrap();
+            assert_eq!(hit.index, room.exits().count() + 2);
         }
     }
 

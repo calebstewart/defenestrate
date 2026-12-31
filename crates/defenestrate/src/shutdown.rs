@@ -90,15 +90,12 @@ impl App {
     }
 
     fn end(&mut self, way: Way) {
-        // You cannot leave by the front door as well.
-        self.leaving = None;
         self.notice = None;
         self.shutdown.ending = Some(Ending { way, time: 0.0 });
     }
 
     pub fn climb_out(&mut self) {
         let view = on_sill(&self.room.outside);
-        self.leaving = None;
         self.focus.snap(Subject::Sill, &self.camera, view);
         self.shutdown.climbed = Some(Instant::now());
     }

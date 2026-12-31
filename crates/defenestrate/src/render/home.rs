@@ -4,15 +4,18 @@ use super::{
     Sign,
     cozy::{self, CREAM, FRAME, HIGHLIGHT, INK, WHITE},
     mesh::{Colour, Mesh, rgb},
+    porch::key as draw_key,
     text::Text,
 };
 use defenestrate_world::{
     home::{Choice, Home, Kind, Piece},
+    porch::Key,
     room::{Area, Place},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::FRAC_PI_2;
 
+pub const RED: Colour = rgb(0xa63d2f);
 const WOOD: Colour = rgb(0x8a5636);
 const LINEN: Colour = rgb(0xfbf0dc);
 const BLANKET: Colour = rgb(0x3f7264);
@@ -22,6 +25,7 @@ const BRASS: Colour = rgb(0xf4c04e);
 pub fn home(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
     foyer(m, home, way_up);
     front_door(m, &home.front_door);
+    hook(m, &home.key);
     bedside_rug(m, &home.bed().floor);
     for piece in &home.furniture {
         match piece.kind {
@@ -83,9 +87,33 @@ fn foyer(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
 }
 
 fn front_door(m: &mut Mesh, place: &Place) {
-    const RED: Colour = rgb(0xa63d2f);
     cozy::door(m, place, RED);
     let leaf = place.raised(0.04);
+    fanlight(m, &leaf, rgb(0xbfe4f2), RED);
+    m.rect(
+        &leaf.raised(0.004),
+        vec2(0.36, 0.62),
+        vec2(0.64, 0.655),
+        BRASS,
+    );
+}
+
+/// The front door from outside, without what is on its knob side.
+pub fn front_door_leaf(m: &mut Mesh, leaf: &Place, glass: Colour) {
+    m.fill(leaf, RED);
+    let gleam = [Vec2::ZERO, vec2(0.9, 0.0), vec2(0.15, 1.0), vec2(0.0, 1.0)];
+    m.on(&leaf.raised(0.002), &gleam, Colour(0xffffff, 0.1));
+    fanlight(m, &leaf.raised(0.004), glass, RED);
+    m.rect(
+        &leaf.raised(0.006),
+        vec2(0.36, 0.62),
+        vec2(0.64, 0.655),
+        BRASS,
+    );
+}
+
+/// The window in the front door.
+pub fn fanlight(m: &mut Mesh, leaf: &Place, glass: Colour, bars: Colour) {
     let light = [
         vec2(0.12, 0.27),
         vec2(0.12, 0.17),
@@ -95,10 +123,34 @@ fn front_door(m: &mut Mesh, place: &Place) {
         vec2(0.88, 0.17),
         vec2(0.88, 0.27),
     ];
-    m.on(&leaf, &light, rgb(0xbfe4f2));
+    m.on(leaf, &light, glass);
     let bar = leaf.raised(0.004);
-    m.rect(&bar, vec2(0.485, 0.05), vec2(0.515, 0.27), RED);
-    m.rect(&bar, vec2(0.36, 0.62), vec2(0.64, 0.655), BRASS);
+    m.rect(&bar, vec2(0.485, 0.05), vec2(0.515, 0.27), bars);
+}
+
+/// Where the key hangs. It is blank until you type.
+fn hook(m: &mut Mesh, place: &Place) {
+    const SCALE: f32 = 0.7;
+    let top = place.point(vec2(0.5, 0.0));
+    let board = Place {
+        centre: top - Vec3::Y * 0.05,
+        size: vec2(place.size.x, 0.1),
+        ..*place
+    };
+    m.slab(&board, 0.03, WOOD);
+    let bow = top - Vec3::Y * 0.2 + place.normal() * 0.06;
+    let key = Key {
+        bow,
+        tip: Vec3::NEG_Y,
+        up: place.right(),
+    };
+    draw_key(m, &key, SCALE, 0);
+    // Through the hole in its bow.
+    let hang = bow + Vec3::Y * 0.045;
+    let wall = hang - place.normal() * 0.05;
+    m.bar(wall, hang + place.normal() * 0.03, 0.022, rgb(0x5d5d60));
+    let end = hang + place.normal() * 0.03;
+    m.bar(end, end + Vec3::Y * 0.04, 0.022, rgb(0x5d5d60));
 }
 
 fn bedside_rug(m: &mut Mesh, bed: &Area) {
@@ -344,6 +396,13 @@ pub fn button_label(button: &Place) -> Place {
     label
 }
 
+/// The same for the key.
+pub fn key_label(key: &Place) -> Place {
+    let mut label = key.raised(0.03);
+    label.centre.y -= 0.57;
+    label
+}
+
 /// The home room's window, wide open: frame, sashes, curtains and sign.
 pub fn open_window(m: &mut Mesh, window: &Place) {
     const DEEP: f32 = 0.12;
@@ -410,21 +469,21 @@ pub fn open_window(m: &mut Mesh, window: &Place) {
     for i in 0..4 {
         m.bar(corners[i], corners[(i + 1) % 4], 0.012, INK);
     }
-    const RED: Colour = rgb(0xd8402c);
+    const FIGURE: Colour = rgb(0xd8402c);
     for (a, b) in [
         ((-0.03, 0.035), (0.06, -0.015)),
         ((-0.03, 0.035), (-0.1, 0.06)),
         ((-0.03, 0.035), (-0.09, 0.005)),
         ((0.05, -0.01), (0.1, 0.02)),
     ] {
-        m.bar(at(a.0, a.1), at(b.0, b.1), 0.02, RED);
+        m.bar(at(a.0, a.1), at(b.0, b.1), 0.02, FIGURE);
     }
     let head = Place {
         centre: at(0.095, -0.05),
         size: Vec2::splat(0.045),
         ..*window
     };
-    m.ellipse(&head.raised(0.01), Vec2::splat(0.5), Vec2::ONE, RED);
+    m.ellipse(&head.raised(0.01), Vec2::splat(0.5), Vec2::ONE, FIGURE);
 
     // The sashes, swung outwards. Last, for the glass.
     for side in [-1.0f32, 1.0] {

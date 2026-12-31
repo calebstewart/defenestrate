@@ -319,6 +319,14 @@ pub fn open_drawer(
         };
         m.cuboid(&wall, 0.02, rgb(0xa8432f));
     }
+    // The floor's top is just above the ends of the walls and the folders, and
+    // its sides are inside the walls, so that no two faces are level.
+    let floor = Place {
+        centre: mid - Vec3::Y * (DRAWER / 2.0 - 0.02),
+        size: vec2(width - 0.02, 0.02),
+        ..front
+    };
+    m.cuboid(&floor, out, rgb(0x7d3022));
     let face = Place {
         centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
         size: vec2(width, DRAWER),

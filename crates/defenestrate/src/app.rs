@@ -32,11 +32,12 @@ use defenestrate_world::{
     aim::{Hit, aim, along, onto},
     board::Board,
     cabinet::{Folder, REACH},
-    camera::{Camera, RUN},
+    camera::{Camera, EYE, RUN},
     carry::{Arms, Flight},
     focus::Focus,
     gun::Spot,
     hands::Hands,
+    hop::Hop,
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
 };
@@ -127,6 +128,7 @@ pub struct App {
     pub room: Room,
     pub camera: Camera,
     pub focus: Focus<Subject>,
+    pub hop: Hop,
     pub trip: Option<Journey>,
     pub watch: Watch,
     /// How many folders have been flicked past in the open drawer.
@@ -362,6 +364,7 @@ impl App {
         self.stale
             || self.focus.gliding()
             || self.trip.is_some()
+            || self.hop.in_air()
             || self.holding.is_some()
             || self.flying()
             || self.shooting()
@@ -400,7 +403,8 @@ impl App {
         self.move_along(dt)?;
         // The floor you covered, however you did, but not from room to room.
         let walked = if self.room.path == room {
-            (self.camera.at - at).length()
+            let moved = self.camera.at - at;
+            vec2(moved.x, moved.z).length()
         } else {
             0.0
         };
@@ -451,6 +455,7 @@ impl App {
 
         self.repeat_key();
         if let Some(mut trip) = self.trip.take() {
+            self.hop = Hop::default();
             if let Some(room) = trip.advance(dt) {
                 let from = self.room.path.clone();
                 self.enter(room, &from)?;
@@ -469,6 +474,13 @@ impl App {
             return Ok(());
         }
         let moved = self.focus.advance(&mut self.camera, dt);
+        if moved || self.focus.snapped() || self.trash.busy() {
+            // Something else moves you, and leaves you on the floor.
+            self.hop = Hop::default();
+        } else if self.hop.advance(dt) {
+            // Also while you type from where you stand.
+            self.camera.at.y = EYE + self.hop.height();
+        }
         if moved || !self.focus.walking() || self.ending() || self.trash.busy() {
             return Ok(());
         }

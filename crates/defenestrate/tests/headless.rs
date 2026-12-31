@@ -1140,6 +1140,44 @@ fn a_window_gets_tab_and_the_wheel() {
     assert!(log.iter().any(|l| l == "key 15 on Some(Window)"), "{log:?}");
 }
 
+/// Space takes you up and back to exactly where you stood, once however long
+/// you hold it, also if you look in the bag on the way. The name of the room has
+/// to go first, or the pictures differ in that.
+#[test]
+fn space_hops_and_lands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let room = tmp.path().join("room");
+    fs::create_dir_all(room.join("a")).unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 3500; screenshot {}; key space 200; screenshot {}; wait 600; screenshot {};
+         key space 1200; screenshot {};
+         key space 150; key tab; wait 700; key tab; wait 700; screenshot {}",
+        shot("before").display(),
+        shot("up").display(),
+        shot("after").display(),
+        shot("held").display(),
+        shot("bag").display(),
+    );
+    if !run(&room, &["--no-terminal"], &steps) {
+        return;
+    }
+    assert!(!same(&shot("before"), &shot("up")), "still on the floor");
+    for landed in ["after", "held", "bag"] {
+        assert!(same(&shot("before"), &shot(landed)), "{landed}");
+    }
+}
+
+#[test]
+fn a_window_gets_space() {
+    let tmp = tempfile::tempdir().unwrap();
+    let steps = "windows 1; wait 300; look -90 0; click; wait 500; key space; wait 100";
+    let Some(log) = with_little_app(tmp.path(), false, steps) else {
+        return;
+    };
+    assert!(log.iter().any(|l| l == "key 57 on Some(Window)"), "{log:?}");
+}
+
 /// The bag is a look down and back up, to exactly where you looked. What you
 /// take from it is in your hands.
 #[test]

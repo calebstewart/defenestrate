@@ -31,6 +31,8 @@ to directories. Only the kind that does not fit leaves the walls.
   behind you. Going up, you come out of the door you went down by.
 - The way back through a portal is not `../`, which leads to the parent of
   where you are now.
+- Space makes you hop, whatever you hold. It gets you over nothing and does
+  nothing else. Holding it down does not bounce.
 - A door you may not open, or a boarded portal, says so and stays shut.
 
 ### The lift

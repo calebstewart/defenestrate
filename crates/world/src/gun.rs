@@ -43,10 +43,7 @@ impl Spot {
     /// Your view just before you are through.
     pub fn before(&self, camera: &Camera) -> Camera {
         match self {
-            Spot::Wall(place) => Camera {
-                at: before(place).at.with_y(camera.at.y),
-                ..before(place)
-            },
+            Spot::Wall(place) => before(place),
             Spot::Floor(centre) => Camera {
                 at: *centre + Vec3::Y * 0.4,
                 yaw: camera.yaw,

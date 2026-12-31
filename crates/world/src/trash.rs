@@ -500,7 +500,7 @@ impl Shake {
             glide(&self.from, &lean, self.time / LEAN)
         } else {
             let back = (self.time - TURN) / (SHAKE - TURN - 0.03);
-            glide(&lean, &self.from, back)
+            glide(&lean, &self.from.landed(), back)
         }
     }
 

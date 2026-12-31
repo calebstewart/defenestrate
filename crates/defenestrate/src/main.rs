@@ -30,7 +30,8 @@ use app::App;
 use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
-    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, room::Room, scan::scan,
+    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop, room::Room,
+    scan::scan,
 };
 use disk::trash::Mounts;
 use glam::Vec2;
@@ -326,6 +327,7 @@ fn start(
         refused: None,
         notice: None,
         focus: Focus::default(),
+        hop: Hop::default(),
         cursor: Vec2::ZERO,
         held: setup.held,
         windows: Vec::new(),

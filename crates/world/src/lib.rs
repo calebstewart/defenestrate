@@ -17,6 +17,7 @@ pub mod focus;
 pub mod gun;
 pub mod hands;
 pub mod home;
+pub mod hop;
 pub mod jump;
 pub mod lift;
 pub mod machines;

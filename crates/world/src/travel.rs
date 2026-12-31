@@ -2,6 +2,7 @@
 
 use crate::{
     camera::{BODY, Camera, EYE, SPEED},
+    hop::HEIGHT,
     lift::Ride,
     room::{Look, Place, Room},
 };
@@ -136,18 +137,18 @@ pub struct Trip {
 
 impl Trip {
     pub fn new(camera: &Camera, exit: &Place, to: Room) -> Trip {
-        let mut door = before(exit);
-        door.at.y = camera.at.y;
-        Trip::towards(camera, door, to)
+        Trip::towards(camera, before(exit), to)
     }
 
     /// To where the view is `door`, and then on.
     pub fn towards(camera: &Camera, door: Camera, to: Room) -> Trip {
         let distance = (door.at - camera.at).length();
+        // In the middle of a hop you come down first, however near the door is.
+        let landing = (camera.at.y - EYE).clamp(0.0, HEIGHT) * 0.6;
         Trip {
             from: *camera,
             door,
-            walk: (distance / (SPEED * 2.5)).min(0.6),
+            walk: (distance / (SPEED * 2.5)).min(0.6).max(landing),
             time: 0.0,
             to: Some(to),
             landing: None,

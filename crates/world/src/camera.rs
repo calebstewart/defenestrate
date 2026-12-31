@@ -33,6 +33,14 @@ impl Camera {
         }
     }
 
+    /// The same view with your feet on the floor, and not in the middle of a hop.
+    pub(crate) fn landed(&self) -> Camera {
+        Camera {
+            at: self.at.with_y(EYE),
+            ..*self
+        }
+    }
+
     pub fn forward(&self) -> Vec3 {
         let flat = self.pitch.cos();
         vec3(

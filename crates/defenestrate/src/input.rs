@@ -32,6 +32,7 @@ const KEY_S: u32 = 31;
 const KEY_L: u32 = 38;
 const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
+const KEY_SPACE: u32 = 57;
 const KEY_UP: u32 = 103;
 const KEY_DOWN: u32 = 108;
 
@@ -247,6 +248,8 @@ impl App {
             if pressed {
                 self.floor_key(code);
             }
+        } else if pressed && code == KEY_SPACE && self.walking() {
+            self.hop.start();
         } else if pressed && self.walking() && self.trash.in_hand() {
             // Whatever else you do first takes the can back. Q does nothing, so
             // that nobody throws it out by mistake.

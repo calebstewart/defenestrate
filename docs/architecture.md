@@ -14,7 +14,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 
 ## Layout
 
-`crates/world` turns directories into rooms and handles walking, aiming, focus,
+`crates/world` turns directories into rooms and handles walking, hopping, aiming, focus,
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, what you hold and the bag it comes from, the Rolodex and which

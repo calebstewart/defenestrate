@@ -57,7 +57,7 @@ impl<W: PartialEq> Focus<W> {
     /// Glide to `view`, square to the window.
     pub fn snap(&mut self, subject: W, camera: &Camera, view: Camera) {
         self.subject = Some(subject);
-        self.back.get_or_insert(*camera);
+        self.back.get_or_insert(camera.landed());
         self.glide_to(camera, view);
     }
 
@@ -149,6 +149,18 @@ mod tests {
         settle(&mut focus, &mut camera);
         assert_eq!(camera, HERE);
         assert!(focus.walking());
+    }
+
+    #[test]
+    fn comes_back_to_the_floor_after_a_hop() {
+        let mut camera = HERE;
+        camera.at.y += 0.2;
+        let mut focus = Focus::default();
+        focus.snap(7, &camera, THERE);
+        settle(&mut focus, &mut camera);
+        focus.release(&camera);
+        settle(&mut focus, &mut camera);
+        assert_eq!(camera, HERE);
     }
 
     #[test]

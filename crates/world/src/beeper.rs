@@ -4,11 +4,8 @@
 //! Times are counted from any one moment, as long as it is always the same.
 //! Lengths are in the dots of its screen.
 
-use crate::{
-    camera::{Camera, HALF_WIDTH},
-    hands::basis,
-};
-use glam::{Vec2, Vec3, vec2};
+use crate::belt::{HIDDEN, Thing};
+use glam::{Vec2, vec2};
 use std::time::Duration;
 
 /// The letters that fit on its screen.
@@ -716,6 +713,11 @@ fn entity(text: &str) -> Option<(Option<char>, usize)> {
 
 /// How large it is.
 pub const SIZE: Vec2 = vec2(150.0, 102.0);
+/// The first thing on your belt.
+pub const THING: Thing = Thing {
+    size: SIZE,
+    along: 0.0,
+};
 /// Its screen, inside the glass: a letter and the gap beside it are six dots, and
 /// a line is nine.
 pub const SCREEN: (Vec2, Vec2) = (
@@ -732,28 +734,12 @@ pub const RED: Vec2 = vec2(40.0, 74.0);
 pub const KEY: Vec2 = vec2(22.0, 9.0);
 pub const PAD: Vec2 = vec2(88.0, 76.0);
 
-/// How far its top is above the bottom of the picture.
-pub const HIDDEN: f32 = -12.0;
 /// All you see of it most of the time: the edge with the small display.
 pub const TIP: f32 = 13.0;
 /// How far its light sticks out over its top.
 pub const LIGHT: f32 = 3.0;
 const TWO_LINES: f32 = 41.0;
 pub const ALL_LINES: f32 = 67.0;
-/// How far it moves in a second.
-const SPEED: f32 = 270.0;
-/// Beside the corner of the bag, for a picture 1280 wide.
-const LEFT: f32 = 285.0;
-/// How far away it is: too near to poke into a wall or anything you hold.
-const AWAY: f32 = 0.16;
-/// How much nearer each layer of it is.
-const LAYER: f32 = 0.0006;
-
-/// Move `level` on towards where it belongs.
-pub fn towards(level: f32, to: f32, dt: f32) -> f32 {
-    level + (to - level).clamp(-SPEED * dt, SPEED * dt)
-}
-
 /// The button there, if any.
 pub fn button_at(at: Vec2) -> Option<Button> {
     let within = |from: Vec2, size: Vec2| {
@@ -773,77 +759,9 @@ pub fn button_at(at: Vec2) -> Option<Button> {
     .find_map(|(there, button)| there.then_some(button))
 }
 
-/// Where it is in the picture. Its dots are whole pixels, so that its letters
-/// are sharp.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Sight {
-    camera: Camera,
-    view: Vec2,
-    /// Its top left, in pixels from that of the picture.
-    pub at: Vec2,
-    /// Pixels to a dot.
-    pub dot: f32,
-    turn: f32,
-}
-
-impl Sight {
-    /// On your belt, this far up.
-    pub fn belt(camera: &Camera, view: Vec2, level: f32, shaken: (f32, f32)) -> Sight {
-        let dot = belt_dot(view);
-        let left = LEFT * view.x / 1280.0 + shaken.0 * dot;
-        Sight {
-            camera: *camera,
-            view,
-            at: vec2(left, view.y - level * dot).round(),
-            dot,
-            turn: shaken.1,
-        }
-    }
-
-    /// In front of you, or on its way there: `up` runs from 0 to 1.
-    pub fn lifted(camera: &Camera, view: Vec2, up: f32) -> Sight {
-        let fits = view * vec2(0.62, 0.66) / SIZE;
-        let dot = fits.min_element().floor().max(2.0);
-        let up = up * up * (3.0 - 2.0 * up);
-        let middle = (view - SIZE * dot) / 2.0;
-        let below = view.y + 10.0 * dot;
-        let at = vec2(middle.x, below + (middle.y - below) * up);
-        Sight {
-            camera: *camera,
-            view,
-            at: at.round(),
-            dot,
-            turn: 0.0,
-        }
-    }
-
-    /// One of its dots, this many layers out towards you.
-    pub fn point(&self, dots: Vec2, layer: f32) -> Vec3 {
-        let middle = SIZE / 2.0;
-        let turned = middle + Vec2::from_angle(self.turn).rotate(dots - middle);
-        let at = (self.at + turned * self.dot) / self.view * 2.0 - 1.0;
-        let [right, up, ahead] = basis(&self.camera);
-        let high = HALF_WIDTH * self.view.y / self.view.x;
-        let ray = ahead + right * at.x * HALF_WIDTH - up * at.y * high;
-        self.camera.at + ray * (AWAY - LAYER * layer)
-    }
-
-    /// The dot at this place in the picture.
-    pub fn dot_at(&self, pixel: Vec2) -> Vec2 {
-        (pixel - self.at) / self.dot
-    }
-}
-
-/// Pixels to a dot while it is on your belt.
-pub fn belt_dot(view: Vec2) -> f32 {
-    (view.x / 640.0).round().max(2.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::camera::BODY as ROOM;
-    use glam::vec3;
 
     fn message(id: u32, body: &str) -> Message {
         Message {
@@ -1153,37 +1071,8 @@ mod tests {
     }
 
     #[test]
-    fn its_dots_are_pixels_wherever_you_look() {
-        for (x, y) in [
-            (1280.0, 800.0),
-            (1920.0, 1080.0),
-            (801.0, 533.0),
-            (3440.0, 1440.0),
-        ] {
-            let view = vec2(x, y);
-            let camera = Camera {
-                at: vec3(1.0, 1.65, -2.0),
-                yaw: 4.0,
-                pitch: 1.2,
-            };
-            let belt = Sight::belt(&camera, view, ALL_LINES, (0.0, 0.0));
-            for sight in [belt, Sight::lifted(&camera, view, 1.0)] {
-                assert!(sight.dot >= 2.0 && sight.dot.fract() == 0.0);
-                for (dots, layer) in [(SCREEN.0, 0.0), (SCREEN.0 + SCREEN.1, 9.0)] {
-                    let at = sight.point(dots, layer);
-                    assert!(at.distance(camera.at) < ROOM);
-                    let ndc = camera.view_projection(view).project_point3(at);
-                    let pixel = vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * view;
-                    assert!((pixel - pixel.round()).length() < 0.02, "{pixel}");
-                    assert!((sight.dot_at(pixel) - dots).length() < 0.02);
-                }
-            }
-            let screen = belt.at.y + (SCREEN.0.y + SCREEN.1.y) * belt.dot;
-            assert!(screen < y, "all four lines show");
-            let lifted = Sight::lifted(&camera, view, 1.0);
-            let end = lifted.at + SIZE * lifted.dot;
-            assert!(lifted.at.cmpgt(Vec2::ZERO).all() && end.cmplt(view).all());
-        }
+    fn all_four_lines_show_as_it_comes_up() {
+        assert!(SCREEN.0.y + SCREEN.1.y < ALL_LINES);
     }
 
     #[test]

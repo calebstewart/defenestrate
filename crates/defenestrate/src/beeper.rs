@@ -15,9 +15,10 @@ use crate::{
 use anyhow::{Result, anyhow};
 use defenestrate_world::{
     beeper::{
-        ALL_LINES, Beeper, Button, Choice, HIDDEN, LIGHT, Message, Pressed, SCREEN, Sight, Space,
-        TIP, TOP, button_at, towards,
+        ALL_LINES, Beeper, Button, Choice, LIGHT, Message, Pressed, SCREEN, Space, THING, TIP, TOP,
+        button_at,
     },
+    belt::{HIDDEN, Sight, belt_dot, towards},
     camera::{Camera, EYE},
     hands::Item,
     room::{Place, Quad, Room},
@@ -568,7 +569,7 @@ impl App {
             Some(Subject::Beeper) => Space::None,
             Some(Subject::Window(_)) => {
                 let view = self.view_size();
-                let dot = defenestrate_world::beeper::belt_dot(view);
+                let dot = belt_dot(view);
                 let below = self.below_window();
                 let fits = |level: f32| {
                     let high = (level * dot + AIR) * 1280.0 / view.x;
@@ -595,7 +596,7 @@ impl App {
     }
 
     fn lifted_beeper(&self) -> Sight {
-        Sight::lifted(&self.camera, self.view_size(), self.belt.up)
+        Sight::lifted(&self.camera, self.view_size(), &THING, self.belt.up)
     }
 
     /// Move it on by `dt` seconds.
@@ -636,11 +637,17 @@ impl App {
             || (shown && belt.lit != belt.beeper.light(now))
     }
 
-    /// How much of the picture it takes up from below, in pixels, so that captions
-    /// can stay clear of it. Its light counts too.
-    pub fn beeper_above(&self) -> f32 {
-        let dot = defenestrate_world::beeper::belt_dot(self.view_size());
-        (self.belt.level + LIGHT).max(0.0) * dot
+    /// How much of the picture the things on your belt take up from below, in pixels,
+    /// so that captions can stay clear of them. The beeper's light counts too. On the
+    /// porch there is only the Walkman.
+    pub fn above_belt(&self) -> f32 {
+        let beeper = if self.outside() {
+            HIDDEN
+        } else {
+            self.belt.level + LIGHT
+        };
+        let highest = beeper.max(self.walkman.level());
+        highest.max(0.0) * belt_dot(self.view_size())
     }
 
     pub fn beeper_contents(&self, contents: &mut Contents) {
@@ -649,7 +656,7 @@ impl App {
             self.lifted_beeper()
         } else if belt.level > HIDDEN {
             let shaken = belt.beeper.shaken(self.time()).unwrap_or_default();
-            Sight::belt(&self.camera, self.view_size(), belt.level, shaken)
+            Sight::belt(&self.camera, self.view_size(), &THING, belt.level, shaken)
         } else {
             return;
         };

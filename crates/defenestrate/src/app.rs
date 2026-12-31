@@ -29,6 +29,7 @@ use crate::{
     sound::{Noise, Sounds},
     tablet::Tablet,
     trash::Trash,
+    walkman::Walkman,
     wayland::Protocols,
     windows::AppWindow,
 };
@@ -93,6 +94,8 @@ pub enum Subject {
     Rolodex,
     /// The beeper, held up to read.
     Beeper,
+    /// The Walkman, held up to turn.
+    Walkman,
 }
 
 /// What the crosshair is on.
@@ -172,7 +175,8 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet, a board, the Rolodex, the floor or the beeper: from (0, 0) to (1, 1).
+    /// the cabinet, a board, the Rolodex, the floor or what is on your belt: from (0, 0) to
+    /// (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -195,6 +199,7 @@ pub struct App {
     pub optics: Optics,
     pub trash: Trash,
     pub belt: Belt,
+    pub walkman: Walkman,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -466,7 +471,7 @@ impl App {
         if self.outside() {
             // The room stands still, and the porch has no clock.
             let turned = self.alarm_clock_shows() && self.clock.turned();
-            return self.stale || self.porch.moving() || turned;
+            return self.stale || self.porch.moving() || self.walkman_moving() || turned;
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
@@ -488,6 +493,7 @@ impl App {
             || self.developing()
             || self.trash.moving()
             || self.beeping()
+            || self.walkman_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -569,7 +575,11 @@ impl App {
                 !(window || up)
                     || matches!(
                         on,
-                        Subject::Board | Subject::Bag | Subject::Beeper | Subject::Floor
+                        Subject::Board
+                            | Subject::Bag
+                            | Subject::Beeper
+                            | Subject::Walkman
+                            | Subject::Floor
                     )
             }),
         };
@@ -719,7 +729,7 @@ impl App {
         self.tablet_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
-        // Your bag, the beeper and your hands are not in the finder. Only the
+        // Your bag, your belt and your hands are not in the finder. Only the
         // corner of the bag comes up to it, when a photo drops in.
         let looking = self.looking_through();
         if !photo && looking != Some(Lens::Camcorder) {
@@ -732,6 +742,7 @@ impl App {
         self.bag_contents(&mut contents);
         if looking.is_none() {
             self.beeper_contents(&mut contents);
+            self.walkman_contents(&mut contents, &self.camera);
         }
         // While you are at the cabinet, its drawer comes with the caption below.
         if self.focus.on() != Some(&Subject::Cabinet) {
@@ -869,8 +880,9 @@ impl App {
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
             });
-        } else if let Some(Subject::Board | Subject::Bed | Subject::Rolodex | Subject::Beeper) =
-            self.focus.on()
+        } else if let Some(
+            Subject::Board | Subject::Bed | Subject::Rolodex | Subject::Beeper | Subject::Walkman,
+        ) = self.focus.on()
         {
             contents.pointer = Some(self.cursor * size);
         } else if self.focus.on() == Some(&Subject::Bag) {
@@ -900,11 +912,7 @@ impl App {
             caption = warning.map(str::to_owned);
         }
         if let Some(caption) = caption {
-            let mut caption = self.caption(caption);
-            let foot = caption.centre.y + f32::from(caption.text.lines[0].1) * 0.625;
-            let over = (foot - (size.y - self.beeper_above())).max(0.0);
-            caption.centre.y = (caption.centre.y - over).round();
-            contents.captions.push(caption);
+            contents.captions.push(self.caption_over_belt(caption));
         }
         contents
     }
@@ -934,6 +942,15 @@ impl App {
             ink: cozy::CREAM,
             marker: cozy::INK,
         }
+    }
+
+    /// The same, clear of what is on your belt.
+    pub fn caption_over_belt(&self, text: String) -> Sign {
+        let mut caption = self.caption(text);
+        let foot = caption.centre.y + f32::from(caption.text.lines[0].1) * 0.625;
+        let over = (foot - (self.view_size().y - self.above_belt())).max(0.0);
+        caption.centre.y = (caption.centre.y - over).round();
+        caption
     }
 
     /// Names over the doors and portals near enough to read.

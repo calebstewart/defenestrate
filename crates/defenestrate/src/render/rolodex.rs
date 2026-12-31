@@ -7,7 +7,7 @@ use super::{
     folder, lens,
     mesh::{Colour, Mesh, rgb},
     text::{Bitmap, Text, Writer},
-    trash,
+    trash, walkman,
 };
 use defenestrate_world::{
     apps,
@@ -95,6 +95,8 @@ pub enum Face {
     },
     /// The beeper's screen.
     Beeper(beeper::Lines),
+    /// The label on the Walkman's tape: where the sound comes out.
+    Output(String),
     /// A paper out of the trash, smoothed out.
     Sheet(trash::Sheet),
     /// The paper of a photo: where it was taken, and when.
@@ -307,6 +309,7 @@ impl Painter {
                 properties,
             } => folder::spread(writer, name, *look, properties),
             Face::Beeper(lines) => beeper::screen(writer, lines),
+            Face::Output(name) => walkman::label(writer, name),
             Face::Sheet(sheet) => trash::sheet(writer, sheet),
             Face::Photo { place, date } => lens::photo(writer, place, date),
             Face::Tape {

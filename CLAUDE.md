@@ -38,6 +38,11 @@ A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way.
 
+`--volume 40` gives a headless run something to turn up, which only pretends: it never
+touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `volume 70` or
+`volume muted` is another program, `output Headphones 30` plugs those in, and
+`volume-is 45` waits for a level.
+
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 
@@ -57,4 +62,6 @@ tests that need one.
   only your home's trash and deletes nothing for good, unless `--mounts FILE`
   lists the disks it may look on. Always give it a `HOME` and `XDG_DATA_HOME` of
   its own before you do.
+- Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
+  server of its own.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

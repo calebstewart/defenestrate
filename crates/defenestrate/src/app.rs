@@ -38,7 +38,8 @@ use defenestrate_world::{
     gun::Spot,
     hands::Hands,
     hop::Hop,
-    room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
+    monitor::Monitor,
+    room::{Look, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
     workspace::{RoomId, Workspace},
 };
@@ -50,7 +51,7 @@ use smithay::{
     output::Output,
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     utils::Transform,
-    wayland::compositor::send_surface_state,
+    wayland::{compositor::send_surface_state, fractional_scale::with_fractional_scale},
 };
 use std::{
     path::{Path, PathBuf},
@@ -128,8 +129,14 @@ pub struct App {
     pub scene: Scene,
     /// The picture's size in pixels.
     pub view: (i32, i32),
-    /// Pixels per app pixel: a whole number, so that text stays sharp.
-    pub scale: i32,
+    /// The real display, which windows get their size from.
+    pub monitor: Monitor,
+    /// The one we seem to have moved to, and since when.
+    pub moving: Option<(Monitor, Instant)>,
+    /// How densely apps draw: pixels per app pixel.
+    pub scale: f32,
+    /// When the picture last changed size, if the scale does not follow yet.
+    pub resized: Option<Instant>,
 
     pub room: Room,
     pub camera: Camera,
@@ -204,12 +211,10 @@ pub struct App {
     pub free_mouse: bool,
 }
 
-/// The largest whole scale at which the main spot's window still fits.
-pub fn scale_for(view: (i32, i32), room: &Room) -> i32 {
-    let window = room.slots[0].size * PIXELS_PER_METRE;
-    let fits = (view.0 as f32 * 0.95 / window.x).min(view.1 as f32 * 0.94 / window.y);
-    (fits as i32).clamp(1, 4)
-}
+/// How long the picture has to keep its size before apps draw to match, and how
+/// long we have to be on another display before they do.
+const RESIZED: Duration = Duration::from_millis(200);
+const MOVED: Duration = Duration::from_millis(500);
 
 impl App {
     pub fn time(&self) -> Duration {
@@ -223,23 +228,59 @@ impl App {
     pub fn resize(&mut self, view: (i32, i32)) {
         if view != self.view {
             self.view = view;
-            self.scale = scale_for(view, &self.room);
-            self.announce_output();
-            for window in &mut self.windows {
-                window.changed = true;
-            }
+            self.resized = Some(Instant::now());
             self.keep_snapped();
             self.stale = true;
         }
     }
 
+    /// Follow a new size of the picture, and the display we are on now, once
+    /// they stay as they are. Every app has to draw anew for it.
+    pub fn settle(&mut self, monitor: Option<Monitor>) {
+        match monitor.filter(|monitor| *monitor != self.monitor) {
+            Some(monitor) => match self.moving {
+                Some((to, since)) if to == monitor => {
+                    if since.elapsed() >= MOVED {
+                        self.moving = None;
+                        self.monitor = monitor;
+                        self.ask_all();
+                        self.rescale();
+                    }
+                }
+                _ => self.moving = Some((monitor, Instant::now())),
+            },
+            None => self.moving = None,
+        }
+        if self.resized.is_some_and(|at| at.elapsed() >= RESIZED) {
+            self.rescale();
+        }
+    }
+
+    /// Whether to call that again soon.
+    pub fn settling(&self) -> bool {
+        self.moving.is_some() || self.resized.is_some()
+    }
+
+    fn rescale(&mut self) {
+        self.resized = None;
+        self.scale = self.monitor.density(self.view_size());
+        self.announce_output();
+        for window in &mut self.windows {
+            window.changed = true;
+        }
+        self.keep_snapped();
+        self.stale = true;
+    }
+
     /// Tell the apps how big and how dense the screen is.
     pub fn announce_output(&mut self) {
+        // The display, not the picture: apps may go by its size.
+        let size = (self.monitor.size * self.scale).round().as_ivec2();
         let mode = smithay::output::Mode {
-            size: self.view.into(),
+            size: (size.x, size.y).into(),
             refresh: 60_000,
         };
-        let scale = smithay::output::Scale::Integer(self.scale);
+        let scale = smithay::output::Scale::Fractional(self.scale.into());
         self.output
             .change_current_state(Some(mode), None, Some(scale), None);
         self.output.set_preferred(mode);
@@ -251,7 +292,10 @@ impl App {
     pub fn announce_scale(&self, window: &Window) {
         let announce = |surface: &WlSurface, states: &_| {
             self.output.enter(surface);
-            send_surface_state(surface, states, self.scale, Transform::Normal);
+            // For apps that only know whole scales. We shrink what they draw.
+            let whole = self.scale.ceil() as i32;
+            send_surface_state(surface, states, whole, Transform::Normal);
+            with_fractional_scale(states, |s| s.set_preferred_scale(self.scale.into()));
         };
         window.with_surfaces(announce);
         if let Some(toplevel) = window.toplevel() {
@@ -349,12 +393,12 @@ impl App {
 
     /// The view square in front of a window.
     pub fn facing(&self, window: &AppWindow) -> Camera {
-        self.facing_place(self.face(window))
+        self.facing_place(self.face(window), window.pixels())
     }
 
-    pub fn facing_place(&self, place: Place) -> Camera {
-        let pixels = place.size * PIXELS_PER_METRE * self.scale as f32;
-        Camera::facing(&self.room, &place, pixels.round(), self.view_size())
+    /// The same, for something this many app pixels large.
+    pub fn facing_place(&self, place: Place, pixels: Vec2) -> Camera {
+        Camera::snapped(&self.room, &place, pixels, self.scale, self.view_size())
     }
 
     /// Follow a snapped window that changed size, or a screen that did.
@@ -710,7 +754,10 @@ impl App {
                 Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
                 _ => {
-                    let (_, place) = self.hanging_spot();
+                    let (_, mut place) = self.hanging_spot();
+                    if let Some(id) = self.in_hand() {
+                        place.size = self.hung_size(place.size, self.shape_of(id));
+                    }
                     contents.marks.push((place, Mark::Aimed));
                     Some("E to hang it here, Q to throw it out")
                 }
@@ -1031,25 +1078,5 @@ impl App {
                 None
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use defenestrate_world::scan::Listing;
-
-    #[test]
-    fn scales_to_whole_numbers_that_fit() {
-        let room = Room::new(&Listing {
-            path: "/".into(),
-            entries: vec![],
-            crowded_above: false,
-            home: false,
-        });
-        assert_eq!(scale_for((1280, 800), &room), 1);
-        assert_eq!(scale_for((1920, 1080), &room), 2);
-        assert_eq!(scale_for((2880, 1800), &room), 4);
-        assert_eq!(scale_for((300, 200), &room), 1);
     }
 }

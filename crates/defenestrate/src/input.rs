@@ -311,7 +311,7 @@ impl App {
         if self.outside() {
             // There is nothing to point at.
         } else if let Some(window) = self.focused() {
-            let pixels = window.pixels() * self.scale as f32;
+            let pixels = self.seen_pixels(window);
             let moved = self.cursor + vec2(x as f32, y as f32) / pixels;
             let (from, to) = self.mouse_limits();
             self.cursor = moved.clamp(from, to - 0.0001);

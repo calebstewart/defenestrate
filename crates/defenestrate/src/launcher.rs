@@ -21,7 +21,7 @@ use defenestrate_world::{
     carry::Flight,
     hands::Item,
     rolodex::{Pull, Rolodex, front},
-    room::{PIXELS_PER_METRE, Place, Quad},
+    room::{Place, Quad},
     workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2};
@@ -83,8 +83,6 @@ struct Card {
     /// Where it is, until it has a window. Then that knows.
     room: RoomId,
     spot: Spot,
-    /// In metres, on the wall.
-    size: Vec2,
     /// The process we started, and whether it ended well once it has.
     pid: Option<u32>,
     ended: Option<bool>,
@@ -276,7 +274,6 @@ impl App {
         // Letters you typed do not walk you.
         self.held.let_go();
 
-        let (_, place) = self.hanging_spot();
         let token = self.protocols.token();
         let pid = self.start_app(&entry, &token);
         let now = Instant::now();
@@ -287,7 +284,6 @@ impl App {
             entry,
             room: self.room.id.clone(),
             spot: Spot::Carried,
-            size: place.size,
             pid,
             ended: None,
             token,
@@ -494,10 +490,10 @@ impl App {
         }
     }
 
-    /// In metres, on the wall.
+    /// In app pixels: that of its window, once that has something to show.
     fn card_size(&self, card: &Card) -> Vec2 {
         let window = self.window(card.id).filter(|w| w.picture.is_some());
-        window.map_or(card.size, |w| w.pixels() / PIXELS_PER_METRE)
+        window.map_or(self.monitor.window(), AppWindow::pixels)
     }
 
     /// Where a card hangs, if it does so in this room.
@@ -506,9 +502,12 @@ impl App {
         let Spot::Wall(slot) = spot else {
             return None;
         };
-        (room == self.room.id).then(|| Place {
-            size: self.card_size(card),
-            ..self.slot(slot)
+        (room == self.room.id).then(|| {
+            let spot = self.slot(slot);
+            Place {
+                size: self.hung_size(spot.size, self.card_size(card)),
+                ..spot
+            }
         })
     }
 
@@ -546,12 +545,11 @@ impl App {
 
     /// Hang up a card you carry, or cut short the way of one whose window you
     /// hang up. True if there is no window yet.
-    pub fn put_down_card(&mut self, id: Id, slot: usize, size: Vec2) -> bool {
+    pub fn put_down_card(&mut self, id: Id, slot: usize) -> bool {
         let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
             return false;
         };
         card.pull = None;
-        card.size = size;
         if card.has_window {
             return false;
         }
@@ -763,15 +761,12 @@ impl App {
         card.id = id;
         card.has_window = true;
         card.state = State::Starting;
-        let (room, spot, size) = (card.room.clone(), card.spot, card.size);
+        let (room, spot) = (card.room.clone(), card.spot);
         let token = card.token.clone();
         self.protocols.forget(&token);
         self.not_for_tablet(id);
         if let Some(window) = self.window_mut(id) {
             (window.room, window.spot) = (room, spot);
-        }
-        if let Some(window) = self.window(id) {
-            window.ask_size(size);
         }
         self.close_ranks();
         self.stale = true;

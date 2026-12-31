@@ -31,8 +31,8 @@ use app::App;
 use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
-    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop, room::Room,
-    scan::scan,
+    board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
+    monitor::Monitor, room::Room, scan::scan,
 };
 use disk::trash::Mounts;
 use glam::Vec2;
@@ -113,9 +113,20 @@ struct Args {
     #[arg(long)]
     headless: bool,
 
-    /// The size of the headless picture
-    #[arg(long, value_parser = size, default_value = "1280x800", requires = "headless")]
-    size: (i32, i32),
+    /// The size of the headless picture [default: that of the display]
+    #[arg(long, value_parser = size, value_name = "WIDTHxHEIGHT", requires = "headless")]
+    size: Option<(i32, i32)>,
+
+    /// The display a headless run pretends to be on, which windows get their size
+    /// from: its pixels, and how many of them an app counts as one
+    #[arg(
+        long,
+        value_parser = display,
+        value_name = "WIDTHxHEIGHT[@SCALE]",
+        default_value = "1920x1080@1",
+        requires = "headless"
+    )]
+    display: ((i32, i32), f32),
 
     /// What to do when headless, e.g. "windows 1; click; type ls; key enter"
     #[arg(
@@ -148,6 +159,15 @@ fn size(text: &str) -> Result<(i32, i32)> {
         bail!("each side must be from 1 to 8192");
     }
     Ok((w, h))
+}
+
+fn display(text: &str) -> Result<((i32, i32), f32)> {
+    let (pixels, scale) = text.split_once('@').unwrap_or((text, "1"));
+    let scale: f32 = scale.parse()?;
+    if !(0.5..=8.0).contains(&scale) {
+        bail!("the scale must be from 0.5 to 8");
+    }
+    Ok((size(pixels)?, scale))
 }
 
 fn main() -> Result<()> {
@@ -205,11 +225,14 @@ fn main() -> Result<()> {
         let mut steps = backend::headless::parse(&args.steps)?;
         steps.extend(args.screenshot.map(backend::headless::Step::Screenshot));
         let renderer = backend::headless::open()?;
-        let (events, mut app) = start(renderer, args.size, setup)?;
+        let (pixels, scale) = args.display;
+        let view = args.size.unwrap_or(pixels);
+        let (events, mut app) = start(renderer, view, Monitor::new(pixels, scale), setup)?;
         backend::headless::run(events, &mut app, &steps)
     } else {
         let (host, winit, renderer) = backend::window::open(args.release_key.name())?;
-        let (events, mut app) = start(renderer, host.size(), setup)?;
+        let monitor = host.monitor();
+        let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
         backend::window::run(host, winit, events, &mut app)
     }
 }
@@ -258,6 +281,7 @@ struct Setup {
 fn start(
     mut renderer: GlowRenderer,
     view: (i32, i32),
+    monitor: Monitor,
     setup: Setup,
 ) -> Result<(EventLoop<'static, App>, App)> {
     let events: EventLoop<App> = EventLoop::try_new()?;
@@ -323,7 +347,10 @@ fn start(
         renderer,
         scene,
         view,
-        scale: app::scale_for(view, &room),
+        scale: monitor.density(Vec2::new(view.0 as f32, view.1 as f32)),
+        monitor,
+        moving: None,
+        resized: None,
         camera: Camera::entering(&room),
         room: room.clone(),
         trip: None,

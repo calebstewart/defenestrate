@@ -222,7 +222,6 @@ impl App {
         self.room = room;
         self.check_gate();
         self.tidy();
-        self.fit_all();
         self.stale = true;
         Ok(())
     }

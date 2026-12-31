@@ -11,8 +11,8 @@ use crate::{
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 
-/// The size of the tablet's screen, were it to hang on a wall: that of a
-/// room's main window, so that it fits the picture just as well.
+/// The most the tablet's screen would take up, were it to hang on a wall. Like
+/// any window, the one on it is scaled to fit.
 pub const SCREEN: Vec2 = vec2(3.3, 2.1);
 
 /// Something to hold.

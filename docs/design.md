@@ -547,22 +547,50 @@ goes to the app except the release key.
 - Esc does not release, because vim and most dialogs need it.
 - Nested in another desktop, that desktop may take Super first, hence Right
   Ctrl. Tapped again while walking, it gives the mouse back.
-- Snapping should stop where one window pixel covers one screen pixel when the
-  window fits, so text is as sharp as on a normal desktop.
+- Snapping stops where one window pixel covers one screen pixel, so text is as
+  sharp and as large as on a normal desktop.
 
 ### Readable text
 
-Calculated for a view 1920 pixels wide with a horizontal field of view of about
-85°, and a window 3.3 m wide showing 660 pixels across with 14 px text:
+Chosen from a design with mock-ups to scale, on 2026-12-31.
 
-| Distance | Text height on screen |
+Every app is told the same size for its windows: two thirds of the real display's
+width and height, in the pixels apps count in. That is 1280×720 on a 1920×1080
+monitor, and 1704×960 on one of 3840×2160 at a scale of 1.5. We scale the picture
+to wherever it is shown, so hanging a window elsewhere never makes its app lay
+itself out again.
+
+- **The real display** is the monitor Defenestrate is on, also when it runs in a
+  window there. Making that window smaller changes nothing for apps. Moving it to
+  a monitor of another size does, half a second later. A monitor on its side
+  counts as if it were not, since we are not told.
+- **The shape** is that of the display, but no wider than 2:1 and no taller than
+  a square.
+- **Spots on a wall** are the most a window may take up. One that chose to be
+  smaller hangs smaller, at the same scale. One that insists on being larger is
+  made to fit.
+- **Snapping** stops where text is as large as on a normal desktop, so a window
+  covers two thirds of the screen. If it does not fit the view, you stand back
+  until all of it does, and its app draws smaller letters rather than soft ones.
+
+How far away text is as large as on a desktop does not depend on the display, if
+Defenestrate fills it: 0.83 times the width of the window on the wall. For 14 px
+text in the main window, which is 3.4 m wide:
+
+| Distance | Looks like |
 | --- | --- |
-| 9.5 m | about 8 px: recognisable, not comfortable to read |
-| 5.3 m | about 14 px: same as a normal desktop |
-| 4 m | about 18 px: comfortable |
+| 9.4 m, from the entrance | about 4 px: you can tell which window it is |
+| 5 m, mid-room | about 8 px: legible, not comfortable to read |
+| 2.8 m, snapped | 14 px: same as a normal desktop |
 
-Windows therefore need to hang large for typing while standing to work from
-mid-room.
+So you snap or walk up to a window to read it. That is the price of apps having
+room to work in: before, they had 660×420 in the main spot and less in others.
+
+Not chosen: half of the display, which is easier to read from afar but holds
+less; three quarters or all of it; snapping until the window fills the
+screen, which leaves no room for the bag and the beeper; keeping text its size
+when a window does not fit, with the view following the mouse; and two equal
+windows or one big one on the front wall, instead of a main and a side one.
 
 ### Staying, carrying and closing
 
@@ -587,6 +615,8 @@ mid-room.
 - A dialog hangs just in front of its window, in a frame of its own. It takes
   the keyboard only if its window had it, and gives it back on closing. Click
   either one to switch.
+- A dialog chooses its own size. Its text is as large as that of its window,
+  unless it has to be made smaller to fit the spot.
 
 ## Sounds
 

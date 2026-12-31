@@ -159,7 +159,10 @@ fn blocked(room: &Room, at: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scan::Listing;
+    use crate::{
+        monitor::{Monitor, metres_per_pixel},
+        scan::Listing,
+    };
 
     fn room() -> Room {
         Room::new(&Listing {
@@ -226,20 +229,48 @@ mod tests {
     #[test]
     fn snapping_lines_pixels_up_exactly() {
         let room = room();
-        for view in [vec2(1920.0, 1080.0), vec2(1281.0, 801.0)] {
-            for place in &room.slots {
-                let window = (place.size * 200.0).round();
+        for (monitor, view) in [
+            (Monitor::new((1920, 1080), 1.0), vec2(1920.0, 1080.0)),
+            (Monitor::new((1920, 1080), 1.0), vec2(1381.0, 801.0)),
+            (Monitor::new((3840, 2160), 1.5), vec2(3840.0, 2160.0)),
+            // Drawn less densely, to fit.
+            (Monitor::new((3840, 2160), 1.5), vec2(1921.0, 1201.0)),
+        ] {
+            let usual = monitor.window();
+            // Also one that chose a size of its own.
+            for (pixels, spot) in [usual, vec2(333.0, 222.0)]
+                .into_iter()
+                .flat_map(|pixels| room.slots.iter().map(move |spot| (pixels, spot)))
+            {
                 let place = Place {
-                    size: window / 200.0,
-                    ..*place
+                    size: pixels * metres_per_pixel(spot.size, usual, pixels),
+                    ..*spot
                 };
-                let camera = Camera::facing(&room, &place, window, view);
+                let density = monitor.density(view);
+                let drawn = (pixels * density).round();
+                let camera = Camera::snapped(&room, &place, pixels, density, view);
                 let a = on_screen(&camera, view, place.point(Vec2::ZERO));
                 let b = on_screen(&camera, view, place.point(Vec2::ONE));
-                assert!((b - a - window).length() < 0.05, "{a} {b}, want {window}");
-                assert!((a - a.round()).length() < 0.05, "corner off the grid: {a}");
+                assert!((b - a - drawn).length() < 0.6, "{a} {b}, want {drawn}");
+                assert!((a - a.round()).length() < 0.3, "corner off the grid: {a}");
+                if pixels == usual {
+                    assert!((b - a - drawn).length() < 0.05, "{a} {b}, want {drawn}");
+                    assert!((a - a.round()).length() < 0.05, "corner off the grid: {a}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn stands_back_from_a_window_too_large_for_the_view() {
+        let room = room();
+        let place = room.slots[0];
+        let view = vec2(1000.0, 800.0);
+        let camera = Camera::snapped(&room, &place, vec2(1360.0, 840.0), 1.0, view);
+        let a = on_screen(&camera, view, place.point(Vec2::ZERO));
+        let b = on_screen(&camera, view, place.point(Vec2::ONE));
+        assert!(a.cmpgt(Vec2::ZERO).all() && b.cmplt(view).all(), "{a} {b}");
+        assert!((b.x - a.x - 950.0).abs() < 1.0);
     }
 
     #[test]

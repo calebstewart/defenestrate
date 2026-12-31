@@ -12,7 +12,8 @@ use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
     hands::Item,
-    room::{HEIGHT, PIXELS_PER_METRE, Place},
+    monitor::{metres_per_pixel, shrunk},
+    room::{HEIGHT, Place},
     workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2};
@@ -64,7 +65,8 @@ pub struct AppWindow {
     pub picture: Option<surface::Flat>,
     /// The last picture before the app took it down, as most do on closing.
     last: Option<surface::Flat>,
-    /// The size of the latest picture, in the window's pixels.
+    /// The size of the latest picture, in the window's pixels. Until there is
+    /// one, the size we asked for.
     size: Vec2,
     /// Its menus, the lowest first.
     pub menus: Vec<Menu>,
@@ -103,15 +105,19 @@ impl AppWindow {
         title.unwrap_or_else(|| "That window".into())
     }
 
-    /// Its size in its own pixels, never zero.
+    /// Its size in its own pixels, never zero. While the app shows nothing, that
+    /// of its last picture, or the size we asked for.
     pub fn pixels(&self) -> Vec2 {
         let size = self.window.geometry().size;
-        vec2(size.w.max(1) as f32, size.h.max(1) as f32)
+        if size.is_empty() {
+            self.size
+        } else {
+            vec2(size.w as f32, size.h as f32)
+        }
     }
 
-    /// Ask it to be this large, in metres on the wall.
-    pub fn ask_size(&self, size: Vec2) {
-        let size = (size * PIXELS_PER_METRE).round();
+    /// Ask it to be this large, in its own pixels.
+    fn ask_size(&self, size: Vec2) {
         let toplevel = self.toplevel();
         toplevel.with_pending_state(|state| {
             state.size = Some((size.x as i32, size.y as i32).into());
@@ -272,11 +278,7 @@ impl App {
     /// Where a window hangs, at the size the app chose to be.
     pub fn place(&self, window: &AppWindow) -> Place {
         let root = self.root(window);
-        let mut place = match root.spot {
-            Spot::Wall(slot) => self.slot(slot),
-            Spot::Tablet => tablet::SCREEN,
-            _ => self.slot(0),
-        };
+        let mut place = self.spot_of(root);
         let mut depth = 0;
         let mut at = window;
         while at.id != root.id && depth < 16 {
@@ -287,10 +289,46 @@ impl App {
             }
         }
         place = place.raised(depth as f32 * IN_FRONT);
-        if window.picture.is_some() {
-            place.size = window.pixels() / PIXELS_PER_METRE;
-        }
+        place.size = window.pixels() * self.metres_per_pixel(window);
         place
+    }
+
+    /// The spot this hangs in, or would. Not for dialogs.
+    fn spot_of(&self, root: &AppWindow) -> Place {
+        match root.spot {
+            Spot::Wall(slot) => self.slot(slot),
+            Spot::Tablet => tablet::SCREEN,
+            _ => self.slot(0),
+        }
+    }
+
+    /// The size in metres of something this many app pixels large, in a spot of
+    /// size `spot`.
+    pub fn hung_size(&self, spot: Vec2, pixels: Vec2) -> Vec2 {
+        pixels * metres_per_pixel(spot, self.monitor.window(), pixels)
+    }
+
+    /// How large one of a window's pixels is where it hangs. A dialog goes by
+    /// its window, so that their text is alike, if it then fits the spot.
+    fn metres_per_pixel(&self, window: &AppWindow) -> f32 {
+        let root = self.root(window);
+        let (spot, usual) = (self.spot_of(root).size, self.monitor.window());
+        let of = |window: &AppWindow| metres_per_pixel(spot, usual, window.pixels());
+        of(root).min(of(window))
+    }
+
+    /// How many real pixels a window covers once you have snapped to it. On the
+    /// tablet you never face a dialog itself, but always the screen.
+    pub fn seen_pixels(&self, window: &AppWindow) -> Vec2 {
+        let root = self.root(window);
+        let faced = if root.spot == Spot::Tablet {
+            root
+        } else {
+            window
+        };
+        let smaller = self.metres_per_pixel(window) / self.metres_per_pixel(faced);
+        let shrunk = shrunk(faced.pixels() * self.scale, self.view_size());
+        window.pixels() * self.scale * smaller * shrunk
     }
 
     /// The window's face, which hangs a little off the wall.
@@ -301,27 +339,19 @@ impl App {
             // You cannot step back from the tablet to see a dialog sharply, so
             // that is smaller by as much as it is nearer.
             let screen = self.face(root);
-            let eye = self.facing_place(screen).at;
+            let eye = self.facing_place(screen, root.pixels()).at;
             let size = place.size;
             return Place { size, ..screen }.nearer(eye, place.centre.z);
         }
         place.raised(HANG)
     }
 
-    /// Ask a window to be the size of its spot.
-    fn fit(&self, window: &AppWindow) {
-        let place = match window.spot {
-            Spot::Wall(slot) => self.slot(slot),
-            Spot::Tablet => tablet::SCREEN,
-            _ => return,
-        };
-        window.ask_size(place.size);
-    }
-
-    /// The room is new, or not the shape it was.
-    pub fn fit_all(&self) {
-        for window in self.here() {
-            self.fit(window);
+    /// The display is another: ask every window for its new size. Dialogs
+    /// choose their own.
+    pub fn ask_all(&self) {
+        let own = |w: &&AppWindow| !matches!(w.spot, Spot::Over(_));
+        for window in self.windows.iter().filter(own) {
+            window.ask_size(self.monitor.window());
         }
     }
 
@@ -350,7 +380,7 @@ impl App {
             window: Window::new_wayland_window(toplevel),
             picture: None,
             last: None,
-            size: Vec2::ONE,
+            size: self.monitor.window(),
             menus: Vec::new(),
             changed: false,
             opened: Instant::now(),
@@ -362,12 +392,8 @@ impl App {
         };
         let id = window.id;
         self.next_id += 1;
-        if spot == Spot::Carried {
-            // It has to hang somewhere in the end.
-            window.ask_size(self.room.slots[0].size);
-        } else {
-            self.fit(&window);
-        }
+        // The same wherever it goes, so that it never has to change.
+        window.ask_size(self.monitor.window());
         self.windows.push(window);
         if let Some(card) = card {
             self.claim(card, id);
@@ -532,7 +558,7 @@ impl App {
         let from = match window.spot {
             Spot::Wall(_) => Some(
                 Place {
-                    size: window.size / PIXELS_PER_METRE,
+                    size: self.hung_size(self.spot_of(window).size, window.size),
                     ..self.face(window)
                 }
                 .quad(),
@@ -580,6 +606,7 @@ impl App {
         // Dialogs outlive their window only by an app's mistake.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
+                self.windows[index].ask_size(self.monitor.window());
                 if carried {
                     let orphan = &mut self.windows[index];
                     orphan.seen = true;
@@ -589,7 +616,6 @@ impl App {
                 }
                 let slot = self.free_slot(&self.windows[index].room);
                 self.windows[index].spot = Spot::Wall(slot);
-                self.fit(&self.windows[index]);
             }
         }
         self.stale = true;
@@ -637,7 +663,7 @@ impl App {
     pub fn hang_up(&mut self, id: Id) {
         self.stale = true;
         let (slot, place) = self.hanging_spot();
-        if self.put_down_card(id, slot, place.size) {
+        if self.put_down_card(id, slot) {
             self.hear(Noise::Hang, place.centre);
             return;
         }
@@ -646,9 +672,6 @@ impl App {
             window.spot = Spot::Wall(slot);
             // Its app may never have shown a thing.
             window.seen = true;
-            if let Some(window) = self.window(id) {
-                self.fit(window);
-            }
             self.hear(Noise::Hang, place.centre);
             self.lose_window(id);
         }
@@ -739,10 +762,15 @@ impl App {
 
     /// A window's open menus, as seen from `eye`.
     pub fn menu_leaves(&self, window: &AppWindow, eye: Vec3) -> impl Iterator<Item = Leaf> {
-        let (face, pixels) = (self.face(window), window.pixels());
+        // In whole pixels as drawn, or a menu would lie between those of the
+        // picture.
+        let scale = self.scale;
+        let drawn = move |x: i32, y: i32| (vec2(x as f32, y as f32) * scale).round();
+        let face = self.face(window);
+        let pixels = (window.pixels() * scale).round();
         window.menus.iter().enumerate().map(move |(i, menu)| {
-            let from = vec2(menu.at.loc.x as f32, menu.at.loc.y as f32);
-            let size = vec2(menu.at.size.w as f32, menu.at.size.h as f32);
+            let from = drawn(menu.at.loc.x, menu.at.loc.y);
+            let size = drawn(menu.at.size.w, menu.at.size.h);
             let place = Place {
                 centre: face.point((from + size / 2.0) / pixels),
                 size: face.size * size / pixels,
@@ -809,14 +837,16 @@ impl App {
     /// floor and ceiling. In the window's pixels.
     pub fn menu_space(&self, window: &AppWindow) -> Rectangle<i32, Logical> {
         let size = window.window.geometry().size;
-        let view: Size<i32, Logical> = (self.view.0 / self.scale, self.view.1 / self.scale).into();
+        // As much of the wall as you see then, in the window's pixels.
+        let seen = self.view_size() * window.pixels() / self.seen_pixels(window);
+        let view: Size<i32, Logical> = (seen.x as i32, seen.y as i32).into();
         let middle = self.place(window).centre.y;
         let (above, below) = if self.root(window).spot == Spot::Tablet {
             // It has the whole picture to itself.
             (view.h, view.h)
         } else {
-            let below = middle * PIXELS_PER_METRE;
-            ((HEIGHT * PIXELS_PER_METRE - below) as i32, below as i32)
+            let pixel = self.metres_per_pixel(window);
+            (((HEIGHT - middle) / pixel) as i32, (middle / pixel) as i32)
         };
         let up = above.min(view.h / 2);
         let down = below.min(view.h / 2);

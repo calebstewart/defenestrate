@@ -18,7 +18,8 @@ const BEZEL: Colour = rgb(0x33302c);
 /// The screen before there is anything on it.
 const DARK: Colour = rgb(0x1b1a1e);
 /// How far the tablet's case sticks out around its screen, and how thick it is,
-/// in the pixels of that.
+/// if that is this wide.
+const BROAD: f32 = 660.0;
 const CASE: f32 = 24.0;
 const THICK: f32 = 26.0;
 
@@ -29,7 +30,7 @@ const STITCHES: Colour = rgb(0xe0b98a);
 /// A screen, and the plane it is in.
 struct Slate {
     centre: Vec3,
-    /// As long as one of its pixels.
+    /// As long as one part in `BROAD` of its width.
     right: Vec3,
     down: Vec3,
     out: Vec3,
@@ -38,6 +39,7 @@ struct Slate {
 
 impl Slate {
     fn new(screen: &Quad, pixels: Vec2) -> Slate {
+        let pixels = pixels * (BROAD / pixels.x);
         let right = screen.across / pixels.x;
         let normal = screen.down.cross(screen.across).normalize_or(Vec3::Y);
         Slate {

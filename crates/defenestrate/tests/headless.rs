@@ -19,6 +19,10 @@ use std::{
 };
 
 const SIZE: (u32, u32) = (800, 500);
+/// The display tests pretend to be on, unless they name another, and the size
+/// windows have on it: one that fits the picture.
+const DISPLAY: &str = "990x630";
+const WINDOW_SIZE: (usize, usize) = (656, 416);
 
 /// Run `steps`; false if this machine cannot run the test.
 fn run(room: &Path, extra: &[&str], steps: &str) -> bool {
@@ -74,10 +78,13 @@ fn run_with(
     command.env("XDG_RUNTIME_DIR", sockets.path());
     // Drawing without a GPU would take a thread for every core, each time.
     command.env("LP_NUM_THREADS", "1");
+    let named = extra.contains(&"--display");
+    let display = ["--display", DISPLAY].into_iter().filter(|_| !named);
     let turn = Turn::wait();
     let output = command
         .args(room)
         .args(["--headless", "--size", &format!("{}x{}", SIZE.0, SIZE.1)])
+        .args(display)
         .args(extra)
         .args(["--do", steps])
         // A plain shell, whatever the machine's own is set up to do.
@@ -163,8 +170,8 @@ fn is_red(r: u8, g: u8, b: u8) -> bool {
     r > 190 && g < 30 && b < 30
 }
 
-/// Snapped, a window's pixels are the screen's pixels: the 660 by 420 window
-/// covers exactly that many.
+/// Snapped, a window's pixels are the screen's pixels: a window covers
+/// exactly as many as it has.
 #[test]
 fn snapping_is_pixel_for_pixel() {
     let tmp = tempfile::tempdir().unwrap();
@@ -175,7 +182,117 @@ fn snapping_is_pixel_for_pixel() {
     );
     let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     if run(tmp.path(), &["--terminal", terminal], &steps) {
-        assert_eq!(Picture::open(&shot).red_extent(), (660, 420));
+        assert_eq!(Picture::open(&shot).red_extent(), WINDOW_SIZE);
+    }
+}
+
+/// The same where the display's scale is not whole, on a wall and on the tablet.
+#[test]
+fn a_fractional_scale_is_pixel_for_pixel() {
+    let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let tablet = format!("wait 200; {TABLET}; windows 1; wait 2000");
+    std::thread::scope(|scope| {
+        for (display, seen) in [
+            // Windows of 328 by 208.
+            ("750x480@1.5", (492, 312)),
+            // Of 656 by 416, which only fit if drawn at 1.125.
+            ("1485x945@1.5", (738, 468)),
+        ] {
+            for (extra, steps) in [
+                (None, "windows 1; wait 300; look -90 0; click; wait 600"),
+                (Some("--no-terminal"), tablet.as_str()),
+            ] {
+                scope.spawn(move || {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let shot = tmp.path().join("shot.png");
+                    let mut args = vec!["--display", display, "--terminal", red];
+                    args.extend(extra);
+                    let steps = format!("{steps}; screenshot {}", shot.display());
+                    if run(tmp.path(), &args, &steps) {
+                        assert_eq!(
+                            Picture::open(&shot).red_extent(),
+                            seen,
+                            "{display} {extra:?}"
+                        );
+                    }
+                });
+            }
+        }
+    });
+}
+
+/// From a window too large for the picture you stand back until it fits.
+#[test]
+fn a_window_larger_than_the_picture_still_fits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 600; screenshot {}",
+        shot.display()
+    );
+    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let extra = ["--display", "1920x1080", "--terminal", terminal];
+    if run(tmp.path(), &extra, &steps) {
+        let (w, h) = Picture::open(&shot).red_extent();
+        // 1280 by 720, at 95% of the picture's width.
+        assert!(w.abs_diff(760) <= 2 && h.abs_diff(427) <= 2, "{w} by {h}");
+    }
+}
+
+/// An app that takes its picture down does not move you.
+#[test]
+fn the_view_stays_when_a_window_goes_blank() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 600; type h; wait 800; screenshot {}",
+        shot.display()
+    );
+    if with_little_app(tmp.path(), false, &steps).is_some() {
+        let dark = |r, g, b| (r, g, b) == (0x16, 0x18, 0x1d);
+        let dark = Picture::open(&shot).share(dark) * SCREEN;
+        let all = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
+        assert!((all * 0.98..=all).contains(&dark), "{dark} of {all}");
+    }
+}
+
+/// On a tablet too large for the picture, the mouse is as quick over a dialog as
+/// over its window.
+#[test]
+fn the_mouse_keeps_its_pace_on_a_shrunk_tablet() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The dialog is 300 wide, but you see it at 178. Go 100 from its middle.
+    let steps = format!(
+        "wait 200; look 77 90; {TABLET}; windows 1; wait 600; type d; windows 2; wait 500;
+         look 100 0; click; wait 300; type a; wait 200"
+    );
+    let extra = ["--no-terminal", "--display", "1920x1080"];
+    if let Some(log) = little_app_with(tmp.path(), Some("room"), false, &extra, &steps) {
+        assert!(log.iter().any(|l| l == "key 30 on Some(Window)"), "{log:?}");
+    }
+}
+
+/// Wherever a window goes, its app hears of one size only.
+#[test]
+fn a_window_keeps_its_size_wherever_it_hangs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sizes = tmp.path().join("sizes");
+    let script = format!("export LITTLE_APP_SIZES='{}'", sizes.display());
+    fs::write(tmp.path().join("set"), script).unwrap();
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 300; look 160 0; key e; wait 500; click;
+         wait 500; key right-ctrl; wait 500; key e; wait 300; look -70 0; look -191 23; click;
+         room {}; wait 300; key e; wait 500; windows 1",
+        tmp.path().join("room/a").display()
+    );
+    if with_little_app(tmp.path(), false, &steps).is_some() {
+        let mut sizes: Vec<_> = fs::read_to_string(&sizes)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        sizes.dedup();
+        assert_eq!(sizes, [format!("{}x{}", WINDOW_SIZE.0, WINDOW_SIZE.1)]);
     }
 }
 
@@ -414,8 +531,9 @@ fn little_app() {
     if let Some(log) = env::var_os("LITTLE_APP_LOG") {
         let stubborn = env::var_os("LITTLE_APP_STUBBORN").is_some();
         let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
-        let frames = env::var_os("LITTLE_APP_FRAMES").map(|path| File::create(path).unwrap());
-        little_app::run(File::create(log).unwrap(), stubborn, asked, frames);
+        let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
+        let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
+        little_app::run(File::create(log).unwrap(), stubborn, asked, frames, sizes);
     }
 }
 
@@ -626,7 +744,7 @@ fn throws_windows_out() {
         assert_eq!(asked.count(), if stubborn { 2 } else { 1 });
         let picture = Picture::open(&shot);
         assert!(picture.share(is_blue) > 0.01, "nothing in the air");
-        assert_eq!(picture.red() > 0.005, stubborn, "dialog");
+        assert_eq!(picture.red() > 0.003, stubborn, "dialog");
     }
 }
 
@@ -1227,7 +1345,7 @@ fn the_tablet_is_pixel_for_pixel() {
         &["--no-terminal", "--terminal", terminal],
         &steps,
     ) {
-        assert_eq!(Picture::open(&shot).red_extent(), (660, 420));
+        assert_eq!(Picture::open(&shot).red_extent(), WINDOW_SIZE);
     }
 }
 

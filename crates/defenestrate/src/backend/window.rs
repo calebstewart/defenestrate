@@ -7,6 +7,8 @@
 use super::Event;
 use crate::{app::App, files::titled};
 use anyhow::{Context, Result, bail};
+use defenestrate_world::monitor::Monitor;
+use glow::HasContext;
 use smithay::{
     backend::{
         egl::{
@@ -19,7 +21,11 @@ use smithay::{
         self, EventLoop as Calloop, Interest, Mode, PostAction, generic::Generic,
     },
 };
-use std::{os::fd::AsFd, sync::Arc, time::Duration};
+use std::{
+    os::fd::AsFd,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use wayland_egl::WlEglSurface;
 use winit::{
     application::ApplicationHandler,
@@ -33,6 +39,9 @@ use winit::{
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
     window::{CursorGrabMode, Window, WindowId},
 };
+
+/// How long the desktop has to say which monitor we are on.
+const PATIENCE: Duration = Duration::from_millis(500);
 
 pub struct Host {
     window: Arc<Window>,
@@ -55,11 +64,12 @@ struct Inbox<'a> {
 }
 
 pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRenderer)> {
-    let event_loop = EventLoop::new().context("connecting to the desktop")?;
+    let mut event_loop = EventLoop::new().context("connecting to the desktop")?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let attributes = Window::default_attributes()
         .with_title("Defenestrate")
-        .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        // Enough for a window to fit at full size on an ordinary monitor.
+        .with_inner_size(LogicalSize::new(1440.0, 900.0));
     // Creating it here rather than in `resumed` is deprecated for the sake of
     // phones; Smithay does the same.
     #[allow(deprecated)]
@@ -88,7 +98,7 @@ pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRende
             .map_err(smithay::backend::egl::Error::CreationFailed)?;
         (context, surface, display)
     };
-    let renderer = unsafe { GlowRenderer::new(context)? };
+    let mut renderer = unsafe { GlowRenderer::new(context)? };
     let mut host = Host {
         window,
         surface,
@@ -99,12 +109,68 @@ pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRende
         room: String::new(),
     };
     host.set_title();
+    host.appear(&mut event_loop, &mut renderer)?;
     Ok((host, event_loop, renderer))
 }
 
 impl Host {
     pub fn size(&self) -> (i32, i32) {
         self.size
+    }
+
+    /// The monitor we are on, if the desktop has said.
+    fn known_monitor(&self) -> Option<Monitor> {
+        // The scale that comes with the monitor is always whole, and that of our
+        // window is the real one. Until they agree, ours is still to come.
+        let whole = self.window.current_monitor()?.scale_factor();
+        let agree = self.window.scale_factor().ceil() == whole;
+        self.likely_monitor().filter(|_| agree)
+    }
+
+    fn likely_monitor(&self) -> Option<Monitor> {
+        let pixels = self.window.current_monitor()?.size();
+        let real = pixels.width > 0 && pixels.height > 0;
+        let scale = self.window.scale_factor() as f32;
+        real.then(|| Monitor::new((pixels.width as i32, pixels.height as i32), scale))
+    }
+
+    /// The display to begin with. If nobody says, our own window has to do.
+    pub fn monitor(&self) -> Monitor {
+        self.known_monitor()
+            .or_else(|| self.likely_monitor())
+            .unwrap_or_else(|| Monitor::new(self.size, self.window.scale_factor() as f32))
+    }
+
+    /// Show an empty window and wait to hear which monitor it is on, before any
+    /// app asks how large to be.
+    fn appear(&mut self, winit: &mut EventLoop<()>, renderer: &mut GlowRenderer) -> Result<()> {
+        let gl = renderer.with_context(Arc::clone)?;
+        unsafe {
+            renderer
+                .egl_context()
+                .make_current_with_surface(&self.surface)?;
+            gl.clear_color(0.95, 0.9, 0.8, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+        self.window.pre_present_notify();
+        self.surface.swap_buffers(None)?;
+        let started = Instant::now();
+        while self.known_monitor().is_none() && started.elapsed() < PATIENCE {
+            let mut inbox = Inbox {
+                host: self,
+                events: Vec::new(),
+                redraw: false,
+                close: false,
+            };
+            let status = winit.pump_app_events(Some(Duration::from_millis(10)), &mut inbox);
+            if inbox.close || matches!(status, PumpStatus::Exit(_)) {
+                bail!("closed before it began");
+            }
+        }
+        if self.known_monitor().is_none() {
+            tracing::warn!("the desktop does not say which monitor this is on");
+        }
+        Ok(())
     }
 
     fn set_title(&mut self) {
@@ -252,6 +318,7 @@ pub fn run(
             break;
         }
         app.resize(host.size());
+        app.settle(host.known_monitor());
         for event in input {
             app.input(event);
         }
@@ -281,7 +348,11 @@ pub fn run(
             host.window.request_redraw();
         }
         app.flush();
-        let nap = Duration::from_millis(if waiting { 16 } else { 500 });
+        let nap = Duration::from_millis(match (waiting, app.settling()) {
+            (true, _) => 16,
+            (_, true) => 50,
+            _ => 500,
+        });
         events.dispatch(nap, app)?;
     }
     Ok(())

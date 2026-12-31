@@ -12,8 +12,6 @@ use std::{ffi::OsString, path::PathBuf};
 /// and the room gets a lift for them instead.
 pub const MAX_ROOM_DOORS: usize = 6;
 pub const MAX_ROOM_PORTALS: usize = 3;
-/// Window pixels per metre of wall, at scale 1.
-pub const PIXELS_PER_METRE: f32 = 200.0;
 
 pub const HEIGHT: f32 = 3.2;
 pub const DOOR: Vec2 = vec2(1.1, 2.26);
@@ -233,7 +231,8 @@ pub struct Room {
     pub way_out: Option<WayOut>,
     /// The real window, to the outside.
     pub outside: Place,
-    /// Where app windows hang, best spot first.
+    /// Where app windows hang, best spot first. Each is the most a window may
+    /// take up, and windows are scaled to fit.
     pub slots: Vec<Place>,
 }
 
@@ -360,18 +359,19 @@ impl Room {
 
         let window = |wall, along, w, h| on_wall(wall, along, 1.7, vec2(w, h));
         let mut slots = vec![
-            window(Wall::Front, -1.75, 3.3, 2.1),
-            window(Wall::Front, 1.35, 2.3, 1.93),
-            window(Wall::Left, -1.65, 2.4, 1.84),
-            // Either side of the way out, behind you as you come in.
-            window(Wall::Back, 2.75, 2.4, 1.84),
-            window(Wall::Back, -2.75, 2.4, 1.84),
+            window(Wall::Front, -1.72, 3.4, 2.1),
+            window(Wall::Front, 1.33, 2.35, 1.93),
+            window(Wall::Left, -1.45, 2.8, 1.9),
+            // Either side of the way out, behind you as you come in. At home the
+            // arch and the desk leave no room for more.
+            window(Wall::Back, 2.9, 3.0, 1.9),
+            window(Wall::Back, -2.9, 3.0, 1.9),
         ];
         if dirs > MAX_ROOM_DOORS {
             // Where the side doors would be. Last, so that no window moves
             // when the doors go.
-            slots.push(window(Wall::Left, 1.45, 2.4, 1.84));
-            slots.push(window(Wall::Right, 0.95, 2.4, 1.84));
+            slots.push(window(Wall::Left, 1.55, 2.8, 1.9));
+            slots.push(window(Wall::Right, 1.15, 2.8, 1.9));
         }
 
         Room {
@@ -414,16 +414,16 @@ impl Room {
             }),
             outside: outside(&floor),
             slots: vec![
-                window(Wall::Front, 0.0, 3.3, 2.1),
-                window(Wall::Front, -3.2, 2.4, 1.84),
-                window(Wall::Front, 3.2, 2.4, 1.84),
-                window(Wall::Left, -3.1, 2.4, 1.84),
-                window(Wall::Left, 0.0, 2.4, 1.84),
-                window(Wall::Left, 3.1, 2.4, 1.84),
-                window(Wall::Right, 0.6, 2.4, 1.84),
-                window(Wall::Right, 3.3, 2.4, 1.84),
-                window(Wall::Back, 2.75, 2.4, 1.84),
-                window(Wall::Back, -2.75, 2.4, 1.84),
+                window(Wall::Front, 0.0, 3.4, 2.1),
+                window(Wall::Front, -3.35, 2.8, 1.9),
+                window(Wall::Front, 3.35, 2.8, 1.9),
+                window(Wall::Left, -3.2, 2.8, 1.9),
+                window(Wall::Left, 0.0, 2.8, 1.9),
+                window(Wall::Left, 3.2, 2.8, 1.9),
+                window(Wall::Right, 0.6, 2.7, 1.9),
+                window(Wall::Right, 3.5, 2.7, 1.9),
+                window(Wall::Back, 2.9, 3.0, 1.9),
+                window(Wall::Back, -2.9, 3.0, 1.9),
             ],
         }
     }

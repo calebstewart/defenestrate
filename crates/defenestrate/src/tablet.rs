@@ -14,7 +14,7 @@ use crate::{
 use defenestrate_world::{
     camera::Camera,
     hands::{Item, SCREEN as SIZE, between, raised},
-    room::{PIXELS_PER_METRE, Place, Quad},
+    room::{Place, Quad},
 };
 use glam::{Vec2, Vec3};
 use std::time::Duration;
@@ -163,7 +163,7 @@ impl App {
     /// Its screen, in the pixels of the app on it.
     pub fn screen_size(&self) -> Vec2 {
         let shown = self.on_tablet().filter(|w| w.picture.is_some());
-        shown.map_or(SIZE * PIXELS_PER_METRE, AppWindow::pixels)
+        shown.map_or(self.monitor.window(), AppWindow::pixels)
     }
 
     pub fn tablet_contents(&self, contents: &mut Contents) {
@@ -174,11 +174,11 @@ impl App {
         let window = self.on_tablet();
         let pixels = self.screen_size();
         let face = Place {
-            size: pixels / PIXELS_PER_METRE,
+            size: self.hung_size(SIZE, pixels),
             ..SCREEN
         }
         .raised(HANG);
-        let eye = self.facing_place(face);
+        let eye = self.facing_place(face, pixels);
         let here = |quad: Quad| raised(&quad, face.centre, &eye, &self.camera);
         let hand = self.arms.hold(&self.camera, pixels);
         let quad = between(&hand, &here(face.quad()), up);

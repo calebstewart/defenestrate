@@ -1,8 +1,10 @@
 //! An app with just enough in it to test with: a blue window, a green menu
-//! wherever you click it, and a red dialog when you press D. It writes what
+//! wherever you click it, and a red dialog when you press D. H takes its picture
+//! down, as apps do on closing. It writes what
 //! happens to it to a log, a line each. Like some browsers it can be asked for
 //! another window while it runs, a green one. And it can be told to draw as
-//! often as it is let, which it notes in a file of its own.
+//! often as it is let, which it notes in a file of its own, as it does every size
+//! its window is asked to be.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
@@ -34,6 +36,7 @@ const BLUE: u32 = 0xff0000ff;
 const GREEN: u32 = 0xff00ff00;
 const RED: u32 = 0xffff0000;
 const KEY_D: u32 = 32;
+const KEY_H: u32 = 35;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Part {
@@ -66,11 +69,21 @@ struct State {
     stubborn: bool,
     /// Grows by a byte for each frame it may draw.
     frames: Option<File>,
+    /// Gets a line for each size it is asked to be.
+    sizes: Option<File>,
+    /// It shows nothing any more.
+    hidden: bool,
     done: bool,
 }
 
 /// Once the file `asked` appears it opens another window, and deletes that.
-pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>, frames: Option<File>) {
+pub fn run(
+    log: File,
+    stubborn: bool,
+    asked: Option<PathBuf>,
+    frames: Option<File>,
+    sizes: Option<File>,
+) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
     let handle = queue.handle();
@@ -89,6 +102,8 @@ pub fn run(log: File, stubborn: bool, asked: Option<PathBuf>, frames: Option<Fil
         log,
         stubborn,
         frames,
+        sizes,
+        hidden: false,
         done: false,
     };
     state.open(&handle, Part::Window, (300, 200));
@@ -203,6 +218,9 @@ impl Dispatch<XdgSurface, ()> for State {
             return;
         };
         xdg.ack_configure(serial);
+        if state.hidden {
+            return;
+        }
         let Some(shown) = state.shown.iter().find(|s| s.xdg == *xdg) else {
             return;
         };
@@ -264,6 +282,9 @@ impl Dispatch<XdgToplevel, ()> for State {
         match event {
             xdg_toplevel::Event::Configure { width, height, .. } if width > 0 && height > 0 => {
                 shown.size = (width, height);
+                if let Some(sizes) = state.sizes.as_mut().filter(|_| shown.part == Part::Window) {
+                    writeln!(sizes, "{width}x{height}").unwrap();
+                }
             }
             xdg_toplevel::Event::Close => {
                 let part = shown.part;
@@ -363,6 +384,11 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.say(format!("key {key} on {on:?}"));
                 match (on, key) {
                     (Some(Part::Window), KEY_D) => state.open(handle, Part::Dialog, (300, 200)),
+                    (Some(Part::Window), KEY_H) => {
+                        state.hidden = true;
+                        state.window().surface.attach(None, 0, 0);
+                        state.window().surface.commit();
+                    }
                     (Some(Part::Dialog), KEY_D) => state.close(Part::Dialog),
                     _ => {}
                 }

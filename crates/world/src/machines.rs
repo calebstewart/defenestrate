@@ -193,6 +193,7 @@ mod tests {
     use crate::{
         cabinet::REACH,
         camera::EYE,
+        monitor::tests::snaps,
         room::{CABINET, SIGN_WIDTH},
         scan::{Entry, Kind, Listing},
     };
@@ -261,12 +262,12 @@ mod tests {
     fn they_block_no_view_of_a_window() {
         for room in rooms() {
             for slot in &room.slots {
-                let view = vec2(1280.0, 800.0);
-                let camera = Camera::facing(&room, slot, slot.size * 200.0, view);
-                for uv in [Vec2::ZERO, vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE] {
-                    let way = slot.point(uv) - camera.at;
-                    for machine in room.machines() {
-                        assert!(machine.hit(camera.at, way).is_none_or(|t| t > 1.0));
+                for (slot, camera) in snaps(&room, slot) {
+                    for uv in [Vec2::ZERO, vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE] {
+                        let way = slot.point(uv) - camera.at;
+                        for machine in room.machines() {
+                            assert!(machine.hit(camera.at, way).is_none_or(|t| t > 1.0));
+                        }
                     }
                 }
             }

@@ -8,8 +8,8 @@ use smithay::{
         egl::EGLDevice,
         renderer::{ImportDma, glow::GlowRenderer, utils::on_commit_buffer_handler},
     },
-    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_output,
-    delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
+    delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
+    delegate_output, delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
     delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, Window, find_popup_root_surface,
@@ -32,9 +32,12 @@ use smithay::{
         buffer::BufferHandler,
         compositor::{
             CompositorClientState, CompositorHandler, CompositorState, get_parent,
-            is_sync_subsurface,
+            is_sync_subsurface, with_states,
         },
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
+        fractional_scale::{
+            FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
+        },
         output::{OutputHandler, OutputManagerState},
         selection::{
             SelectionHandler,
@@ -71,6 +74,7 @@ pub struct Protocols {
     _decoration: XdgDecorationState,
     _outputs: OutputManagerState,
     _viewporter: ViewporterState,
+    _fractional_scale: FractionalScaleManagerState,
 }
 
 impl Protocols {
@@ -87,6 +91,7 @@ impl Protocols {
             _decoration: XdgDecorationState::new::<App>(display),
             _outputs: OutputManagerState::new_with_xdg_output::<App>(display),
             _viewporter: ViewporterState::new::<App>(display),
+            _fractional_scale: FractionalScaleManagerState::new::<App>(display),
         }
     }
 
@@ -384,6 +389,15 @@ impl SelectionHandler for App {
     type SelectionUserData = ();
 }
 
+impl FractionalScaleHandler for App {
+    /// Tell it at once, so that its first picture is right.
+    fn new_fractional_scale(&mut self, surface: WlSurface) {
+        with_states(&surface, |states| {
+            with_fractional_scale(states, |s| s.set_preferred_scale(self.scale.into()));
+        });
+    }
+}
+
 impl BufferHandler for App {
     fn buffer_destroyed(&mut self, _: &WlBuffer) {}
 }
@@ -403,3 +417,4 @@ delegate_data_device!(App);
 delegate_primary_selection!(App);
 delegate_output!(App);
 delegate_viewporter!(App);
+delegate_fractional_scale!(App);

@@ -21,6 +21,7 @@ pub mod hop;
 pub mod jump;
 pub mod lift;
 pub mod machines;
+pub mod monitor;
 pub mod porch;
 pub mod rolodex;
 pub mod room;

@@ -37,7 +37,7 @@ impl Flat {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Look {
-    pub scale: i32,
+    pub scale: f32,
     /// Black where the app drew nothing, rather than see-through.
     pub opaque: bool,
 }
@@ -52,21 +52,19 @@ pub fn flatten(
     look: Look,
     old: Option<Flat>,
 ) -> Result<Option<Flat>> {
-    let scale = look.scale;
+    let scale = f64::from(look.scale);
     if geometry.is_empty() {
         return Ok(None);
     }
-    let size = geometry.size.to_physical(scale);
-    let origin = geometry.loc.to_physical(scale).upscale(-1);
+    let size = geometry.size.to_f64().to_physical(scale).to_i32_round();
+    let origin = geometry
+        .loc
+        .to_f64()
+        .to_physical(scale)
+        .to_i32_round()
+        .upscale(-1);
     let elements: Vec<WaylandSurfaceRenderElement<GlowRenderer>> =
-        render_elements_from_surface_tree(
-            renderer,
-            surface,
-            origin,
-            scale as f64,
-            1.0,
-            Kind::Unspecified,
-        );
+        render_elements_from_surface_tree(renderer, surface, origin, scale, 1.0, Kind::Unspecified);
 
     let mut flat = match old {
         Some(flat) if flat.size == size => flat,
@@ -80,7 +78,7 @@ pub fn flatten(
         let mut target = renderer.bind(&mut flat.texture)?;
         let mut frame = renderer.render(&mut target, size, Transform::Normal)?;
         frame.clear(Color32F::new(0.0, 0.0, 0.0, look.opaque as u8 as f32), &all)?;
-        draw_render_elements::<GlowRenderer, _, _>(&mut frame, scale as f64, &elements, &all)?;
+        draw_render_elements::<GlowRenderer, _, _>(&mut frame, scale, &elements, &all)?;
         // Drawing to the scene follows in the same context, so in order.
         let _ = frame.finish()?;
     }

@@ -298,6 +298,7 @@ mod tests {
     use super::*;
     use crate::{
         aim::aim,
+        monitor::tests::snaps,
         room::{HEIGHT, SIGN_WIDTH},
         scan::{Entry, Kind as Entered, Listing},
         travel::{self, before},
@@ -395,14 +396,13 @@ mod tests {
     fn furniture_blocks_no_view_of_a_window() {
         for room in kinds() {
             let furniture = &room.home.as_ref().unwrap().furniture;
-            for view in [vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
-                for slot in &room.slots {
-                    let camera = Camera::facing(&room, slot, slot.size * 200.0, view);
+            for slot in &room.slots {
+                for (slot, camera) in snaps(&room, slot) {
                     for corner in [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE] {
                         let way = slot.point(corner) - camera.at;
                         for piece in furniture {
                             let hit = piece.hit(camera.at, way);
-                            assert!(hit.is_none_or(|t| t > 1.0), "{:?} {view}", piece.kind);
+                            assert!(hit.is_none_or(|t| t > 1.0), "{:?} {slot:?}", piece.kind);
                         }
                     }
                 }

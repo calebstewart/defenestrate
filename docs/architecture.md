@@ -77,10 +77,23 @@ treated as moving on the window's own plane.
 
 ## Sharp text
 
-Apps draw at a whole-number scale: the largest at which the room's main window
-fits the screen. Snapping puts the camera where one window pixel covers one
-screen pixel (`Camera::facing`). The `snapping_is_pixel_for_pixel` test
-measures it in a finished picture.
+`world/src/monitor.rs` works out the one size windows have, from the size and
+scale of the display. The nested backend asks the desktop which monitor its window
+is on, and waits for that before any app starts. A headless run is told, with
+`--display`. A window's scale on the wall follows from its spot
+(`App::metres_per_pixel`), so nothing else may assume how many pixels go in a
+metre.
+
+Apps draw at the scale of the display, which need not be whole
+(`wp_fractional_scale_v1`), or if the window would not fit the picture then, at
+the largest eighth below that at which it does. Sizes are multiples of eight, so
+either makes for whole pixels. Snapping puts the camera where one pixel the app
+drew covers one screen pixel (`Camera::snapped`). Tests ending in
+`pixel_for_pixel` measure it in finished pictures. Below a scale of 1 the picture
+does shrink, and so does that of an app that only knows whole scales.
+
+Both follow a change only once it has lasted a moment (`App::settle`), since every
+app has to draw anew for it.
 
 ## The tablet
 

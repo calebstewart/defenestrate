@@ -389,7 +389,9 @@ impl App {
         if parcel.work.is_some() {
             return self.notice(format!("{} is still on its way", parcel.name));
         }
-        let here = self.room.path.clone();
+        let Some(here) = self.room.id.dir().map(Path::to_owned) else {
+            return;
+        };
         match at {
             Aimed::Cabinet if parcel.copy => self.start(id, Job::Copy(here)),
             Aimed::Cabinet if parcel.from() == here => self.return_file(id),
@@ -476,7 +478,7 @@ impl App {
                     self.toss_in_trash(id);
                     self.trash.look();
                 }
-                Job::Move(dir) | Job::Copy(dir) if dir == self.room.path => {
+                Job::Move(dir) | Job::Copy(dir) if self.room.id.is(&dir) => {
                     if self.toss(id, self.drawer_goal(), READY) {
                         self.parcels.dropped = Some(0.0);
                     }
@@ -560,7 +562,7 @@ impl App {
     /// See a file go back where it was before it was trashed: into the cabinet, if
     /// that is this one's.
     pub fn fly_home(&mut self, name: String, dir: &Path, file: bool) {
-        let (goal, wait) = if file && dir == self.room.path {
+        let (goal, wait) = if file && self.room.id.is(dir) {
             self.parcels.dropped = Some(0.0);
             (self.drawer_goal(), READY)
         } else {
@@ -678,7 +680,7 @@ impl App {
 
     /// What a click would do with the file you hold.
     pub fn file_hint(&self, aimed: &Option<Aimed>) -> Option<String> {
-        let here = &self.room.path;
+        let here = self.room.id.dir();
         let Some(parcel) = self.file_in_hand().and_then(|id| self.parcels.get(id)) else {
             return match aimed {
                 Some(Aimed::Trash) => Some(self.trash_hint()),
@@ -698,7 +700,9 @@ impl App {
         }
         Some(match aimed {
             Some(Aimed::Cabinet) if parcel.copy => format!("Click to copy {name} here"),
-            Some(Aimed::Cabinet) if parcel.from() == here => format!("Click to return {name}"),
+            Some(Aimed::Cabinet) if Some(parcel.from()) == here => {
+                format!("Click to return {name}")
+            }
             Some(Aimed::Cabinet) => format!("Click to move {name} here"),
             Some(Aimed::Trash) if parcel.copy => format!("Click to discard the copy of {name}"),
             Some(Aimed::Trash) => {

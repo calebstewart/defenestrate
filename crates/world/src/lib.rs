@@ -28,5 +28,6 @@ pub mod scan;
 mod search;
 pub mod trash;
 pub mod travel;
+pub mod workspace;
 
 pub use glam;

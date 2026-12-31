@@ -5,9 +5,10 @@ use crate::{
     hop::HEIGHT,
     lift::Ride,
     room::{Look, Place, Room},
+    workspace::RoomId,
 };
 use glam::vec2;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// How long the picture takes to fade out, and again to fade in.
 pub(crate) const FADE: f32 = 0.16;
@@ -15,7 +16,7 @@ pub(crate) const FADE: f32 = 0.16;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit {
     /// For the lift down and the front door, the room they are in.
-    pub to: PathBuf,
+    pub to: RoomId,
     pub place: Place,
     pub kind: Kind,
 }
@@ -38,12 +39,12 @@ impl Room {
     /// Every way out.
     pub fn exits(&self) -> impl Iterator<Item = Exit> + '_ {
         let doors = self.doors.iter().map(|d| Exit {
-            to: d.to.clone(),
+            to: d.to.clone().into(),
             place: d.place,
             kind: if d.lift { Kind::LiftUp } else { Kind::Door },
         });
         let portals = self.portals.iter().map(|p| Exit {
-            to: p.to.clone(),
+            to: p.to.clone().into(),
             place: p.place,
             kind: if p.broken {
                 Kind::Boarded
@@ -52,12 +53,12 @@ impl Room {
             },
         });
         let lift = self.lift.iter().map(|lift| Exit {
-            to: self.path.clone(),
+            to: self.id.clone(),
             place: lift.place,
             kind: Kind::LiftDown,
         });
         let front = self.home.iter().map(|home| Exit {
-            to: self.path.clone(),
+            to: self.id.clone(),
             place: home.front_door,
             kind: Kind::FrontDoor,
         });
@@ -104,11 +105,15 @@ pub fn out_of(place: &Place) -> Camera {
 
 /// Where you stand on arriving. Going up, you come out of the door or lift you
 /// would have gone down by. Otherwise you come in at the entrance.
-pub fn arrive(room: &Room, from: &Path) -> Camera {
+pub fn arrive(room: &Room, from: &RoomId) -> Camera {
+    let Some(from) = from.dir() else {
+        return Camera::entering(room);
+    };
+    let above = room.id.dir().and_then(Path::parent);
     let came_by = room
         .doors
         .iter()
-        .find(|door| door.to == from && room.path.parent() != Some(from));
+        .find(|door| door.to == from && above != Some(from));
     let by_lift = || {
         let listed = room
             .stops
@@ -274,7 +279,7 @@ mod tests {
     #[test]
     fn going_up_you_come_out_of_the_right_door() {
         let up = room("/x", &["a", "b"]);
-        let camera = arrive(&up, Path::new("/x/b"));
+        let camera = arrive(&up, &RoomId::Dir("/x/b".into()));
         let door = up.doors[1].place;
         assert!((camera.at - door.centre).length() < 1.5);
         assert!(camera.forward().dot(door.normal()) > 0.99);
@@ -283,15 +288,18 @@ mod tests {
         let many: Vec<String> = (0..20).map(|i| format!("d{i:02}")).collect();
         let large = room("/x", &many.iter().map(String::as_str).collect::<Vec<_>>());
         let lift = out_of(&large.lift.unwrap().place);
-        assert_eq!(arrive(&large, Path::new("/x/d07")), lift);
+        assert_eq!(arrive(&large, &RoomId::Dir("/x/d07".into())), lift);
         assert_eq!(
-            arrive(&large, Path::new("/x/gone")),
+            arrive(&large, &RoomId::Dir("/x/gone".into())),
             Camera::entering(&large)
         );
 
         // Going down, and through portals, you come in at the entrance.
-        assert_eq!(arrive(&up, Path::new("/")), Camera::entering(&up));
-        assert_eq!(arrive(&up, Path::new("/else")), Camera::entering(&up));
+        assert_eq!(arrive(&up, &RoomId::Dir("/".into())), Camera::entering(&up));
+        assert_eq!(
+            arrive(&up, &RoomId::Dir("/else".into())),
+            Camera::entering(&up)
+        );
     }
 
     #[test]

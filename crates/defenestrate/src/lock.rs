@@ -281,7 +281,7 @@ impl App {
             let place = if window.spot == Spot::Tablet {
                 "on your tablet".into()
             } else {
-                format!("in {}", crate::files::pretty(&window.room))
+                format!("in {}", crate::files::called(&window.room))
             };
             format!("{} {place} is not ready to close", window.title())
         });

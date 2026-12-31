@@ -279,7 +279,7 @@ mod tests {
     fn the_front_is_like_any_other_room() {
         for room in kinds() {
             let mut listing = Listing {
-                path: room.path.clone(),
+                path: room.id.dir().unwrap().to_owned(),
                 entries: Vec::new(),
                 crowded_above: false,
                 home: false,

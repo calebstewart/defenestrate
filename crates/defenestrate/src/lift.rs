@@ -55,7 +55,7 @@ impl App {
             self.focus.come_back_to(out_of(&lift.place));
         }
         // So that stepping out does not take you straight back in.
-        self.refused = Some(self.room.path.clone());
+        self.refused = Some(self.room.id.clone());
         self.cursor = vec2(0.5, 0.5);
         self.stale = true;
     }
@@ -201,7 +201,11 @@ impl App {
 
     /// Up, through `../`.
     pub fn ride_up(&mut self, to: Room) {
-        self.ride(Kind::Up, Panel::Up(to.path.clone()), to);
+        self.ride(
+            Kind::Up,
+            Panel::Up(to.id.dir().map(Path::to_owned).unwrap_or_default()),
+            to,
+        );
     }
 
     fn ride(&mut self, kind: Kind, panel: Panel, to: Room) {
@@ -244,7 +248,8 @@ impl App {
         }
         if let Some(opening) = self.room.lift_up() {
             car(opening, &|| {
-                let above = self.room.path.parent().unwrap_or(Path::new("/"));
+                let above = self.room.id.dir().and_then(Path::parent);
+                let above = above.unwrap_or(Path::new("/"));
                 Panel::Up(above.to_owned())
             });
         }

@@ -487,12 +487,13 @@ impl App {
         let (id, room) = (window.id, window.room.clone());
         match window.spot {
             Spot::Tablet => self.take(Item::Tablet),
-            Spot::Wall(slot) if choice == Choice::Go => match look_in(&room) {
-                Ok(listing) => self.stand_before(Room::new(&listing), slot),
-                Err((why, _)) => self.notice(why),
+            Spot::Wall(slot) if choice == Choice::Go => match room.dir().map(look_in) {
+                Some(Ok(listing)) => self.stand_before(Room::new(&listing), slot),
+                Some(Err((why, _))) => self.notice(why),
+                None => {}
             },
             _ => {
-                let here = self.room.path.clone();
+                let here = self.room.id.clone();
                 let family: Vec<Id> = (self.windows.iter())
                     .filter(|w| self.root(w).id == id)
                     .map(|w| w.id)

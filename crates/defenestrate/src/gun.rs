@@ -13,9 +13,9 @@ use defenestrate_world::{
     room::{Place, Room},
     scan,
     travel::{Journey, Trip},
+    workspace::RoomId,
 };
 use glam::Vec3;
-use std::path::PathBuf;
 
 /// Seconds for a shot to land, for the portal to open, and for the gun to come
 /// back down.
@@ -26,7 +26,7 @@ const KICK: f32 = 0.25;
 /// The open portal. One end is where you fired, the other in the home room.
 pub struct Gate {
     /// Where you fired.
-    pub room: PathBuf,
+    pub room: RoomId,
     pub spot: Spot,
     /// The window spots there that it takes up.
     pub covers: Vec<usize>,
@@ -89,7 +89,7 @@ impl App {
             Some(Ok(spot)) => {
                 self.sounds.play(Noise::Gate);
                 self.gate = Some(Gate {
-                    room: self.room.path.clone(),
+                    room: self.room.id.clone(),
                     spot,
                     covers: Vec::new(),
                     age: 0.0,
@@ -105,10 +105,10 @@ impl App {
     }
 
     /// The end of the portal in this room, and where that leads.
-    pub fn gate_here(&self) -> Option<(Spot, draw::End, PathBuf)> {
+    pub fn gate_here(&self) -> Option<(Spot, draw::End, RoomId)> {
         let gate = self.gate.as_ref()?;
-        if gate.room == self.room.path {
-            return Some((gate.spot, draw::End::Out, scan::home()?));
+        if gate.room == self.room.id {
+            return Some((gate.spot, draw::End::Out, scan::home()?.into()));
         }
         let home = self.room.home.as_ref()?;
         let spot = Spot::Wall(home.way_back);
@@ -117,7 +117,7 @@ impl App {
 
     /// The room changed: a directory's door matters more than a portal.
     pub fn check_gate(&mut self) {
-        let Some(gate) = self.gate.as_mut().filter(|g| g.room == self.room.path) else {
+        let Some(gate) = self.gate.as_mut().filter(|g| g.room == self.room.id) else {
             return;
         };
         if !gate.spot.fits(&self.room) {
@@ -137,7 +137,10 @@ impl App {
         let Some((spot, end, to)) = self.gate_here() else {
             return;
         };
-        match look_in(&to) {
+        let Some(to) = to.dir() else {
+            return;
+        };
+        match look_in(to) {
             Ok(listing) => {
                 let room = Room::new(&listing);
                 let landing = match (end, &self.gate) {

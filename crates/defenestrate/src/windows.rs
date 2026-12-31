@@ -13,6 +13,7 @@ use defenestrate_world::{
     carry::{Flight, IN_FRONT},
     hands::Item,
     room::{HEIGHT, PIXELS_PER_METRE, Place},
+    workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2};
 use smithay::{
@@ -29,10 +30,7 @@ use smithay::{
         shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
     },
 };
-use std::{
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 /// How long an app has to close before its window is hung up again.
 const PATIENCE: Duration = Duration::from_millis(1500);
@@ -60,7 +58,7 @@ pub struct AppWindow {
     /// The process it belongs to.
     pub pid: Option<u32>,
     /// The room it is in.
-    pub room: PathBuf,
+    pub room: RoomId,
     pub spot: Spot,
     pub window: Window,
     pub picture: Option<surface::Flat>,
@@ -80,7 +78,7 @@ pub struct AppWindow {
     /// When you asked for it yourself.
     pub asked: Option<Instant>,
     /// The room it was opened from, if that is another.
-    pub from: Option<PathBuf>,
+    pub from: Option<RoomId>,
     /// When we asked it to close.
     pub thrown: Option<Instant>,
 }
@@ -162,7 +160,7 @@ impl App {
 
     /// The windows in this room, on the walls or in your hands.
     pub fn here(&self) -> impl Iterator<Item = &AppWindow> {
-        self.windows.iter().filter(|w| w.room == self.room.path)
+        self.windows.iter().filter(|w| w.room == self.room.id)
     }
 
     /// The windows to see on this room's walls.
@@ -189,10 +187,10 @@ impl App {
         at
     }
 
-    fn is_taken(&self, room: &Path, slot: usize) -> bool {
-        let gate = self.gate.as_ref().filter(|gate| gate.room == room);
+    fn is_taken(&self, room: &RoomId, slot: usize) -> bool {
+        let gate = self.gate.as_ref().filter(|gate| gate.room == *room);
         let wanted = Spot::Wall(slot);
-        let behind = if room == self.room.path {
+        let behind = if *room == self.room.id {
             slot % self.room.slots.len()
         } else {
             slot
@@ -202,16 +200,16 @@ impl App {
             || self
                 .windows
                 .iter()
-                .any(|w| w.room == room && w.spot == wanted)
+                .any(|w| w.room == *room && w.spot == wanted)
     }
 
     /// The first spot in a room that no window has taken. If all of this one's
     /// are, it is in front of the window you look at.
-    pub fn free_slot(&self, room: &Path) -> usize {
+    pub fn free_slot(&self, room: &RoomId) -> usize {
         let first = (0..)
             .find(|slot| !self.is_taken(room, *slot))
             .expect("there are more numbers than windows");
-        if room == self.room.path && first >= self.room.slots.len() {
+        if *room == self.room.id && first >= self.room.slots.len() {
             self.hanging_spot().0
         } else {
             first
@@ -221,7 +219,7 @@ impl App {
     /// Hang nothing in front of another window here while there is a spot free.
     /// A room has fewer once its lift goes.
     pub fn tidy(&mut self) {
-        let here = self.room.path.clone();
+        let here = self.room.id.clone();
         for index in 0..self.windows.len() {
             let window = &self.windows[index];
             let extra = matches!(window.spot, Spot::Wall(slot) if slot >= self.room.slots.len());
@@ -233,7 +231,7 @@ impl App {
             }
         }
         self.move_cards(|app, slot| {
-            let free = app.free_slot(&app.room.path);
+            let free = app.free_slot(&app.room.id);
             (slot >= app.room.slots.len() && free < app.room.slots.len()).then_some(free)
         });
         self.close_ranks();
@@ -241,7 +239,7 @@ impl App {
 
     /// Something left the wall: what hung in front of it moves back.
     pub fn close_ranks(&mut self) {
-        let here = self.room.path.clone();
+        let here = self.room.id.clone();
         let count = self.room.slots.len();
         let back = |app: &App, slot: usize| {
             let nearer = (1..).map_while(|by| slot.checked_sub(by * count));
@@ -328,7 +326,7 @@ impl App {
     }
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface, pid: Option<u32>) {
-        let here = self.room.path.clone();
+        let here = self.room.id.clone();
         let from = pid.and_then(|pid| self.room_of(pid));
         // Only a card never has to guess.
         let card = self.card_for(pid);
@@ -418,7 +416,7 @@ impl App {
         let mut opened = Vec::new();
         let mut moved = false;
         for window in &mut self.windows {
-            if window.room != self.room.path || !std::mem::take(&mut window.changed) {
+            if window.room != self.room.id || !std::mem::take(&mut window.changed) {
                 continue;
             }
             let old = window.picture.take();
@@ -565,7 +563,7 @@ impl App {
             }
         }
         let picture = window.picture.or(window.last).map(Cargo::Window);
-        if window.room == self.room.path
+        if window.room == self.room.id
             && !waits
             && let (Some(from), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
         {
@@ -620,7 +618,7 @@ impl App {
 
     /// Where the window in your hands would go, and the spot that is.
     pub fn hanging_spot(&self) -> (usize, Place) {
-        let room = &self.room.path;
+        let room = &self.room.id;
         let free = |slot| self.is_taken(room, slot);
         let slot = self.room.free_spot(&self.camera, free);
         // Only if a portal takes up all of the room.
@@ -657,7 +655,7 @@ impl App {
     }
 
     /// What you carry, and what is on your tablet, comes along to another room, dialogs and all.
-    pub fn bring_along(&mut self, room: &Path) {
+    pub fn bring_along(&mut self, room: &RoomId) {
         let coming: Vec<Id> = self
             .windows
             .iter()
@@ -666,7 +664,7 @@ impl App {
             .collect();
         for window in &mut self.windows {
             if coming.contains(&window.id) {
-                window.room = room.to_owned();
+                window.room = room.clone();
             }
         }
     }

@@ -41,6 +41,7 @@ use defenestrate_world::{
     hop::Hop,
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
+    workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
@@ -143,7 +144,7 @@ pub struct App {
     pub holding: Option<Holding>,
     /// Where the way out you last used leads. It does nothing more until you
     /// step away from it or stop walking.
-    pub refused: Option<PathBuf>,
+    pub refused: Option<RoomId>,
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
@@ -186,7 +187,7 @@ pub struct App {
     /// The command that opens a file.
     pub opener: Vec<String>,
     /// What we started, and in which room.
-    pub children: Vec<(Child, PathBuf)>,
+    pub children: Vec<(Child, RoomId)>,
 
     pub started: Instant,
     pub last_frame: Instant,
@@ -434,10 +435,10 @@ impl App {
     /// Everything that happens by itself in `dt` seconds.
     fn advance(&mut self, dt: f32) -> Result<()> {
         self.wait_outside(dt);
-        let (at, room) = (self.camera.at, self.room.path.clone());
+        let (at, room) = (self.camera.at, self.room.id.clone());
         self.move_along(dt)?;
         // The floor you covered, however you did, but not from room to room.
-        let walked = if self.room.path == room {
+        let walked = if self.room.id == room {
             let moved = self.camera.at - at;
             vec2(moved.x, moved.z).length()
         } else {
@@ -493,7 +494,7 @@ impl App {
         if let Some(mut trip) = self.trip.take() {
             self.hop = Hop::default();
             if let Some(room) = trip.advance(dt) {
-                let from = self.room.path.clone();
+                let from = self.room.id.clone();
                 self.enter(room, &from)?;
                 if let Journey::Walk(trip) = &trip {
                     if let Some(landing) = trip.landing {
@@ -562,14 +563,14 @@ impl App {
     }
 
     /// Whether you stand by a way out leading to `path`.
-    fn near(&self, path: &Path) -> bool {
+    fn near(&self, room: &RoomId) -> bool {
         let near = |at: Vec3| {
             let offset = at - self.camera.at;
             vec2(offset.x, offset.z).length() < 1.5
         };
         let gate = self.gate_here();
-        gate.is_some_and(|(spot, _, to)| to == path && near(spot.quad().centre))
-            || (self.room.exits()).any(|exit| exit.to == path && near(exit.place.centre))
+        gate.is_some_and(|(spot, _, to)| to == *room && near(spot.quad().centre))
+            || (self.room.exits()).any(|exit| exit.to == *room && near(exit.place.centre))
     }
 
     /// Everything to draw besides the room.
@@ -815,10 +816,15 @@ impl App {
         let gate = self.gate_here().filter(|(_, end, _)| *end == End::Home);
         let gate = gate.into_iter().filter_map(|(spot, _, to)| {
             let Spot::Wall(place) = spot else { return None };
-            let name = to.file_name().unwrap_or(to.as_os_str());
-            let name = format!("{}/", name.display().to_string().trim_end_matches('/'));
-            let text = text(vec![(name, 60), (crate::files::pretty(&to), 34)]);
-            Some(Sign::hung(text, &over(&place), SIGN_DENSITY))
+            let lines = match to.dir() {
+                Some(to) => {
+                    let name = to.file_name().unwrap_or(to.as_os_str());
+                    let name = format!("{}/", name.display().to_string().trim_end_matches('/'));
+                    vec![(name, 60), (crate::files::pretty(to), 34)]
+                }
+                None => vec![(crate::files::titled(&to), 60)],
+            };
+            Some(Sign::hung(text(lines), &over(&place), SIGN_DENSITY))
         });
         let down = self.room.home.iter().flat_map(|home| {
             let label = |what, place: &Place, height| {
@@ -945,10 +951,17 @@ impl App {
         }
     }
 
-    /// Start a program in this room. Returns its process, if it would start.
+    /// Start a program from this room. Returns its process, if it would start.
     pub fn launch(&mut self, command: Command) -> Option<u32> {
-        let room = self.room.path.clone();
-        self.launch_in(command, &room, None)
+        let dir = self.dir_for_apps();
+        self.launch_in(command, &dir, None)
+    }
+
+    /// The directory that programs start in here.
+    pub fn dir_for_apps(&self) -> PathBuf {
+        let here = self.room.id.dir().map(Path::to_owned);
+        here.or_else(defenestrate_world::scan::home)
+            .unwrap_or_else(|| "/".into())
     }
 
     /// The same in another directory, and with a token for its window to show.
@@ -975,7 +988,7 @@ impl App {
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id();
-                self.children.push((child, self.room.path.clone()));
+                self.children.push((child, self.room.id.clone()));
                 Some(pid)
             }
             Err(error) => {

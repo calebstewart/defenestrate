@@ -7,7 +7,7 @@
 
 use crate::{
     app::{App, Id, Subject},
-    files::{pretty, start_of},
+    files::{called, start_of},
     launcher::descends,
     render::{Contents, Leaf, backing, hands as draw, leaf_edge, surface::Flat},
     sound::{Noise, passed},
@@ -18,6 +18,7 @@ use defenestrate_world::{
     cabinet::FOLDER,
     hands::Item,
     room::Quad,
+    workspace::RoomId,
 };
 use glam::{Vec2, vec3};
 use std::{
@@ -112,9 +113,9 @@ struct Asked {
 }
 
 /// A room's path, or only the end of it if that is long.
-fn short(path: &Path) -> String {
-    let all = pretty(path);
-    match path.file_name() {
+fn short(room: &RoomId) -> String {
+    let all = called(room);
+    match room.dir().and_then(Path::file_name) {
         Some(name) if all.chars().count() > 24 => format!("…/{}", name.display()),
         _ => all,
     }
@@ -294,8 +295,8 @@ impl App {
     /// Start a program for you, so that its window comes to your hands.
     pub fn ask_for(&mut self, command: Command, terminal: bool) -> bool {
         let token = self.protocols.token();
-        let room = self.room.path.clone();
-        let Some(pid) = self.launch_in(command, &room, Some(&token)) else {
+        let dir = self.dir_for_apps();
+        let Some(pid) = self.launch_in(command, &dir, Some(&token)) else {
             self.protocols.forget(&token);
             return false;
         };
@@ -414,7 +415,7 @@ impl App {
         } else {
             let window = self.window(id);
             let title = window.map(|w| w.title()).unwrap_or_default();
-            let from = window.and_then(|w| w.from.as_deref()).map(short);
+            let from = window.and_then(|w| w.from.as_ref()).map(short);
             let from = from.map_or(String::new(), |from| format!(", from {from}"));
             format!("{title} opened{from}. It is in your bag{tab}")
         };

@@ -216,7 +216,7 @@ impl Ride {
         let Some(opening) = self.opening(room) else {
             return match self.kind {
                 Kind::Portal if self.arrived() => Camera::entering(room),
-                _ if self.arrived() => arrive(room, &room.path),
+                _ if self.arrived() => arrive(room, &room.id),
                 _ => self.from,
             };
         };

@@ -2,7 +2,7 @@
 //! seeing what a change looks like.
 
 use super::Event;
-use crate::app::App;
+use crate::{app::App, files::titled};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::beeper::{Message, Urgency};
 use smithay::{
@@ -272,9 +272,9 @@ impl Stage<'_> {
             Step::Room(path) => {
                 let path = path.canonicalize()?;
                 let end = Instant::now() + Duration::from_secs(5);
-                while self.app.room.path != path || self.app.trip.is_some() {
+                while !self.app.room.id.is(&path) || self.app.trip.is_some() {
                     if Instant::now() > end {
-                        bail!("still in {}", self.app.room.path.display());
+                        bail!("still in {}", titled(&self.app.room.id));
                     }
                     self.frame()?;
                 }

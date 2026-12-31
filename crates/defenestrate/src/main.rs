@@ -369,8 +369,8 @@ fn start(
         free_mouse: false,
     };
     app.announce_output();
-    let path = room.path.clone();
-    app.enter(room, &path)?;
+    let id = room.id.clone();
+    app.enter(room, &id)?;
     if let Some(home) = app.room.home.as_ref().filter(|_| setup.walk_in) {
         app.camera = home.at_front_door();
     }

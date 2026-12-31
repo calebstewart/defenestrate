@@ -5,7 +5,7 @@
 //! https://github.com/Smithay/smithay/pull/2354 this can probably go.
 
 use super::Event;
-use crate::{app::App, files::pretty};
+use crate::{app::App, files::titled};
 use anyhow::{Context, Result, bail};
 use smithay::{
     backend::{
@@ -267,7 +267,7 @@ pub fn run(
             let room = if app.outside() {
                 String::new()
             } else {
-                pretty(&app.room.path)
+                titled(&app.room.id)
             };
             if host.room != room {
                 host.room = room;

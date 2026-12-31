@@ -22,6 +22,7 @@ use defenestrate_world::{
     hands::Item,
     rolodex::{Pull, Rolodex, front},
     room::{PIXELS_PER_METRE, Place, Quad},
+    workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2};
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -32,7 +33,6 @@ use smithay::{
 use std::{
     f32::consts::PI,
     os::unix::process::CommandExt,
-    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -81,7 +81,7 @@ struct Card {
     has_window: bool,
     entry: Entry,
     /// Where it is, until it has a window. Then that knows.
-    room: PathBuf,
+    room: RoomId,
     spot: Spot,
     /// In metres, on the wall.
     size: Vec2,
@@ -285,7 +285,7 @@ impl App {
             id,
             has_window: false,
             entry,
-            room: self.room.path.clone(),
+            room: self.room.id.clone(),
             spot: Spot::Carried,
             size: place.size,
             pid,
@@ -325,7 +325,7 @@ impl App {
         // A group of its own, so that all of it can be stopped.
         command.args(args).stdin(Stdio::null()).process_group(0);
         let dir = entry.dir.as_ref().filter(|dir| dir.is_dir());
-        let dir = dir.unwrap_or(&self.room.path).clone();
+        let dir = dir.cloned().unwrap_or_else(|| self.dir_for_apps());
         self.launch_in(command, &dir, Some(token))
     }
 
@@ -418,7 +418,7 @@ impl App {
             // One in another room turns over when you get there.
             || self.launcher.cards.iter().any(|card| {
                 let window = self.window(card.id);
-                window.is_none_or(|window| window.room == self.room.path)
+                window.is_none_or(|window| window.room == self.room.id)
             })
     }
 
@@ -482,12 +482,12 @@ impl App {
     }
 
     /// Whether a card waits in this spot.
-    pub fn is_promised(&self, room: &Path, spot: Spot) -> bool {
+    pub fn is_promised(&self, room: &RoomId, spot: Spot) -> bool {
         self.waiting()
-            .any(|card| card.room == room && card.spot == spot)
+            .any(|card| card.room == *room && card.spot == spot)
     }
 
-    fn whereabouts(&self, card: &Card) -> (Spot, PathBuf) {
+    fn whereabouts(&self, card: &Card) -> (Spot, RoomId) {
         match self.window(card.id) {
             Some(window) => (window.spot, window.room.clone()),
             None => (card.spot, card.room.clone()),
@@ -506,7 +506,7 @@ impl App {
         let Spot::Wall(slot) = spot else {
             return None;
         };
-        (room == self.room.path).then(|| Place {
+        (room == self.room.id).then(|| Place {
             size: self.card_size(card),
             ..self.slot(slot)
         })
@@ -623,25 +623,25 @@ impl App {
     }
 
     /// Cards you carry come along, and others follow a room that moved.
-    pub fn bring_cards(&mut self, room: &Path) {
+    pub fn bring_cards(&mut self, room: &RoomId) {
         for card in self.waiting_mut().filter(|c| c.spot == Spot::Carried) {
-            card.room = room.to_owned();
+            card.room = room.clone();
         }
         for card in &mut self.launcher.cards {
             card.pull = None;
         }
     }
 
-    pub fn evacuate_cards(&mut self, old: &Path, new: &Path) {
+    pub fn evacuate_cards(&mut self, old: &RoomId, new: &RoomId) {
         let ids: Vec<Id> = self
             .waiting()
-            .filter(|card| card.room == old)
+            .filter(|card| card.room == *old)
             .map(|card| card.id)
             .collect();
         for id in ids {
             let slot = self.free_slot(new);
             for card in self.waiting_mut().filter(|card| card.id == id) {
-                card.room = new.to_owned();
+                card.room = new.clone();
                 if matches!(card.spot, Spot::Wall(_)) {
                     card.spot = Spot::Wall(slot);
                 }
@@ -651,7 +651,7 @@ impl App {
 
     /// Move the cards that wait on this room's walls to other spots.
     pub fn move_cards(&mut self, to: impl Fn(&App, usize) -> Option<usize>) {
-        let here = self.room.path.clone();
+        let here = self.room.id.clone();
         for index in 0..self.launcher.cards.len() {
             let card = &self.launcher.cards[index];
             if let Spot::Wall(slot) = card.spot

@@ -10,8 +10,9 @@ use defenestrate_world::{
     board::Board,
     camera::Camera,
     room::{File, Look, Room},
-    scan::scan,
+    scan::{Listing, scan},
     travel::{self, Exit, Journey, Kind, Trip},
+    workspace::RoomId,
 };
 use glam::Vec3;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
@@ -23,7 +24,7 @@ use smithay::reexports::calloop::{
 use std::{
     env, io,
     os::fd::{AsFd, OwnedFd},
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     time::{Duration, Instant},
 };
@@ -62,11 +63,15 @@ impl Watch {
         })
     }
 
-    fn follow(&mut self, path: &Path) {
+    /// Watch this directory from now on, or none.
+    fn follow(&mut self, path: Option<&Path>) {
         for old in self.current.drain(..) {
             // Fails if the directory is gone, which ends the watch anyway.
             let _ = inotify::remove_watch(&self.events, old);
         }
+        let Some(path) = path else {
+            return;
+        };
         let changes = WatchFlags::CREATE
             | WatchFlags::DELETE
             | WatchFlags::MOVED_FROM
@@ -111,6 +116,22 @@ pub fn pretty(path: &Path) -> String {
     }
 }
 
+/// What a room is called in the middle of a sentence.
+pub fn called(room: &RoomId) -> String {
+    match room {
+        RoomId::Dir(path) => pretty(path),
+        RoomId::Workspace(workspace) => format!("workspace {}", workspace.number()),
+    }
+}
+
+/// And on its own.
+pub fn titled(room: &RoomId) -> String {
+    match room {
+        RoomId::Dir(path) => pretty(path),
+        RoomId::Workspace(workspace) => format!("Workspace {}", workspace.number()),
+    }
+}
+
 impl App {
     /// Say something at the bottom of the screen for a moment.
     pub fn notice(&mut self, text: impl Into<String>) {
@@ -128,17 +149,21 @@ impl App {
         if self.trip.is_some() {
             return;
         }
+        // None leads anywhere else.
+        let Some(to) = exit.to.dir() else {
+            return;
+        };
         match exit.kind {
             Kind::Boarded => {
                 self.hear(Noise::Refused, exit.place.centre);
-                self.notice(format!("{} is missing", pretty(&exit.to)));
+                self.notice(format!("{} is missing", pretty(to)));
                 return;
             }
             Kind::LiftDown => return self.step_in(walked),
             Kind::FrontDoor => return self.log_out(),
             Kind::Door | Kind::Portal | Kind::LiftUp => {}
         }
-        match look_in(&exit.to) {
+        match look_in(to) {
             Ok(listing) => {
                 let room = Room::new(&listing);
                 if exit.kind == Kind::LiftUp {
@@ -168,26 +193,25 @@ impl App {
     }
 
     /// Be in `room`, having come from `from`.
-    pub fn enter(&mut self, room: Room, from: &Path) -> anyhow::Result<()> {
-        self.bring_along(&room.path);
-        self.bring_cards(&room.path);
+    pub fn enter(&mut self, room: Room, from: &RoomId) -> anyhow::Result<()> {
+        self.bring_along(&room.id);
+        self.bring_cards(&room.id);
         self.flights.clear();
         self.leave_files();
         self.leave_trash();
         self.camera = travel::arrive(&room, from);
-        self.notice(pretty(&room.path));
-        self.watch.follow(&room.path);
+        self.notice(titled(&room.id));
+        self.watch.follow(room.id.dir());
         self.drawer = 0;
-        let last = from
-            .file_name()
-            .filter(|_| from.parent() == Some(&room.path));
+        let below = |from: &&Path| from.parent() == room.id.dir();
+        let last = from.dir().filter(below).and_then(Path::file_name);
         self.board = Board::new(&room.stops, last);
         // Or backing out of a room would take you straight back in, be it by
         // the way you came or by the lift you came out of. If you are not
         // walking, there is nothing to stop.
         let by_lift = last.is_some() && room.lift.is_some();
-        let back = if by_lift { &room.path } else { from };
-        self.refused = self.held.walking().then(|| back.to_owned());
+        let back = if by_lift { &room.id } else { from };
+        self.refused = self.held.walking().then(|| back.clone());
         self.furnish(room)
     }
 
@@ -204,7 +228,10 @@ impl App {
 
     /// Bring the room in line with its directory.
     fn refresh(&mut self) {
-        let result = match scan(&self.room.path) {
+        let Some(dir) = self.room.id.dir() else {
+            return;
+        };
+        let result = match scan(dir) {
             Ok(listing) => {
                 let room = Room::new(&listing);
                 if room == self.room {
@@ -219,7 +246,7 @@ impl App {
                 result
             }
             Err(error) => {
-                tracing::info!("{} went away: {error}", self.room.path.display());
+                tracing::info!("{} went away: {error}", dir.display());
                 self.evacuate()
             }
         };
@@ -231,29 +258,29 @@ impl App {
     /// This directory no longer exists. Go, windows and all, to the nearest
     /// one above it that does.
     fn evacuate(&mut self) -> anyhow::Result<()> {
-        let old = self.room.path.clone();
-        let above = old.ancestors().skip(1);
-        let Some(listing) = above.filter_map(|path| scan(path).ok()).next() else {
+        let old = self.room.id.clone();
+        let Some(listing) = old.dir().and_then(nearest_above) else {
             return Ok(());
         };
+        let new = RoomId::Dir(listing.path.clone());
         if self.focus.on().is_some() {
             self.release();
         }
         for index in 0..self.windows.len() {
             if self.windows[index].room == old {
-                let slot = self.free_slot(&listing.path);
+                let slot = self.free_slot(&new);
                 let window = &mut self.windows[index];
-                window.room = listing.path.clone();
+                window.room = new.clone();
                 if matches!(window.spot, Spot::Wall(_)) {
                     window.spot = Spot::Wall(slot);
                 }
             }
         }
-        self.evacuate_cards(&old, &listing.path);
+        self.evacuate_cards(&old, &new);
         self.trip = None;
         self.gate.take_if(|gate| gate.room == old);
         self.enter(Room::new(&listing), &old)?;
-        self.notice(format!("{} is gone", pretty(&old)));
+        self.notice(format!("{} is gone", called(&old)));
         Ok(())
     }
 
@@ -291,7 +318,7 @@ impl App {
 
     /// Which room a process comes from: the one its window is in now, or that
     /// of whatever we started it from.
-    pub fn room_of(&self, mut pid: u32) -> Option<PathBuf> {
+    pub fn room_of(&self, mut pid: u32) -> Option<RoomId> {
         // Terminals and scripts start programs of their own, so look upwards.
         for _ in 0..32 {
             // Several terminals can share one process, each in its own room.
@@ -309,6 +336,12 @@ impl App {
         }
         None
     }
+}
+
+/// What is in the nearest directory above this one that is still there.
+pub fn nearest_above(dir: &Path) -> Option<Listing> {
+    let above = dir.ancestors().skip(1);
+    above.filter_map(|path| scan(path).ok()).next()
 }
 
 pub fn parent_of(pid: u32) -> Option<u32> {

@@ -3,6 +3,7 @@
 use crate::{
     home::{BACK, Home},
     scan::{Kind, Listing, Role, crowded},
+    workspace::RoomId,
 };
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use std::{ffi::OsString, path::PathBuf};
@@ -206,7 +207,7 @@ pub struct File {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
-    pub path: PathBuf,
+    pub id: RoomId,
     /// Not counting a home's foyer.
     pub floor: Area,
     /// Only your home directory has these.
@@ -359,7 +360,7 @@ impl Room {
         }
 
         Room {
-            path: listing.path.clone(),
+            id: RoomId::Dir(listing.path.clone()),
             floor,
             home: listing.home.then(Home::new),
             // Kept only where there is a board to list them on.

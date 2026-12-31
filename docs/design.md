@@ -10,6 +10,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 ## Contents
 
 - [The world](#the-world)
+  - [The walls](#the-walls)
   - [Getting around](#getting-around)
   - [The lift](#the-lift)
   - [The portal gun](#the-portal-gun)
@@ -51,8 +52,24 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 | Broken file symlink | A grey folder with its name struck through |
 | Nothing | A workspace: a room with only walls for windows |
 
-The lift comes with more than six subdirectories, or more than three symlinks
+The lift comes with more than six subdirectories, or more than two symlinks
 to directories. Only the kind that does not fit leaves the walls.
+
+### The walls
+
+Chosen from a design with walls to scale, on 2026-12-31.
+
+- **At least 30 cm of bare wall** is between any two things: windows, doors,
+  portals, the lift, the arch at home and the cabinet, with their frames and signs.
+- **The front wall** has the first door or the lift, the main window, a second
+  window and the cabinet, but no portal. Those are on the side walls, near the
+  entrance.
+- **Portals** float 30 cm above the floor, so that neither they nor the glow of a
+  gun's portal touch the skirting. They reach as high as a door.
+
+Not chosen: keeping a portal on the front wall, which makes both windows there 18%
+narrower; only one window there; and a wider room, which moves everything at home
+and does nothing for the side walls.
 
 ### Getting around
 
@@ -101,6 +118,7 @@ Chosen from a third mock-up, on 2026-12-30.
   magenta swirl with a small house in it, and has no sign, so that it cannot be
   mistaken for a symlink. It is not one: nothing is written to disk.
 - It needs 1.3 m of clear wall and slides up to a metre sideways to find that.
+  It prefers a place with 30 cm free on both sides.
   It opens in the floor too, because a full room has no such wall left.
 - It stays open until you fire again. The other end is in the foyer, signed with
   where it leads back to.

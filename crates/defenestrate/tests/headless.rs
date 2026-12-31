@@ -420,7 +420,7 @@ fn portals_lead_to_their_targets() {
     fs::create_dir_all(&far).unwrap();
     std::os::unix::fs::symlink(&far, start.join("jump")).unwrap();
     let steps = format!(
-        "wait 200; look 151 23; click; room {}; wait 200; key s 3000; room {}",
+        "wait 200; look 660 23; click; room {}; wait 200; key s 3000; room {}",
         far.display(),
         tmp.path().join("over").display(),
     );
@@ -429,7 +429,7 @@ fn portals_lead_to_their_targets() {
     fs::remove_file(start.join("jump")).unwrap();
     std::os::unix::fs::symlink("/nowhere/at/all", start.join("jump")).unwrap();
     let steps = format!(
-        "wait 200; look 151 23; click; wait 900; room {}",
+        "wait 200; look 660 23; click; wait 900; room {}",
         start.display()
     );
     run(&start, &["--no-terminal"], &steps);
@@ -2024,7 +2024,7 @@ fn cards_can_wait_in_the_bag() {
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
         "wait 200; {ROLODEX}; type lit; key enter; wait 1000; {ROLODEX}; type oth; key enter;
-         windows 2; wait 2500; screenshot {}; key e; wait 300; key e; wait 700; screenshot {}",
+         windows 2; wait 2500; screenshot {}; key e; wait 300; look 104 0; key e; wait 700; screenshot {}",
         shot("first.png"),
         shot("second.png"),
     );
@@ -2169,7 +2169,7 @@ fn a_new_window_drops_into_your_bag() {
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
         "{open}; windows 2; wait 350; screenshot {}; type touch '{}'; key enter; wait 1500;
-         key right-ctrl; wait 500; look 90 0; wait 300; screenshot {};
+         key right-ctrl; wait 500; look 194 0; wait 300; screenshot {};
          key e; wait 700; screenshot {}; key e; wait 700; screenshot {}",
         shot("falling.png"),
         shot("typed"),
@@ -3158,7 +3158,7 @@ fn portals_and_shut_doors_can_be_heard() {
         fs::remove_dir(desk.path("room/a")).unwrap_or_default();
         std::os::unix::fs::symlink(to, &link).unwrap();
         let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
-        if desk.run(&extra, "wait 200; look 151 23; click; wait 1500") {
+        if desk.run(&extra, "wait 200; look 660 23; click; wait 1500") {
             assert_eq!(Heard::read(&log).names(), [wanted]);
         }
     }

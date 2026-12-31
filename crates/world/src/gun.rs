@@ -5,7 +5,7 @@ use crate::{
     aim::onto,
     camera::{BODY, Camera},
     carry::Arms,
-    room::{Area, CABINET, HEIGHT, PORTAL, Place, Quad, Room, SIGN_WIDTH},
+    room::{Area, CABINET, CLEAR, HEIGHT, PORTAL, PORTAL_MIDDLE, Place, Quad, Room, SIGN_WIDTH},
     travel::{before, out_of},
     workspace::Workspace,
 };
@@ -212,18 +212,27 @@ fn on_wall(room: &Room, wall: &Place, at: Vec3, hung: &[Place]) -> Option<Spot> 
     let most = (wall.size.x - WIDTH) / 2.0;
     let steps = (SLIDE / 0.05) as i32;
     let slides = (0..=steps).flat_map(|i| [i as f32 * 0.05, i as f32 * -0.05]);
-    slides
+    let spots = slides
         .map(|by| wanted.clamp(-most, most) + by)
         .filter(|along| along.abs() <= most)
         .map(|along| {
             let centre = wall.centre + wall.right() * along;
             Spot::Wall(Place {
-                centre: centre.with_y(PORTAL.y / 2.0 + 0.11),
+                centre: centre.with_y(PORTAL_MIDDLE),
                 size: PORTAL,
                 ..*wall
             })
-        })
-        .find(|spot| !taken.iter().any(|place| spot.covers(place)))
+        });
+    // With clear wall around it, or else wherever it only just fits.
+    [2.0 * CLEAR, 0.0].into_iter().find_map(|by| {
+        let near = |place: &Place| Place {
+            size: place.size + by,
+            ..*place
+        };
+        spots
+            .clone()
+            .find(|spot| !taken.iter().any(|place| spot.covers(&near(place))))
+    })
 }
 
 /// There is always room on the floor, clear of whatever stands there.
@@ -378,7 +387,7 @@ mod tests {
     fn home() -> Room {
         Room::new(&Listing {
             home: true,
-            ..listing(6, 3)
+            ..listing(6, 2)
         })
     }
 
@@ -453,7 +462,7 @@ mod tests {
 
     #[test]
     fn never_overlaps_anything_and_stays_on_its_wall() {
-        for (dirs, links) in [(0, 0), (3, 1), (6, 3), (9, 0), (9, 9)] {
+        for (dirs, links) in [(0, 0), (3, 1), (6, 2), (9, 0), (9, 9)] {
             let room = room(dirs, links);
             for hung in [0, 2, room.slots.len()] {
                 let hung = &room.slots[..hung];
@@ -479,7 +488,7 @@ mod tests {
 
     #[test]
     fn a_crowded_room_has_no_wall_left_but_always_a_floor() {
-        let room = room(6, 3);
+        let room = room(6, 2);
         let hung = room.slots.clone();
         for mut camera in all_round() {
             assert_eq!(shoot(&camera, &room, &hung).1, None);

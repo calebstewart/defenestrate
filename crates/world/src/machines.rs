@@ -200,7 +200,7 @@ mod tests {
 
     fn rooms() -> Vec<Room> {
         let mut rooms = Vec::new();
-        for (dirs, links) in [(0, 0), (6, 3), (9, 3), (3, 9), (9, 9)] {
+        for (dirs, links) in [(0, 0), (6, 2), (9, 2), (3, 9), (9, 9)] {
             for home in [false, true] {
                 let entry = |prefix: &str, i, kind| Entry {
                     name: format!("{prefix}{i}").into(),

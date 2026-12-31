@@ -108,7 +108,7 @@ pub fn portal_behind(m: &mut Mesh, opening: &Place) {
     m.fill(&behind, rgb(0x26262b));
     let place = Place {
         centre: inside(opening, 0.0, 1.16, LIFT_DEPTH + 0.09),
-        size: vec2(opening.size.x, 2.1),
+        size: vec2(opening.size.x, 2.0),
         ..*opening
     };
     cozy::portal(m, &place, false);

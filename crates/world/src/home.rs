@@ -7,7 +7,7 @@
 use crate::{
     aim::{meets, onto},
     camera::{BODY, Camera, EYE},
-    room::{Area, DOOR, LIFT, PORTAL, Place, Quad, Room},
+    room::{Area, DOOR, LIFT, PORTAL, PORTAL_MIDDLE, Place, Quad, Room},
     workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -257,7 +257,7 @@ impl Home {
                 size: KEY,
             },
             way_back: Place {
-                centre: vec3(half, PORTAL.y / 2.0 + 0.11, ASIDE),
+                centre: vec3(half, PORTAL_MIDDLE, ASIDE),
                 angle: -FRAC_PI_2,
                 size: PORTAL,
             },
@@ -444,8 +444,8 @@ mod tests {
     fn kinds() -> [Room; 4] {
         [
             home(0, 0, false),
-            home(6, 3, true),
-            home(9, 3, false),
+            home(6, 2, true),
+            home(9, 2, false),
             home(6, 9, true),
         ]
     }

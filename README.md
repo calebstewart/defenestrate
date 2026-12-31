@@ -73,10 +73,32 @@ cargo run -- ~/some/directory
 
 It can also run without a desktop around it. This is new and rough: log in on another
 terminal with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd>, and add `-- --session`.
-<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once. There, jumping out of the window turns the computer
-off, and the bed suspends it. Waking it up takes no password.
+<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once.
+There, jumping out of the window turns the computer off, and the bed suspends it. Waking
+it up takes no password.
 
 So far it has only been tried on NixOS. Apps that need X11 do not work.
+
+### On the NixOS login screen
+
+Add this repository to your flake's inputs, and to a system's modules:
+
+```nix
+# inputs
+defenestrate.url = "github:calebstewart/defenestrate";
+
+# modules
+inputs.defenestrate.nixosModules.default
+{ programs.defenestrate.enable = true; }
+```
+
+Then pick Defenestrate on the login screen. Your default session stays what it was, though
+a login screen may remember what you picked last. If you are back at once, the reason is
+in `~/.local/state/defenestrate/session.log`.
+
+> [!CAUTION]
+> **The lock protects nothing here either.** Any key opens it, also when the computer
+> wakes up. Log out before you walk away from the computer or close its lid.
 
 ## 🎮 Controls
 

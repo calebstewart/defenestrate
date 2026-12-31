@@ -323,9 +323,9 @@ shut down.
 - **The bed** has its headboard against the right-hand wall and a nightstand on
   each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
   the lights go down. Esc or the release key gets you up. Sleep
-  [locks](#falling-asleep), and suspends the computer in a session of its own. Until your eyes are shut, in under a second, Esc or the
-  release key still gets you up. Clicks do not, so that a double click on Sleep
-  does not keep you awake.
+  [locks](#falling-asleep), and suspends the computer in a session of its own. Until
+  your eyes are shut, in under a second, Esc or the release key still gets you up.
+  Clicks do not, so that a double click on Sleep does not keep you awake.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
@@ -628,7 +628,8 @@ logging out.
 
 ### A session of its own
 
-`defenestrate --session` runs without a desktop around it, from a virtual terminal.
+`defenestrate --session` runs without a desktop around it, from a virtual terminal or
+picked on the login screen.
 Everything looks and works the same, except:
 
 - The mouse is always yours to look around with, as there is nothing to give it back to.
@@ -644,6 +645,8 @@ Everything looks and works the same, except:
   [the bed](#falling-asleep) suspends it.
 - The lock still only pretends, also after a suspend. Whoever sits down at the computer
   can get in, or quit to the terminal you started it from.
+- Started from the login screen, leaving brings that back, however you leave. So does a
+  start that fails, and the log says why. Only logging out keeps others out.
 
 ### The filing cabinet
 

@@ -4,6 +4,7 @@ use crate::{
     app::{Aimed, App, Id, Subject},
     backend::Event,
     beeper::KEY_R,
+    sound::Noise,
 };
 use defenestrate_world::{cabinet::flick, hands::Item};
 use glam::{Vec2, vec2};
@@ -249,6 +250,9 @@ impl App {
                 self.floor_key(code);
             }
         } else if pressed && code == KEY_SPACE && self.walking() {
+            if !self.hop.in_air() {
+                self.sounds.play(Noise::Hop);
+            }
             self.hop.start();
         } else if pressed && self.walking() && self.trash.in_hand() {
             // Whatever else you do first takes the can back. Q does nothing, so
@@ -336,7 +340,10 @@ impl App {
         if self.reading() {
             return;
         }
-        self.drawer = flick(self.drawer, by, self.room.files.len());
+        let drawer = flick(self.drawer, by, self.room.files.len());
+        if std::mem::replace(&mut self.drawer, drawer) != drawer {
+            self.sounds.play(Noise::FolderFlick);
+        }
     }
 
     /// Tell the focused window where the mouse is.

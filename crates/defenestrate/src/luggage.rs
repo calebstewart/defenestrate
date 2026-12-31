@@ -10,10 +10,11 @@ use crate::{
     files::{pretty, start_of},
     launcher::descends,
     render::{Contents, Leaf, backing, hands as draw, leaf_edge, surface::Flat},
+    sound::{Noise, passed},
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
-    bag::{ARRIVAL, Corner, RAISED, REST, STICKING_OUT, TIPS, WIDE},
+    bag::{ARRIVAL, Corner, DROP, RAISED, REST, STICKING_OUT, TIPS, WIDE},
     cabinet::FOLDER,
     hands::Item,
     room::Quad,
@@ -474,6 +475,9 @@ impl App {
         }
         for (_, time) in &mut self.luggage.falling {
             *time += dt;
+            if passed(*time, dt, DROP) {
+                self.sounds.play(Noise::BagIn);
+            }
         }
         self.luggage.falling.retain(|(_, time)| *time < ARRIVAL);
         let (to, by) = (self.corner_level(), SPEED * dt);

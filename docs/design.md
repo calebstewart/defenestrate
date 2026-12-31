@@ -536,6 +536,54 @@ mid-room.
   the keyboard only if its window had it, and gives it back on closing. Click
   either one to switch.
 
+## Sounds
+
+Chosen from a page of candidates to listen to, on 2026-12-31.
+
+What you do in the world makes a sound, quietly. They are old Hollywood
+recordings, and a few made for this.
+
+| Moment | What you hear |
+| --- | --- |
+| A foot lands | Leather soles, never the same one twice in a row |
+| You hop | A short grunt, and a thud as you land |
+| Doors | A light wooden one opens, and shuts behind you |
+| A door that stays shut, a boarded portal, a stop you cannot reach | The rattle of a locked door |
+| A portal | A falling tone, and air |
+| The lift | Its motor while the car moves, then the panel and a bell |
+| The cabinet | Its drawer, and paper for the folders |
+| The copier | A click, an old office machine, and the sheet |
+| Throwing a file away | A crumple, and the can as it lands |
+| The trash can | Metal, with a rush of paper when you tip it out, and clanks when you shake it out |
+| Papers on the floor | Flattening, crumpling, and a rustle for a jiggle |
+| Windows | Wood as you pick one up, and a click into a hook as it hangs |
+| Anything that flies out of the window | A whoosh, and a far-off crash two seconds later |
+| The bag | Canvas, and a thump for what falls in |
+| The portal gun | A ray gun of the fifties, or a sputter if there is no room |
+| The Rolodex | Cards flicking past, and one pulled out |
+| Buttons, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| The bed | Its springs, as you lie down and as you get up |
+| The red button | Its cover, a heavy click, and a light switch for each light |
+| The key | Into the lock, the bolt, or a rattle if it does not turn |
+| Jumping out of the window | The Wilhelm scream, wind, and a mattress |
+
+- What you hold or do yourself is always as loud. Things in the room are at full
+  up to 1.5 m away, half at 4 m and a quarter at 8 m.
+- **On the porch** you hear only the lock and the front door. Whatever sounded in
+  the room stops as you lock. Typing is silent, since the number of keys and
+  their rhythm would tell a bystander something.
+- Typing in an app is silent, as is stepping up to a window and back, menus and
+  dialogs. You do those all day.
+- `--no-sound` turns all of it off, and `--no-beep` only the beeper. The desktop's
+  mixer shows it as one stream, for anything finer.
+
+Not chosen: music, room tone or birds outside; left and right, or real 3D audio,
+as you face nearly everything you use; a volume of its own, which the desktop has
+already; a click for every key in an app, which would lag behind your real
+keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
+electronic ticks for buttons. The drawers are of desks, as no filing cabinet
+turned up.
+
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a

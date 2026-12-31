@@ -8,12 +8,13 @@ use crate::{
     files::pretty,
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
+    sound::Noise,
 };
 use defenestrate_world::{
     aim::onto,
     cabinet::{FOLDER, REACH, TOP_DRAWER, spread},
     hands::{Item, between},
-    machines::{Goal, READY, SWEEP, Toss, drawer},
+    machines::{Goal, READY, SLIDE, STAY, SWEEP, Toss, drawer},
     room::{File, Look, Quad},
 };
 use glam::{Vec3, vec2};
@@ -82,11 +83,13 @@ pub struct Parcels {
     next: u32,
     open: Option<Open>,
     worker: Worker,
-    /// Folders on their way out of your hands.
-    tosses: Vec<(Toss, Face)>,
+    /// Folders on their way out of your hands, and the noise they land with.
+    tosses: Vec<(Toss, Face, Option<Noise>)>,
     /// Seconds since something was dropped in the cabinet, while its drawer
     /// moves, and since the copier's light set off.
     dropped: Option<f32>,
+    /// Whether you heard the drawer open, and not shut yet.
+    drawer: bool,
     sweep: Option<f32>,
     /// What there is to tell once you are back in, and how much that is.
     untold: Option<(String, usize)>,
@@ -121,6 +124,7 @@ impl Parcels {
             worker,
             tosses: Vec::new(),
             dropped: None,
+            drawer: false,
             sweep: None,
             untold: None,
         })
@@ -248,6 +252,7 @@ impl App {
             }
         };
         self.notice = None;
+        self.sounds.play(Noise::FolderOut);
         self.parcels.open = Some(Open {
             properties: properties(&file),
             card: folder.card.quad(),
@@ -259,7 +264,9 @@ impl App {
     }
 
     pub fn close_folder(&mut self) {
-        self.parcels.open = None;
+        if self.parcels.open.take().is_some() {
+            self.sounds.play(Noise::FolderBack);
+        }
         self.stale = true;
     }
 
@@ -321,6 +328,7 @@ impl App {
             return self.notice(text);
         }
         self.notice(format!("{} is in your bag", parcel.name));
+        self.sounds.play(Noise::FolderOut);
         self.parcels.all.push(parcel);
         self.pack(Item::File(id));
     }
@@ -367,6 +375,7 @@ impl App {
         } else {
             format!("{name} is back in {from}")
         };
+        self.sounds.play(Noise::FolderBack);
         self.toss(id, Goal::Away, 0.0);
         self.forget_file(id);
         self.notice(text);
@@ -387,7 +396,7 @@ impl App {
             Aimed::Cabinet => self.start(id, Job::Move(here)),
             Aimed::Trash if parcel.copy => {
                 let text = format!("Copy of {} discarded", parcel.name);
-                self.toss(id, self.trash_goal(), 0.0);
+                self.toss_in_trash(id);
                 self.forget_file(id);
                 self.take_next_file();
                 self.notice(text);
@@ -421,6 +430,7 @@ impl App {
         );
         self.toss(id, Goal::Away, SWEEP / 2.0);
         self.parcels.sweep = Some(0.0);
+        self.hear(Noise::Copy, self.room.copier().top());
         if let Some(parcel) = self.parcels.get_mut(id) {
             parcel.copy = true;
         }
@@ -463,7 +473,7 @@ impl App {
             let held = self.file_in_hand() == Some(id);
             match job {
                 Job::Trash => {
-                    self.toss(id, self.trash_goal(), 0.0);
+                    self.toss_in_trash(id);
                     self.trash.look();
                 }
                 Job::Move(dir) | Job::Copy(dir) if dir == self.room.path => {
@@ -567,7 +577,7 @@ impl App {
             percent: None,
         };
         let toss = Toss::new(from, goal, &self.camera, wait);
-        self.parcels.tosses.push((toss, face));
+        self.parcels.tosses.push((toss, face, None));
     }
 
     /// See it go, if it was in your hands. The file itself is dealt with
@@ -579,12 +589,24 @@ impl App {
         };
         let from = self.arms.hold(&self.camera, FOLDER);
         let toss = Toss::new(from, goal, &self.camera, wait);
-        self.parcels.tosses.push((toss, face));
+        self.parcels.tosses.push((toss, face, None));
         true
+    }
+
+    /// The crumpling while it flies, and the can as it lands.
+    fn toss_in_trash(&mut self, id: u32) {
+        if self.toss(id, self.trash_goal(), 0.0) {
+            self.sounds.play(Noise::Toss);
+            if let Some((_, _, lands)) = self.parcels.tosses.last_mut() {
+                *lands = Some(Noise::Bin);
+            }
+        }
     }
 
     /// Another room has another cabinet.
     pub fn leave_files(&mut self) {
+        self.sounds.stop(Noise::Copy);
+        self.parcels.drawer = false;
         self.parcels.open = None;
         self.parcels.tosses.clear();
         self.parcels.dropped = None;
@@ -605,7 +627,14 @@ impl App {
         if let Some(open) = &mut parcels.open {
             open.time += dt;
         }
-        parcels.tosses.retain_mut(|(toss, _)| toss.advance(dt));
+        let mut landed = Vec::new();
+        parcels.tosses.retain_mut(|(toss, _, lands)| {
+            let flies = toss.advance(dt);
+            if !flies {
+                landed.extend(*lands);
+            }
+            flies
+        });
         if let Some(time) = &mut parcels.dropped {
             *time += dt;
         }
@@ -614,6 +643,24 @@ impl App {
             *time += dt;
         }
         parcels.sweep.take_if(|time| *time > SWEEP);
+        for noise in landed {
+            self.hear(noise, self.room.trash().top());
+        }
+        self.hear_drawer();
+    }
+
+    /// The drawer opens for you, or for what you drop in.
+    fn hear_drawer(&mut self) {
+        let dropped = self.parcels.dropped.is_some_and(|time| time < SLIDE + STAY);
+        let open = dropped || self.focus.on() == Some(&Subject::Cabinet);
+        if std::mem::replace(&mut self.parcels.drawer, open) != open {
+            let noise = if open {
+                Noise::DrawerOpen
+            } else {
+                Noise::DrawerShut
+            };
+            self.hear(noise, self.room.cabinet_front().centre);
+        }
     }
 
     /// Whether any of it moves, or fills up.
@@ -686,7 +733,7 @@ impl App {
             let quad = self.arms.hold(&self.camera, FOLDER);
             contents.faces.push((quad, face));
         }
-        for (toss, face) in &self.parcels.tosses {
+        for (toss, face, _) in &self.parcels.tosses {
             if toss.flying() {
                 contents.faces.push((toss.quad(), face.clone()));
             }

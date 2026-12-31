@@ -5,6 +5,7 @@ use crate::{
     app::{App, Id, Subject},
     launcher::Cargo,
     render::{HANG, Leaf, surface},
+    sound::Noise,
     tablet,
 };
 use defenestrate_world::{
@@ -568,6 +569,12 @@ impl App {
             && !waits
             && let (Some(from), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
         {
+            // One that you threw is as loud from anywhere.
+            if window.thrown.is_some() {
+                self.sounds.play(Noise::Throw);
+            } else {
+                self.hear(Noise::Throw, from.centre);
+            }
             self.flights
                 .push((Flight::new(from, self.room.outside), cargo));
         }
@@ -594,6 +601,7 @@ impl App {
     pub fn pick_up(&mut self, id: Id) {
         self.stale = true;
         if self.pick_up_card(id) {
+            self.sounds.play(Noise::PickUp);
             self.close_ranks();
             return;
         }
@@ -604,6 +612,7 @@ impl App {
         let root = self.root(window).id;
         if let Some(window) = self.window_mut(root) {
             window.seen = true;
+            self.sounds.play(Noise::PickUp);
             self.grab(root);
             self.close_ranks();
         }
@@ -631,6 +640,7 @@ impl App {
         self.stale = true;
         let (slot, place) = self.hanging_spot();
         if self.put_down_card(id, slot, place.size) {
+            self.hear(Noise::Hang, place.centre);
             return;
         }
         let window = self.window_mut(id).filter(|w| w.spot == Spot::Carried);
@@ -641,6 +651,7 @@ impl App {
             if let Some(window) = self.window(id) {
                 self.fit(window);
             }
+            self.hear(Noise::Hang, place.centre);
             self.lose_window(id);
         }
     }

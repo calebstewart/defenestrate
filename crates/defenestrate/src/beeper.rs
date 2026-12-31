@@ -10,7 +10,7 @@ use crate::{
     lift::look_in,
     notify::{DEFAULT, News, Origin, Reason, Service},
     render::{Contents, beeper as draw, rolodex::Face},
-    sound::Sound,
+    sound::Noise,
     windows::{AppWindow, Spot},
 };
 use anyhow::{Result, anyhow};
@@ -135,7 +135,6 @@ struct Errand {
 pub struct Belt {
     beeper: Beeper,
     line: Line,
-    sound: Option<Sound>,
     timers: LoopHandle<'static, App>,
     origins: HashMap<u32, Origin>,
     /// How far up it is on your belt, and how far lifted, from 0 to 1.
@@ -153,11 +152,10 @@ pub struct Belt {
 }
 
 impl Belt {
-    pub fn new(line: Line, sound: Option<Sound>, timers: LoopHandle<'static, App>) -> Belt {
+    pub fn new(line: Line, timers: LoopHandle<'static, App>) -> Belt {
         Belt {
             beeper: Beeper::default(),
             line,
-            sound,
             timers,
             origins: HashMap::new(),
             level: HIDDEN,
@@ -181,12 +179,6 @@ impl Belt {
         }
         if self.beeper.message(id).is_none() {
             self.origins.remove(&id);
-        }
-    }
-
-    fn beep(&self) {
-        if let Some(sound) = &self.sound {
-            sound.beep();
         }
     }
 }
@@ -243,7 +235,7 @@ impl App {
             self.belt.close(id, Reason::Dropped);
         }
         if shakes && !quiet {
-            self.belt.beep();
+            self.sounds.play(Noise::Beep);
         }
         if shakes && self.walking() && self.notice.is_none() {
             self.notice_for("R to read", Duration::from_secs(4));
@@ -279,7 +271,7 @@ impl App {
         self.belt.level = HIDDEN;
         let now = self.time();
         if self.belt.beeper.back(now) {
-            self.belt.beep();
+            self.sounds.play(Noise::Beep);
         }
     }
 }
@@ -342,6 +334,7 @@ impl App {
     }
 
     fn push(&mut self, button: Button) {
+        self.sounds.play(Noise::Button);
         self.belt.pushed = Some((button, Instant::now()));
         let choices = self.choices();
         match self.belt.beeper.press(button, &choices) {

@@ -48,19 +48,23 @@ pub struct Arms {
 }
 
 impl Arms {
-    /// You covered this much floor in `dt` seconds.
-    pub fn walk(&mut self, distance: f32, dt: f32) {
+    /// You covered this much floor in `dt` seconds. True if a foot landed.
+    pub fn walk(&mut self, distance: f32, dt: f32) -> bool {
         if dt <= 0.0 {
-            return;
+            return false;
         }
         let pace = (distance / dt / SPEED).min(RUN);
         // Running takes longer steps more than it takes quicker ones.
+        let before = self.stride;
         self.stride += PI * CADENCE * pace.powf(0.4) * dt;
+        // Your arms are at their lowest then.
+        let landed = (self.stride / PI).floor() > (before / PI).floor();
         self.stride %= TAU;
         self.swing += (pace.min(1.5) - self.swing) * (1.0 - (-dt / EASE).exp());
         if pace == 0.0 && self.swing < 0.005 {
             self.swing = 0.0;
         }
+        landed
     }
 
     pub(crate) fn sway(&self) -> Sway {
@@ -228,6 +232,25 @@ mod tests {
             crowded_above: false,
             home: false,
         })
+    }
+
+    /// Two feet, each landing at the bottom of the swing of your arms.
+    #[test]
+    fn feet_land_in_step_with_your_arms() {
+        for (pace, rate) in [(0.0, 0.0), (1.0, 1.9), (RUN, 2.7)] {
+            for dt in [1.0 / 144.0, 1.0 / 60.0, 0.05] {
+                let mut arms = Arms::default();
+                let mut landed = 0;
+                for _ in 0..(20.0 / dt) as usize {
+                    if arms.walk(pace * SPEED * dt, dt) {
+                        landed += 1;
+                        assert!(arms.sway().step > 0.5 * arms.swing, "in the middle");
+                    }
+                }
+                let got = landed as f32 / 20.0;
+                assert!((got - rate).abs() < 0.12, "{got} a second at {pace}");
+            }
+        }
     }
 
     #[test]

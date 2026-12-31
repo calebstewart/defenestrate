@@ -6,6 +6,7 @@
 use crate::{
     app::{Aimed, App, Subject},
     render::{Contents, Night, home as draw, mesh::Colour},
+    sound::{Noise, passed},
 };
 use defenestrate_world::{
     jump::{FALL, falling, iris, on_sill},
@@ -105,6 +106,7 @@ impl App {
         let climbed = self.shutdown.climbed;
         let sure = climbed.is_some_and(|at| at.elapsed() >= DOUBLE_CLICK);
         if sure && !self.focus.gliding() && !self.ending() {
+            self.sounds.play(Noise::Jump);
             self.end(Way::Window(self.room.outside));
         }
     }
@@ -116,13 +118,17 @@ impl App {
         };
         match &self.shutdown.lifted {
             None => {
+                self.sounds.play(Noise::RedCover);
                 self.shutdown.lifted = Some(Lifted {
                     since: Instant::now(),
                     from: self.camera.at.distance(home.button.centre),
                     astray: 0.0,
                 });
             }
-            Some(lifted) if lifted.since.elapsed() >= DOUBLE_CLICK => self.end(Way::Button),
+            Some(lifted) if lifted.since.elapsed() >= DOUBLE_CLICK => {
+                self.sounds.play(Noise::RedPress);
+                self.end(Way::Button);
+            }
             Some(_) => {}
         }
     }
@@ -131,6 +137,10 @@ impl App {
     pub fn shut_down(&mut self, dt: f32) {
         if let Some(ending) = &mut self.shutdown.ending {
             ending.time += dt;
+            let goes = |step: usize| passed(ending.time, dt, LIGHTS * step as f32);
+            if ending.way == Way::Button && (1..=DARK.len()).any(goes) {
+                self.sounds.play(Noise::Light);
+            }
             if ending.over() {
                 self.shutdown = Shutdown::default();
                 self.wake_up("Good morning. It was only pretending");
@@ -147,6 +157,10 @@ impl App {
             let gone = button.is_none_or(|b| self.camera.at.distance(b) > open.from + STEP);
             if gone || open.astray > ASTRAY {
                 *lifted = None;
+                if let Some(at) = button {
+                    let away = self.camera.at.distance(at);
+                    self.sounds.play_from(Noise::RedCover, away);
+                }
             }
         }
         let by = if lifted.is_some() { dt } else { -dt } / COVER;

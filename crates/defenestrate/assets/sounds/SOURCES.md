@@ -1,0 +1,119 @@
+# Where the sounds come from
+
+Everything here is in the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as stated on the
+pages below on 2026-12-31. What we made ourselves is under the licence of the
+rest of this repository.
+
+## Recordings
+
+Old Hollywood stock on the Internet Archive, uploaded from an archive.org
+account. Its pages describe it as "from the USC Cinema and/or the Sunset
+Editorial Collection", and each one used here states CC0 1.0.
+
+| Name below | File | Page |
+| --- | --- | --- |
+| R19-07 | R19-07-Footsteps on wood with Leather.wav | [Red_Library_Footsteps_4](https://archive.org/details/Red_Library_Footsteps_4) |
+| R19-16 | R19-16-Male Grunts.wav | [Red_Library_Voices_Men_2](https://archive.org/details/Red_Library_Voices_Men_2) |
+| R10-14 | R10-14-Quick Steps on Wooden Floor.wav | [Red_Library_Footsteps_1](https://archive.org/details/Red_Library_Footsteps_1) |
+| WIND | WIND_Steady wind_CS_USC.wav | [SSE_Library_WIND](https://archive.org/details/SSE_Library_WIND) |
+| FOLYProp | FOLYProp-BED_Man jumps into firemen?s net or onto bed_CS_USC.wav | [SSE_Library_FOLEY](https://archive.org/details/SSE_Library_FOLEY) |
+| R10-13 | R10-13-Bouncing on Squeaky Bed.wav | [Red_Library_Machines_1](https://archive.org/details/Red_Library_Machines_1) |
+| DOORWood | DOORWood_Light wooden door open & close_CHS_USC.wav | [SSE_Library_DOORS](https://archive.org/details/SSE_Library_DOORS) |
+| G31-39 | G31-39-Locked Door.wav | [GOLD_TAPE_31_Doors](https://archive.org/details/GOLD_TAPE_31_Doors) |
+| MAGElem | MAGElem_Descending magic scifi tone_CS_USC.wav | [SSE_Library_MAGIC](https://archive.org/details/SSE_Library_MAGIC) |
+| R24-18 | R24-18-Tent or Tarp Whoosh.wav | [Red_Library_Foley_Props_3](https://archive.org/details/Red_Library_Foley_Props_3) |
+| G32-14 | G32-14-Steady Elevator.wav | [GOLD_TAPE_32_Electricity](https://archive.org/details/GOLD_TAPE_32_Electricity) |
+| MACHElev | MACHElev_Elevator door open & close_CHS_USC.wav | [SSE_Library_MACHINES](https://archive.org/details/SSE_Library_MACHINES) |
+| R16-38 | R16-38-Drawers Open Shut.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| R17-54 | R17-54-Turning Magazine Pages.wav | [Red_Library_Foley_Props_2](https://archive.org/details/Red_Library_Foley_Props_2) |
+| MECHClik | MECHClik_Metal clicks; several takes_CS_USC.wav | [SSE_Library_MECHANICAL](https://archive.org/details/SSE_Library_MECHANICAL) |
+| R17-02 | R17-02-Old Office Machines.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
+| R17-48 | R17-48-Paper Crumpling.wav | [Red_Library_Foley_Props_2](https://archive.org/details/Red_Library_Foley_Props_2) |
+| G26-08 | G26-08-Garbage Cans.wav | [GOLD_TAPE_26_Crashes](https://archive.org/details/GOLD_TAPE_26_Crashes) |
+| R16-44 | R16-44-Metal Trash Cans.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| R17-42 | R17-42-Paper Rattling.wav | [Red_Library_Foley_Props_2](https://archive.org/details/Red_Library_Foley_Props_2) |
+| R02-47 | R02-47-Metal Trash Can Foley.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| R22-42 | R22-42-Moving Wood Objects in Room.wav | [Red_Library_Foley_Props_3](https://archive.org/details/Red_Library_Foley_Props_3) |
+| R20-19 | R20-19-Lift and Hang Up Telephone Receiver.wav | [Red_Library_Communications](https://archive.org/details/Red_Library_Communications) |
+| R17-26 | R17-26-Canvas Bag.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| SCIWeap | SCIWeap_1950s ray gun_CS_USC.wav | [SSE_Library_SCIFI](https://archive.org/details/SSE_Library_SCIFI) |
+| R18-26 | R18-26-Open and Close Latches on Wooden Case.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
+| MECHSwtch | MECHSwtch_Footsteps; turning off several light switches_CS_USC.wav | [SSE_Library_MECHANICAL](https://archive.org/details/SSE_Library_MECHANICAL) |
+| R09-42 | R09-42-Unlocking a Door with Key Jingle.wav | [Red_Library_Doors](https://archive.org/details/Red_Library_Doors) |
+
+## The Wilhelm scream
+
+From [Wilhelm_Scream.ogg](https://commons.wikimedia.org/wiki/File:Wilhelm_Scream.ogg)
+on Wikimedia Commons: "likely Sheb Wooley", 1951, for the film *Distant Drums*.
+That page states CC0 1.0, and adds that it is considered by consensus to be below
+the threshold of originality.
+
+Its deletion was proposed there in 2016 and in 2023, over whether anyone could
+give it that licence. Both times it was kept, the last on 19 January 2024.
+
+## What was cut
+
+Everything is mono at 48 kHz, with the lowest rumble taken out, short fades at
+both ends, and its loudness set. Times are in the original recording, but for
+"after", which is in ours.
+
+| File | Made of |
+| --- | --- |
+| `step-1.ogg` | R19-07 at 1.29 s for 0.2 s |
+| `step-2.ogg` | R19-07 at 7.41 s for 0.18 s |
+| `step-3.ogg` | R19-07 at 13.37 s for 0.18 s |
+| `step-4.ogg` | R19-07 at 14.56 s for 0.24 s |
+| `step-5.ogg` | R19-07 at 17.75 s for 0.2 s |
+| `hop-1.ogg` | R19-16 at 7.15 s for 0.24 s |
+| `hop-2.ogg` | R19-16 at 9.13 s for 0.24 s |
+| `hop-3.ogg` | R19-16 at 3.49 s for 0.23 s |
+| `land.ogg` | R10-14 at 3.1 s for 0.27 s, slowed to 85 % |
+| `jump.ogg` | Wilhelm scream, all of it, after 0.35 s; WIND at 3 s for 1.85 s, rising; FOLYProp at 0.03 s for 0.6 s, after 2.3 s |
+| `bed.ogg` | R10-13 at 1.48 s for 0.9 s |
+| `door-open.ogg` | DOORWood at 0.23 s for 1 s |
+| `door-shut.ogg` | DOORWood at 2.72 s for 0.68 s |
+| `refused.ogg` | G31-39 at 4.5 s for 0.8 s |
+| `portal.ogg` | MAGElem at 0.52 s for 1 s, sped up by 1.3; R24-18 at 4.41 s for 0.8 s |
+| `lift-motor.ogg` | G32-14 at 10 s for 2.4 s, faded into its own start, to loop |
+| `lift-open.ogg` | MACHElev at 0.9 s for 0.9 s, sped up by 1.5; made for this: the bell |
+| `drawer-open.ogg` | R16-38 at 0.96 s for 0.85 s |
+| `drawer-shut.ogg` | R16-38 at 7.64 s for 0.8 s |
+| `folder-out.ogg` | R17-54 at 2.56 s for 0.26 s |
+| `folder-flick.ogg` | R17-54 at 6.35 s for 0.16 s |
+| `folder-back.ogg` | R17-54 at 9.4 s for 0.28 s |
+| `copy.ogg` | MECHClik at 10.49 s for 0.08 s; R17-02 at 18.1 s for 1.1 s; R17-54 at 2.56 s for 0.26 s, after 1.15 s |
+| `toss.ogg` | R17-48 at 3.51 s for 0.42 s |
+| `bin.ogg` | G26-08 at 5.88 s for 0.34 s |
+| `tip.ogg` | R16-44 at 3.87 s for 0.6 s; R17-42 at 10.4 s for 0.9 s, after 0.35 s; R02-47 at 3.74 s for 0.9 s, after 0.45 s |
+| `can.ogg` | R16-44 at 3.87 s for 0.6 s |
+| `shake.ogg` | G26-08 at 5.88 s for 0.3 s; G26-08 at 9.79 s for 0.3 s, twice; G26-08 at 14.59 s for 0.3 s; R17-48 at 13.19 s for 1.3 s |
+| `flatten.ogg` | R17-48 at 18.35 s for 0.54 s |
+| `crumple.ogg` | R17-48 at 2.86 s for 0.3 s |
+| `jiggle.ogg` | R17-42 at 10.3 s for 0.45 s |
+| `pick-up.ogg` | R22-42 at 7.36 s for 0.12 s; R22-42 at 8.08 s for 0.35 s |
+| `hang.ogg` | R20-19 at 11.85 s for 0.42 s |
+| `throw.ogg` | R24-18 at 12.57 s for 0.7 s; G26-08 at 7.36 s for 1.1 s, muffled, after 2.3 s |
+| `bag-open.ogg` | R17-26 at 13.31 s for 0.23 s |
+| `bag-in.ogg` | R17-26 at 14.47 s for 0.14 s |
+| `bag-jiggle.ogg` | R17-26 at 0.26 s for 0.95 s |
+| `gun.ogg` | SCIWeap at 0.08 s for 0.6 s |
+| `gate.ogg` | MAGElem at 0.52 s for 0.7 s, sped up by 1.6 |
+| `fizz.ogg` | made for this: all of it |
+| `card-1.ogg` | R17-54 at 3.31 s for 0.1 s |
+| `card-2.ogg` | R17-54 at 11.1 s for 0.1 s |
+| `card-3.ogg` | R17-54 at 6.35 s for 0.1 s |
+| `card-4.ogg` | R17-54 at 10.09 s for 0.1 s |
+| `card-out.ogg` | R17-54 at 2.56 s for 0.26 s |
+| `button-1.ogg` | MECHClik at 4.37 s for 0.08 s |
+| `button-2.ogg` | MECHClik at 8.18 s for 0.08 s |
+| `button-3.ogg` | MECHClik at 10.49 s for 0.08 s |
+| `button-4.ogg` | MECHClik at 12.69 s for 0.08 s |
+| `red-cover.ogg` | R18-26 at 10.84 s for 0.2 s |
+| `red-press.ogg` | MECHClik at 19.5 s for 0.18 s |
+| `light-1.ogg` | MECHSwtch at 1.55 s for 0.16 s |
+| `light-2.ogg` | MECHSwtch at 2.28 s for 0.16 s |
+| `light-3.ogg` | MECHSwtch at 3.08 s for 0.16 s |
+| `key-in.ogg` | R09-42 at 9.13 s for 0.2 s |
+| `bolt.ogg` | R09-42 at 11.68 s for 0.42 s |
+| `rattle.ogg` | G31-39 at 5.82 s for 0.55 s |

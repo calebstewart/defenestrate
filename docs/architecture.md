@@ -41,7 +41,8 @@ that changes files.
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in here
-- `sound.rs`: the beeps
+- `sound.rs`: everything you hear, mixed into one stream. The recordings are in
+  `assets/sounds`, and `SOURCES.md` there says where each comes from
 - `gun.rs`: the portal gun, and its portal
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
@@ -155,6 +156,36 @@ whole number of pixels (`Sight`). `render/dots.rs` has the letters.
 
 A headless run gives apps no bus and makes no sound. The `notify` step stands in
 for an app. With `--bus own` a test gets a real bus, never the user's.
+
+## Sound
+
+Whatever makes a noise says so with one call, `sounds.play(Noise::Hop)`, or
+`hear(noise, at)` if it is somewhere in the room. That puts a note in a queue of
+256 and never waits: if the queue is full, nobody hears that one.
+
+A thread of our own takes the notes. It decodes the recordings once, at the
+start, and hands what plays to the mixer: up to 24 sounds at once, a soft start
+and end for the lift's motor, which loops, and a limiter. Recordings of the same
+noise take turns. The sound server asks the mixer for the next piece from a
+thread of the `pulseaudio` crate, 40 ms ahead.
+
+The server may be slow, or not there. So the thread that takes the notes never
+waits for it either: another one connects. If there is no answer within three
+seconds, or the server stops asking for more, what was to play is dropped, one
+warning is logged, and the next noise after ten seconds tries again. After two
+silent seconds the stream is paused, and nothing wakes up until the next noise.
+
+`crates/world` has no sounds in it. `Arms::walk` says when a foot lands, and
+`Ride::runs` whether the car moves.
+
+`--sound-log FILE` writes down what a headless run would have played, which the
+tests read. Each line has the seconds since the start, the name and how loud it
+is. The motor has a second line, at 0, when it stops, and `hush` is where you go
+out on the porch:
+
+    0.412 step         1.00
+    1.204 door-open    1.00
+    1.790 door-shut    1.00
 
 ## Our own nested backend
 

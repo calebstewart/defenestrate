@@ -2548,3 +2548,250 @@ fn headless_apps_have_no_bus() {
         assert_eq!(address.trim(), "disabled:");
     }
 }
+
+/// What a run would have played, but for your steps: the names, and how loud.
+struct Heard(Vec<(String, f32)>);
+
+impl Heard {
+    fn read(log: &Path) -> Heard {
+        let log = fs::read_to_string(log).unwrap();
+        let mut last = 0.0;
+        let all = log.lines().map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let [time, name, loud] = words[..] else {
+                panic!("{line}");
+            };
+            let time: f32 = time.parse().unwrap();
+            assert!(time >= last, "{log}");
+            last = time;
+            (name.to_owned(), loud.parse().unwrap())
+        });
+        Heard(all.collect())
+    }
+
+    fn steps(&self) -> usize {
+        self.0.iter().filter(|(name, _)| name == "step").count()
+    }
+
+    /// All but the steps.
+    fn names(&self) -> Vec<&str> {
+        let names = self.0.iter().map(|(name, _)| name.as_str());
+        names.filter(|name| *name != "step").collect()
+    }
+
+    fn loud(&self, name: &str) -> f32 {
+        self.0.iter().find(|(n, _)| n == name).unwrap().1
+    }
+}
+
+/// Run these steps with a file in the room and one in the trash, and listen.
+fn listen(steps: &str) -> Option<Heard> {
+    let desk = Desk::with_trash("old.md");
+    let log = desk.path("sounds");
+    let extra = [
+        "--sound-log",
+        &log.display().to_string(),
+        "--terminal",
+        FOOT,
+    ];
+    desk.run_trash(&extra, steps).then(|| Heard::read(&log))
+}
+
+/// Each moment sounds once, in order.
+#[test]
+fn everything_you_do_sounds() {
+    const CLICK_FILE: &str = "wait 200; look 219 43; click; wait 600; look 0 178; click; wait 400";
+    let taken = "drawer-open folder-out folder-out bag-in drawer-shut";
+    let cases = [
+        // Doors, and standing still.
+        (
+            format!("wait 200; {AT_A}; click; wait 1500"),
+            "door-open door-shut",
+        ),
+        ("wait 1000".into(), ""),
+        // The hop.
+        (
+            "key space; wait 900; key space 0; key space 0; wait 900".into(),
+            "hop land hop land",
+        ),
+        // The cabinet.
+        (
+            format!("{CLICK_FILE}; key esc; wait 300; key esc; wait 500"),
+            "drawer-open folder-out folder-back drawer-shut",
+        ),
+        // A file in the trash, and a copy of one.
+        (
+            format!("{TAKE}; look 86 36; click; wait 1500"),
+            "* toss bin",
+        ),
+        (format!("{TAKE}; {COPY}"), "* copy"),
+        // The trash.
+        (
+            format!("{CAN}; {FLATTEN}; key esc; key space; wait 800; key esc; wait 800"),
+            "tip flatten crumple jiggle can",
+        ),
+        (
+            format!("{CAN}; {FLATTEN}; {DELETE}; click; wait 2500"),
+            "tip flatten button crumple throw",
+        ),
+        (
+            format!("{CAN}; key e; wait 500; key e; wait 500"),
+            "can can",
+        ),
+        (
+            format!("{CAN}; key e; wait 500; {WINDOW}; click; wait 2500"),
+            "can shake",
+        ),
+        // Windows, and the bag.
+        (
+            format!(
+                "{ASK}; look -90 0; key e; wait 500; key e; wait 500; key q; windows 0; wait 300"
+            ),
+            "pick-up hang pick-up throw",
+        ),
+        (
+            "key tab; wait 700; key space; wait 900; key tab; wait 500".into(),
+            "bag-open bag-jiggle",
+        ),
+        // The gun, which only fizzles where it has no room.
+        (FIRE.into(), "gun gate"),
+        ("look 0 -900; right-click; wait 600".into(), "gun fizz"),
+        // The beeper.
+        (
+            format!("wait 200; {NEWS}; messages 1; wait 500; key r; wait 600; key enter; wait 300"),
+            "button",
+        ),
+        // Out on the porch, and back in.
+        (
+            format!("{LOCK}; wait 500; {UNLOCK}"),
+            "hush bolt key-in bolt door-open door-shut",
+        ),
+        (
+            format!("{LOCK}; wait 500; key enter; wait 1500"),
+            "hush bolt key-in rattle",
+        ),
+    ];
+    each(&cases, |(steps, wanted)| {
+        let Some(heard) = listen(steps) else {
+            return;
+        };
+        let wanted = wanted.replace('*', taken);
+        assert_eq!(heard.names().join(" "), wanted, "{steps}");
+    });
+}
+
+#[test]
+fn feet_and_distance_can_be_heard() {
+    let cases = ["key a 2600", "key w 100"];
+    let steps = cases.map(|steps| listen(&format!("wait 200; {steps}")));
+    if let [Some(walked), Some(barely)] = steps {
+        let walked = walked.steps();
+        assert!((2..=6).contains(&walked), "{walked} steps");
+        assert_eq!(barely.steps(), 0);
+    }
+    // From the entrance, a window goes to a wall some way off.
+    let hung = format!("{ASK}; look -90 0; key e; wait 300");
+    if let Some(heard) = listen(&hung) {
+        assert!((0.2..0.9).contains(&heard.loud("hang")));
+        assert_eq!(heard.loud("pick-up"), 1.0);
+    }
+}
+
+/// The motor runs while the car moves, and no longer.
+#[test]
+fn the_lift_can_be_heard() {
+    let desk = Desk::new();
+    make_dirs(&desk.path("room"), 9);
+    let log = desk.path("sounds");
+    let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+    let steps = format!("wait 200; {STEP_IN}; type d7; key enter; wait 1500; key s 3000");
+    if !desk.run(&extra, &steps) {
+        return;
+    }
+    let heard = Heard::read(&log);
+    let ride = "lift-motor lift-motor lift-open";
+    assert_eq!(
+        heard.names().join(" "),
+        format!("button button button {ride} {ride}")
+    );
+}
+
+#[test]
+fn portals_and_shut_doors_can_be_heard() {
+    let desk = Desk::new();
+    let link = desk.path("room/jump");
+    let (log, far) = (desk.path("sounds"), desk.path("home"));
+    for (to, wanted) in [
+        (far.as_path(), "portal"),
+        (Path::new("/nowhere"), "refused"),
+    ] {
+        let _ = fs::remove_file(&link);
+        fs::remove_dir(desk.path("room/a")).unwrap_or_default();
+        std::os::unix::fs::symlink(to, &link).unwrap();
+        let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+        if desk.run(&extra, "wait 200; look 151 23; click; wait 1500") {
+            assert_eq!(Heard::read(&log).names(), [wanted]);
+        }
+    }
+}
+
+#[test]
+fn the_ways_out_can_be_heard() {
+    let cases = [
+        (AT_THE_WINDOW, "click; wait 1500; click; wait 3500", "jump"),
+        (
+            AT_THE_BUTTON,
+            "click; wait 700; click; wait 3500",
+            "red-cover red-press light light light",
+        ),
+        (
+            AT_THE_BUTTON,
+            "click; wait 300; look 300 0; wait 1200",
+            "red-cover red-cover",
+        ),
+    ];
+    each(&cases, |(at, steps, wanted)| {
+        let desk = Desk::new();
+        let log = desk.path("sounds");
+        let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+        let steps = format!("wait 300; {at}; {steps}");
+        if run_from(
+            Some(&desk.path("room")),
+            Some(&desk.path("room")),
+            &extra,
+            &steps,
+        ) {
+            assert_eq!(Heard::read(&log).names().join(" "), *wanted, "{steps}");
+        }
+    });
+}
+
+/// Out there nobody hears how long a password is, nor what goes on inside.
+#[test]
+fn the_porch_sounds_the_same_to_everyone() {
+    let all = [
+        "",
+        "type a; wait 100",
+        "type correct horse; key backspace; wait 100",
+    ];
+    each(&all, |typed| {
+        let steps = format!("key space 100; {LOCK}; {typed}; {NEWS}; messages 1; wait 900");
+        if let Some(heard) = listen(&steps) {
+            let names = heard.names();
+            // On a busy machine you land first.
+            let out = names.iter().position(|name| *name == "hush").unwrap();
+            assert_eq!(names[out..], ["hush", "bolt"], "{typed}");
+        }
+    });
+}
+
+#[test]
+fn headless_runs_need_a_log_to_say_what_they_sound_like() {
+    let output = Command::new(env!("CARGO_BIN_EXE_defenestrate"))
+        .args(["--sound-log", "/nowhere"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("--headless"), "{error}");
+}

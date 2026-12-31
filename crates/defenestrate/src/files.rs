@@ -3,6 +3,7 @@
 use crate::{
     app::{Aimed, App, Subject},
     lift::look_in,
+    sound::Noise,
     windows::Spot,
 };
 use defenestrate_world::{
@@ -12,6 +13,7 @@ use defenestrate_world::{
     scan::scan,
     travel::{self, Exit, Journey, Kind, Trip},
 };
+use glam::Vec3;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
 use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction,
@@ -128,6 +130,7 @@ impl App {
         }
         match exit.kind {
             Kind::Boarded => {
+                self.hear(Noise::Refused, exit.place.centre);
                 self.notice(format!("{} is missing", pretty(&exit.to)));
                 return;
             }
@@ -141,13 +144,27 @@ impl App {
                 if exit.kind == Kind::LiftUp {
                     self.ride_up(room);
                 } else {
-                    let trip = Trip::new(&self.camera, &exit.place, room);
+                    let mut trip = Trip::new(&self.camera, &exit.place, room);
+                    trip.shuts = exit.kind == Kind::Door;
+                    self.sounds.play(if trip.shuts {
+                        Noise::DoorOpen
+                    } else {
+                        Noise::Portal
+                    });
                     self.trip = Some(Journey::Walk(trip));
                 }
                 self.stale = true;
             }
-            Err((why, _)) => self.notice(why),
+            Err((why, _)) => {
+                self.hear(Noise::Refused, exit.place.centre);
+                self.notice(why);
+            }
         }
+    }
+
+    /// Something in the room makes this noise.
+    pub fn hear(&self, noise: Noise, at: Vec3) {
+        self.sounds.play_from(noise, self.camera.at.distance(at));
     }
 
     /// Be in `room`, having come from `from`.

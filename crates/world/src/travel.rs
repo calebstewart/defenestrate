@@ -133,6 +133,8 @@ pub struct Trip {
     to: Option<Room>,
     /// Where you come out, if not where you usually would.
     pub landing: Option<Camera>,
+    /// Whether a door falls shut behind you.
+    pub shuts: bool,
 }
 
 impl Trip {
@@ -152,6 +154,7 @@ impl Trip {
             time: 0.0,
             to: Some(to),
             landing: None,
+            shuts: false,
         }
     }
 

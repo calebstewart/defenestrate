@@ -46,6 +46,7 @@ use smithay::{
     },
     wayland::socket::ListeningSocketSource,
 };
+use sound::Sounds;
 use std::{
     env,
     path::{Path, PathBuf},
@@ -103,6 +104,10 @@ struct Args {
     #[arg(long)]
     no_beep: bool,
 
+    /// Make no sound at all
+    #[arg(long)]
+    no_sound: bool,
+
     /// Run without a display, as --do says
     #[arg(long)]
     headless: bool,
@@ -124,6 +129,11 @@ struct Args {
     /// headless run without this looks on none, and deletes nothing for good
     #[arg(long, value_name = "FILE", requires = "headless")]
     mounts: Option<PathBuf>,
+
+    /// Write down every sound a headless run would have made: the seconds since it
+    /// began, its name, and how loud it is, up to 1
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    sound_log: Option<PathBuf>,
 
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
@@ -175,11 +185,13 @@ fn main() -> Result<()> {
         None if args.headless => Mounts::Only(Vec::new()),
         None => Mounts::System,
     };
+    let heard = !args.no_sound && !args.headless;
+    let sounds = Sounds::new(heard, !args.no_beep, args.sound_log.as_deref())?;
     let setup = Setup {
         mounts,
         may_erase,
         bus: args.bus.unwrap_or(usual),
-        sound: !args.no_beep && !args.headless,
+        sounds,
         room,
         terminal,
         bare: args.no_terminal,
@@ -238,8 +250,7 @@ struct Setup {
     /// Start at the front door rather than in the room.
     walk_in: bool,
     bus: Which,
-    /// Whether the beeper may beep.
-    sound: bool,
+    sounds: Sounds,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -299,12 +310,7 @@ fn start(
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
     let trash = trash::Trash::new(events.handle(), setup.mounts, &setup.room)?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
-    let sound = if setup.sound {
-        sound::Sound::new().ok()
-    } else {
-        None
-    };
-    let belt = beeper::Belt::new(line, sound, events.handle());
+    let belt = beeper::Belt::new(line, events.handle());
     let room = setup.room;
 
     let mut app = App {
@@ -328,6 +334,7 @@ fn start(
         notice: None,
         focus: Focus::default(),
         hop: Hop::default(),
+        sounds: setup.sounds,
         cursor: Vec2::ZERO,
         held: setup.held,
         windows: Vec::new(),

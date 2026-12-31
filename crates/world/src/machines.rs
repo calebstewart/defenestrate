@@ -169,8 +169,8 @@ impl Toss {
 /// Seconds for the copier's light to go across.
 pub const SWEEP: f32 = 0.55;
 /// Seconds for the drawer to slide out, to stay so, and to slide in again.
-const SLIDE: f32 = 0.18;
-const STAY: f32 = 0.5;
+pub const SLIDE: f32 = 0.18;
+pub const STAY: f32 = 0.5;
 
 /// How long after a drop the folder sets off: once the drawer is out.
 pub const READY: f32 = SLIDE * 0.7;

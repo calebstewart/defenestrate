@@ -174,6 +174,11 @@ impl Ride {
         self.to.is_none() && self.time >= self.end()
     }
 
+    /// Whether the car is on its way, between two floors.
+    pub fn runs(&self) -> bool {
+        (self.step_in()..self.step_in() + MOVE).contains(&self.time)
+    }
+
     pub fn arrived(&self) -> bool {
         self.to.is_none()
     }

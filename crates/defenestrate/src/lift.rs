@@ -4,6 +4,7 @@ use crate::{
     app::{App, Subject},
     files::pretty,
     render::{Contents, lift as draw},
+    sound::Noise,
 };
 use defenestrate_world::{
     aim::along,
@@ -98,8 +99,29 @@ impl App {
         }
     }
 
+    /// The motor runs while the car moves. Then the panel slides aside.
+    pub fn hear_lift(&mut self) {
+        let ride = self.trip.as_ref().and_then(Journey::ride);
+        let runs = ride.is_some_and(Ride::runs);
+        let arrives = self.sounds.motor_runs() && !runs && ride.is_some();
+        self.sounds.run_motor(runs);
+        if arrives {
+            self.sounds.play(Noise::LiftOpen);
+            if ride.is_some_and(|ride| ride.kind == Kind::Portal) {
+                self.sounds.play(Noise::Portal);
+            }
+        }
+    }
+
     fn board_press(&mut self, code: u32, typed: Option<char>) {
         let stops = &self.room.stops;
+        let known = matches!(
+            code,
+            KEY_BACKSPACE | KEY_UP | KEY_DOWN | KEY_PAGE_UP | KEY_PAGE_DOWN | KEY_HOME | KEY_END
+        );
+        if known || typed.is_some_and(|c| !c.is_control()) {
+            self.sounds.play(Noise::Button);
+        }
         const PAGE: isize = defenestrate_world::board::ROWS as isize;
         match code {
             KEY_ESC => {
@@ -153,6 +175,7 @@ impl App {
         let Some(stop) = self.board.picked(&self.room.stops).cloned() else {
             return;
         };
+        self.sounds.play(Noise::Button);
         let listing = if stop.look == Look::Broken {
             Err((format!("{} is missing", pretty(&stop.to)), false))
         } else {
@@ -168,7 +191,10 @@ impl App {
                 let panel = Panel::Board(self.board.page(&self.room.stops));
                 self.ride(kind, panel, Room::new(&listing));
             }
-            Err((why, locked)) => self.board.refuse(&self.room.stops, why, locked),
+            Err((why, locked)) => {
+                self.sounds.play(Noise::Refused);
+                self.board.refuse(&self.room.stops, why, locked);
+            }
         }
         self.stale = true;
     }

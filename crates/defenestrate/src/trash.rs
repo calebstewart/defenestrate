@@ -21,6 +21,7 @@ use crate::{
         text::Text,
         trash::{self as draw, Button, Kind, MOTH, Sheet, button_at},
     },
+    sound::Noise,
 };
 use defenestrate_world::{
     aim::onto,
@@ -518,6 +519,7 @@ impl App {
             self.hands.stow();
             self.fall_in(Item::File(id));
         }
+        self.sounds.play(Noise::Can);
         self.trash.carrying = Some(Carrying {
             leash: self.room.leash(&self.camera),
             what,
@@ -530,6 +532,7 @@ impl App {
     /// Back to its spot, if you have it.
     pub fn put_can_back(&mut self) {
         if self.trash.carrying.take().is_some() {
+            self.hear(Noise::Can, self.room.trash().top());
             self.stand_can(Stance::Spot);
         }
     }
@@ -540,6 +543,7 @@ impl App {
         let Some(Carrying { what, .. }) = self.trash.carrying.take() else {
             return;
         };
+        self.sounds.play(Noise::Shake);
         let keys: HashSet<Key> = what.iter().map(|thing| thing.key.clone()).collect();
         self.trash.going.extend(keys.iter().cloned());
         self.trash.shaking = Some(Shaking {
@@ -730,8 +734,11 @@ impl App {
         let Some(tossing) = &mut self.trash.tossing else {
             return;
         };
-        let busy = tossing.toss.busy();
+        let (busy, thrown) = (tossing.toss.busy(), tossing.toss.thrown());
         let on = tossing.toss.advance(dt);
+        if tossing.toss.thrown() && !thrown {
+            self.sounds.play(Noise::Throw);
+        }
         if busy {
             self.camera = tossing.toss.camera();
         }
@@ -754,6 +761,7 @@ impl App {
         let looking = self.focus.on() == Some(&Subject::Floor);
         if !looking && self.trash.stance == Stance::Floor {
             // You stood up.
+            self.sounds.play(Noise::Can);
             self.stand_can(Stance::Spot);
             if let Some(floor) = &mut self.trash.floor {
                 floor.open = None;
@@ -784,6 +792,7 @@ impl App {
         let papers = self.trash.inside().take(MOST);
         let papers: Vec<_> = papers.map(|(id, t)| (*id, large(t))).collect();
         self.trash.tips += 1;
+        self.sounds.play(Noise::Tip);
         self.trash.floor = Some(Floor {
             pile: Pile::tip(papers, self.trash.tips),
             picked: None,
@@ -841,6 +850,7 @@ impl App {
     }
 
     fn jiggle_floor(&mut self) {
+        self.sounds.play(Noise::Jiggle);
         if let Some(floor) = &mut self.trash.floor {
             floor.pile.jiggle();
             floor.picked = None;
@@ -892,6 +902,7 @@ impl App {
             return self.click_sheet();
         }
         if self.at_jiggle() {
+            self.sounds.play(Noise::Button);
             return self.jiggle_floor();
         }
         let way = self.camera.through(self.cursor, self.view_size());
@@ -910,6 +921,7 @@ impl App {
         };
         let ball = floor.pile.balls().find(|b| Some(b.id) == floor.picked);
         if let Some(ball) = ball {
+            self.sounds.play(Noise::Flatten);
             floor.open = Some(Open {
                 id: ball.id,
                 from: ball.at,
@@ -925,7 +937,9 @@ impl App {
     /// Crumple it again. Nothing happens to the file.
     fn crumple(&mut self) {
         if let Some(floor) = &mut self.trash.floor {
-            floor.open = None;
+            if floor.open.take().is_some() {
+                self.sounds.play(Noise::Crumple);
+            }
             floor.picked = None;
             floor.by_wheel = false;
         }
@@ -950,6 +964,9 @@ impl App {
             return;
         }
         let id = open.id;
+        if matches!(self.on_sheet(), Some(Some(_))) {
+            self.sounds.play(Noise::Button);
+        }
         match self.on_sheet() {
             None | Some(Some(Button::Dismiss)) => self.crumple(),
             Some(Some(Button::Restore)) => self.restore_paper(id),

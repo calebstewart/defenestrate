@@ -4,6 +4,7 @@ use crate::{
     app::App,
     lift::look_in,
     render::{Contents, gun as draw},
+    sound::Noise,
 };
 use defenestrate_world::{
     camera::Camera,
@@ -54,6 +55,7 @@ impl App {
         let hung: Vec<Place> = self.hung().map(|w| self.place(w)).chain(cards).collect();
         let (to, spot) = shoot(&self.camera, &self.room, &hung);
         self.kick = 1.0;
+        self.sounds.play(Noise::Gun);
         self.bolt = Some(if self.room.home.is_some() {
             Bolt {
                 // The foyer has walls of its own.
@@ -85,6 +87,7 @@ impl App {
         }
         match self.bolt.take().map(|bolt| bolt.then) {
             Some(Ok(spot)) => {
+                self.sounds.play(Noise::Gate);
                 self.gate = Some(Gate {
                     room: self.room.path.clone(),
                     spot,
@@ -93,7 +96,10 @@ impl App {
                 });
                 self.check_gate();
             }
-            Some(Err(why)) => self.notice(why),
+            Some(Err(why)) => {
+                self.sounds.play(Noise::Fizz);
+                self.notice(why);
+            }
             None => {}
         }
     }
@@ -141,11 +147,13 @@ impl App {
                 };
                 let mut trip = Trip::towards(&self.camera, spot.before(&self.camera), room);
                 trip.landing = Some(landing);
+                self.sounds.play(Noise::Portal);
                 self.trip = Some(Journey::Walk(trip));
                 self.stale = true;
             }
             Err((why, _)) => {
                 self.gate = None;
+                self.sounds.play(Noise::Refused);
                 self.notice(why);
             }
         }

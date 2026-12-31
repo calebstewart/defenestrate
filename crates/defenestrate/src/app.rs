@@ -22,6 +22,7 @@ use crate::{
         text::Text,
     },
     shutdown::Shutdown,
+    sound::{Noise, Sounds},
     tablet::Tablet,
     trash::Trash,
     wayland::Protocols,
@@ -132,6 +133,7 @@ pub struct App {
     pub camera: Camera,
     pub focus: Focus<Subject>,
     pub hop: Hop,
+    pub sounds: Sounds,
     pub trip: Option<Journey>,
     pub watch: Watch,
     /// How many folders have been flicked past in the open drawer.
@@ -441,7 +443,12 @@ impl App {
         } else {
             0.0
         };
-        self.arms.walk(walked, dt);
+        let landed = self.arms.walk(walked, dt);
+        // Not in the air, nor on your way to a pillow or down past the sill.
+        if landed && (self.camera.at.y - EYE).abs() < 0.05 && !self.hop.in_air() {
+            self.sounds.play(Noise::Step);
+        }
+        self.hear_lift();
         self.check_luggage();
         let ride = self.trip.as_ref().and_then(Journey::ride);
         // Anything else is in the way more often than a window is.
@@ -488,10 +495,13 @@ impl App {
             if let Some(room) = trip.advance(dt) {
                 let from = self.room.path.clone();
                 self.enter(room, &from)?;
-                if let Journey::Walk(trip) = &trip
-                    && let Some(landing) = trip.landing
-                {
-                    self.camera = landing;
+                if let Journey::Walk(trip) = &trip {
+                    if let Some(landing) = trip.landing {
+                        self.camera = landing;
+                    }
+                    if trip.shuts {
+                        self.sounds.play(Noise::DoorShut);
+                    }
                 }
             }
             if let Some(camera) = trip.camera(&self.room) {
@@ -509,6 +519,9 @@ impl App {
         } else if self.hop.advance(dt) {
             // Also while you type from where you stand.
             self.camera.at.y = EYE + self.hop.height();
+            if !self.hop.in_air() {
+                self.sounds.play(Noise::Land);
+            }
         }
         if moved || !self.focus.walking() || self.ending() || self.trash.busy() {
             return Ok(());

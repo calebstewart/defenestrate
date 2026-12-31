@@ -6,6 +6,7 @@ use crate::{
         Contents, Night, home as draw,
         mesh::{Colour, Mesh},
     },
+    sound::Noise,
 };
 use defenestrate_world::home::Choice;
 use glam::vec2;
@@ -23,6 +24,8 @@ pub struct Rest {
     dusk: f32,
     /// How long you have slept, and what you hear on waking up.
     asleep: Option<(f32, &'static str)>,
+    /// Whether you heard the springs as you lay down, and not since.
+    heard: bool,
 }
 
 impl App {
@@ -56,7 +59,11 @@ impl App {
         if !self.in_bed() {
             return;
         }
-        match self.choice() {
+        let choice = self.choice();
+        if choice.is_some() {
+            self.sounds.play(Noise::Button);
+        }
+        match choice {
             Some(Choice::Sleep) => self.rest.asleep = Some((0.0, "Good morning")),
             Some(Choice::GetUp) | None => self.release(),
         }
@@ -80,6 +87,7 @@ impl App {
         self.rest = Rest {
             dusk: 1.0,
             asleep: Some((NIGHT / 2.0, waking)),
+            heard: true,
         };
     }
 
@@ -91,6 +99,10 @@ impl App {
     /// Move whatever you are up to at home on by `dt` seconds.
     pub fn live(&mut self, dt: f32) {
         self.shut_down(dt);
+        let lying = self.focus.on() == Some(&Subject::Bed);
+        if std::mem::replace(&mut self.rest.heard, lying) != lying {
+            self.sounds.play(Noise::Bed);
+        }
         let down = self.focus.on() == Some(&Subject::Bed) && !self.focus.gliding();
         let by = if down { dt } else { -dt } / DUSK;
         self.rest.dusk = (self.rest.dusk + by).clamp(0.0, 1.0);

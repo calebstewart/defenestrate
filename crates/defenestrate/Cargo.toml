@@ -27,6 +27,7 @@ resvg = { version = "0.51", default-features = false, features = ["raster-images
 zbus = "6"
 # The beeps. It speaks the protocol itself, so there is no library to link.
 pulseaudio = "0.3"
+lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }
 
 [dependencies.smithay]
 version = "0.7.1"

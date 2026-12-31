@@ -4,6 +4,7 @@
 use crate::{
     app::{App, Id, Subject},
     render::{Contents, Leaf, Sign, cozy, gun, hands as draw, porch, surface::Flat},
+    sound::Noise,
 };
 use defenestrate_world::{
     bag::Bag,
@@ -57,6 +58,9 @@ impl App {
             return;
         }
         self.hands.take(item);
+        if matches!(item, Item::Window(_)) {
+            self.sounds.play(Noise::PickUp);
+        }
         self.cut_short();
         // A window says what to do with it for as long as you hold it.
         self.notice = None;
@@ -107,6 +111,7 @@ impl App {
     }
 
     pub fn open_bag(&mut self) {
+        self.sounds.play(Noise::BagOpen);
         self.find_rolodex();
         self.tosses += 1;
         let things: Vec<_> = (self.with_you().into_iter())
@@ -146,6 +151,7 @@ impl App {
 
     /// Shake the bag, so that everything ends up somewhere else.
     fn jiggle(&mut self) {
+        self.sounds.play(Noise::BagJiggle);
         if let Some(open) = &mut self.bag {
             open.bag.jiggle();
             open.picked = None;
@@ -189,6 +195,7 @@ impl App {
         let shape = self.shape(item);
         if let Some(open) = &mut self.bag {
             open.bag.add(item, shape);
+            self.sounds.play(Noise::BagIn);
         }
     }
 
@@ -250,6 +257,7 @@ impl App {
 
     pub fn click_in_bag(&mut self) {
         if self.at_button() {
+            self.sounds.play(Noise::Button);
             return self.jiggle();
         }
         let under = self.under_mouse();

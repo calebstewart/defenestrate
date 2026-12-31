@@ -1,10 +1,25 @@
-//! The beeps, played on the desktop outside.
+//! What the world sounds like, played on the desktop outside.
+//!
+//! The world only drops a note in a queue. A thread of our own mixes, and
+//! another talks to the sound server, which may be slow or not there at all.
 
-use anyhow::Result;
-use pulseaudio::{AsPlaybackSource, Client, protocol};
-use std::{sync::mpsc, thread, time::Duration};
+use anyhow::{Context as _, Result};
+use lewton::inside_ogg::OggStreamReader;
+use pulseaudio::{AsPlaybackSource, Client, PlaybackStream, protocol};
+use std::{
+    cell::Cell,
+    fs::File,
+    io::{Cursor, Write},
+    path::Path,
+    pin::pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    task::{Context, Waker},
+    thread,
+    time::{Duration, Instant},
+};
 
 const RATE: u32 = 48_000;
+
 /// Halfway between the notes such beepers had.
 const PITCH: u32 = 2700;
 /// Three of them, this long and this far apart, in milliseconds.
@@ -13,18 +28,254 @@ const BEEP: u32 = 80;
 const APART: u32 = 160;
 /// Quiet enough to miss if you like.
 const LOUD: f32 = 0.06;
-/// The sound server may never answer.
-const PATIENCE: Duration = Duration::from_secs(3);
 
-pub struct Sound {
-    beeps: mpsc::SyncSender<()>,
+/// How many sounds there can be at once.
+const VOICES: usize = 24;
+/// The same sound twice within this many seconds is one.
+const ECHO: f32 = 0.03;
+/// Nothing gets louder than this, however much there is at once.
+const CEILING: f32 = 0.7;
+/// Seconds until it is as loud again after that.
+const RECOVERY: f32 = 0.15;
+/// Seconds for a loop to come up, for a sound to go when it is told to, and
+/// for all of them to go when you lock.
+const RISE: f32 = 0.12;
+const FADE: f32 = 0.2;
+const HUSH: f32 = 0.05;
+
+/// Up to here you hear all of it, half at the next, and a quarter at twice that.
+const NEAR: f32 = 1.5;
+const HALF: f32 = 4.0;
+
+/// How many notes can wait.
+const QUEUE: usize = 256;
+/// A sound that is later than this is left out.
+const LATE: Duration = Duration::from_millis(300);
+/// How much of it the server has in advance, in milliseconds.
+const AHEAD: u32 = 40;
+/// How long it is quiet before the stream is paused.
+const REST: Duration = Duration::from_secs(2);
+/// The sound server may never answer, or stop asking for more.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// How long to leave it alone after that.
+const RETRY: Duration = Duration::from_secs(10);
+
+/// All sounds: what they are called in a log, and their recordings, which take
+/// turns if there are several.
+macro_rules! noises {
+    ($($noise:ident $name:literal [$($file:literal),*],)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Noise {
+            $($noise,)*
+        }
+
+        impl Noise {
+            #[cfg(test)]
+            const ALL: &[Noise] = &[$(Noise::$noise,)*];
+
+            fn name(self) -> &'static str {
+                match self {
+                    $(Noise::$noise => $name,)*
+                }
+            }
+        }
+
+        /// In the order of `Noise`.
+        const RECORDINGS: &[&[(&str, &[u8])]] = &[$(&[$((
+            $file,
+            include_bytes!(concat!("../assets/sounds/", $file, ".ogg")),
+        ),)*],)*];
+    };
 }
 
-/// One moment of it.
-fn sample(at: u32) -> i16 {
+noises! {
+    // This one is made below.
+    Beep "beep" [],
+    Step "step" ["step-1", "step-2", "step-3", "step-4", "step-5"],
+    Hop "hop" ["hop-1", "hop-2", "hop-3"],
+    Land "land" ["land"],
+    Jump "jump" ["jump"],
+    Bed "bed" ["bed"],
+    DoorOpen "door-open" ["door-open"],
+    DoorShut "door-shut" ["door-shut"],
+    Refused "refused" ["refused"],
+    Portal "portal" ["portal"],
+    LiftMotor "lift-motor" ["lift-motor"],
+    LiftOpen "lift-open" ["lift-open"],
+    DrawerOpen "drawer-open" ["drawer-open"],
+    DrawerShut "drawer-shut" ["drawer-shut"],
+    FolderOut "folder-out" ["folder-out"],
+    FolderFlick "folder-flick" ["folder-flick"],
+    FolderBack "folder-back" ["folder-back"],
+    Copy "copy" ["copy"],
+    Toss "toss" ["toss"],
+    Bin "bin" ["bin"],
+    Tip "tip" ["tip"],
+    Can "can" ["can"],
+    Shake "shake" ["shake"],
+    Flatten "flatten" ["flatten"],
+    Crumple "crumple" ["crumple"],
+    Jiggle "jiggle" ["jiggle"],
+    PickUp "pick-up" ["pick-up"],
+    Hang "hang" ["hang"],
+    Throw "throw" ["throw"],
+    BagOpen "bag-open" ["bag-open"],
+    BagIn "bag-in" ["bag-in"],
+    BagJiggle "bag-jiggle" ["bag-jiggle"],
+    Gun "gun" ["gun"],
+    Gate "gate" ["gate"],
+    Fizz "fizz" ["fizz"],
+    Card "card" ["card-1", "card-2", "card-3", "card-4"],
+    CardOut "card-out" ["card-out"],
+    Button "button" ["button-1", "button-2", "button-3", "button-4"],
+    RedCover "red-cover" ["red-cover"],
+    RedPress "red-press" ["red-press"],
+    Light "light" ["light-1", "light-2", "light-3"],
+    KeyIn "key-in" ["key-in"],
+    Bolt "bolt" ["bolt"],
+    Rattle "rattle" ["rattle"],
+}
+
+impl Noise {
+    /// Whether it may be heard on the porch. All else is about the room.
+    fn outside(self) -> bool {
+        matches!(
+            self,
+            Noise::KeyIn | Noise::Bolt | Noise::Rattle | Noise::DoorOpen
+        )
+    }
+}
+
+/// How much is left of a sound from this many metres away.
+pub fn loudness(distance: f32) -> f32 {
+    if distance <= NEAR {
+        1.0
+    } else if distance < HALF {
+        (NEAR / distance).powf(2.0_f32.ln() / (HALF / NEAR).ln())
+    } else {
+        0.5 * HALF / distance
+    }
+}
+
+/// Whether what comes `at` this many seconds came in the last `dt` of `time`.
+pub fn passed(time: f32, dt: f32, at: f32) -> bool {
+    time >= at && time - dt < at
+}
+
+enum Order {
+    Play(Noise, f32),
+    Start(Noise),
+    Stop(Noise),
+    Hush,
+}
+
+enum Message {
+    Order(Order, Instant),
+    /// There is a stream now, or not.
+    Connected(Result<PlaybackStream>),
+}
+
+/// What the world plays its sounds on.
+pub struct Sounds {
+    /// None if nobody is to hear them.
+    queue: Option<mpsc::SyncSender<Message>>,
+    /// Where to write down what plays, and since when.
+    log: Option<(File, Instant)>,
+    beeps: bool,
+    /// Whether you are on the porch, where you hear nothing of the room.
+    outside: Cell<bool>,
+    motor: Cell<bool>,
+}
+
+impl Sounds {
+    pub fn new(heard: bool, beeps: bool, log: Option<&Path>) -> Result<Sounds> {
+        let queue = if heard { start().ok() } else { None };
+        let create =
+            |path: &Path| File::create(path).with_context(|| format!("writing {}", path.display()));
+        let log = log.map(create).transpose()?;
+        Ok(Sounds {
+            queue,
+            log: log.map(|file| (file, Instant::now())),
+            beeps,
+            outside: Cell::new(false),
+            motor: Cell::new(false),
+        })
+    }
+
+    /// Something you do or hold yourself makes this noise.
+    pub fn play(&self, noise: Noise) {
+        self.play_from(noise, 0.0);
+    }
+
+    /// The same, this many metres away.
+    pub fn play_from(&self, noise: Noise, distance: f32) {
+        let muted = noise == Noise::Beep && !self.beeps;
+        if muted || (self.outside.get() && !noise.outside()) {
+            return;
+        }
+        let loud = loudness(distance);
+        self.write(noise.name(), loud);
+        self.send(Order::Play(noise, loud));
+    }
+
+    /// The lift's motor, which runs until it is told to stop.
+    pub fn run_motor(&self, on: bool) {
+        if self.outside.get() || self.motor.replace(on) == on {
+            return;
+        }
+        let noise = Noise::LiftMotor;
+        self.write(noise.name(), if on { 1.0 } else { 0.0 });
+        self.send(if on {
+            Order::Start(noise)
+        } else {
+            Order::Stop(noise)
+        });
+    }
+
+    pub fn motor_runs(&self) -> bool {
+        self.motor.get()
+    }
+
+    /// This one ends early.
+    pub fn stop(&self, noise: Noise) {
+        self.send(Order::Stop(noise));
+    }
+
+    /// You are out on the porch: everything in the room falls silent, and stays
+    /// so until you are back.
+    pub fn hush(&self) {
+        self.outside.set(true);
+        self.motor.set(false);
+        self.write("hush", 0.0);
+        self.send(Order::Hush);
+    }
+
+    pub fn back_inside(&self) {
+        self.outside.set(false);
+    }
+
+    /// Never waits. If the queue is full, nobody hears this one.
+    fn send(&self, order: Order) {
+        if let Some(queue) = &self.queue {
+            let _ = queue.try_send(Message::Order(order, Instant::now()));
+        }
+    }
+
+    fn write(&self, name: &str, loud: f32) {
+        if let Some((mut file, since)) = self.log.as_ref().map(|(file, since)| (file, since)) {
+            let time = since.elapsed().as_secs_f32();
+            if let Err(error) = writeln!(file, "{time:.3} {name:<12} {loud:.2}") {
+                tracing::warn!("could not write down a sound: {error}");
+            }
+        }
+    }
+}
+
+/// One moment of the beeps.
+fn beep(at: u32) -> f32 {
     let ms = at * 1000 / RATE;
     if ms >= BEEPS * APART || ms % APART >= BEEP {
-        return 0;
+        return 0.0;
     }
     // Two overtones give it its edge. A plain square would hiss.
     let turn = std::f32::consts::TAU * (at * PITCH % RATE) as f32 / RATE as f32;
@@ -33,16 +284,224 @@ fn sample(at: u32) -> i16 {
     let into = at % (APART * RATE / 1000);
     let left = BEEP * RATE / 1000 - into;
     let slope = (into.min(left) as f32 / (RATE as f32 * 0.002)).min(1.0);
-    (wave * slope * LOUD * f32::from(i16::MAX)) as i16
+    wave * slope * LOUD
 }
 
-/// All of it, ready to play.
-fn beeps() -> Vec<u8> {
-    let all = 0..BEEPS * APART * RATE / 1000;
-    all.flat_map(|at| sample(at).to_le_bytes()).collect()
+/// All samples of a recording.
+fn decode(ogg: &[u8]) -> Result<Vec<f32>> {
+    let mut reader = OggStreamReader::new(Cursor::new(ogg))?;
+    let (rate, channels) = (
+        reader.ident_hdr.audio_sample_rate,
+        reader.ident_hdr.audio_channels,
+    );
+    anyhow::ensure!(
+        (rate, channels) == (RATE, 1),
+        "{channels} channels at {rate} Hz"
+    );
+    let mut all = Vec::new();
+    while let Some(packet) = reader.read_dec_packet_generic::<Vec<Vec<f32>>>()? {
+        all.extend(packet.into_iter().next().unwrap_or_default());
+    }
+    Ok(all)
 }
 
-fn play(volume: protocol::ChannelVolume) -> Result<()> {
+/// Every recording, ready to play, in the order of `Noise`.
+type Library = Vec<Vec<Vec<f32>>>;
+
+fn library() -> Library {
+    let mut all: Library = Vec::new();
+    for files in RECORDINGS {
+        let decoded = files.iter().filter_map(|(name, ogg)| {
+            let result = decode(ogg);
+            result
+                .inspect_err(|error| tracing::warn!("no sound {name}: {error:#}"))
+                .ok()
+        });
+        all.push(decoded.collect());
+    }
+    all[Noise::Beep as usize] = vec![(0..BEEPS * APART * RATE / 1000).map(beep).collect()];
+    all
+}
+
+/// One sound that plays.
+struct Voice {
+    noise: Noise,
+    which: usize,
+    at: usize,
+    loud: f32,
+    /// It starts over at its end, and has come up this far, from 0 to 1.
+    loops: bool,
+    risen: f32,
+    /// It is going: how much is left, and how much less with every sample.
+    going: Option<(f32, f32)>,
+}
+
+/// Adds up all that plays at once.
+struct Mixer {
+    library: Library,
+    voices: Vec<Voice>,
+    /// The recording of each noise that played last.
+    last: Vec<usize>,
+    chance: u32,
+    /// How much of it all gets through, less than 1 after too much at once.
+    gain: f32,
+    /// When the server last asked for more, and when there last was any.
+    asked: Instant,
+    heard: Instant,
+}
+
+impl Mixer {
+    fn new(library: Library) -> Mixer {
+        let now = Instant::now();
+        Mixer {
+            last: vec![usize::MAX; library.len()],
+            library,
+            voices: Vec::with_capacity(VOICES),
+            chance: 0x2545_f491,
+            gain: 1.0,
+            asked: now,
+            heard: now,
+        }
+    }
+
+    fn random(&mut self) -> u32 {
+        self.chance ^= self.chance << 13;
+        self.chance ^= self.chance >> 17;
+        self.chance ^= self.chance << 5;
+        self.chance
+    }
+
+    /// One of its recordings, but not the one from last time.
+    fn choose(&mut self, noise: Noise) -> Option<usize> {
+        let count = self.library[noise as usize].len();
+        let last = self.last[noise as usize];
+        let which = match count {
+            0 => return None,
+            1 => 0,
+            _ if last < count => (last + 1 + self.random() as usize % (count - 1)) % count,
+            _ => self.random() as usize % count,
+        };
+        self.last[noise as usize] = which;
+        Some(which)
+    }
+
+    fn play(&mut self, noise: Noise, loud: f32) {
+        let echo = |v: &Voice| v.noise == noise && (v.at as f32) < ECHO * RATE as f32;
+        if self.voices.len() >= VOICES || self.voices.iter().any(echo) {
+            return;
+        }
+        let Some(which) = self.choose(noise) else {
+            return;
+        };
+        // No foot lands quite like the other.
+        let loud = if noise == Noise::Step {
+            loud * (0.8 + 0.2 * (self.random() % 100) as f32 / 100.0)
+        } else {
+            loud
+        };
+        self.voices.push(Voice {
+            noise,
+            which,
+            at: 0,
+            loud,
+            loops: false,
+            risen: 1.0,
+            going: None,
+        });
+    }
+
+    fn start(&mut self, noise: Noise) {
+        let runs = |v: &Voice| v.noise == noise && v.loops && v.going.is_none();
+        if self.voices.iter().any(runs) || self.voices.len() >= VOICES {
+            return;
+        }
+        if let Some(which) = self.choose(noise) {
+            self.voices.push(Voice {
+                noise,
+                which,
+                at: 0,
+                loud: 1.0,
+                loops: true,
+                risen: 0.0,
+                going: None,
+            });
+        }
+    }
+
+    /// Let those of this noise, or all, fade out within so many seconds.
+    fn stop(&mut self, noise: Option<Noise>, within: f32) {
+        for voice in &mut self.voices {
+            if noise.is_none_or(|noise| voice.noise == noise) {
+                let left = voice.going.map_or(1.0, |(left, _)| left);
+                voice.going = Some((left, 1.0 / (within * RATE as f32)));
+            }
+        }
+    }
+
+    fn take(&mut self, order: Order) {
+        match order {
+            Order::Play(noise, loud) => self.play(noise, loud),
+            Order::Start(noise) => self.start(noise),
+            Order::Stop(noise) => self.stop(Some(noise), FADE),
+            Order::Hush => self.stop(None, HUSH),
+        }
+    }
+
+    /// The next moment of all of it.
+    fn next(&mut self) -> f32 {
+        let mut sum = 0.0;
+        let library = &self.library;
+        self.voices.retain_mut(|voice| {
+            let samples = &library[voice.noise as usize][voice.which];
+            let Some(sample) = samples.get(voice.at) else {
+                return false;
+            };
+            let mut loud = voice.loud * voice.risen;
+            voice.risen = (voice.risen + 1.0 / (RISE * RATE as f32)).min(1.0);
+            if let Some((left, by)) = &mut voice.going {
+                loud *= *left;
+                *left -= *by;
+                if *left <= 0.0 {
+                    return false;
+                }
+            }
+            sum += sample * loud;
+            voice.at += 1;
+            if voice.loops && voice.at == samples.len() {
+                voice.at = 0;
+            }
+            true
+        });
+        // Down at once, and slowly up again.
+        self.gain = (self.gain + 1.0 / (RECOVERY * RATE as f32)).min(1.0);
+        if sum.abs() * self.gain > CEILING {
+            self.gain = CEILING / sum.abs();
+        }
+        sum * self.gain
+    }
+
+    /// Fill what the server wants. That is silence if there is nothing, as
+    /// stopping short would end the stream.
+    fn fill(&mut self, out: &mut [u8]) -> usize {
+        self.asked = Instant::now();
+        if !self.voices.is_empty() {
+            self.heard = self.asked;
+        }
+        let (samples, rest) = out.as_chunks_mut::<2>();
+        for sample in samples {
+            *sample = ((self.next() * f32::from(i16::MAX)) as i16).to_le_bytes();
+        }
+        rest.fill(0);
+        out.len()
+    }
+}
+
+fn lock(mixer: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
+    mixer.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ask the sound server for a stream. This can take forever.
+fn connect(mixer: Arc<Mutex<Mixer>>, volume: protocol::ChannelVolume) -> Result<PlaybackStream> {
     let client = Client::from_env(c"Defenestrate")?;
     let params = protocol::PlaybackStreamParams {
         sample_spec: protocol::SampleSpec {
@@ -53,76 +512,435 @@ fn play(volume: protocol::ChannelVolume) -> Result<()> {
         channel_map: protocol::ChannelMap::mono(),
         cvolume: Some(volume),
         sink_name: Some(protocol::DEFAULT_SINK.to_owned()),
+        buffer_attr: protocol::stream::BufferAttr {
+            target_length: AHEAD * RATE / 1000 * 2,
+            ..Default::default()
+        },
+        flags: protocol::stream::StreamFlags {
+            adjust_latency: true,
+            ..Default::default()
+        },
         ..Default::default()
     };
-    let (sound, mut at) = (beeps(), 0);
-    let source = move |out: &mut [u8]| {
-        let count = out.len().min(sound.len() - at);
-        out[..count].copy_from_slice(&sound[at..at + count]);
-        at += count;
-        count
-    };
-    zbus::block_on(async {
-        let source = source.as_playback_source();
-        let stream = client.create_playback_stream(params, source).await?;
-        stream.play_all().await
-    })?;
-    Ok(())
+    let source = (move |out: &mut [u8]| lock(&mixer).fill(out)).as_playback_source();
+    Ok(zbus::block_on(
+        client.create_playback_stream(params, source),
+    )?)
 }
 
-impl Sound {
-    /// On a thread of its own, as a sound server can take its time.
-    pub fn new() -> std::io::Result<Sound> {
-        let (beeps, wanted) = mpsc::sync_channel(0);
-        thread::Builder::new().name("beeps".into()).spawn(move || {
-            let mut said = false;
-            while wanted.recv().is_ok() {
-                let (done, wait) = mpsc::channel();
-                thread::spawn(move || done.send(play(protocol::ChannelVolume::norm(1))));
-                let result = wait.recv_timeout(PATIENCE);
-                let result = result.unwrap_or_else(|_| Err(anyhow::anyhow!("no answer")));
-                if let Err(error) = result
-                    && !std::mem::replace(&mut said, true)
-                {
-                    tracing::warn!("no sound: {error}");
-                }
-            }
-        })?;
-        Ok(Sound { beeps })
+/// Send the server a request, and do not wait for its answer.
+fn ask(request: impl Future) {
+    let _ = pin!(request).poll(&mut Context::from_waker(Waker::noop()));
+}
+
+enum Line {
+    /// Not before this.
+    Closed(Instant),
+    /// Somebody is asking since then.
+    Dialling(Instant),
+    /// The same, but nobody waits for it any more.
+    Forgotten,
+    Open {
+        stream: PlaybackStream,
+        paused: bool,
+    },
+}
+
+/// The thread that takes the notes. Only this one knows about the server.
+struct Player {
+    mixer: Arc<Mutex<Mixer>>,
+    line: Line,
+    /// What came while there was no stream yet.
+    early: Vec<(Order, Instant)>,
+    /// To hear from the thread that connects.
+    own: mpsc::SyncSender<Message>,
+    said: bool,
+}
+
+impl Player {
+    fn dial(&mut self) {
+        let (mixer, own) = (self.mixer.clone(), self.own.clone());
+        let call = move || {
+            let result = connect(mixer, protocol::ChannelVolume::norm(1));
+            let _ = own.send(Message::Connected(result));
+        };
+        let thread = thread::Builder::new().name("sound server".into());
+        self.line = match thread.spawn(call) {
+            Ok(_) => Line::Dialling(Instant::now()),
+            Err(_) => Line::Closed(Instant::now() + RETRY),
+        };
     }
 
-    /// Beep, unless it does already.
-    pub fn beep(&self) {
-        let _ = self.beeps.try_send(());
+    fn give_up(&mut self, why: &str) {
+        if !std::mem::replace(&mut self.said, true) {
+            tracing::warn!("no sound: {why}");
+        }
+        self.early.clear();
+        lock(&self.mixer).voices.clear();
+        self.line = match self.line {
+            // That thread still hangs there. One is enough.
+            Line::Dialling(_) => Line::Forgotten,
+            _ => Line::Closed(Instant::now() + RETRY),
+        };
     }
+
+    fn take(&mut self, order: Order, since: Instant) {
+        if matches!(self.line, Line::Closed(from) if Instant::now() >= from) {
+            self.dial();
+        }
+        match &mut self.line {
+            Line::Open { stream, paused } => {
+                let mut mixer = lock(&self.mixer);
+                let late = since.elapsed() > LATE;
+                if !(late && matches!(order, Order::Play(..))) {
+                    mixer.take(order);
+                }
+                if *paused && !mixer.voices.is_empty() {
+                    (mixer.asked, mixer.heard) = (Instant::now(), Instant::now());
+                    drop(mixer);
+                    ask(stream.uncork());
+                    *paused = false;
+                }
+            }
+            Line::Dialling(_) => self.early.push((order, since)),
+            Line::Closed(_) | Line::Forgotten => {}
+        }
+    }
+
+    fn connected(&mut self, result: Result<PlaybackStream>) {
+        match result {
+            Ok(stream) => {
+                let now = Instant::now();
+                {
+                    let mut mixer = lock(&self.mixer);
+                    (mixer.asked, mixer.heard) = (now, now);
+                }
+                self.line = Line::Open {
+                    stream,
+                    paused: false,
+                };
+                for (order, since) in std::mem::take(&mut self.early) {
+                    self.take(order, since);
+                }
+            }
+            Err(error) => {
+                self.line = Line::Closed(Instant::now());
+                self.give_up(&format!("{error:#}"));
+            }
+        }
+    }
+
+    /// Give up on a server that does not answer, and rest when all is quiet.
+    fn look(&mut self) {
+        match &mut self.line {
+            Line::Dialling(since) if since.elapsed() > PATIENCE => self.give_up("no answer"),
+            Line::Open {
+                stream,
+                paused: paused @ false,
+            } => {
+                let (asked, heard) = {
+                    let mixer = lock(&self.mixer);
+                    (mixer.asked, mixer.heard)
+                };
+                if asked.elapsed() > PATIENCE {
+                    self.give_up("the server went away");
+                } else if heard.elapsed() > REST {
+                    ask(stream.cork());
+                    *paused = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether to look again soon, or only when there is a note.
+    fn restless(&self) -> bool {
+        matches!(
+            self.line,
+            Line::Dialling(_) | Line::Open { paused: false, .. }
+        )
+    }
+
+    fn run(mut self, notes: mpsc::Receiver<Message>) {
+        self.dial();
+        loop {
+            let message = if self.restless() {
+                notes.recv_timeout(Duration::from_millis(500))
+            } else {
+                notes
+                    .recv()
+                    .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+            };
+            match message {
+                Ok(Message::Order(order, since)) => self.take(order, since),
+                Ok(Message::Connected(result)) => self.connected(result),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+            self.look();
+        }
+    }
+}
+
+fn start() -> std::io::Result<mpsc::SyncSender<Message>> {
+    let (queue, notes) = mpsc::sync_channel(QUEUE);
+    let own = queue.clone();
+    thread::Builder::new()
+        .name("sounds".into())
+        .spawn(move || {
+            let player = Player {
+                mixer: Arc::new(Mutex::new(Mixer::new(library()))),
+                line: Line::Closed(Instant::now()),
+                early: Vec::new(),
+                own,
+                said: false,
+            };
+            player.run(notes);
+        })?;
+    Ok(queue)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn second() -> usize {
+        RATE as usize
+    }
+
+    /// A mixer whose every noise is this one sample, for a second.
+    fn flat(sample: f32) -> Mixer {
+        let one = vec![vec![sample; second()]; 3];
+        Mixer::new(vec![one; Noise::ALL.len()])
+    }
+
+    fn take(mixer: &mut Mixer, count: usize) -> Vec<f32> {
+        (0..count).map(|_| mixer.next()).collect()
+    }
+
     #[test]
     fn three_short_and_quiet_beeps() {
-        let all: Vec<i16> = (0..RATE / 2).map(sample).collect();
+        let all: Vec<f32> = (0..RATE / 2).map(beep).collect();
         let loud = |ms: u32| {
             let at = (ms * RATE / 1000) as usize;
-            all[at..at + 480].iter().any(|s| s.abs() > 500)
+            all[at..at + 480].iter().any(|s| s.abs() > 0.015)
         };
         let heard: Vec<bool> = (0..48).map(|i| loud(i * 10)).collect();
         let starts = heard.windows(2).filter(|w| !w[0] && w[1]).count();
         assert_eq!(starts + heard[0] as usize, 3);
-        assert!(all.iter().all(|s| s.unsigned_abs() < i16::MAX as u16 / 8));
+        assert!(all.iter().all(|s| s.abs() < 1.0 / 8.0));
         // It starts and ends at rest.
-        assert_eq!((all[0], all[all.len() - 1]), (0, 0));
-        assert_eq!(beeps().len() as u32, BEEPS * APART * RATE / 1000 * 2);
+        assert_eq!((all[0], all[all.len() - 1]), (0.0, 0.0));
+    }
+
+    #[test]
+    fn every_recording_plays_and_is_accounted_for() {
+        let sources = include_str!("../assets/sounds/SOURCES.md");
+        for (noise, files) in Noise::ALL.iter().zip(RECORDINGS) {
+            assert_eq!(files.is_empty(), *noise == Noise::Beep);
+            for (name, ogg) in *files {
+                let all = decode(ogg).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                let secs = all.len() as f32 / RATE as f32;
+                assert!((0.05..4.0).contains(&secs), "{name} takes {secs} s");
+                let peak = all.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
+                assert!((0.02..CEILING).contains(&peak), "{name} peaks at {peak}");
+                if *noise != Noise::LiftMotor {
+                    let ends = [all[0], all[all.len() - 1]];
+                    assert!(ends.iter().all(|s| s.abs() < 0.02), "{name}: {ends:?}");
+                }
+                assert!(sources.contains(&format!("`{name}.ogg`")), "{name}");
+            }
+        }
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds");
+        let there = std::fs::read_dir(dir).unwrap().count();
+        let used: usize = RECORDINGS.iter().map(|files| files.len()).sum();
+        assert_eq!(there, used + 1, "a file nothing plays");
+    }
+
+    #[test]
+    fn farther_is_quieter() {
+        for (distance, want) in [(0.0, 1.0), (1.5, 1.0), (4.0, 0.5), (8.0, 0.25)] {
+            let got = loudness(distance);
+            assert!((got - want).abs() < 0.001, "{got} at {distance} m");
+        }
+        let all: Vec<f32> = (0..200).map(|i| loudness(i as f32 * 0.1)).collect();
+        assert!(all.windows(2).all(|w| w[1] <= w[0] && w[0] - w[1] < 0.05));
+    }
+
+    #[test]
+    fn sounds_add_up_and_end() {
+        let mut mixer = flat(0.1);
+        mixer.play(Noise::Hop, 1.0);
+        mixer.play(Noise::Land, 0.5);
+        assert!((mixer.next() - 0.15).abs() < 1e-6);
+        take(&mut mixer, second());
+        assert!(mixer.voices.is_empty());
+        assert_eq!(mixer.next(), 0.0);
+    }
+
+    #[test]
+    fn a_pile_of_them_never_clips() {
+        let mut mixer = flat(0.9);
+        for noise in Noise::ALL {
+            mixer.play(*noise, 1.0);
+        }
+        assert_eq!(mixer.voices.len(), VOICES);
+        assert!(take(&mut mixer, 1000).iter().all(|s| *s <= CEILING + 1e-4));
+        // Alone again, it soon gets all of its loudness back.
+        mixer.voices.clear();
+        take(&mut mixer, second() / 2);
+        mixer.library[Noise::Hop as usize] = vec![vec![0.2; 10]];
+        mixer.play(Noise::Hop, 1.0);
+        assert!((mixer.next() - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_same_noise_at_once_is_one() {
+        let mut mixer = flat(0.1);
+        mixer.play(Noise::Card, 1.0);
+        mixer.play(Noise::Card, 1.0);
+        assert_eq!(mixer.voices.len(), 1);
+        take(&mut mixer, second() / 10);
+        mixer.play(Noise::Card, 1.0);
+        assert_eq!(mixer.voices.len(), 2);
+    }
+
+    #[test]
+    fn no_recording_twice_in_a_row() {
+        let mut mixer = flat(0.1);
+        let all: Vec<_> = (0..200).map(|_| mixer.choose(Noise::Step)).collect();
+        assert!(all.windows(2).all(|w| w[0] != w[1]));
+        assert!((0..3).all(|which| all.contains(&Some(which))));
+    }
+
+    #[test]
+    fn a_loop_goes_on_and_starts_and_ends_softly() {
+        let mut mixer = flat(0.5);
+        mixer.start(Noise::LiftMotor);
+        mixer.start(Noise::LiftMotor);
+        assert_eq!(mixer.voices.len(), 1);
+        let mut all = take(&mut mixer, second() * 5 / 2);
+        assert_eq!(all[all.len() - 1], 0.5);
+        mixer.stop(Some(Noise::LiftMotor), FADE);
+        all.extend(take(&mut mixer, second() / 2));
+        assert!(mixer.voices.is_empty());
+        assert_eq!((all[0], all[all.len() - 1]), (0.0, 0.0));
+        assert!(all.windows(2).all(|w| (w[1] - w[0]).abs() < 0.001));
+    }
+
+    #[test]
+    fn hushing_ends_everything_without_a_click() {
+        let mut mixer = flat(0.2);
+        mixer.start(Noise::LiftMotor);
+        mixer.play(Noise::Throw, 1.0);
+        take(&mut mixer, second() / 2);
+        mixer.take(Order::Hush);
+        // The door may still be heard.
+        mixer.play(Noise::KeyIn, 1.0);
+        let all = take(&mut mixer, second() / 10);
+        assert!(all.windows(2).all(|w| (w[1] - w[0]).abs() < 0.001));
+        assert_eq!(mixer.voices.len(), 1);
+    }
+
+    #[test]
+    fn the_server_always_gets_what_it_asks_for() {
+        let mut mixer = flat(0.5);
+        let mut out = [7; 101];
+        assert_eq!(mixer.fill(&mut out), 101);
+        assert_eq!(out, [0; 101]);
+        mixer.play(Noise::Hop, 1.0);
+        assert_eq!(mixer.fill(&mut out), 101);
+        assert_eq!(i16::from_le_bytes([out[0], out[1]]), i16::MAX / 2);
+    }
+
+    #[test]
+    fn a_full_queue_never_holds_up_the_world() {
+        let (queue, _notes) = mpsc::sync_channel(QUEUE);
+        let sounds = Sounds {
+            queue: Some(queue),
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        let start = Instant::now();
+        for _ in 0..QUEUE * 4 {
+            sounds.play(Noise::Step);
+        }
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn what_comes_passes_once() {
+        let mut time = 0.0;
+        let mut count = 0;
+        for _ in 0..100 {
+            time += 0.017;
+            count += passed(time, 0.017, 0.7) as u32;
+        }
+        assert_eq!(count, 1);
+    }
+
+    /// Not a test: what the next one runs, with a sound server of its own.
+    #[test]
+    #[ignore = "the world that the next test listens to"]
+    fn world_without_a_server() {
+        let sounds = Sounds::new(true, true, None).unwrap();
+        let end = Instant::now() + PATIENCE + Duration::from_secs(1);
+        let mut slowest = Duration::ZERO;
+        while Instant::now() < end {
+            let start = Instant::now();
+            for noise in Noise::ALL {
+                sounds.play(*noise);
+            }
+            slowest = slowest.max(start.elapsed());
+            thread::sleep(Duration::from_millis(16));
+        }
+        assert!(slowest < Duration::from_millis(16), "{slowest:?}");
+        // The tests' two, ours, and at most one that waits for an answer.
+        let threads = std::fs::read_dir("/proc/self/task").unwrap().count();
+        assert!(threads <= 4, "{threads} threads");
+    }
+
+    #[test]
+    fn a_missing_or_silent_server_holds_nothing_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        let silent = tmp.path().join("silent");
+        let _never_answers = std::os::unix::net::UnixListener::bind(&silent).unwrap();
+        let missing = tmp.path().join("missing");
+        thread::scope(|scope| {
+            for server in [silent, missing] {
+                scope.spawn(move || {
+                    let name = "sound::tests::world_without_a_server";
+                    let output = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args(["--exact", "--ignored", name])
+                        .env("PULSE_SERVER", format!("unix:{}", server.display()))
+                        .output()
+                        .unwrap();
+                    let said = String::from_utf8_lossy(&output.stdout);
+                    assert!(
+                        output.status.success() && said.contains("1 passed"),
+                        "{said}"
+                    );
+                });
+            }
+        });
     }
 
     /// Needs a sound server, so only when asked for. You hear nothing.
     #[test]
     #[ignore]
     fn plays_to_the_end() {
-        let start = std::time::Instant::now();
-        play(protocol::ChannelVolume::muted(1)).unwrap();
-        assert!(start.elapsed() > Duration::from_millis(300));
+        let mixer = Arc::new(Mutex::new(Mixer::new(library())));
+        lock(&mixer).play(Noise::Beep, 1.0);
+        let stream = connect(mixer.clone(), protocol::ChannelVolume::muted(1)).unwrap();
+        thread::sleep(Duration::from_secs(1));
+        assert!(lock(&mixer).voices.is_empty(), "it plays");
+        ask(stream.cork());
+        thread::sleep(Duration::from_millis(300));
+        let asked = lock(&mixer).asked;
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(lock(&mixer).asked, asked, "it rests");
+        lock(&mixer).play(Noise::Hop, 1.0);
+        ask(stream.uncork());
+        thread::sleep(Duration::from_secs(1));
+        assert!(lock(&mixer).voices.is_empty(), "it plays again");
     }
 }

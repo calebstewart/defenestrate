@@ -8,6 +8,7 @@ use crate::{
     app::{App, Id, Subject},
     luggage::Program,
     render::{Contents, HANG, Leaf, hands as draw, surface::Flat},
+    sound::Noise,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
@@ -33,6 +34,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Tablet {
     /// How far it is raised, from 0 to 1.
     up: f32,
+    /// Whether you heard it go up, and not down yet.
+    heard: bool,
     coming: Option<Program>,
     /// A window we took for the terminal without being sure, and what we were
     /// waiting for.
@@ -126,7 +129,11 @@ impl App {
 
     /// Move it on by `dt` seconds.
     pub fn work_tablet(&mut self, dt: f32) {
-        let by = if self.raised() { dt } else { -dt } / RAISE;
+        let raised = self.raised();
+        if std::mem::replace(&mut self.tablet.heard, raised) != raised {
+            self.sounds.play(Noise::Button);
+        }
+        let by = if raised { dt } else { -dt } / RAISE;
         self.tablet.up = (self.tablet.up + by).clamp(0.0, 1.0);
         let waiting = self.focus.on() == Some(&Subject::Raised);
         if waiting && self.on_tablet().is_none() && !self.is_coming() {

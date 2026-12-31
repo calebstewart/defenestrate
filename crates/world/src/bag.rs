@@ -336,7 +336,7 @@ pub const RAISED: f32 = 132.0;
 /// How much further up windows reach.
 pub const TIPS: f32 = 52.0;
 /// Seconds for a window to fall into it, and for all that it takes.
-const DROP: f32 = 0.78;
+pub const DROP: f32 = 0.78;
 pub const ARRIVAL: f32 = 1.3;
 /// How far away its front is, what sticks out, and its back.
 const FRONT: f32 = 0.17;

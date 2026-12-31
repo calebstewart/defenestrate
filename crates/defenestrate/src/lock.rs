@@ -13,6 +13,7 @@ use crate::{
         mesh::Colour,
         porch::{self as draw, Porch as View},
     },
+    sound::{Noise, passed},
     windows::Spot,
 };
 use defenestrate_world::porch::{
@@ -147,6 +148,10 @@ impl App {
             typed: 0,
             since: TWITCH,
         };
+        let turned = !matches!(
+            self.porch.stage,
+            Some(Stage::Locked { .. } | Stage::Rattling { .. })
+        );
         match self.porch.stage {
             None => self.go_out(locked),
             // No way back any more, or not back in yet.
@@ -159,11 +164,15 @@ impl App {
                 self.porch.stage = Some(locked);
                 self.stale = true;
             }
-            Some(_) => {}
+            Some(_) => return,
+        }
+        if turned {
+            self.sounds.play(Noise::Bolt);
         }
     }
 
     fn go_out(&mut self, stage: Stage) {
+        self.sounds.hush();
         self.dismiss_menus();
         self.porch = Porch {
             stage: Some(stage),
@@ -181,6 +190,8 @@ impl App {
             dark: 0.0,
             dazzle: 1.0,
         };
+        self.sounds.back_inside();
+        self.sounds.play(Noise::DoorShut);
         // Keys from before or from out here do not walk you.
         self.held.let_go();
         if let Some(window) = self.focused() {
@@ -205,6 +216,7 @@ impl App {
                 match code {
                     KEY_ENTER | KEY_KEYPAD_ENTER => {
                         let (time, typed) = (0.0, *typed);
+                        self.sounds.play(Noise::KeyIn);
                         self.porch.stage = Some(if typed > 0 {
                             Stage::Unlocking { time, typed }
                         } else {
@@ -280,9 +292,40 @@ impl App {
         });
     }
 
+    /// What there is to hear in the next `dt` seconds. How much you typed makes
+    /// no difference to it.
+    fn hear_lock(&self, dt: f32) {
+        let comes: &[(f32, Noise)] = match &self.porch.stage {
+            Some(Stage::Locking { .. } | Stage::Leaving { .. }) => {
+                &[(0.25, Noise::KeyIn), (0.7, Noise::Bolt)]
+            }
+            Some(Stage::Rattling { .. }) => &[(0.3, Noise::Rattle)],
+            Some(Stage::Unlocking { .. }) => &[(0.35, Noise::Bolt)],
+            Some(Stage::Returning { key: None, .. }) => &[(f32::EPSILON, Noise::DoorOpen)],
+            Some(Stage::Returning { .. }) => &[(PULLING, Noise::DoorOpen)],
+            _ => return,
+        };
+        let Some(
+            Stage::Locking { time }
+            | Stage::Leaving { time }
+            | Stage::Rattling { time }
+            | Stage::Unlocking { time, .. }
+            | Stage::Returning { time, .. },
+        ) = &self.porch.stage
+        else {
+            return;
+        };
+        for (at, noise) in comes {
+            if passed(time + dt, dt, *at) {
+                self.sounds.play(*noise);
+            }
+        }
+    }
+
     /// Move the porch, or the light it leaves in your eyes, on by `dt` seconds.
     pub fn wait_outside(&mut self, dt: f32) {
         let unfinished = self.unfinished();
+        self.hear_lock(dt);
         let porch = &mut self.porch;
         porch.dark = (porch.dark - dt / FADE).max(0.0);
         porch.dazzle = (porch.dazzle - dt / DAZZLE).max(0.0);

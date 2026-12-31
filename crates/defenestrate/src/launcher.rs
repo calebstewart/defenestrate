@@ -13,6 +13,7 @@ use crate::{
         rolodex::{Face, Note, Shows, rolodex},
         surface::Flat,
     },
+    sound::Noise,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
@@ -22,7 +23,7 @@ use defenestrate_world::{
     rolodex::{Pull, Rolodex, front},
     room::{PIXELS_PER_METRE, Place, Quad},
 };
-use glam::{Vec2, vec2};
+use glam::{Vec2, Vec3, vec2};
 use rustix::process::{Pid, Signal, kill_process_group};
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -186,15 +187,21 @@ impl App {
     pub fn rolodex_press(&mut self, code: u32, typed: Option<char>) {
         const PAGE: isize = 12;
         let rolodex = &mut self.launcher.rolodex;
+        let front = rolodex.picked();
         self.launcher.pointing = false;
         match code {
             KEY_ESC => {
                 if !rolodex.clear() {
                     self.release();
                 }
+                self.stale = true;
+                return;
             }
-            KEY_ENTER | KEY_KEYPAD_ENTER => self.pull_out(self.launcher.rolodex.picked()),
-            KEY_BACKSPACE => rolodex.erase(),
+            KEY_ENTER | KEY_KEYPAD_ENTER => return self.pull_out(front),
+            KEY_BACKSPACE => {
+                rolodex.erase();
+                self.sounds.play(Noise::Button);
+            }
             KEY_UP => rolodex.step(-1),
             KEY_DOWN => rolodex.step(1),
             KEY_LEFT => rolodex.letter(false),
@@ -204,11 +211,15 @@ impl App {
             KEY_HOME => rolodex.step(isize::MIN),
             KEY_END => rolodex.step(isize::MAX),
             _ => {
-                if let Some(c) = typed {
+                if let Some(c) = typed.filter(|c| !c.is_control()) {
                     rolodex.put(c);
+                    self.sounds.play(Noise::Button);
                 }
+                self.stale = true;
+                return;
             }
         }
+        self.hear_cards(front);
         self.stale = true;
     }
 
@@ -216,7 +227,16 @@ impl App {
     pub fn flip(&mut self, y: f64) {
         let by = self.hands.turn(y);
         self.launcher.pointing = false;
+        let front = self.launcher.rolodex.picked();
         self.launcher.rolodex.step(by);
+        self.hear_cards(front);
+    }
+
+    /// They flip, if this one is not in front any more.
+    fn hear_cards(&self, front: usize) {
+        if self.launcher.rolodex.picked() != front {
+            self.sounds.play(Noise::Card);
+        }
     }
 
     /// The card under the mouse.
@@ -247,6 +267,7 @@ impl App {
         let Some(entry) = self.launcher.rolodex.entry(index).cloned() else {
             return;
         };
+        self.sounds.play(Noise::CardOut);
         // One far away may still be flying by.
         let card = self.launcher.rolodex.cards().find(|c| c.index == index);
         let pull = card.map(|card| (index, Pull::new(&card)));
@@ -375,9 +396,16 @@ impl App {
                     format!("{name} ended without opening a window")
                 });
             }
-            State::Failed(since) if since.elapsed() > FAILED => self.discard(id, true),
-            State::NoWindow(since) if since.elapsed() > NO_WINDOW => self.discard(id, false),
+            State::Failed(since) if since.elapsed() > FAILED => self.drop_out(id, true),
+            State::NoWindow(since) if since.elapsed() > NO_WINDOW => self.drop_out(id, false),
             _ => {}
+        }
+    }
+
+    /// It goes by itself.
+    fn drop_out(&mut self, id: Id, fly: bool) {
+        if let Some(from) = self.discard(id, fly) {
+            self.hear(Noise::Throw, from);
         }
     }
 
@@ -544,16 +572,17 @@ impl App {
         {
             tracing::warn!("could not stop an app: {error}");
         }
-        self.discard(id, true);
+        if self.discard(id, true).is_some() {
+            self.sounds.play(Noise::Throw);
+        }
         true
     }
 
-    /// A card is of no more use. It may fly out of the window.
-    fn discard(&mut self, id: Id, fly: bool) {
+    /// A card is of no more use. It may fly out of the window, and then this is
+    /// where from.
+    fn discard(&mut self, id: Id, fly: bool) -> Option<Vec3> {
         let cards = &self.launcher.cards;
-        let Some(index) = cards.iter().position(|card| card.id == id) else {
-            return;
-        };
+        let index = cards.iter().position(|card| card.id == id)?;
         let card = &self.launcher.cards[index];
         let carried = self.whereabouts(card).0 == Spot::Carried;
         // Out of the bag it always flies, or you would look for it there.
@@ -574,6 +603,7 @@ impl App {
         }
         self.close_ranks();
         self.stale = true;
+        rest.map(|quad| quad.centre)
     }
 
     /// What there is to throw when a window goes before it has shown anything.

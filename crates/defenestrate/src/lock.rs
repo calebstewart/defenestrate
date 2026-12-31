@@ -257,6 +257,8 @@ impl App {
 
     /// This window will not close, so nobody leaves.
     pub fn stay_for(&mut self, id: Id) {
+        // With its question, which you would not see in your bag.
+        self.hang_up(id);
         for window in &mut self.windows {
             window.thrown = None;
         }

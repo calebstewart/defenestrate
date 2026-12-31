@@ -123,7 +123,7 @@ impl Card {
 }
 
 /// Whether a process is this one, or was started by it.
-fn descends(mut pid: u32, from: u32) -> bool {
+pub fn descends(mut pid: u32, from: u32) -> bool {
     for _ in 0..32 {
         if pid == from {
             return true;
@@ -254,21 +254,17 @@ impl App {
         // Letters you typed do not walk you.
         self.held.let_go();
 
-        let full = self.carried().is_some();
-        let (slot, place) = self.hanging_spot();
+        let (_, place) = self.hanging_spot();
         let token = self.protocols.token();
         let pid = self.start_app(&entry, &token);
         let now = Instant::now();
+        let id = self.next_id;
         self.launcher.cards.push(Card {
-            id: self.next_id,
+            id,
             has_window: false,
             entry,
             room: self.room.path.clone(),
-            spot: if full {
-                Spot::Wall(slot)
-            } else {
-                Spot::Carried
-            },
+            spot: Spot::Carried,
             size: place.size,
             pid,
             ended: None,
@@ -283,11 +279,9 @@ impl App {
             turned: 0.0,
         });
         self.next_id += 1;
-        if !full {
-            self.hands.grab_window();
-            self.launcher.sinking = Some(0.0);
-            self.launcher.open = 0.0;
-        }
+        self.grab(id);
+        self.launcher.sinking = Some(0.0);
+        self.launcher.open = 0.0;
         self.stale = true;
     }
 
@@ -426,16 +420,10 @@ impl App {
         cards.filter(|card| !card.has_window)
     }
 
-    /// What you carry, be it a window or a card that is to become one.
-    pub fn carried(&self) -> Option<Id> {
-        let card = self.waiting().find(|card| card.spot == Spot::Carried);
-        card.map(|card| card.id)
-            .or_else(|| Some(self.carrying()?.id))
-    }
-
-    /// The same, unless you hold something else for now.
-    pub fn in_hand(&self) -> Option<Id> {
-        self.carried().filter(|_| self.hands.held() == Item::Window)
+    /// The cards without a window that you have with you.
+    pub fn carried_cards(&self) -> impl Iterator<Item = Id> {
+        let cards = self.waiting().filter(|card| card.spot == Spot::Carried);
+        cards.map(|card| card.id)
     }
 
     /// Whether what you hold is ready to be told where to go.
@@ -450,17 +438,14 @@ impl App {
         arrived && self.window(id).is_none_or(|w| w.thrown.is_none())
     }
 
-    /// The name and the shape of what you carry.
-    pub fn carried_name(&self) -> Option<String> {
-        let id = self.carried()?;
+    /// The name of a window or its card.
+    pub fn name_of(&self, id: Id) -> Option<String> {
         let card = self.card(id).map(|card| card.entry.name.clone());
         card.or_else(|| Some(self.window(id)?.title()))
     }
 
-    pub fn carried_shape(&self) -> Vec2 {
-        let id = self.carried();
-        let card = id.and_then(|id| self.card(id));
-        match (card, self.carrying()) {
+    pub fn shape_of(&self, id: Id) -> Vec2 {
+        match (self.card(id), self.window(id)) {
             (Some(card), _) => self.card_size(card),
             (None, Some(window)) => window.pixels(),
             _ => Vec2::ONE,
@@ -504,8 +489,8 @@ impl App {
         if let Some(place) = self.card_place(card) {
             return Some((place.raised(HANG + 0.002).quad(), FRAME));
         }
-        let held = self.whereabouts(card).0 == Spot::Carried;
-        (held && self.hands.shown() == Item::Window).then(|| {
+        let carried = self.whereabouts(card).0 == Spot::Carried;
+        (carried && self.hands.shown() == Item::Window(card.id)).then(|| {
             let quad = self.arms.hold(&self.camera, self.card_size(card));
             (quad, leaf_edge(&quad))
         })
@@ -526,16 +511,13 @@ impl App {
         };
         card.spot = Spot::Carried;
         card.pull = None;
-        self.hands.grab_window();
+        self.grab(id);
         true
     }
 
-    /// Hang up the card you carry, or cut short the way of one whose window you
+    /// Hang up a card you carry, or cut short the way of one whose window you
     /// hang up. True if there is no window yet.
-    pub fn put_down_card(&mut self, slot: usize, size: Vec2) -> bool {
-        let Some(id) = self.carried() else {
-            return false;
-        };
+    pub fn put_down_card(&mut self, id: Id, slot: usize, size: Vec2) -> bool {
         let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
             return false;
         };
@@ -545,7 +527,7 @@ impl App {
             return false;
         }
         card.spot = Spot::Wall(slot);
-        self.lose_window();
+        self.lose_window(id);
         true
     }
 
@@ -573,16 +555,21 @@ impl App {
         };
         let card = &self.launcher.cards[index];
         let carried = self.whereabouts(card).0 == Spot::Carried;
-        let rest = self.card_rest(card).filter(|_| fly);
+        // Out of the bag it always flies, or you would look for it there.
+        let rest = if self.bagged().contains(&id) {
+            self.bagged_quad(id, self.card_size(card))
+        } else {
+            self.card_rest(card).filter(|_| fly).map(|(quad, _)| quad)
+        };
         let face = card.face(self.card_size(card), self.time());
         let card = self.launcher.cards.remove(index);
         self.protocols.forget(&card.token);
-        if let Some((quad, _)) = rest {
+        if let Some(quad) = rest {
             let flight = Flight::new(quad, self.room.outside);
             self.flights.push((flight, Cargo::Card(face)));
         }
         if carried {
-            self.lose_window();
+            self.lose_window(id);
         }
         self.close_ranks();
         self.stale = true;
@@ -690,7 +677,7 @@ impl App {
             another && alone
         });
         let free = match window.spot {
-            Spot::Wall(_) => true,
+            Spot::Wall(_) | Spot::Carried => true,
             Spot::Tablet => self.is_guess(window.id),
             _ => false,
         };
@@ -704,11 +691,16 @@ impl App {
     /// An app says which of our cards this window came from.
     pub fn answers(&mut self, token: &str, surface: &WlSurface) {
         let window = (self.windows.iter()).find(|w| w.toplevel().wl_surface() == surface);
+        let Some(window) = window else {
+            return;
+        };
+        let id = window.id;
         let card = self.waiting().find(|card| card.token == token);
-        if let (Some(card), Some(window)) = (card, window)
-            && self.may_claim(card, window)
-        {
-            self.claim(card.id, window.id);
+        let card = card.map(|card| (card.id, self.may_claim(card, window)));
+        match card {
+            Some((card, true)) => self.claim(card, id),
+            Some(_) => {}
+            None => self.answers_you(token, id),
         }
     }
 
@@ -730,6 +722,9 @@ impl App {
 
     /// This is the window that a card stands for.
     pub fn claim(&mut self, card: Id, id: Id) {
+        // It may have been in your hands or your bag by itself.
+        self.lose_window(id);
+        self.renumber(card, id);
         let Some(card) = self.waiting_mut().find(|c| c.id == card) else {
             return;
         };
@@ -764,6 +759,7 @@ impl App {
         (card.room, card.spot) = (room, spot);
         (card.id, card.has_window) = (next, false);
         self.next_id += 1;
+        self.renumber(id, next);
         true
     }
 
@@ -803,11 +799,6 @@ impl App {
         if let Some(sunk) = launcher.sinking.and_then(|time| pose.sinking(time)) {
             shows.open = true;
             rolodex(m, faces, &sunk, &shows);
-        }
-        if open && self.carried().is_some() {
-            // The card will go there.
-            let (_, place) = self.hanging_spot();
-            contents.marks.push((place, crate::render::Mark::Aimed));
         }
 
         for card in &launcher.cards {
@@ -870,9 +861,9 @@ impl App {
         rolodex(&mut contents.props, &mut contents.faces, &pose, &shows);
     }
 
-    /// The card you carry, as long as its app has shown nothing.
-    pub fn carried_face(&self) -> Option<Face> {
-        let card = self.card(self.carried()?)?;
+    /// What is on this window's card, as long as its app has shown nothing.
+    pub fn face_of(&self, id: Id) -> Option<Face> {
+        let card = self.card(id)?;
         let drawn = self.window(card.id).is_some_and(|w| w.picture.is_some());
         (!drawn).then(|| card.face(self.card_size(card), self.time()))
     }

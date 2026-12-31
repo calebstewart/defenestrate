@@ -82,6 +82,27 @@ impl Picture {
         pixels.filter(|p| matches(p[0], p[1], p[2])).count() as f32 / all
     }
 
+    /// The same, of the lower right, where you hold a window.
+    fn held(&self, matches: impl Fn(u8, u8, u8) -> bool) -> f32 {
+        self.part((0.6, 0.65), (1.0, 1.0), matches)
+    }
+
+    /// And of the corner that your bag shows up in.
+    fn corner(&self, matches: impl Fn(u8, u8, u8) -> bool) -> f32 {
+        self.part((0.0, 0.85), (0.2, 1.0), matches)
+    }
+
+    fn part(&self, from: (f32, f32), to: (f32, f32), matches: impl Fn(u8, u8, u8) -> bool) -> f32 {
+        let (w, h) = (SIZE.0 as f32, SIZE.1 as f32);
+        let mut part = Vec::new();
+        for y in (from.1 * h) as usize..(to.1 * h) as usize {
+            let row = y * SIZE.0 as usize;
+            let (a, b) = (row + (from.0 * w) as usize, row + (to.0 * w) as usize);
+            part.extend_from_slice(&self.0[a * 4..b * 4]);
+        }
+        Picture(part).share(matches)
+    }
+
     fn red(&self) -> f32 {
         self.share(is_red)
     }
@@ -97,6 +118,11 @@ impl Picture {
             (0..w).map(column).max().unwrap(),
         )
     }
+}
+
+/// The front of the bag.
+fn is_leather(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0x8a) < 6 && g.abs_diff(0x56) < 6 && b.abs_diff(0x36) < 6
 }
 
 fn is_red(r: u8, g: u8, b: u8) -> bool {
@@ -178,10 +204,12 @@ fn types_into_a_terminal_on_the_wall() {
 }
 
 const FOOT: &str = "foot --config=/dev/null";
+/// Open a terminal, which comes to your hands.
+const ASK: &str = "key t; windows 1; wait 700";
 
 /// Through a door by clicking, then out and in again by walking backwards.
 /// Holding the key down does not take you through twice. Windows stay in the
-/// room they were opened in, and programs start in the room you are in.
+/// room you hang them in, and programs start in the room you are in.
 #[test]
 fn goes_through_doors_and_back() {
     let tmp = tempfile::tempdir().unwrap();
@@ -189,7 +217,7 @@ fn goes_through_doors_and_back() {
     fs::create_dir(&a).unwrap();
     let steps = format!(
         "wait 200; look -191 23; click; room {a}; windows 0;
-         key t; windows 1; wait 300; look -90 0; click; wait 500;
+         {ASK}; look -90 0; key e; click; wait 500;
          type pwd > proof; key enter; wait 300; key right-ctrl; wait 500;
          look 90 0; key s 3000; room {top}; windows 0;
          key s 300; room {a}; windows 1",
@@ -213,7 +241,7 @@ fn keeps_up_with_the_disk() {
         "windows 1; wait 300; look -90 0; click; wait 500;
          type mkdir new; key enter; wait 600; key right-ctrl; wait 500;
          look 90 0; look -191 23; click; room {new};
-         key t; windows 1; wait 300; look -90 0; click; wait 500;
+         {ASK}; look -90 0; key e; click; wait 500;
          type rmdir ../new; key enter; room {top}; windows 2",
         new = new.display(),
         top = tmp.path().display(),
@@ -1132,11 +1160,12 @@ fn the_bag_gives_you_what_you_pick() {
     assert!(blue("bag.png") > 0.005, "the window is not in the bag");
     assert!(!same(&shot("before.png"), &shot("bag.png")));
     assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
-    assert_eq!(blue("gun.png"), 0.0);
+    let gun = Picture::open(&shot("gun.png"));
+    assert!(gun.held(is_blue) == 0.0 && gun.corner(is_blue) > 0.01);
     assert!(same(&shot("before.png"), &shot("window.png")));
 }
 
-/// Tucked away, a window comes along unseen, and E brings it out before it
+/// Tucked away, a window comes along in your bag, and E brings it out before it
 /// hangs it up. Nothing closes it, not even jumping out of the window.
 #[test]
 fn a_window_can_be_tucked_away() {
@@ -1157,7 +1186,8 @@ fn a_window_can_be_tucked_away() {
                 return;
             };
             let blue = |name| Picture::open(&shot(name)).share(is_blue);
-            assert_eq!(blue("tucked.png"), 0.0);
+            let tucked = Picture::open(&shot("tucked.png"));
+            assert!(tucked.held(is_blue) == 0.0 && tucked.corner(is_blue) > 0.01);
             assert!((0.05..0.2).contains(&blue("held.png")));
             assert!(blue("hung.png") > 0.01);
             assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
@@ -1372,6 +1402,8 @@ impl Desk {
 
 /// Take the Rolodex out with the wheel and open it.
 const ROLODEX: &str = "scroll -1; wait 500; right-click; wait 600";
+/// Runs a red terminal.
+const RED: &str = "exec foot --config=/dev/null --override=colors-dark.background=ff0000";
 const NO_TERMINAL: &[&str] = &["--no-terminal"];
 
 fn is_stamped(r: u8, g: u8, b: u8) -> bool {
@@ -1511,27 +1543,69 @@ fn a_running_app_hands_over_another_window() {
     assert_eq!(held.share(is_blue), 0.0);
 }
 
-/// You can only carry one window, so with that the card goes to the wall.
+/// A card comes to your hands whatever is in your bag, also other cards. Each
+/// becomes its own window in there.
 #[test]
-fn with_your_hands_full_the_card_goes_to_the_wall() {
+fn cards_can_wait_in_the_bag() {
     let desk = Desk::new();
-    desk.install_little_app("0");
+    desk.install_little_app("2");
+    desk.install("Other", RED);
     let shot = |name| desk.path(name).display().to_string();
-    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     let steps = format!(
-        "windows 1; wait 300; look -90 0; key e; wait 300; look 90 0; {ROLODEX}; key enter;
-         windows 2; wait 2000; screenshot {}; key e; wait 700; screenshot {}",
-        shot("hung.png"),
-        shot("both.png"),
+        "wait 200; {ROLODEX}; type lit; key enter; wait 1000; {ROLODEX}; type oth; key enter;
+         windows 2; wait 2500; screenshot {}; key e; wait 300; key e; wait 700; screenshot {}",
+        shot("first.png"),
+        shot("second.png"),
     );
-    if !desk.run(&["--terminal", terminal], &steps) {
+    if !desk.run(NO_TERMINAL, &steps) {
         return;
     }
-    let hung = desk.picture("hung.png");
-    assert!(hung.share(is_blue) > 0.005 && hung.red() == 0.0);
-    let both = desk.picture("both.png");
-    assert!(both.share(is_blue) > 0.002, "{}", both.share(is_blue));
-    assert!(both.red() > 0.05, "you still carry the other");
+    let first = desk.picture("first.png");
+    assert!(first.held(is_red) > 0.05 && first.held(is_blue) == 0.0);
+    assert!(first.corner(is_blue) > 0.02, "the other sticks out");
+    let second = desk.picture("second.png");
+    assert!(second.held(is_blue) > 0.05 && second.held(is_red) == 0.0);
+    assert!(second.red() > 0.005, "and the first is on the wall");
+    assert_eq!(second.corner(is_blue), 0.0);
+}
+
+/// One whose app fails does not stay in your bag.
+#[test]
+fn a_failed_card_leaves_the_bag() {
+    let desk = Desk::new();
+    desk.install("Broken", "sleep 1; exit 3");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "wait 200; {ROLODEX}; key enter; wait 1000; scroll -1; wait 2000; screenshot {};
+         wait 5000; screenshot {}",
+        shot("failed.png"),
+        shot("after.png"),
+    );
+    if !desk.run(NO_TERMINAL, &steps) {
+        return;
+    }
+    let leather = |name| desk.picture(name).corner(is_leather);
+    assert!(leather("failed.png") > 0.1);
+    assert_eq!(leather("after.png"), 0.0);
+}
+
+/// Nothing ties this window's process to the card, only what it calls itself.
+#[test]
+fn a_card_finds_a_window_by_its_name() {
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    let start = format!("(setsid sh '{}' &)\nsleep 1", desk.path("Little").display());
+    desk.install("Zecond", &start);
+    let shot = desk.path("shot.png");
+    let steps = format!(
+        "wait 200; {ROLODEX}; type zec; key enter; windows 1; wait 1500; screenshot {}",
+        shot.display()
+    );
+    if desk.run(NO_TERMINAL, &steps) {
+        let picture = Picture::open(&shot);
+        assert!(picture.held(is_blue) > 0.05);
+        assert_eq!(picture.corner(is_leather), 0.0);
+    }
 }
 
 /// With every spot taken, a window hangs in front of the one you look at, and
@@ -1543,9 +1617,11 @@ fn a_full_wall_takes_one_more_in_front() {
     let shot = |name| desk.path(name).display().to_string();
     let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     // More than there are spots in any room.
-    let many = "key t; wait 50; ".repeat(15);
+    let many: String = (2..=16)
+        .map(|count| format!("key t; windows {count}; wait 300; key e; wait 50; "))
+        .collect();
     let steps = format!(
-        "windows 1; {many} windows 16; look 60 0; wait 500; screenshot {}; {ROLODEX}; key enter;
+        "windows 1; {many} look 60 0; wait 500; screenshot {}; {ROLODEX}; key enter;
          windows 17; wait 1500; key e; wait 700; screenshot {}; key q; windows 16; wait 1500;
          screenshot {}",
         shot("before.png"),
@@ -1602,4 +1678,205 @@ fn locks_with_the_rolodex_open() {
     }
     assert!(same(&desk.path("before.png"), &desk.path("after.png")));
     assert_eq!(desk.started(), 1);
+}
+
+/// In the terminal on the wall, open the little app.
+fn open_little(desk: &Desk) -> String {
+    desk.install_little_app("0");
+    format!(
+        "windows 1; wait 300; look -90 0; click; wait 500; type sh '{}' &; key enter",
+        desk.path("Little").display()
+    )
+}
+
+/// A new window drops into your bag, where you see it, and leaves you typing.
+/// From there it takes E twice to hang it.
+#[test]
+fn a_new_window_drops_into_your_bag() {
+    let desk = Desk::new();
+    let open = open_little(&desk);
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "{open}; windows 2; wait 350; screenshot {}; type touch '{}'; key enter; wait 1500;
+         key right-ctrl; wait 500; look 90 0; wait 300; screenshot {};
+         key e; wait 700; screenshot {}; key e; wait 700; screenshot {}",
+        shot("falling.png"),
+        shot("typed"),
+        shot("corner.png"),
+        shot("held.png"),
+        shot("hung.png"),
+    );
+    if !desk.run(&["--terminal", FOOT], &steps) {
+        return;
+    }
+    assert!(desk.path("typed").exists(), "it took the keyboard");
+    let falling = desk.picture("falling.png");
+    assert!(falling.part((0.0, 0.0), (0.25, 1.0), is_blue) > 0.05);
+    assert!(falling.corner(is_leather) > 0.2);
+    let corner = desk.picture("corner.png");
+    assert!(corner.corner(is_blue) > 0.01 && corner.held(is_blue) == 0.0);
+    let held = desk.picture("held.png");
+    assert!(held.held(is_blue) > 0.05 && held.corner(is_leather) == 0.0);
+    let hung = desk.picture("hung.png");
+    assert!(hung.share(is_blue) > 0.005 && hung.held(is_blue) == 0.0);
+}
+
+/// Several windows in the bag come along. A number finds each, however you
+/// shake it.
+#[test]
+fn the_bag_holds_many_windows() {
+    let desk = Desk::new();
+    let open = open_little(&desk);
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "{open}; windows 2; type touch '{}'; key enter; windows 3; key right-ctrl; wait 500;
+         look 90 0; {AT_A}; click; room {}; windows 2;
+         key tab; wait 600; screenshot {}; key space; wait 700; screenshot {};
+         look 520 355; wait 100; click; wait 700; screenshot {}; key 6; wait 1000; screenshot {};
+         key tab; wait 600; key space; key 5; wait 1000; screenshot {}",
+        shot("asked"),
+        desk.path("room/a").display(),
+        shot("bag.png"),
+        shot("key.png"),
+        shot("button.png"),
+        shot("green.png"),
+        shot("blue.png"),
+    );
+    if !desk.run(&["--terminal", FOOT], &steps) {
+        return;
+    }
+    let shots = ["bag.png", "key.png", "button.png"].map(|name| desk.path(name));
+    assert!(!same(&shots[0], &shots[1]), "Space moved nothing");
+    assert!(!same(&shots[1], &shots[2]), "the button moved nothing");
+    let green = desk.picture("green.png");
+    assert!(green.held(is_green) > 0.05 && green.corner(is_blue) > 0.01);
+    let blue = desk.picture("blue.png");
+    assert!(blue.held(is_blue) > 0.05 && blue.corner(is_green) > 0.01);
+}
+
+/// A window in your bag whose app ends flies out of it, also while you look.
+#[test]
+fn a_window_that_closes_leaves_the_bag() {
+    std::thread::scope(|scope| {
+        for look in ["", "key tab;"] {
+            scope.spawn(move || {
+                let desk = Desk::new();
+                let open = open_little(&desk);
+                let shot = |name| desk.path(name).display().to_string();
+                let steps = format!(
+                    "{open}; windows 2; type sleep 3 && kill %1; key enter; key right-ctrl;
+                     wait 500; look 90 0; {look} wait 1500; screenshot {}; windows 1; wait 1800;
+                     screenshot {}",
+                    shot("before.png"),
+                    shot("after.png"),
+                );
+                if !desk.run(&["--terminal", FOOT], &steps) {
+                    return;
+                }
+                assert!(desk.picture("before.png").share(is_blue) > 0.0, "{look}");
+                let after = desk.picture("after.png");
+                assert_eq!(after.share(is_blue), 0.0, "{look}");
+                if look.is_empty() {
+                    assert_eq!(after.corner(is_leather), 0.0);
+                }
+            });
+        }
+    });
+}
+
+/// A dialog goes into the bag with its window, and comes out with it.
+#[test]
+fn a_dialog_stays_with_a_window_in_the_bag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500; type d; windows 2; wait 300;
+         key right-ctrl; wait 500; key e; scroll 1; wait 700; screenshot {};
+         look 90 0; key e; wait 700; key e; wait 500; screenshot {}",
+        shot("bag.png").display(),
+        shot("hung.png").display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    let bag = Picture::open(&shot("bag.png"));
+    assert!(bag.corner(is_blue) > 0.01 && bag.red() == 0.0);
+    let hung = Picture::open(&shot("hung.png"));
+    assert!(hung.red() > 0.0 && hung.corner(is_leather) == 0.0);
+}
+
+/// Nobody can tell from the porch that a window opened. You can, once you are
+/// back.
+#[test]
+fn a_window_opens_unseen_while_you_are_locked_out() {
+    let desk = Desk::new();
+    let open = open_little(&desk).replace("type sh", "type sleep 2 && sh");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "{open}; {LOCK}; wait 1000; screenshot {}; windows 2; wait 300; screenshot {}; {UNLOCK};
+         key right-ctrl; wait 500; screenshot {}",
+        shot("before.png"),
+        shot("opened.png"),
+        shot("back.png"),
+    );
+    if !desk.run(&["--terminal", FOOT], &steps) {
+        return;
+    }
+    assert!(same(&desk.path("before.png"), &desk.path("opened.png")));
+    assert!(desk.picture("back.png").corner(is_blue) > 0.01);
+}
+
+/// An app in your bag that will not close keeps you in, and hangs on the wall
+/// with its question.
+#[test]
+fn logging_out_asks_what_is_in_the_bag() {
+    let desk = Desk::new();
+    // In a session of its own, or it would end with the terminal.
+    let open = open_little(&desk).replace("type sh", "type LITTLE_APP_STUBBORN=1 setsid sh");
+    let shot = desk.path("shot.png");
+    let steps = format!(
+        "{open}; windows 2; wait 300; key right-ctrl; wait 500; look 90 0;
+         look 1428 0; click; wait 6000; look 600 0; wait 300; screenshot {}",
+        shot.display()
+    );
+    let room = desk.path("room");
+    let extra = ["--terminal", FOOT];
+    if !run_with(Some(&room), Some(&room), &[], &extra, &steps) {
+        return;
+    }
+    let picture = Picture::open(&shot);
+    assert!(picture.red() > 0.0 && picture.share(is_blue) > 0.0);
+    assert_eq!(picture.corner(is_leather), 0.0);
+}
+
+/// A file you open comes to your hands. If the app that runs already does not
+/// say that its window is the one, that drops into your bag.
+#[test]
+fn a_file_opens_in_your_hands() {
+    const OPEN: &str = "wait 200; look 219 43; click; wait 600; click";
+    let desk = Desk::new();
+    desk.install_little_app("0");
+    for n in 10..25 {
+        fs::write(desk.path(&format!("room/{n}.txt")), "").unwrap();
+    }
+    let shot = |name| desk.path(name).display().to_string();
+    let little = format!("sh {}", shot("Little"));
+    let steps = format!(
+        "{OPEN}; windows 1; wait 1500; screenshot {}",
+        shot("held.png")
+    );
+    if !desk.run(&["--no-terminal", "--opener", &little], &steps) {
+        return;
+    }
+    assert!(desk.picture("held.png").held(is_blue) > 0.05);
+
+    let ask = format!("sh {}", shot("ask"));
+    fs::write(desk.path("ask"), format!("touch '{}'", shot("asked"))).unwrap();
+    let steps = format!(
+        "windows 1; {OPEN}; windows 2; wait 1800; screenshot {}",
+        shot("bag.png")
+    );
+    assert!(desk.run(&["--terminal", &little, "--opener", &ask], &steps));
+    let bag = desk.picture("bag.png");
+    assert!(bag.corner(is_green) > 0.01 && bag.held(is_green) == 0.0);
 }

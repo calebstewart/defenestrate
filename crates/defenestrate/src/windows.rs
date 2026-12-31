@@ -48,7 +48,7 @@ pub enum Spot {
     Wall(usize),
     /// A dialog, in front of the window it belongs to.
     Over(Id),
-    /// In your hands, or in your bag.
+    /// In your hands if they hold it, and else in your bag.
     Carried,
     /// On the tablet.
     Tablet,
@@ -72,6 +72,12 @@ pub struct AppWindow {
     /// The app has drawn since the pictures were made.
     pub changed: bool,
     pub opened: Instant,
+    /// It has had something to show.
+    pub seen: bool,
+    /// When you asked for it yourself.
+    pub asked: Option<Instant>,
+    /// The room it was opened from, if that is another.
+    pub from: Option<PathBuf>,
     /// When we asked it to close.
     pub thrown: Option<Instant>,
 }
@@ -178,10 +184,6 @@ impl App {
             }
         }
         at
-    }
-
-    pub fn carrying(&self) -> Option<&AppWindow> {
-        self.windows.iter().find(|w| w.spot == Spot::Carried)
     }
 
     fn is_taken(&self, room: &Path, slot: usize) -> bool {
@@ -323,16 +325,22 @@ impl App {
     }
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface, pid: Option<u32>) {
-        let room = pid.and_then(|pid| self.room_of(pid));
-        let room = room.unwrap_or_else(|| self.room.path.clone());
-        // Of these two only the tablet may have to guess.
+        let here = self.room.path.clone();
+        let from = pid.and_then(|pid| self.room_of(pid));
+        // Only a card never has to guess.
         let card = self.card_for(pid);
-        let (room, spot) = if card.is_none() && self.is_for_tablet(pid) {
-            (self.room.path.clone(), Spot::Tablet)
+        let (mut room, mut spot, mut asked) = (here.clone(), Spot::Carried, None);
+        if card.is_some() {
+            // That knows where to go.
+        } else if self.is_first(pid) {
+            room = from.clone().unwrap_or(room);
+            spot = Spot::Wall(self.free_slot(&room));
         } else {
-            let slot = self.free_slot(&room);
-            (room, Spot::Wall(slot))
-        };
+            asked = self.asked_for(pid);
+            if asked.is_none() && self.is_for_tablet(pid) {
+                spot = Spot::Tablet;
+            }
+        }
         let window = AppWindow {
             id: self.next_id,
             pid,
@@ -345,11 +353,19 @@ impl App {
             menus: Vec::new(),
             changed: false,
             opened: Instant::now(),
+            seen: false,
+            asked,
+            from: from.filter(|from| *from != here),
             thrown: None,
         };
         let id = window.id;
         self.next_id += 1;
-        self.fit(&window);
+        if spot == Spot::Carried {
+            // It has to hang somewhere in the end.
+            window.ask_size(self.room.slots[0].size);
+        } else {
+            self.fit(&window);
+        }
         self.windows.push(window);
         if let Some(card) = card {
             self.claim(card, id);
@@ -461,6 +477,14 @@ impl App {
 
     /// A window has something to show for the first time.
     fn opened(&mut self, id: Id) {
+        let carded = self.has_card(id);
+        if let Some(window) = self.window_mut(id)
+            && !std::mem::replace(&mut window.seen, true)
+            && window.spot == Spot::Carried
+            && !carded
+        {
+            return self.arrived(id);
+        }
         if self.window(id).is_some_and(|w| w.spot == Spot::Tablet) {
             if self.focus.on() == Some(&Subject::Raised) {
                 self.select(id, Vec2::splat(0.5), true);
@@ -499,7 +523,9 @@ impl App {
             }
         }
 
+        let held = self.in_hand() == Some(id);
         let window = &self.windows[index];
+        let (carried, title) = (window.spot == Spot::Carried, window.title());
         // By now the app may have taken its picture down, and its size with it.
         let from = match window.spot {
             Spot::Wall(_) => Some(
@@ -509,11 +535,17 @@ impl App {
                 }
                 .quad(),
             ),
-            // Tucked away, it goes unseen.
             Spot::Carried => {
-                let size = self.carried_shape();
-                let size = if self.has_card(id) { size } else { window.size };
-                self.in_hand().map(|_| self.arms.hold(&self.camera, size))
+                let size = if self.has_card(id) {
+                    self.shape_of(id)
+                } else {
+                    window.size
+                };
+                if held {
+                    Some(self.arms.hold(&self.camera, size))
+                } else {
+                    self.bagged_quad(id, size).filter(|_| window.seen)
+                }
             }
             // The screen only goes dark.
             Spot::Tablet | Spot::Over(_) => None,
@@ -522,8 +554,11 @@ impl App {
         let waits = window.thrown.is_none() && self.give_back(id);
         let face = self.take_face(id);
         let window = self.windows.remove(index);
-        if window.spot == Spot::Carried && !waits {
-            self.lose_window();
+        if carried && !waits {
+            self.lose_window(id);
+            if !held && window.seen && !self.outside() {
+                self.notice(format!("{title} closed"));
+            }
         }
         let picture = window.picture.or(window.last).map(Cargo::Window);
         if window.room == self.room.path
@@ -537,6 +572,13 @@ impl App {
         // Dialogs outlive their window only by an app's mistake.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
+                if carried {
+                    let orphan = &mut self.windows[index];
+                    orphan.seen = true;
+                    let id = orphan.id;
+                    self.carry(id);
+                    continue;
+                }
                 let slot = self.free_slot(&self.windows[index].room);
                 self.windows[index].spot = Spot::Wall(slot);
                 self.fit(&self.windows[index]);
@@ -558,13 +600,13 @@ impl App {
         // A dialog goes wherever its window does.
         let root = self.root(window).id;
         if let Some(window) = self.window_mut(root) {
-            window.spot = Spot::Carried;
-            self.hands.grab_window();
+            window.seen = true;
+            self.grab(root);
             self.close_ranks();
         }
     }
 
-    /// Where the carried window would go, and the spot that is.
+    /// Where the window in your hands would go, and the spot that is.
     pub fn hanging_spot(&self) -> (usize, Place) {
         let room = &self.room.path;
         let free = |slot| self.is_taken(room, slot);
@@ -574,21 +616,29 @@ impl App {
         (slot, self.slot(slot))
     }
 
-    /// Hang up what you carry.
+    /// Hang up what you hold.
     pub fn put_down(&mut self) {
+        if let Some(id) = self.in_hand() {
+            self.hang_up(id);
+        }
+    }
+
+    /// Hang up a window you have with you.
+    pub fn hang_up(&mut self, id: Id) {
         self.stale = true;
         let (slot, place) = self.hanging_spot();
-        if self.put_down_card(slot, place.size) {
+        if self.put_down_card(id, slot, place.size) {
             return;
         }
-        let held = self.windows.iter_mut().find(|w| w.spot == Spot::Carried);
-        if let Some(window) = held {
+        let window = self.window_mut(id).filter(|w| w.spot == Spot::Carried);
+        if let Some(window) = window {
             window.spot = Spot::Wall(slot);
-            let id = window.id;
+            // Its app may never have shown a thing.
+            window.seen = true;
             if let Some(window) = self.window(id) {
                 self.fit(window);
             }
-            self.lose_window();
+            self.lose_window(id);
         }
     }
 
@@ -624,11 +674,8 @@ impl App {
             return;
         };
         window.thrown = None;
-        let carried = window.spot == Spot::Carried;
         let title = window.title();
-        if carried {
-            self.put_down();
-        }
+        self.hang_up(id);
         self.notice(format!("{title} is not ready to go"));
     }
 
@@ -665,9 +712,9 @@ impl App {
                 framed: true,
             })
         }));
-        if let Some(window) = self.carrying()
-            && !self.has_card(window.id)
-            && self.hands.shown() == Item::Window
+        if let Item::Window(id) = self.hands.shown()
+            && let Some(window) = self.window(id).filter(|w| w.spot == Spot::Carried)
+            && !self.has_card(id)
         {
             leaves.push(Leaf {
                 quad: self.arms.hold(&self.camera, window.pixels()),

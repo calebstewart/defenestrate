@@ -26,7 +26,8 @@ files.
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
-- `hands.rs`: switching what you hold, using it, and the bag
+- `hands.rs`: switching what you hold, using it, and looking into the bag
+- `luggage.rs`: the windows you have with you, and new ones dropping into the bag
 - `tablet.rs`: the tablet and the terminal on it
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `gun.rs`: the portal gun, and its portal
@@ -103,7 +104,7 @@ place. We find that window by, in this order:
 3. its app id, if that is the entry's `StartupWMClass`, its name on disk or its
    program
 
-The last two only come after the window has opened, so it may hang on a wall for
+The last two only come after the window has opened, so it may be in the bag for
 a moment, or be taken for the tablet's terminal. Activation does nothing else: no
 app can take the keyboard with it.
 
@@ -130,10 +131,28 @@ A ride has no fade to hide the change of rooms. It happens while you face a
 panel from inside the car, which looks the same in either room: the far end of
 the car in the old one, and the door out in the new one (`world/src/lift.rs`).
 
-A new window opens in the room of the terminal or app that started it. We find
-that by following its process upwards to one that has a window here, or that we
-started. Apps in other rooms keep running
-but are not asked to draw.
+Apps in other rooms keep running but are not asked to draw.
+
+## New windows
+
+A new window gets the spot `Carried`, which means that you have it with you. The
+hands know the number of the window they hold, and every other carried window is
+in the bag (`luggage.rs`). Three kinds go elsewhere: one with a card takes its
+place, the tablet's terminal goes on the tablet, and the terminal you start with
+on a wall. Which is which we tell by process, as above.
+
+It is announced with its first picture rather than when it opens, since only then
+does it have something to show, a title, and a parent if it is a dialog.
+
+Something you opened with T or from the cabinet comes to your hands if it can be
+matched to what we started, by process or by activation token, within ten seconds
+(`App::ask_for`).
+
+The room a window came from only appears in the text. We find it by following its
+process upwards to one that has a window here, or that we started.
+
+The corner of the bag is drawn near and small, like the tablet
+(`Corner` in `world/src/bag.rs`).
 
 ## The home room
 
@@ -172,6 +191,6 @@ moves the camera (`world/src/jump.rs`).
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
    shutting down and locking, of which the last three only pretend. A bag with
-   the gun, a key and a tablet
+   the gun, a key and a tablet, where new windows go
 7. Applications: done. The Rolodex
 8. Later: a real session: monitors and input devices, a login entry, a NixOS module

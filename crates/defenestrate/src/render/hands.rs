@@ -6,7 +6,7 @@ use super::{
     porch,
 };
 use defenestrate_world::{
-    bag::{Bag, SIZE},
+    bag::{Bag, Corner, SIZE, WIDE},
     porch::Key,
     room::Quad,
 };
@@ -200,5 +200,56 @@ pub fn bag(m: &mut Mesh, bag: &Bag) {
             [foot - wide, foot + wide, end + wide, end - wide],
             LEATHER.lit(0.75),
         );
+    }
+}
+
+/// The top of the bag in the corner of the picture, for windows to stick out
+/// of.
+pub fn corner(m: &mut Mesh, corner: &Corner) {
+    let mut face = |corners: [Vec3; 4], colour: Colour| m.polygon(&corners, Vec3::Y, colour);
+    let (front, back) = (|x, y| corner.front(x, y), |x, y| corner.back(x, y));
+    // Far below the picture, however high it is raised.
+    const DEEP: f32 = -400.0;
+    let strap = [
+        back(-20.0, 0.0),
+        back(14.0, 62.0),
+        back(42.0, 62.0),
+        back(34.0, 0.0),
+    ];
+    face(strap, LEATHER.lit(0.75));
+    let inside = [
+        back(-20.0, 8.0),
+        back(WIDE - 14.0, 8.0),
+        back(WIDE - 14.0, DEEP),
+        back(-20.0, DEEP),
+    ];
+    face(inside, LINING.lit(0.7));
+    let side = [
+        front(-20.0, -4.0),
+        front(WIDE - 4.0, -4.0),
+        front(WIDE - 30.0, DEEP),
+        front(-20.0, DEEP),
+    ];
+    face(side, LEATHER);
+    let near = |x, y| front(x, y) + (front(0.0, 0.0) - back(0.0, 0.0)) * 0.03;
+    let rim = [
+        near(-20.0, 0.0),
+        near(WIDE, 0.0),
+        near(WIDE - 2.0, -12.0),
+        near(-20.0, -12.0),
+    ];
+    face(rim, LEATHER.lit(1.25));
+    let mut x = 4.0;
+    while x < WIDE - 20.0 {
+        face(
+            [
+                near(x, -20.0),
+                near(x + 13.0, -20.0),
+                near(x + 13.0, -23.0),
+                near(x, -23.0),
+            ],
+            STITCHES,
+        );
+        x += 23.0;
     }
 }

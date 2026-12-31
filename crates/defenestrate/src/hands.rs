@@ -3,20 +3,22 @@
 
 use crate::{
     app::{App, Id, Subject},
-    render::{Contents, Leaf, backing, gun, hands as draw, leaf_edge, porch, surface::Flat},
+    render::{Contents, Leaf, Sign, cozy, gun, hands as draw, porch, surface::Flat},
 };
 use defenestrate_world::{
     bag::Bag,
     gun::Grip,
     hands::{Item, along, items},
+    room::Quad,
 };
-use glam::vec2;
+use glam::{Vec2, vec2};
 
 const KEY_ESC: u32 = 1;
 const KEY_1: u32 = 2;
 const KEY_9: u32 = 10;
 const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
+const KEY_SPACE: u32 = 57;
 const KEY_KEYPAD_ENTER: u32 = 96;
 
 /// Seconds for the bag to swing round from behind you.
@@ -26,7 +28,7 @@ pub struct OpenBag {
     bag: Bag,
     /// Which of the things in it you point at.
     picked: Option<usize>,
-    /// The view has come to rest, and the mouse is on something or not.
+    /// All has come to rest, and the mouse is on something or not.
     settled: bool,
 }
 
@@ -41,7 +43,7 @@ impl App {
             Item::Key => self.take_key(),
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
-            Item::Window => {}
+            Item::Window(_) => {}
         }
     }
 
@@ -62,13 +64,13 @@ impl App {
                 self.find_rolodex();
                 self.notice("Rolodex: right-click to open an app");
             }
-            Item::Window => {}
+            Item::Window(id) => self.touched(id),
         }
         self.stale = true;
     }
 
-    fn with_you(&self) -> &'static [Item] {
-        items(self.carried().is_some())
+    fn with_you(&self) -> Vec<Item> {
+        items(&self.luggage())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -88,30 +90,21 @@ impl App {
                 .map_or(if by > 0 { -1 } else { 0 }, |i| i as isize);
             open.picked = Some((from + by).rem_euclid(count) as usize);
         } else if self.walking() {
-            self.take(along(self.with_you(), self.hands.held(), by));
-        }
-    }
-
-    /// You do not carry a window any more. The next thing comes up from below.
-    pub fn lose_window(&mut self) {
-        if self.hands.lose_window() {
-            self.arms.lower(true, f32::INFINITY);
-        }
-    }
-
-    /// A window can stop being yours without closing, as when its app makes it
-    /// another's dialog.
-    pub fn check_hands(&mut self) {
-        if self.carried().is_none() {
-            self.lose_window();
+            self.take(along(&self.with_you(), self.hands.held(), by));
         }
     }
 
     pub fn open_bag(&mut self) {
-        let window = self.carried_shape();
         self.find_rolodex();
         self.tosses += 1;
-        let mut bag = Bag::open(&self.camera, self.with_you(), window, self.tosses);
+        let things: Vec<_> = (self.with_you().into_iter())
+            .map(|item| match item {
+                Item::Window(id) => (item, self.shape_of(id)),
+                _ => (item, Vec2::ONE),
+            })
+            .collect();
+        let newest = self.latest().map(Item::Window);
+        let mut bag = Bag::open(&self.camera, things, newest, self.tosses);
         bag.behind = 1.0;
         self.focus.snap(Subject::Bag, &self.camera, bag.view());
         self.bag = Some(OpenBag {
@@ -130,9 +123,11 @@ impl App {
                 let picked = self.bag.as_ref().and_then(|open| open.picked);
                 self.take_out(picked);
             }
+            KEY_SPACE => self.jiggle(),
             KEY_1..=KEY_9 => {
                 let index = (code - KEY_1) as usize;
-                if index < self.with_you().len() {
+                let count = self.bag.as_ref().map_or(0, |open| open.bag.things.len());
+                if index < count {
                     self.take_out(Some(index));
                 }
             }
@@ -140,9 +135,82 @@ impl App {
         }
     }
 
+    /// Shake the bag, so that everything ends up somewhere else.
+    fn jiggle(&mut self) {
+        if let Some(open) = &mut self.bag {
+            open.bag.jiggle();
+            open.picked = None;
+            open.settled = false;
+        }
+        self.stale = true;
+    }
+
+    /// The button that does the same: its middle and its size, on the screen.
+    fn jiggle_button(&self) -> (Vec2, Vec2) {
+        let view = self.view_size();
+        let height = self.caption(String::new()).height();
+        let size = vec2(9.0, 1.8) * height;
+        let middle = view - vec2(size.x / 2.0 + height, height * 2.0);
+        (middle.round(), size)
+    }
+
+    fn at_button(&self) -> bool {
+        let (middle, size) = self.jiggle_button();
+        let off = (self.cursor * self.view_size() - middle).abs();
+        off.cmple(size / 2.0).all()
+    }
+
+    /// A window falls into the bag while you look.
+    pub fn drop_in(&mut self, id: Id) {
+        let shape = self.shape_of(id);
+        if let Some(open) = &mut self.bag {
+            open.bag.add(Item::Window(id), shape);
+        }
+    }
+
+    /// Only these windows are still in it.
+    pub fn empty_bag(&mut self, have: &[Id]) {
+        let Some(open) = &mut self.bag else {
+            return;
+        };
+        let count = open.bag.things.len();
+        open.bag.things.retain(|thing| match thing.item {
+            Item::Window(id) => have.contains(&id),
+            _ => true,
+        });
+        if open.bag.things.len() != count {
+            open.picked = None;
+            open.settled = false;
+        }
+    }
+
+    pub fn renumber_in_bag(&mut self, from: Id, to: Id) {
+        let Some(open) = &mut self.bag else {
+            return;
+        };
+        let things = &mut open.bag.things;
+        things.retain(|thing| thing.item != Item::Window(to));
+        for thing in things {
+            if thing.item == Item::Window(from) {
+                thing.item = Item::Window(to);
+            }
+        }
+    }
+
+    /// Where a window lies in the open bag.
+    pub fn lying_quad(&self, id: Id) -> Option<Quad> {
+        let bag = &self.bag.as_ref()?.bag;
+        let mut things = bag.things.iter();
+        let index = things.position(|thing| thing.item == Item::Window(id))?;
+        Some(bag.quad(index, None))
+    }
+
     /// The thing in the bag under the mouse.
     fn under_mouse(&self) -> Option<usize> {
         let open = self.bag.as_ref()?;
+        if open.bag.jiggling() || self.at_button() {
+            return None;
+        }
         let way = self.camera.through(self.cursor, self.view_size());
         open.bag.pointed(way, open.picked)
     }
@@ -157,6 +225,9 @@ impl App {
     }
 
     pub fn click_in_bag(&mut self) {
+        if self.at_button() {
+            return self.jiggle();
+        }
         let under = self.under_mouse();
         self.take_out(under);
     }
@@ -180,8 +251,10 @@ impl App {
         if let Some(open) = &mut self.bag {
             let by = if looking { -dt } else { dt } / SWING;
             open.bag.behind = (open.bag.behind + by).clamp(0.0, 1.0);
+            open.bag.advance(dt);
         }
-        if looking && !self.focus.gliding() && self.bag.as_ref().is_some_and(|b| !b.settled) {
+        let lies = |open: &OpenBag| !open.settled && !open.bag.jiggling();
+        if looking && !self.focus.gliding() && self.bag.as_ref().is_some_and(lies) {
             let under = self.under_mouse();
             if let Some(open) = &mut self.bag {
                 open.settled = true;
@@ -196,20 +269,20 @@ impl App {
             || self
                 .bag
                 .as_ref()
-                .is_some_and(|b| b.bag.behind > 0.0 || !b.settled)
+                .is_some_and(|b| b.bag.behind > 0.0 || !b.settled || b.bag.moving())
     }
 
     pub fn bag_caption(&self) -> Option<String> {
         let open = self.bag.as_ref()?;
         let Some(index) = open.picked else {
-            return Some("Pick something, or Esc to look up".into());
+            return Some("Pick something, or Space to jiggle".into());
         };
         let name = match open.bag.things.get(index)?.item {
             Item::Gun => "Portal gun".into(),
             Item::Key => "Key".into(),
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
-            Item::Window => self.carried_name()?,
+            Item::Window(id) => self.name_of(id)?,
         };
         Some(format!("{}. {name}", index + 1))
     }
@@ -228,6 +301,20 @@ impl App {
         };
         draw::bag(&mut contents.props, bag);
         let looking = self.focus.on() == Some(&Subject::Bag);
+        if looking {
+            let (middle, _) = self.jiggle_button();
+            let caption = self.caption("Jiggle (Space)".into());
+            contents.captions.push(Sign {
+                centre: middle.extend(0.0),
+                paper: if self.at_button() {
+                    cozy::HIGHLIGHT
+                } else {
+                    cozy::CREAM
+                },
+                ink: cozy::INK,
+                ..caption
+            });
+        }
         for (index, thing) in bag.things.iter().enumerate() {
             // You took that one out.
             if !looking && thing.item == self.hands.held() {
@@ -252,17 +339,7 @@ impl App {
                     });
                 }
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
-                Item::Window => match self.carried_face() {
-                    Some(face) => {
-                        backing(m, &quad, leaf_edge(&quad));
-                        contents.faces.push((quad, face));
-                    }
-                    None => contents.leaves.push(Leaf {
-                        quad,
-                        texture: picture(self.carried()),
-                        framed: true,
-                    }),
-                },
+                Item::Window(id) => self.show_carried(contents, id, quad),
             }
             if *picked == Some(index) && looking {
                 draw::outline(&mut contents.props, &quad);

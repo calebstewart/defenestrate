@@ -23,23 +23,17 @@ pub enum Item {
     Tablet,
     /// It opens applications.
     Rolodex,
-    /// The window you carry, if you do.
-    Window,
+    /// A window you carry, by its number.
+    Window(u32),
 }
 
-/// Everything there can be, in the order the wheel goes through it.
-const ITEMS: [Item; 5] = [
-    Item::Gun,
-    Item::Key,
-    Item::Tablet,
-    Item::Rolodex,
-    Item::Window,
-];
+/// What you always have, in the order the wheel goes through it.
+const ITEMS: [Item; 4] = [Item::Gun, Item::Key, Item::Tablet, Item::Rolodex];
 
-/// What you have with you.
-pub fn items(window: bool) -> &'static [Item] {
-    let count = ITEMS.len() - !window as usize;
-    &ITEMS[..count]
+/// What you have with you: that, and then these windows.
+pub fn items(windows: &[u32]) -> Vec<Item> {
+    let windows = windows.iter().map(|id| Item::Window(*id));
+    ITEMS.into_iter().chain(windows).collect()
 }
 
 /// The one `by` places further on, and round again.
@@ -87,29 +81,39 @@ impl Hands {
 
     /// Switch to something else.
     pub fn take(&mut self, item: Item) {
-        if item == Item::Window && self.held != Item::Window {
+        let window = |item| matches!(item, Item::Window(_));
+        if window(item) && !window(self.held) {
             self.before = self.held;
         }
         self.held = item;
     }
 
     /// The window is in your hands already: off the wall, say.
-    pub fn grab_window(&mut self) {
-        self.take(Item::Window);
-        self.shown = Item::Window;
+    pub fn grab_window(&mut self, id: u32) {
+        self.take(Item::Window(id));
+        self.shown = Item::Window(id);
     }
 
-    /// There is no window to carry any more. True if it was in your hands,
+    /// You do not carry this window any more. True if it was in your hands,
     /// which then hold what they did before.
-    pub fn lose_window(&mut self) -> bool {
-        let held = self.held == Item::Window;
+    pub fn lose_window(&mut self, id: u32) -> bool {
+        let held = self.held == Item::Window(id);
         if held {
             self.held = self.before;
         }
-        if self.shown == Item::Window {
+        if self.shown == Item::Window(id) {
             self.shown = self.held;
         }
         held
+    }
+
+    /// A window goes by another number from now on.
+    pub fn renumber(&mut self, from: u32, to: u32) {
+        for item in [&mut self.held, &mut self.shown] {
+            if *item == Item::Window(from) {
+                *item = Item::Window(to);
+            }
+        }
     }
 
     /// They are out of view, so they can change what they hold.
@@ -209,13 +213,15 @@ mod tests {
     use crate::room::Place;
 
     #[test]
-    fn goes_round_and_skips_a_window_you_do_not_carry() {
-        let go = |window, from, by| along(items(window), from, by);
-        assert_eq!(go(false, Item::Gun, 1), Item::Key);
-        assert_eq!(go(false, Item::Rolodex, 1), Item::Gun);
-        assert_eq!(go(false, Item::Gun, -1), Item::Rolodex);
-        assert_eq!(go(true, Item::Rolodex, 1), Item::Window);
-        assert_eq!(go(true, Item::Window, 1), Item::Gun);
+    fn goes_round_all_the_windows_you_carry() {
+        let go = |windows: &[u32], from, by| along(&items(windows), from, by);
+        assert_eq!(go(&[], Item::Gun, 1), Item::Key);
+        assert_eq!(go(&[], Item::Rolodex, 1), Item::Gun);
+        assert_eq!(go(&[], Item::Gun, -1), Item::Rolodex);
+        assert_eq!(go(&[7, 3], Item::Rolodex, 1), Item::Window(7));
+        assert_eq!(go(&[7, 3], Item::Window(7), 1), Item::Window(3));
+        assert_eq!(go(&[7, 3], Item::Window(3), 1), Item::Gun);
+        assert_eq!(go(&[7, 3], Item::Gun, -1), Item::Window(3));
     }
 
     #[test]
@@ -234,16 +240,22 @@ mod tests {
     fn hands_go_back_to_what_they_held_before_the_window() {
         let mut hands = Hands::default();
         hands.take(Item::Tablet);
-        hands.grab_window();
-        assert_eq!(hands.shown(), Item::Window);
-        assert!(hands.lose_window());
+        hands.grab_window(1);
+        assert_eq!(hands.shown(), Item::Window(1));
+        // From one window to the next, that is still the tablet.
+        hands.take(Item::Window(2));
+        hands.swap();
+        hands.renumber(2, 5);
+        assert!(!hands.lose_window(1));
+        assert_eq!(hands.held(), Item::Window(5));
+        assert!(hands.lose_window(5));
         assert_eq!((hands.held(), hands.shown()), (Item::Tablet, Item::Tablet));
 
         // Tucked away, it goes without a trace.
-        hands.grab_window();
+        hands.grab_window(1);
         hands.take(Item::Key);
         hands.swap();
-        assert!(!hands.lose_window());
+        assert!(!hands.lose_window(1));
         assert_eq!(hands.held(), Item::Key);
     }
 

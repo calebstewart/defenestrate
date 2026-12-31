@@ -112,7 +112,11 @@ pub fn pretty(path: &Path) -> String {
 impl App {
     /// Say something at the bottom of the screen for a moment.
     pub fn notice(&mut self, text: impl Into<String>) {
-        self.notice = Some((text.into(), Instant::now() + NOTICE));
+        self.notice_for(text, NOTICE);
+    }
+
+    pub fn notice_for(&mut self, text: impl Into<String>, time: Duration) {
+        self.notice = Some((text.into(), Instant::now() + time));
         self.stale = true;
     }
 
@@ -258,14 +262,14 @@ impl App {
         if let Some((program, args)) = opener.split_first() {
             let mut command = Command::new(program);
             command.args(args).arg(&file.path);
-            if self.launch(command).is_some() {
+            if self.ask_for(command, false) {
                 self.notice(format!("Opening {}", file.name.display()));
             }
         }
         self.release();
     }
 
-    /// Which room a process belongs in: the one its window is in now, or that
+    /// Which room a process comes from: the one its window is in now, or that
     /// of whatever we started it from.
     pub fn room_of(&self, mut pid: u32) -> Option<PathBuf> {
         // Terminals and scripts start programs of their own, so look upwards.

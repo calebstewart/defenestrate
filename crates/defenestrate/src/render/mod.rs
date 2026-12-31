@@ -122,6 +122,11 @@ pub struct Sign {
 }
 
 impl Sign {
+    /// Of its first line, in pixels.
+    pub fn height(&self) -> f32 {
+        self.text.lines.first().map_or(0.0, |line| line.1.into())
+    }
+
     /// Hung flat on a wall, with `density` pixels to the metre.
     pub fn hung(text: Text, on: &Place, density: f32) -> Sign {
         Sign {

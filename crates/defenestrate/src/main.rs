@@ -10,6 +10,7 @@ mod input;
 mod launcher;
 mod lift;
 mod lock;
+mod luggage;
 mod render;
 mod shutdown;
 mod tablet;
@@ -50,7 +51,8 @@ use std::{
 /// Click a window to type in it, or Shift+click to type from where you stand.
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
 /// terminal. Right-click uses what you hold: the portal gun opens a way home.
-/// Tab looks in your bag, where the Rolodex opens every other app.
+/// Tab looks in your bag, where new windows go and the Rolodex opens every other
+/// app. E takes out the newest window, and hangs up what you hold.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -270,6 +272,7 @@ fn start(
         tosses: 0,
         tablet: tablet::Tablet::default(),
         launcher: launcher::Launcher::default(),
+        luggage: luggage::Luggage::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,
@@ -294,7 +297,7 @@ fn start(
         app.camera = home.at_front_door();
     }
     if !setup.bare {
-        app.open_terminal();
+        app.luggage.first = app.open_terminal().map(luggage::Program::new);
     }
     Ok((events, app))
 }

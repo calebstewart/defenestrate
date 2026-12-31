@@ -83,7 +83,7 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30.
 
 You have four things with you from the start: the portal gun, a key, a tablet
-and a Rolodex. A window you carry is the fifth.
+and a Rolodex. Any number of windows can join them.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
@@ -95,29 +95,34 @@ and a Rolodex. A window you carry is the fifth.
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it.
-- **Tab** makes you look down into the bag at your side, where everything lies as
-  it happened to fall: differently each time, but never quite buried. Click
-  something, or press its number, and you look up with it in your hands. The
-  wheel and Enter work too. Tab, Esc or the release key looks up again, to
-  exactly where you looked before.
+- **Tab** makes you look down into the bag at your left side, where everything
+  lies as it happened to fall: differently each time, with your newest window on
+  top. Click something, or press its number, and you look up with it in your
+  hands. The wheel and Enter work too. Tab, Esc or the release key looks up
+  again, to exactly where you looked before.
+- **Space**, or the button at the bottom, jiggles the bag, and everything lands
+  somewhere else. Things can be buried, and nothing promises that one jiggle is
+  enough. Numbers and the wheel also reach what you cannot see.
 - Both only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
   and the rest. Only a window in your hands changes that.
 - **The key** leaves you two seconds to think again, like the one on the hook at
   home. That one is a spare and always hangs there.
-- **A window you carry** is tucked away when you switch. E brings it back, and E
-  again hangs it. You can still only carry one. Tucked away, Q does not throw it.
+- **A window you hold** goes into the bag when you switch. You hold one at a
+  time, and the bag takes any number. E hangs what you hold. With no window in
+  your hands it picks up the one you aim at, or else takes out the newest. Q does
+  not throw out what is in the bag.
 
 **The tablet** has one terminal in it, which goes where you go.
 
 - Raised, it is as large and as sharp as a window you snapped to, but you stay
   where you stand. The release key lowers it.
 - The terminal starts the first time you raise it, in the room you are in. After
-  that it keeps its shell, wherever you go. What you start from it hangs on the
-  wall of the room you are in by then.
+  that it keeps its shell, wherever you go. What you start from it drops into
+  your bag, like any new window.
 - When its shell exits the screen goes dark. The next one starts where you are.
 - It stays on the tablet: it cannot be hung up or thrown out. T is for terminals
-  on the wall.
+  to hang on a wall.
 - Locking hides it with everything else, and gives it back as it was. Logging out
   asks it to close.
 
@@ -125,8 +130,39 @@ Not chosen: a tray, or a bag with a pocket for everything, which is tidier but
 less silly; a ring around the crosshair, more a game's menu than a thing in the
 world; a laptop, whose keyboard would take a third of the lines; a left click
 that uses the key, the tablet or the Rolodex too, which was tried but kept you
-from clicking windows; a shell for each room; and picking the key and the tablet up at home
-first.
+from clicking windows; a shell for each room; picking the key and the tablet up
+at home first; and a promise that nothing in the bag is ever quite buried, which
+it kept until it had to hold more than one window.
+
+### New windows
+
+Chosen from an eighth mock-up, on 2026-12-31.
+
+A new window drops into your bag. You take it out and hang it where you like.
+
+- **You see it happen.** The bag swings up in the bottom left corner, the window
+  falls in, and a line of text names it. If its app was started in another room,
+  the text says which. Several at once fall in one after another.
+- **It never takes the keyboard.** It arrives the same way while you type, and
+  what you type goes on to the same window.
+- **While windows wait,** the top of the bag stays in that corner, with up to
+  five of them sticking out. Beside a window you type in it sinks as far as it
+  must to leave that clear.
+- A window belongs to the room you hang it in, not the one its app was started
+  in.
+- **What you ask for yourself comes to your hands:** a terminal from T, a file
+  from the cabinet and a card from the Rolodex. The first two drop into the bag
+  after all if you hold a window or type by the time they open, or if they take
+  over ten seconds.
+- **A window in the bag that closes** flies out of it and out of the room's
+  window, and the text says so.
+- A dialog stays with its window, also in the bag. The tablet's terminal stays on
+  the tablet, and the terminal you start with hangs on the wall.
+- On the porch nothing shows. The window is in your bag when you come back.
+
+Not chosen: hanging in the first free spot, which may be behind you or in another
+room; text alone, which is easy to miss; a number on a tag, which says how many
+but not what; and letting a window vanish from the bag without a word.
 
 ### The Rolodex
 
@@ -157,16 +193,17 @@ turns over, and the app is on its back.
 
 - You carry it like any window, and E hangs it, also before the app is ready.
   After that you hold the Rolodex again, ready for the next app.
-- **If you already carry a window**, also in the bag, the card flies to the wall
-  instead. A dashed outline shows where, behind the open Rolodex.
+- It always comes to your hands. To open several apps in a row, switch back to
+  the Rolodex: cards can wait in the bag, also before their apps are ready.
 - **An app that quits with an error** gets "Did not start" stamped on its card,
   which flies out of the window after four seconds.
 - **An app that opens no window** within ten seconds gets "No window". The card
-  goes away and the app keeps running. A window it opens later hangs itself.
+  goes away and the app keeps running. A window it opens later drops into your
+  bag.
 - **Q while it starts** throws the card out and stops the app.
 - An app that runs already, such as a browser, may open the new window itself.
   The card still gets it, wherever the first one hangs. If an app opens two at
-  once, the second hangs itself.
+  once, the second drops into your bag.
 
 Apps that need X11 do not work yet. They are in there, but end with one of the
 stamps.
@@ -334,8 +371,8 @@ mid-room.
 
 ### Staying, carrying and closing
 
-- A window stays in the room where it was opened. A new terminal starts in that
-  room's directory.
+- A window stays in the room where you hang it. A new terminal starts in the
+  directory of the room you are in.
 - E picks up the window you aim at. You hold it low on the right, turned in
   towards you, and it swings with your arms as you walk. It keeps running, and
   comes with you through doors. A dashed outline shows the free spot it would go
@@ -347,7 +384,7 @@ mid-room.
 - Closing a window throws it out of the room's real window, so every room has
   one. The app gets a normal close request first, so it can ask about unsaved
   work. If it does, the window goes back on the wall with the question in front.
-- A window whose app closes by itself flies out too.
+- A window whose app closes by itself flies out too, also from your bag.
 
 ### Menus and dialogs
 
@@ -364,4 +401,3 @@ mid-room.
 - Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
-- What to show when a new window opens in a spot behind you.

@@ -9,6 +9,7 @@ use crate::{
     launcher::{Cargo, Launcher},
     lift::Holding,
     lock::Porch,
+    luggage::Luggage,
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
         gun::End,
@@ -32,7 +33,7 @@ use defenestrate_world::{
     carry::{Arms, Flight},
     focus::Focus,
     gun::Spot,
-    hands::{Hands, Item},
+    hands::Hands,
     room::{Look, PIXELS_PER_METRE, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
 };
@@ -145,6 +146,7 @@ pub struct App {
     pub tosses: u64,
     pub tablet: Tablet,
     pub launcher: Launcher,
+    pub luggage: Luggage,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -238,7 +240,7 @@ impl App {
 
     pub fn aimed(&self) -> Option<Aimed> {
         // With your hands full, windows, files and the bed are out of reach.
-        let carrying = self.hands.held() == Item::Window;
+        let carrying = self.hands_full();
         let (at, way) = (self.camera.at, self.camera.forward());
         let mut found: Vec<(f32, Aimed)> = Vec::new();
         let exits: Vec<_> = self.room.exits().collect();
@@ -334,6 +336,7 @@ impl App {
             || self.rummaging()
             || self.raising()
             || self.launching()
+            || self.unpacking()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -366,10 +369,10 @@ impl App {
             0.0
         };
         self.arms.walk(walked, dt);
-        self.check_hands();
+        self.check_luggage();
         let ride = self.trip.as_ref().and_then(Journey::ride);
         // Anything else is in the way more often than a window is.
-        let window = self.hands.held() == Item::Window;
+        let window = self.hands_full();
         let away = match ride {
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
@@ -386,6 +389,7 @@ impl App {
         self.rummage(dt);
         self.work_tablet(dt);
         self.work_launcher(dt);
+        self.work_luggage(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -504,6 +508,7 @@ impl App {
         self.hands_contents(&mut contents);
         self.tablet_contents(&mut contents);
         self.launcher_contents(&mut contents, &aimed);
+        self.luggage_contents(&mut contents);
         self.bag_contents(&mut contents);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
@@ -766,15 +771,27 @@ impl App {
         }
     }
 
-    /// Open a terminal in this room's directory.
-    pub fn open_terminal(&mut self) -> Option<u32> {
+    fn terminal_command(&mut self) -> Option<Command> {
         let Some((program, args)) = self.terminal.split_first() else {
             self.notice("No terminal found");
             return None;
         };
         let mut command = Command::new(program);
         command.args(args);
+        Some(command)
+    }
+
+    /// Open a terminal in this room's directory.
+    pub fn open_terminal(&mut self) -> Option<u32> {
+        let command = self.terminal_command()?;
         self.launch(command)
+    }
+
+    /// The same, to hold once it is there.
+    pub fn ask_for_terminal(&mut self) {
+        if let Some(command) = self.terminal_command() {
+            self.ask_for(command, true);
+        }
     }
 
     /// Start a program in this room. Returns its process, if it would start.

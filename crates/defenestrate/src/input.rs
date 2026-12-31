@@ -245,14 +245,17 @@ impl App {
             };
             match (code, held, aimed) {
                 (KEY_T, _, _) => {
-                    self.open_terminal();
+                    self.ask_for_terminal();
                 }
                 (KEY_TAB, _, _) => self.open_bag(),
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_E, Some(_), _) => self.put_down(),
-                // You can only carry one.
-                (KEY_E, None, _) if self.carried().is_some() => self.take(Item::Window),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
+                (KEY_E, None, None) => {
+                    if let Some(id) = self.latest() {
+                        self.take(Item::Window(id));
+                    }
+                }
                 (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
                 _ => {}
             }

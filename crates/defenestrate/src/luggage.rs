@@ -1,0 +1,472 @@
+//! The windows you have with you: one in your hands, the rest in your bag. New
+//! ones drop into it, where you see them in the corner of the picture.
+//!
+//! Hands know the window they hold by its number. Every other one whose spot is
+//! `Spot::Carried` is in the bag. Cards from the Rolodex count as windows here.
+
+use crate::{
+    app::{App, Id, Subject},
+    files::{pretty, start_of},
+    launcher::descends,
+    render::{Contents, Leaf, backing, hands as draw, leaf_edge, surface::Flat},
+    windows::Spot,
+};
+use defenestrate_world::{
+    bag::{ARRIVAL, Corner, RAISED, REST, STICKING_OUT, TIPS, WIDE},
+    hands::Item,
+    room::Quad,
+};
+use glam::{Vec2, vec3};
+use std::{
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+/// How long something you asked for has to show up in your hands.
+const PROMPT: Duration = Duration::from_secs(10);
+/// How long a program that was there already has to open a terminal.
+const SHARED: Duration = Duration::from_secs(5);
+/// How long the news of a window stays.
+const NEWS: Duration = Duration::from_secs(4);
+/// Seconds between windows that fall in, should they come at once.
+const APART: f32 = 0.3;
+/// How fast the corner of the bag moves up and down, and when it starts to go
+/// down again, in seconds after a window arrived.
+const SPEED: f32 = 420.0;
+const SINKS: f32 = 1.05;
+/// Out of the picture, tips and all.
+const HIDDEN: f32 = -TIPS - 6.0;
+
+pub struct Luggage {
+    /// In the order they became yours.
+    order: Vec<Id>,
+    /// The one you had to do with last.
+    latest: Option<Id>,
+    /// Those that fall into the bag, and for how many seconds. Less than
+    /// nothing if they have yet to start.
+    falling: Vec<(Id, f32)>,
+    /// How far up the corner of the bag is.
+    level: f32,
+    /// How many windows the last news was about, and until when it stands.
+    news: Option<(usize, Instant)>,
+    asked: Vec<Asked>,
+    /// The terminal that is there when you start.
+    pub first: Option<Program>,
+}
+
+impl Default for Luggage {
+    fn default() -> Luggage {
+        Luggage {
+            order: Vec::new(),
+            latest: None,
+            falling: Vec::new(),
+            level: HIDDEN,
+            news: None,
+            asked: Vec::new(),
+            first: None,
+        }
+    }
+}
+
+/// A program we started, whose window we wait for.
+pub struct Program {
+    pub pid: u32,
+    pub since: Instant,
+    /// When its process started, by the kernel's clock.
+    started: Option<u64>,
+}
+
+impl Program {
+    pub fn new(pid: u32) -> Program {
+        Program {
+            pid,
+            since: Instant::now(),
+            started: start_of(pid),
+        }
+    }
+
+    pub fn owns(&self, pid: Option<u32>) -> bool {
+        pid.is_some_and(|pid| descends(pid, self.pid))
+    }
+
+    /// Some terminals are one program with all the windows, which our command
+    /// only asks for another. That was there before the command.
+    pub fn may_have_asked(&self, pid: Option<u32>) -> bool {
+        let older = pid.and_then(start_of).zip(self.started);
+        older.is_none_or(|(theirs, ours)| theirs < ours) && self.since.elapsed() < SHARED
+    }
+}
+
+/// Something you opened yourself, which goes to your hands.
+struct Asked {
+    program: Program,
+    token: String,
+    terminal: bool,
+}
+
+/// A room's path, or only the end of it if that is long.
+fn short(path: &Path) -> String {
+    let all = pretty(path);
+    match path.file_name() {
+        Some(name) if all.chars().count() > 24 => format!("…/{}", name.display()),
+        _ => all,
+    }
+}
+
+/// What you have with you.
+impl App {
+    /// The windows you have with you, in the order of the wheel.
+    pub fn luggage(&self) -> Vec<Id> {
+        let windows = self.windows.iter();
+        // One that has shown nothing yet is not there, unless its card is.
+        let windows =
+            windows.filter(|w| w.spot == Spot::Carried && (w.seen || self.has_card(w.id)));
+        let mut all: Vec<Id> = windows.map(|w| w.id).chain(self.carried_cards()).collect();
+        let order = &self.luggage.order;
+        all.sort_by_key(|id| order.iter().position(|o| o == id).unwrap_or(usize::MAX));
+        all
+    }
+
+    /// What you hold, be it a window or a card that is to become one.
+    pub fn in_hand(&self) -> Option<Id> {
+        match self.hands.held() {
+            Item::Window(id) => self.luggage().contains(&id).then_some(id),
+            _ => None,
+        }
+    }
+
+    /// Whether you hold a window or its card.
+    pub fn hands_full(&self) -> bool {
+        matches!(self.hands.held(), Item::Window(_))
+    }
+
+    /// The windows in your bag.
+    pub fn bagged(&self) -> Vec<Id> {
+        let held = self.hands.held();
+        let mut all = self.luggage();
+        all.retain(|id| Item::Window(*id) != held);
+        all
+    }
+
+    /// The one in your bag that you had to do with last.
+    pub fn latest(&self) -> Option<Id> {
+        let bagged = self.bagged();
+        let latest = self.luggage.latest.filter(|id| bagged.contains(id));
+        latest.or(bagged.last().copied())
+    }
+
+    pub fn touched(&mut self, id: Id) {
+        self.luggage.latest = Some(id);
+    }
+
+    /// You have this window with you from now on.
+    pub fn carry(&mut self, id: Id) {
+        self.luggage.order.retain(|other| *other != id);
+        self.luggage.order.push(id);
+        self.touched(id);
+        if let Some(window) = self.window_mut(id) {
+            window.spot = Spot::Carried;
+        }
+    }
+
+    /// And straight in your hands.
+    pub fn grab(&mut self, id: Id) {
+        self.carry(id);
+        self.hands.grab_window(id);
+    }
+
+    /// You do not carry this window any more. If you held it, the next thing
+    /// comes up from below.
+    pub fn lose_window(&mut self, id: Id) {
+        if self.hands.lose_window(id) {
+            self.arms.lower(true, f32::INFINITY);
+        }
+    }
+
+    /// A window can stop being yours without closing, as when its app makes it
+    /// another's dialog.
+    pub fn check_luggage(&mut self) {
+        let have = self.luggage();
+        for item in [self.hands.held(), self.hands.shown()] {
+            if let Item::Window(id) = item
+                && !have.contains(&id)
+            {
+                self.lose_window(id);
+            }
+        }
+        self.luggage.falling.retain(|(id, _)| have.contains(id));
+        self.empty_bag(&have);
+        let carried = |id: &Id| {
+            let window = self.windows.iter().find(|w| w.id == *id);
+            have.contains(id) || window.is_some_and(|w| w.spot == Spot::Carried)
+        };
+        self.luggage.order.retain(carried);
+    }
+
+    /// A card gets the number of its window, or loses it again.
+    pub fn renumber(&mut self, from: Id, to: Id) {
+        self.hands.renumber(from, to);
+        let luggage = &mut self.luggage;
+        luggage.order.retain(|id| *id != to);
+        luggage.falling.retain(|(id, _)| *id != to);
+        let falling = luggage.falling.iter_mut().map(|(id, _)| id);
+        let all = luggage.order.iter_mut().chain(falling);
+        for id in all.chain(luggage.latest.as_mut()) {
+            if *id == from {
+                *id = to;
+            }
+        }
+        self.renumber_in_bag(from, to);
+    }
+}
+
+/// New windows.
+impl App {
+    /// Start a program for you, so that its window comes to your hands.
+    pub fn ask_for(&mut self, command: Command, terminal: bool) -> bool {
+        let token = self.protocols.token();
+        let room = self.room.path.clone();
+        let Some(pid) = self.launch_in(command, &room, Some(&token)) else {
+            self.protocols.forget(&token);
+            return false;
+        };
+        self.luggage.asked.push(Asked {
+            program: Program::new(pid),
+            token,
+            terminal,
+        });
+        true
+    }
+
+    /// Whether this process has the window you asked for, and since when.
+    pub fn asked_for(&mut self, pid: Option<u32>) -> Option<Instant> {
+        self.forget_late();
+        let asked = &self.luggage.asked;
+        let own = asked.iter().position(|asked| asked.program.owns(pid));
+        let shared = |asked: &Asked| asked.terminal && asked.program.may_have_asked(pid);
+        let index = own.or_else(|| asked.iter().position(shared))?;
+        Some(self.answered(index))
+    }
+
+    fn answered(&mut self, index: usize) -> Instant {
+        let asked = self.luggage.asked.remove(index);
+        self.protocols.forget(&asked.token);
+        asked.program.since
+    }
+
+    fn forget_late(&mut self) {
+        let late = |asked: &mut Asked| asked.program.since.elapsed() > PROMPT;
+        for asked in self.luggage.asked.extract_if(.., late) {
+            self.protocols.forget(&asked.token);
+        }
+    }
+
+    /// An app shows what we gave it when you asked for this window.
+    pub fn answers_you(&mut self, token: &str, id: Id) {
+        self.forget_late();
+        let asked = &self.luggage.asked;
+        let Some(index) = asked.iter().position(|asked| asked.token == token) else {
+            return;
+        };
+        let since = self.answered(index);
+        if let Some(window) = self.window_mut(id) {
+            window.asked = Some(since);
+        }
+        let ready = self.window(id).is_some_and(|w| w.seen);
+        if ready && self.bagged().contains(&id) && self.can_hand_over(id) {
+            self.hand_over(id);
+        }
+    }
+
+    /// Whether this is the terminal you start with.
+    pub fn is_first(&mut self, pid: Option<u32>) -> bool {
+        let first = &mut self.luggage.first;
+        first
+            .take_if(|first| first.owns(pid) || first.may_have_asked(pid))
+            .is_some()
+    }
+
+    /// Whether you wait for this window with your hands free.
+    fn can_hand_over(&self, id: Id) -> bool {
+        let asked = self.window(id).and_then(|w| w.asked);
+        asked.is_some_and(|since| since.elapsed() < PROMPT)
+            && !self.hands_full()
+            && self.focus.on().is_none()
+            && self.trip.is_none()
+            && !self.outside()
+            && !self.ending()
+    }
+
+    fn hand_over(&mut self, id: Id) {
+        self.luggage.falling.retain(|(falling, _)| *falling != id);
+        self.carry(id);
+        self.take(Item::Window(id));
+    }
+
+    /// A new window has something to show, and no card to show it on.
+    pub fn arrived(&mut self, id: Id) {
+        self.stale = true;
+        if self.can_hand_over(id) {
+            return self.hand_over(id);
+        }
+        self.carry(id);
+        if self.outside() {
+            // Nobody may see that. The bag shows it once you are back.
+            return;
+        }
+        if self.focus.on() == Some(&Subject::Bag) {
+            return self.drop_in(id);
+        }
+        let last = self.luggage.falling.iter().map(|(_, time)| *time);
+        let start = last.fold(APART, f32::min) - APART;
+        self.luggage.falling.push((id, start.min(0.0)));
+
+        let now = Instant::now();
+        let before = self.luggage.news.filter(|(_, until)| *until > now);
+        let count = before.map_or(0, |(count, _)| count) + 1;
+        self.luggage.news = Some((count, now + NEWS));
+        // A window you type in gets Tab.
+        let tab = if self.focused().is_none() {
+            " (Tab)"
+        } else {
+            ""
+        };
+        let text = if count > 1 {
+            format!("{count} windows opened. They are in your bag{tab}")
+        } else {
+            let window = self.window(id);
+            let title = window.map(|w| w.title()).unwrap_or_default();
+            let from = window.and_then(|w| w.from.as_deref()).map(short);
+            let from = from.map_or(String::new(), |from| format!(", from {from}"));
+            format!("{title} opened{from}. It is in your bag{tab}")
+        };
+        self.notice_for(text, NEWS);
+    }
+}
+
+/// The corner of the bag.
+impl App {
+    fn corner(&self) -> Corner {
+        Corner::new(&self.camera, self.view_size(), self.luggage.level)
+    }
+
+    /// Where the corner belongs right now.
+    fn corner_level(&self) -> f32 {
+        if self.bag.is_some() {
+            return HIDDEN;
+        }
+        if self.luggage.falling.iter().any(|(_, time)| *time < SINKS) {
+            return RAISED;
+        }
+        if self.bagged().is_empty() || self.ending() {
+            return HIDDEN;
+        }
+        match self.focus.on() {
+            None | Some(Subject::Raised | Subject::Rolodex) => REST,
+            Some(Subject::Window(_)) => self.beside_window(),
+            Some(_) => HIDDEN,
+        }
+    }
+
+    /// As far up as it gets without covering what you type in.
+    fn beside_window(&self) -> f32 {
+        let Some(window) = self.focused() else {
+            return REST;
+        };
+        // Its frame, and a little air.
+        const EDGE: f32 = 26.0;
+        let view = self.view_size();
+        let seen = self.eye().view_projection(view);
+        let place = self.face(window);
+        let foot = seen.project_point3(place.point(glam::vec2(0.0, 1.0)));
+        let units = vec3(foot.x + 1.0, foot.y + 1.0, 0.0) * 640.0;
+        let (left, below) = (units.x, units.y * view.y / view.x);
+        if left - EDGE > WIDE {
+            REST
+        } else {
+            (below - EDGE - TIPS).clamp(HIDDEN, REST)
+        }
+    }
+
+    /// Move it on by `dt` seconds.
+    pub fn work_luggage(&mut self, dt: f32) {
+        if self.bag.is_some() {
+            self.luggage.falling.clear();
+        }
+        for (_, time) in &mut self.luggage.falling {
+            *time += dt;
+        }
+        self.luggage.falling.retain(|(_, time)| *time < ARRIVAL);
+        let (to, by) = (self.corner_level(), SPEED * dt);
+        let level = &mut self.luggage.level;
+        *level += (to - *level).clamp(-by, by);
+    }
+
+    pub fn unpacking(&self) -> bool {
+        !self.luggage.falling.is_empty() || self.luggage.level != self.corner_level()
+    }
+
+    /// Those that stick out of the bag, the newest last.
+    fn sticking_out(&self) -> Vec<Id> {
+        let mut all = self.bagged();
+        let falling = &self.luggage.falling;
+        // Until it is in there.
+        all.retain(|id| {
+            let time = falling.iter().find(|(falling, _)| falling == id);
+            time.is_none_or(|(_, time)| self.corner().falling(*time, Vec2::ONE).is_none())
+        });
+        all.split_off(all.len().saturating_sub(STICKING_OUT))
+    }
+
+    /// Where you see a window that is in your bag, if you do.
+    pub fn bagged_quad(&self, id: Id, shape: Vec2) -> Option<Quad> {
+        if self.bag.is_some() {
+            return self.lying_quad(id);
+        }
+        let falling = self.luggage.falling.iter().find(|(f, _)| *f == id);
+        if let Some(quad) = falling.and_then(|(_, time)| self.corner().falling(*time, shape)) {
+            return Some(quad);
+        }
+        let out = self.sticking_out();
+        let index = out.iter().position(|other| *other == id);
+        // It hops out of the bag even if that is out of sight.
+        Some(
+            self.corner()
+                .sticking(index.unwrap_or(0), out.len().max(1), shape),
+        )
+    }
+
+    pub fn luggage_contents(&self, contents: &mut Contents) {
+        if self.luggage.level <= HIDDEN || self.bag.is_some() {
+            return;
+        }
+        let corner = self.corner();
+        draw::corner(&mut contents.props, &corner);
+        let out = self.sticking_out();
+        for (index, id) in out.iter().enumerate() {
+            let quad = corner.sticking(index, out.len(), self.shape_of(*id));
+            self.show_carried(contents, *id, quad);
+        }
+        for (id, time) in &self.luggage.falling {
+            if let Some(quad) = corner.falling(*time, self.shape_of(*id)) {
+                self.show_carried(contents, *id, quad);
+            }
+        }
+    }
+
+    /// Draw a window you carry, or the card in its place.
+    pub fn show_carried(&self, contents: &mut Contents, id: Id, quad: Quad) {
+        if let Some(face) = self.face_of(id) {
+            backing(&mut contents.props, &quad, leaf_edge(&quad));
+            contents.faces.push((quad, face));
+            return;
+        }
+        let picture = self.window(id).and_then(|w| w.picture.as_ref());
+        contents.leaves.push(Leaf {
+            quad,
+            texture: picture.and_then(Flat::id),
+            framed: true,
+        });
+    }
+}

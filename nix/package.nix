@@ -7,6 +7,7 @@
   foot,
   dejavu_fonts,
   makeFontsConf,
+  util-linux,
   libglvnd,
   libxkbcommon,
   mesa,
@@ -52,10 +53,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   );
 
   # tests/headless.rs draws with Mesa's software renderer and types into a real
-  # terminal, neither of which the sandbox has by default.
+  # terminal, neither of which the sandbox has by default. util-linux has setsid.
   nativeCheckInputs = [
     clippy
     foot
+    util-linux
   ];
   preCheck = ''
     export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR

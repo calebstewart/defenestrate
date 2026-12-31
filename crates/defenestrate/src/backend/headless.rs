@@ -81,6 +81,7 @@ fn named_key(name: &str) -> Result<u32> {
         "page-down" => 109,
         "esc" => 1,
         "tab" => 15,
+        "space" => 57,
         "right-ctrl" => 97,
         "super" => 125,
         "up" => 103,

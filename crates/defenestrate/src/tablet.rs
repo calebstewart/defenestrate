@@ -6,7 +6,7 @@
 
 use crate::{
     app::{App, Id, Subject},
-    files::{parent_of, start_of},
+    luggage::Program,
     render::{Contents, HANG, Leaf, hands as draw, surface::Flat},
     windows::{AppWindow, Spot},
 };
@@ -16,7 +16,7 @@ use defenestrate_world::{
     room::{PIXELS_PER_METRE, Place, Quad},
 };
 use glam::{Vec2, Vec3};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const SCREEN: Place = Place {
     centre: Vec3::ZERO,
@@ -26,26 +26,17 @@ pub const SCREEN: Place = Place {
 
 /// Seconds to raise it in front of you, or to lower it.
 const RAISE: f32 = 0.35;
-/// How long a terminal has to open a window once its command has ended, or
-/// if that hands the work to a program that was there already.
+/// How long a terminal has to open a window once its command has ended.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Tablet {
     /// How far it is raised, from 0 to 1.
     up: f32,
-    coming: Option<Coming>,
+    coming: Option<Program>,
     /// A window we took for the terminal without being sure, and what we were
     /// waiting for.
-    guess: Option<(Id, Coming)>,
-}
-
-/// The terminal on its way.
-struct Coming {
-    pid: u32,
-    since: Instant,
-    /// When its process started, by the kernel's clock.
-    started: Option<u64>,
+    guess: Option<(Id, Program)>,
 }
 
 impl App {
@@ -88,11 +79,7 @@ impl App {
                     self.release();
                     return;
                 };
-                self.tablet.coming = Some(Coming {
-                    pid,
-                    since: Instant::now(),
-                    started: start_of(pid),
-                });
+                self.tablet.coming = Some(Program::new(pid));
             }
         }
         let key = self.held.release_key().name();
@@ -111,19 +98,11 @@ impl App {
         let Some(coming) = &self.tablet.coming else {
             return false;
         };
-        let mut at = pid;
-        for _ in 0..32 {
-            if at == Some(coming.pid) {
-                self.tablet.coming = None;
-                return true;
-            }
-            at = at.and_then(parent_of).filter(|parent| *parent > 1);
+        if coming.owns(pid) {
+            self.tablet.coming = None;
+            return true;
         }
-        // Some terminals are one program with all the windows, which our
-        // command only asks for another. That was there before the command.
-        let older = pid.and_then(start_of).zip(coming.started);
-        let shared = older.is_none_or(|(theirs, ours)| theirs < ours);
-        let ours = shared && coming.since.elapsed() < PATIENCE;
+        let ours = coming.may_have_asked(pid);
         if let Some(coming) = self.tablet.coming.take_if(|_| ours) {
             self.tablet.guess = Some((self.next_id, coming));
         }
@@ -165,8 +144,9 @@ impl App {
 
     /// Whether a window comes along unseen, and may rest.
     pub fn put_away(&self, window: &AppWindow) -> bool {
-        let item = match self.root(window).spot {
-            Spot::Carried => Item::Window,
+        let root = self.root(window);
+        let item = match root.spot {
+            Spot::Carried => Item::Window(root.id),
             Spot::Tablet => Item::Tablet,
             Spot::Wall(_) | Spot::Over(_) => return false,
         };

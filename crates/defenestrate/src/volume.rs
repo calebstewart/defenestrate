@@ -347,7 +347,7 @@ fn turned(balance: &[u32], percent: u32) -> Vec<u32> {
 
 /// What proves that we are the same user. A server that wants no proof still wants
 /// something of this length.
-fn cookie() -> Vec<u8> {
+pub fn cookie() -> Vec<u8> {
     const LENGTH: usize = 256;
     let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
     cookie

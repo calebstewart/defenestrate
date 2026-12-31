@@ -49,11 +49,7 @@ impl Palette {
 }
 
 fn mixed(from: u32, to: u32, share: f32) -> Colour {
-    let part = |shift: u32| {
-        let of = |colour: u32| (colour >> shift & 0xff) as f32;
-        ((of(from) + (of(to) - of(from)) * share).round() as u32) << shift
-    };
-    rgb(part(16) | part(8) | part(0))
+    rgb(from).towards(rgb(to), share)
 }
 
 /// Between the layers of a portal, and from the wall to the first. That one

@@ -18,6 +18,8 @@ mod hands;
 mod home;
 mod input;
 mod keepsakes;
+mod kept;
+mod lamps;
 mod launcher;
 mod lens;
 mod lift;
@@ -51,12 +53,13 @@ use clap::Parser;
 use clock::Clock;
 use defenestrate_world::{
     battery::Charge, board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands,
-    hop::Hop, monitor::Monitor, room::Room, scan::scan, walkman::Level,
+    hop::Hop, monitor::Monitor, night::Nights, room::Room, scan::scan, walkman::Level,
 };
 use disk::trash::Mounts;
 use doze::{After, Doze};
 use glam::Vec2;
 use input::{Held, ReleaseKey};
+use lamps::Lamps;
 use smithay::{
     backend::renderer::glow::GlowRenderer,
     desktop::PopupManager,
@@ -107,6 +110,9 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// which is how loud the computer is. The keyboard's volume keys work too.
 /// The ear buds in your bag stop the background sound.
 ///
+/// By night the lamps are on, and their warm light falls on apps too. Click the cord
+/// under the lamp for white light, and so for true colours.
+///
 /// A camera and a camcorder stand on the dresser at home. Click one to take it.
 /// Right-click raises and lowers it, and a click takes a picture, or starts and
 /// stops a tape. Click a cabinet with the photo or the tape to save it there, or
@@ -148,6 +154,12 @@ struct Args {
     /// battery: 90s, 15m, 1h or never. Sleeping in the bed always does [default: 15m]
     #[arg(long, value_name = "TIME")]
     suspend_after: Option<After>,
+
+    /// When it is night: from when to when, or never. It falls in the first hour and
+    /// lifts in the last. With a desktop around this one whose own night light is
+    /// on, never keeps the two from adding up
+    #[arg(long, value_name = "HOURS", default_value = "18:00-07:00")]
+    night: Nights,
 
     /// Keep the beeper from making a sound
     #[arg(long)]
@@ -255,8 +267,8 @@ struct Args {
     )]
     battery: Option<u8>,
 
-    /// Where a headless run keeps whether your ear buds are in, for the next one. It
-    /// never touches your own [default: nowhere]
+    /// Where a headless run keeps whether your ear buds are in and the lamps are warm,
+    /// for the next one. It never touches your own [default: nowhere]
     #[arg(long, value_name = "DIRECTORY", requires = "headless")]
     state: Option<PathBuf>,
 
@@ -437,7 +449,8 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         } else {
             battery::Source::Computer
         },
-        buds: Buds::open(state),
+        buds: Buds::open(state.as_deref()),
+        lamps: Lamps::open(args.night, state.as_deref()),
         doze: Doze::new(after, suspend_after),
         clock: if args.headless {
             Clock::standing(args.time)
@@ -531,6 +544,7 @@ struct Setup {
     battery: battery::Source,
     doze: Doze,
     buds: Buds,
+    lamps: Lamps,
     clock: Clock,
 }
 
@@ -643,6 +657,7 @@ fn start(
         keepsakes: keepsakes::Keepsakes::default(),
         optics,
         buds: setup.buds,
+        lamps: setup.lamps,
         trash,
         belt,
         walkman,

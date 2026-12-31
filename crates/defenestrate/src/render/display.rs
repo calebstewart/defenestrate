@@ -4,6 +4,7 @@ use super::{
     Buffer, Scene, Target, blit, copied,
     cozy::{FRAME, HIGHLIGHT},
     crosshair, gl_err, leaf_edge,
+    light::Light,
     mesh::{Colour, Mesh},
     outdoors::land,
     read,
@@ -24,6 +25,7 @@ pub struct Show {
     /// In pixels, as everything here.
     pub size: (i32, i32),
     pub outlook: Outlook,
+    pub light: Light,
     /// The lowest first.
     pub sheets: Vec<Sheet>,
     pub faces: Vec<(Quad, Face)>,
@@ -61,7 +63,7 @@ pub fn flat(from: Vec2, size: Vec2) -> Quad {
 /// What the scene keeps for a display.
 #[derive(Default)]
 pub struct Sight {
-    lawn: Option<(glow::Texture, (i32, i32), Outlook)>,
+    lawn: Option<(glow::Texture, (i32, i32), Outlook, Light)>,
     picture: Option<Picture>,
 }
 
@@ -106,17 +108,25 @@ impl Picture {
 
 impl Scene {
     /// The lawn as this display sees it. Nothing there moves, so it is drawn only
-    /// when the display is new or another size.
+    /// when the display is new or another size, or night falls. Leaves the light as
+    /// it is outdoors.
     pub(super) unsafe fn lawn(
         &mut self,
         gl: &glow::Context,
         id: DisplayId,
         size: (i32, i32),
         outlook: Outlook,
+        light: Light,
     ) -> Result<glow::Texture> {
+        self.light = Light::DAY;
+        // The lamps do not reach out there.
+        let light = Light {
+            warm: true,
+            ..light
+        };
         let sight = self.sights.entry(id).or_default();
-        if let Some((texture, had, looked)) = sight.lawn
-            && (had, looked) == (size, outlook)
+        if let Some((texture, had, looked, by)) = sight.lawn
+            && (had, looked, by) == (size, outlook, light)
         {
             return Ok(texture);
         }
@@ -125,12 +135,15 @@ impl Scene {
             if let Some((texture, ..)) = old {
                 gl.delete_texture(texture);
             }
-            if self.land.is_none() {
+            if self.land.as_ref().is_none_or(|(_, by)| *by != light) {
                 let mut mesh = Mesh::default();
-                land(&mut mesh);
-                let mut buffer = Buffer::new(gl)?;
+                land(&mut mesh, light);
+                let mut buffer = match self.land.take() {
+                    Some((buffer, _)) => buffer,
+                    None => Buffer::new(gl)?,
+                };
                 buffer.upload(gl, &mesh, glow::STATIC_DRAW);
-                self.land = Some(buffer);
+                self.land = Some((buffer, light));
             }
             let target = Target::new(gl, size)?;
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.draw));
@@ -144,7 +157,7 @@ impl Scene {
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             let view = outlook.view_projection(vec2(size.0 as f32, size.1 as f32));
             self.set_view(gl, &view, true);
-            if let Some(land) = &self.land {
+            if let Some((land, _)) = &self.land {
                 land.draw(gl);
             }
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.draw));
@@ -153,7 +166,7 @@ impl Scene {
             let texture = copied(gl, &target, size);
             target.delete(gl);
             let texture = texture?;
-            self.sights.entry(id).or_default().lawn = Some((texture, size, outlook));
+            self.sights.entry(id).or_default().lawn = Some((texture, size, outlook, light));
             Ok(texture)
         }
     }
@@ -167,8 +180,9 @@ impl Scene {
             let lawn = if show.black() {
                 None
             } else {
-                Some(self.lawn(gl, id, size, show.outlook)?)
+                Some(self.lawn(gl, id, size, show.outlook, show.light)?)
             };
+            self.light = show.light;
             self.paint_faces(gl, &show.faces)?;
             let sight = self.sights.entry(id).or_default();
             if sight.picture.as_ref().is_none_or(|p| p.size != size) {

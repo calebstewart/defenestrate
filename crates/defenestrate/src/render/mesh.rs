@@ -35,6 +35,15 @@ impl Colour {
         Colour(channel(16) | channel(8) | channel(0), self.1)
     }
 
+    /// This share of the way to another.
+    pub fn towards(self, to: Colour, share: f32) -> Colour {
+        let channel = |shift: u32| {
+            let of = |colour: u32| (colour >> shift & 0xff) as f32;
+            ((of(self.0) + (of(to.0) - of(self.0)) * share).round() as u32) << shift
+        };
+        Colour(channel(16) | channel(8) | channel(0), self.1)
+    }
+
     /// Halfway to another.
     pub fn pale(self, to: Colour) -> Colour {
         let channel =

@@ -336,8 +336,11 @@ impl App {
             dark: self.dark(),
             ..Show::default()
         };
-        // Then it is the same with a window as without.
+        // Then it is the same with a window as without, and at any time.
         let hidden = show.black();
+        if !hidden {
+            show.light = self.light();
+        }
         let on = self.on_display(display.id).filter(|_| !hidden);
         let Some(on) = on else {
             return show;

@@ -13,6 +13,7 @@ use crate::{
     home::Rest,
     input::Held,
     keepsakes::Keepsakes,
+    lamps::Lamps,
     launcher::{Cargo, Launcher},
     lens::Optics,
     lift::Holding,
@@ -117,6 +118,8 @@ pub enum Aimed {
     Button,
     /// The one that locks.
     Key,
+    /// What hangs from the lamp.
+    Cord,
     /// The portal you opened yourself.
     Gate,
     Bed,
@@ -201,6 +204,7 @@ pub struct App {
     pub keepsakes: Keepsakes,
     pub optics: Optics,
     pub buds: Buds,
+    pub lamps: Lamps,
     pub trash: Trash,
     pub belt: Belt,
     pub walkman: Walkman,
@@ -415,6 +419,8 @@ impl App {
                     found.extend(hit.map(|distance| (distance, Aimed::Lens(lens))));
                 }
             }
+            let hit = self.room.cord().hit(at, way);
+            found.extend(hit.map(|distance| (distance, Aimed::Cord)));
             let bed = self.room.home.as_ref().map(|home| home.bed());
             let hit = bed.and_then(|bed| bed.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Bed)));
@@ -535,6 +541,8 @@ impl App {
         let gl = self.renderer.with_context(Arc::clone)?;
         self.develop(&gl)?;
         self.letter_tape();
+        let light = self.light();
+        self.scene.relight(&gl, &self.room, light);
         let contents = self.contents(false);
         // Nothing is ever filmed but this.
         let film = self.optics.reel();
@@ -710,6 +718,7 @@ impl App {
         let size = self.view_size();
         let aimed = self.walking().then(|| self.aimed()).flatten();
         let mut contents = Contents {
+            light: self.light(),
             // Nothing to aim at on a ride.
             pointer: self
                 .trip
@@ -815,6 +824,10 @@ impl App {
                     contents.marks.push((home.button, Mark::Aimed));
                 }
             }
+            Some(Aimed::Cord) => {
+                let knob = self.room.cord().facing(self.camera.at);
+                contents.rims.push((knob, Mark::Aimed));
+            }
             Some(Aimed::Key) => {
                 if let Some(home) = &self.room.home {
                     contents.marks.push((home.key.raised(0.02), Mark::Aimed));
@@ -871,6 +884,9 @@ impl App {
         }
         caption = caption.or_else(|| self.desk_hint(&aimed));
         caption = caption.or(leaving.map(str::to_owned));
+        if matches!(aimed, Some(Aimed::Cord)) {
+            caption = caption.or_else(|| Some(self.cord_hint()));
+        }
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);
             let ndc = self.eye().view_projection(size).project_point3(at);

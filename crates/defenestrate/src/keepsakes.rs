@@ -104,6 +104,7 @@ impl Sight {
             contents.prints.push(Print {
                 quad: draw::fitted(&draw::on_photo(&quad), kept.shape),
                 texture: kept.texture,
+                taken: kept.light,
                 shown: *shown,
             });
         }

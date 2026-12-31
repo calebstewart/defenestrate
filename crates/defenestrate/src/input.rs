@@ -521,6 +521,7 @@ impl App {
                 },
                 Some(Aimed::Button) => self.press_button(),
                 Some(Aimed::Key) => self.take_key(),
+                Some(Aimed::Cord) => self.pull_cord(),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
                     if let Some(id) = self.keepsake_in_hand() {
                         self.refuse_keepsake(id, &at);

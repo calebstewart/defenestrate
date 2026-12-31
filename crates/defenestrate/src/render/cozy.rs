@@ -1,9 +1,10 @@
-//! The cozy office: warm wood, flat colours, daylight.
+//! The cozy office: warm wood, flat colours, daylight, and lamps by night.
 
 use super::{
     folder,
     gun::{Palette, number},
     home, lift,
+    light::{self, Light, NIGHT_SKY, star},
     mesh::{Colour, Mesh, rgb},
     outdoors::outdoors,
 };
@@ -23,17 +24,29 @@ pub const FADED: Colour = rgb(0x5d5d60);
 pub const WHITE: Colour = rgb(0xffffff);
 const SKIRTING: Colour = rgb(0x8f5d3e);
 
+/// The shapes of a room.
+#[derive(Default)]
+pub struct Shapes {
+    /// What its lamps light.
+    pub inside: Mesh,
+    /// What they do not: the outdoors, and their own bulbs. Draw it first, as the
+    /// panes of the open window are see-through.
+    pub shining: Mesh,
+}
+
 /// Everything in a room that stays put.
-pub fn room(room: &Room) -> Mesh {
-    let mut m = Mesh::default();
+pub fn room(room: &Room, light: Light) -> Shapes {
+    let Shapes {
+        inside: mut m,
+        shining: mut shines,
+    } = Shapes::default();
     let up = room.lift_up();
     let down = room.lift.map(|lift| lift.place);
     let arch = room.home.as_ref().map(|home| home.arch);
     let [front, left, right, back] = room.walls();
     let open = room.home.is_some().then_some(room.outside);
     if let Some(window) = &open {
-        // First, since the panes of the open window are see-through.
-        outdoors(&mut m, window);
+        outdoors(&mut shines, window, light);
     }
     wall(&mut m, &front, 0xe6c294, down);
     wall(&mut m, &left, 0xd8ad80, None);
@@ -42,7 +55,7 @@ pub fn room(room: &Room) -> Mesh {
     floor(&mut m, &room.floor);
     ceiling(&mut m, &room.floor);
     if let Some(home) = &room.home {
-        home::home(&mut m, home, up);
+        home::home(&mut m, &mut shines, home, up, light);
     }
     match room.id.workspace() {
         Some(workspace) => {
@@ -66,9 +79,9 @@ pub fn room(room: &Room) -> Mesh {
         self::portal(&mut m, &portal.place, portal.broken);
     }
     if open.is_some() {
-        home::open_window(&mut m, &room.outside);
+        home::open_window(&mut m, &room.outside, light);
     } else {
-        outside(&mut m, &room.outside);
+        outside(&mut m, &mut shines, &room.outside, light);
     }
     clock(&mut m, &room.clock());
     if let Some(at) = room.cabinet {
@@ -78,7 +91,18 @@ pub fn room(room: &Room) -> Mesh {
         folder::copier(&mut m, &copier);
     }
 
-    // Sunlight last: it is see-through, and lies over the floorboards.
+    // What is see-through last, and the lowest first: the light on the floor.
+    if light.night < 1.0 {
+        sunlight(&mut m, room, light);
+    }
+    light::lamps(&mut m, &mut shines, room, light);
+    Shapes {
+        inside: m,
+        shining: shines,
+    }
+}
+
+fn sunlight(m: &mut Mesh, room: &Room, light: Light) {
     let sun = room.outside;
     let inwards = sun.normal();
     let across = sun.right() * sun.size.x / 2.0;
@@ -92,9 +116,8 @@ pub fn room(room: &Room) -> Mesh {
             foot + inwards * 4.6 - across + drift,
         ],
         Vec3::Y,
-        Colour(0xffe9b0, 0.28),
+        Colour(0xffe9b0, 0.28 * (1.0 - light.night)),
     );
-    m
 }
 
 /// A wall, which may have a hole for a lift, an arch or a window.
@@ -299,12 +322,34 @@ pub fn portal(m: &mut Mesh, place: &Place, broken: bool) {
     }
 }
 
-fn outside(m: &mut Mesh, place: &Place) {
+/// The view painted on the wall, and the frame around it.
+fn outside(frame: &mut Mesh, m: &mut Mesh, place: &Place, light: Light) {
     let layer = |i: i32| place.raised(0.01 + i as f32 * 0.005);
-    m.fill(&layer(0), rgb(0x8fcdea));
-    m.rect(&layer(1), vec2(0.0, 0.35), Vec2::ONE, rgb(0xb4deee));
+    let (high, low) = (
+        light.sky(0x8fcdea, NIGHT_SKY[1]),
+        light.sky(0xb4deee, NIGHT_SKY[0]),
+    );
+    m.fill(&layer(0), high);
+    m.rect(&layer(1), vec2(0.0, 0.35), Vec2::ONE, low);
+    if light.night > 0.0 {
+        for (x, y) in [
+            (0.07, 0.2),
+            (0.17, 0.09),
+            (0.26, 0.28),
+            (0.36, 0.13),
+            (0.44, 0.24),
+            (0.56, 0.08),
+            (0.86, 0.1),
+            (0.93, 0.27),
+        ] {
+            let size = vec2(0.008, 0.008 * place.size.x / place.size.y);
+            m.ellipse(&layer(2), vec2(x, y), size, star(high, light));
+        }
+    }
     let sun = vec2(0.13, 0.13 * place.size.x / place.size.y);
-    m.ellipse(&layer(2), vec2(0.7, 0.24), sun, rgb(0xfff6c8));
+    let disc = |at: Vec2| layer(2).point(vec2(0.7, 0.24) + at * vec2(0.5, -0.5) * sun);
+    light::sun(m, disc, place.normal(), 0.002, high, light);
+    let from = m.vertices.len();
     m.on(
         &layer(2),
         &[
@@ -321,8 +366,9 @@ fn outside(m: &mut Mesh, place: &Place) {
         &[vec2(0.2, 1.0), vec2(1.0, 0.56), vec2(1.0, 1.0)],
         rgb(0x5f9e63),
     );
-    m.frame(place, 0.09, 0.08, CREAM);
-    crossbars(m, place);
+    light.darken(m, from);
+    frame.frame(place, 0.09, 0.08, CREAM);
+    crossbars(frame, place);
 }
 
 /// Between a window's four panes.

@@ -727,7 +727,9 @@ impl App {
         };
         if let Part::Rising(time) = slumber.part {
             contents.veil = None;
-            contents.props = cozy::room(&self.bedroom.0);
+            contents.light = self.light();
+            let shapes = cozy::room(&self.bedroom.0, contents.light);
+            (contents.props, contents.shining) = (shapes.inside, shapes.shining);
             cozy::hands(&mut contents.props, &self.bedroom.0, self.clock.hour());
             contents.lids = Some(rising(time).0);
             return contents;

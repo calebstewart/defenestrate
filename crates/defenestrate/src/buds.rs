@@ -5,74 +5,35 @@
 
 use crate::{
     app::App,
+    kept::Kept,
     lock::Stage,
     render::{Contents, buds as draw},
     sound::{Background, Noise},
 };
-use anyhow::{Context as _, Result};
 use defenestrate_world::{hands::Item, lens::Pose, room::Quad};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 /// Seconds for the background to come or go, and for that when you fall asleep.
 const FADE: f32 = 1.5;
 const DOZE_OFF: f32 = 2.0;
 
-/// What the file says while you wear them, and while you do not.
-const WORN: &str = "in\n";
-const CASED: &str = "out\n";
-
-pub struct Buds {
-    worn: bool,
-    /// None if nothing is kept.
-    file: Option<PathBuf>,
-}
-
-fn write(file: &Path, worn: bool) -> Result<()> {
-    let dir = file.parent().context("no directory")?;
-    fs::create_dir_all(dir)?;
-    // Whole or not at all.
-    let new = file.with_extension("new");
-    fs::write(&new, if worn { WORN } else { CASED })?;
-    Ok(fs::rename(new, file)?)
-}
+pub struct Buds(Kept);
 
 impl Buds {
     /// As you left them, which is kept in this directory.
-    pub fn open(dir: Option<PathBuf>) -> Buds {
-        let file = dir.map(|dir| dir.join("buds"));
-        let kept = file.as_ref().map(fs::read_to_string);
-        let worn = match kept {
-            Some(Ok(text)) => text == WORN,
-            Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => {
-                tracing::warn!("cannot tell whether your ear buds were in: {error}");
-                false
-            }
-            _ => false,
-        };
-        Buds { worn, file }
+    pub fn open(dir: Option<&Path>) -> Buds {
+        Buds(Kept::open(dir, "buds", ["in", "out"], false))
     }
 
     pub fn worn(&self) -> bool {
-        self.worn
-    }
-
-    fn turn(&mut self) {
-        self.worn = !self.worn;
-        if let Some(file) = &self.file
-            && let Err(error) = write(file, self.worn)
-        {
-            tracing::warn!("your ear buds will not be remembered: {error:#}");
-        }
+        self.0.yes()
     }
 }
 
 impl App {
     /// Put them in, or take them out.
     pub fn use_buds(&mut self) {
-        self.buds.turn();
+        self.buds.0.turn();
         self.sounds.play(Noise::Button);
         self.say_buds();
         self.stale = true;
@@ -116,46 +77,5 @@ impl App {
             &Pose::case_lying(quad),
             self.buds.worn(),
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn they_stay_as_you_left_them() {
-        let tmp = tempfile::tempdir().unwrap();
-        // Not there yet.
-        let dir = tmp.path().join("state/defenestrate");
-        let open = || Buds::open(Some(dir.clone()));
-        let mut buds = open();
-        assert!(!buds.worn());
-        assert!(!dir.exists(), "nothing changed yet");
-        buds.turn();
-        assert!(buds.worn() && open().worn());
-        buds.turn();
-        assert!(!buds.worn() && !open().worn());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-    }
-
-    #[test]
-    fn they_work_where_nothing_can_be_kept() {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = tmp.path().join("file");
-        fs::write(&file, "no directory").unwrap();
-        for dir in [None, Some(file)] {
-            let mut buds = Buds::open(dir);
-            assert!(!buds.worn());
-            buds.turn();
-            assert!(buds.worn());
-        }
-    }
-
-    #[test]
-    fn a_file_that_makes_no_sense_means_out() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("buds"), [0xff, 0x00]).unwrap();
-        assert!(!Buds::open(Some(tmp.path().into())).worn());
     }
 }

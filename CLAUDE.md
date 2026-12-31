@@ -1,0 +1,31 @@
+# Defenestrate
+
+A toy Wayland compositor you walk around in. Read `docs/design.md` for how it
+should look and feel, and `docs/architecture.md` for how it is built.
+
+## Commands
+
+Inside `nix develop` (or direnv):
+
+- `cargo run -- PATH`: open it in a window
+- `cargo test --workspace`: includes tests that run the real program headlessly
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `nix fmt`
+- `nix flake check`: all of the above in a sandbox. Run it before a PR. New
+  files must be known to git (`git add -N`) or the flake does not see them.
+
+## Seeing a change
+
+Look at a picture rather than guessing:
+
+    cargo run -- PATH --headless --do "windows 1; look -90 0; click; wait 600" --screenshot /tmp/shot.png
+
+The steps are listed in `crates/defenestrate/src/backend/headless.rs`. While
+walking, a typed T opens another terminal, so check that a click hit its window
+before typing.
+
+## Rules
+
+- `crates/world` stays free of Wayland and GPU dependencies.
+- Nothing in this repo writes to, renames or deletes the user's files.
+- niri is GPL and this is MIT: learn from it, but do not copy its code.

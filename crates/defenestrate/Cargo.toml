@@ -1,0 +1,36 @@
+[package]
+name = "defenestrate"
+description = "A toy desktop you walk around in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+defenestrate-world.workspace = true
+glam.workspace = true
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+png = "0.18"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# The versions Smithay 0.7 uses; they must match.
+glow = "0.16"
+wayland-egl = "0.32"
+winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+
+[dependencies.smithay]
+version = "0.7.1"
+default-features = false
+features = [
+    "backend_drm",
+    "backend_egl",
+    # Only for its EGL support for winit windows. The backend itself is ours:
+    # see src/backend/window.rs.
+    "backend_winit",
+    "desktop",
+    "renderer_glow",
+    "wayland_frontend",
+]
+
+[dev-dependencies]
+tempfile = "3"

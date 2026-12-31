@@ -1,0 +1,99 @@
+# Defenestrate design
+
+Defenestrate is a toy desktop environment, not a daily driver. You walk around
+a first-person 3D world where applications are literal windows on the wall. The
+name is a pun on throwing things out of windows, and closing an app does that.
+
+The choices below were made on 2026-12-30 from an interactive mock-up. How it is
+built, and how far that has got, is in [architecture.md](architecture.md).
+
+## The world
+
+| On disk | In the world |
+| --- | --- |
+| Directory | A room |
+| Subdirectory | A door with its name on a sign; `../` is the door behind you |
+| Directory with many subdirectories | A long hallway with doors down both sides |
+| Files | Folders in the room's filing cabinet |
+| Symlink to a directory | A portal, signed with its target, that takes you to that room |
+| Symlink to a file | A folder with a glowing, dashed, portal-coloured tab |
+| Broken directory symlink | A boarded-up portal that still names its target |
+| Broken file symlink | A grey folder with its name struck through |
+
+The mock-up turns a room into a hallway above six subdirectories. The exact
+number can change.
+
+## Visual style: cozy low-poly office
+
+Warm wood, flat-shaded shapes and daylight. It was chosen because:
+
+- The walls are plain, so nothing competes with window text.
+- It needs no texture artwork.
+- An office suits a joke about throwing windows out of a building.
+
+**Cost:** medium among the styles considered. Beyond drawing flat rectangles
+and app windows, it needs one light, flat shading, perhaps baked shadows, and a
+small set of props. The main risk is that rooms look bare until there are enough
+props.
+
+Styles not chosen:
+
+- **Blueprint** (ink lines on paper): cheapest, but can feel empty. It uses the
+  same geometry, so it could be a stepping stone to the cozy look.
+- **90s workstation** (the Jurassic Park file browser): cheap, but without walls
+  a directory feels less like a room.
+- **90s shooter** (pixel textures): similar cost, but needs a full set of
+  textures, and busy walls compete with window text.
+- **Night tower** (glass and city lights): most expensive, and looks poor until
+  most of its lighting works.
+
+## Windows
+
+### Focus
+
+While you walk, the keyboard moves you. Once a window is selected, every key
+goes to the app except the release key.
+
+| Action | Result |
+| --- | --- |
+| Aim at a window | Dashed outline; keys still walk |
+| Click | The camera glides square to the window (the default) |
+| Shift+click | The camera stays where it is and you type from there |
+| Tap Super, or Right Ctrl when nested | Releases the window; after a snap, the camera returns to where you stood |
+
+- A solid outline marks the window that has the keyboard.
+- Esc does not release, because vim and most dialogs need it.
+- Nested in another desktop, that desktop may take Super first, hence Right
+  Ctrl. Tapped again while walking, it gives the mouse back.
+- Snapping should stop where one window pixel covers one screen pixel when the
+  window fits, so text is as sharp as on a normal desktop.
+
+### Readable text
+
+Calculated for a view 1920 pixels wide with a horizontal field of view of about
+85°, and a window 3.3 m wide showing 660 pixels across with 14 px text:
+
+| Distance | Text height on screen |
+| --- | --- |
+| 9.5 m | about 8 px: recognisable, not comfortable to read |
+| 5.3 m | about 14 px: same as a normal desktop |
+| 4 m | about 18 px: comfortable |
+
+Windows therefore need to hang large for typing while standing to work from
+mid-room.
+
+### Staying, carrying and closing
+
+- A window stays in the room where it was opened. A new terminal starts in that
+  room's directory.
+- You can pick a window up, carry it through doors, and put it down elsewhere.
+- Closing a window throws it out of the room's real window, so every room has
+  one. The app gets a normal close request first, so it can ask about unsaved
+  work.
+
+## Not decided
+
+- Whether hidden files and directories appear. For now they do not, as with
+  `ls`.
+- How to get around very large directories without walking the whole hallway.
+- Which keys carry, put down and throw a window.

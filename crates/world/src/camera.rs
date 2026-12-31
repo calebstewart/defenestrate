@@ -1,0 +1,212 @@
+//! Where you stand and where you look.
+
+use crate::room::{CABINET, Place, Room};
+use glam::{Mat4, Vec2, Vec3, vec2, vec3};
+
+pub const EYE: f32 = 1.65;
+/// Walking speed, metres per second.
+pub const SPEED: f32 = 3.8;
+/// How close your middle gets to a wall.
+const BODY: f32 = 0.35;
+const MAX_PITCH: f32 = 1.45;
+/// Half the picture's width at a distance of one metre: about 85 degrees.
+const HALF_WIDTH: f32 = 1.0 / 1.1;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub at: Vec3,
+    /// Radians to the right of -z.
+    pub yaw: f32,
+    /// Radians above the horizon.
+    pub pitch: f32,
+}
+
+impl Camera {
+    /// Just inside a room's entrance, looking in.
+    pub fn entering(room: &Room) -> Camera {
+        Camera {
+            at: vec3(0.0, EYE, room.size.y / 2.0 - 0.6),
+            yaw: 0.0,
+            pitch: 0.0,
+        }
+    }
+
+    pub fn forward(&self) -> Vec3 {
+        let flat = self.pitch.cos();
+        vec3(
+            self.yaw.sin() * flat,
+            self.pitch.sin(),
+            -self.yaw.cos() * flat,
+        )
+    }
+
+    pub fn look(&mut self, right: f32, up: f32) {
+        self.yaw = (self.yaw + right).rem_euclid(std::f32::consts::TAU);
+        self.pitch = (self.pitch + up).clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Walk for `dt` seconds. `ahead` and `right` are -1, 0 or 1.
+    pub fn walk(&mut self, room: &Room, ahead: f32, right: f32, dt: f32) {
+        let (sin, cos) = self.yaw.sin_cos();
+        let step = vec2(sin * ahead + cos * right, -cos * ahead + sin * right);
+        let step = step.normalize_or_zero() * SPEED * dt;
+        // One axis at a time, so that you slide along what you walk into.
+        for step in [vec2(step.x, 0.0), vec2(0.0, step.y)] {
+            let to = vec2(self.at.x, self.at.z) + step;
+            if !blocked(room, to) {
+                self.at.x = to.x;
+                self.at.z = to.y;
+            }
+        }
+    }
+
+    pub fn view_projection(&self, view: Vec2) -> Mat4 {
+        let half = vec2(HALF_WIDTH, HALF_WIDTH * view.y / view.x);
+        let fov_y = 2.0 * half.y.atan();
+        Mat4::perspective_rh_gl(fov_y, view.x / view.y, 0.08, 400.0)
+            * Mat4::look_to_rh(self.at, self.forward(), Vec3::Y)
+    }
+
+    /// Square in front of a window, so close that one of its pixels covers one
+    /// screen pixel. `window` and `view` are in pixels.
+    pub fn facing(room: &Room, place: &Place, window: Vec2, view: Vec2) -> Camera {
+        let pixel = place.size.x / window.x;
+        let exact = pixel * view.x / 2.0 / HALF_WIDTH;
+        // In a hallway the opposite wall can be nearer than that.
+        let reach = place
+            .normal()
+            .abs()
+            .dot(vec3(room.size.x, 0.0, room.size.y))
+            - 0.1;
+        let distance = exact.min(reach);
+        // With an odd difference in size, the middle of the picture falls on a
+        // pixel's edge in one and its centre in the other: half a pixel off.
+        let odd = |a: f32, b: f32| (a - b).rem_euclid(2.0).round() % 2.0 * 0.5 * pixel;
+        let at = place.centre
+            + place.normal() * distance
+            + place.right() * odd(view.x, window.x)
+            + Vec3::Y * odd(view.y, window.y);
+        Camera {
+            at,
+            yaw: (-place.angle).rem_euclid(std::f32::consts::TAU),
+            pitch: 0.0,
+        }
+    }
+
+    /// Between two views, turning the short way round. `t` runs from 0 to 1.
+    pub fn between(a: &Camera, b: &Camera, t: f32) -> Camera {
+        use std::f32::consts::{PI, TAU};
+        let t = t.clamp(0.0, 1.0);
+        let t = t * t * (3.0 - 2.0 * t);
+        let turn = (b.yaw - a.yaw + PI).rem_euclid(TAU) - PI;
+        Camera {
+            at: a.at.lerp(b.at, t),
+            yaw: a.yaw + turn * t,
+            pitch: a.pitch + (b.pitch - a.pitch) * t,
+        }
+    }
+}
+
+fn blocked(room: &Room, at: Vec2) -> bool {
+    let half = room.size / 2.0 - BODY;
+    let from_cabinet = (at - vec2(room.cabinet.x, room.cabinet.z)).abs();
+    let cabinet = vec2(CABINET.x, CABINET.z) / 2.0 + BODY;
+    at.abs().cmpgt(half).any() || from_cabinet.cmplt(cabinet).all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::Listing;
+
+    fn room() -> Room {
+        Room::new(&Listing {
+            path: "/some/where".into(),
+            entries: vec![],
+        })
+    }
+
+    #[test]
+    fn walks_the_way_it_looks() {
+        let room = room();
+        let mut camera = Camera::entering(&room);
+        let start = camera.at;
+        camera.walk(&room, 1.0, 0.0, 0.5);
+        assert!((camera.at - start - vec3(0.0, 0.0, -SPEED * 0.5)).length() < 1e-4);
+
+        camera.look(std::f32::consts::FRAC_PI_2, 0.0);
+        let start = camera.at;
+        camera.walk(&room, 1.0, 0.0, 0.5);
+        assert!(camera.at.x > start.x + 1.0);
+    }
+
+    #[test]
+    fn diagonal_is_no_faster() {
+        let room = room();
+        let mut camera = Camera::entering(&room);
+        let start = camera.at;
+        camera.walk(&room, 1.0, 1.0, 0.5);
+        assert!(((camera.at - start).length() - SPEED * 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn stays_inside_and_out_of_the_cabinet() {
+        let room = room();
+        for turn in 0..32 {
+            let mut camera = Camera::entering(&room);
+            camera.at.z = 0.0;
+            camera.look(turn as f32 * 0.2, 0.0);
+            for step in 0..600 {
+                camera.walk(&room, 1.0, (step / 100 % 3) as f32 - 1.0, 1.0 / 60.0);
+                assert!(!blocked(&room, vec2(camera.at.x, camera.at.z)));
+            }
+        }
+    }
+
+    #[test]
+    fn slides_along_a_wall() {
+        let room = room();
+        let mut camera = Camera::entering(&room);
+        camera.at = vec3(4.6, EYE, 3.0);
+        camera.look(0.8, 0.0);
+        camera.walk(&room, 1.0, 0.0, 0.2);
+        assert!(camera.at.z < 2.7);
+    }
+
+    /// Where a point lands on the screen, in pixels from the top left.
+    fn on_screen(camera: &Camera, view: Vec2, point: Vec3) -> Vec2 {
+        let ndc = camera.view_projection(view).project_point3(point);
+        vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * view
+    }
+
+    #[test]
+    fn snapping_lines_pixels_up_exactly() {
+        let room = room();
+        for view in [vec2(1920.0, 1080.0), vec2(1281.0, 801.0)] {
+            for place in &room.slots {
+                let window = (place.size * 200.0).round();
+                let place = Place {
+                    size: window / 200.0,
+                    ..*place
+                };
+                let camera = Camera::facing(&room, &place, window, view);
+                let a = on_screen(&camera, view, place.point(Vec2::ZERO));
+                let b = on_screen(&camera, view, place.point(Vec2::ONE));
+                assert!((b - a - window).length() < 0.05, "{a} {b}, want {window}");
+                assert!((a - a.round()).length() < 0.05, "corner off the grid: {a}");
+            }
+        }
+    }
+
+    #[test]
+    fn turns_the_short_way() {
+        let from = Camera {
+            at: Vec3::ZERO,
+            yaw: 0.1,
+            pitch: 0.0,
+        };
+        let to = Camera { yaw: 6.2, ..from };
+        let mid = Camera::between(&from, &to, 0.5);
+        assert!(mid.yaw.abs() < 0.2);
+    }
+}

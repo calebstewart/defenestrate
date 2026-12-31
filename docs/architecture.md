@@ -1,0 +1,65 @@
+# Architecture
+
+How Defenestrate is built, and why. What it should look and feel like is in
+[design.md](design.md).
+
+## Choices
+
+| Choice | Why | Instead of |
+| --- | --- | --- |
+| Rust and Smithay | Smithay handles the Wayland protocols and leaves the drawing to us | wlroots, whose scene graph is 2D; Godot, which would also want to own the GPU, input and timing |
+| Our own OpenGL ES 3 renderer | App windows arrive as GL textures in a context we can share | wgpu and Bevy, which would need GPU buffer sharing written by hand |
+| Two crates | The world's rules can be tested without a display | One crate, where they would tangle with the drawing |
+| A Nix flake | It builds, tests and runs the same everywhere | |
+
+## Layout
+
+`crates/world` turns directories into rooms and handles walking, aiming and
+focus. It knows nothing about Wayland or the GPU, and has no code that changes
+files.
+
+`crates/defenestrate` is the program:
+
+- `app.rs`: the state, and one frame from start to finish
+- `input.rs`: whether input walks or goes to the focused window
+- `wayland/`: what apps talk to
+- `backend/window.rs`: running nested, as a window on another desktop
+- `backend/headless.rs`: running without a display, from a list of steps
+- `render/`: the scene, the cozy look, and window textures
+
+## A frame
+
+1. An app commits a new picture. Its window is marked as changed.
+2. Smithay flattens each changed window, subsurfaces included, into one
+   texture, which then gets mipmaps (`render/surface.rs`). This costs a copy.
+   In return distant text does not shimmer, and the scene never sees the
+   different kinds of buffer apps send.
+3. The room and windows are drawn to an offscreen picture with depth and
+   four-sample antialiasing (`render/mod.rs`).
+4. The backend copies that to its window, or to a PNG.
+5. Apps are told they may draw again.
+
+Nothing is drawn while nothing changes.
+
+## Sharp text
+
+Apps draw at a whole-number scale: the largest at which the room's main window
+fits the screen. Snapping puts the camera where one window pixel covers one
+screen pixel (`Camera::facing`). The `snapping_is_pixel_for_pixel` test
+measures it in a finished picture.
+
+## Our own nested backend
+
+Smithay's winit backend drops relative mouse motion, which looking around
+needs. `backend/window.rs` replaces it. It could go once a Smithay release
+includes [pull request 2354](https://github.com/Smithay/smithay/pull/2354).
+
+## Order of work
+
+1. Skeleton: done
+2. A room to walk in: done
+3. A terminal to type in: done
+4. **Next:** files. Doors and portals that lead somewhere, signs, an openable
+   cabinet, and rooms that follow changes on disk.
+5. Windows: menus and dialogs, carrying, throwing them out
+6. A real session: monitors and input devices, a login entry, a NixOS module

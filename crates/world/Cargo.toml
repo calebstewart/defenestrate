@@ -1,0 +1,12 @@
+[package]
+name = "defenestrate-world"
+description = "Directories as rooms: layout, walking and aiming. No Wayland, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

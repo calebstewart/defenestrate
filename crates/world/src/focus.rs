@@ -1,0 +1,164 @@
+//! Who has the keyboard: you, walking, or a window.
+
+use crate::camera::Camera;
+
+/// How long the camera takes to reach a window, or to come back.
+const GLIDE: f32 = 0.35;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Glide {
+    from: Camera,
+    to: Camera,
+    done: f32,
+}
+
+/// `W` names a window.
+#[derive(Debug, Clone)]
+pub struct Focus<W> {
+    window: Option<W>,
+    /// Where you stood before snapping.
+    back: Option<Camera>,
+    glide: Option<Glide>,
+}
+
+impl<W> Default for Focus<W> {
+    fn default() -> Self {
+        Focus {
+            window: None,
+            back: None,
+            glide: None,
+        }
+    }
+}
+
+impl<W: PartialEq> Focus<W> {
+    pub fn window(&self) -> Option<&W> {
+        self.window.as_ref()
+    }
+
+    /// Whether the keys walk: nothing is focused and the camera is yours.
+    pub fn walking(&self) -> bool {
+        self.window.is_none() && self.glide.is_none()
+    }
+
+    pub fn snapped(&self) -> bool {
+        self.window.is_some() && self.back.is_some()
+    }
+
+    pub fn gliding(&self) -> bool {
+        self.glide.is_some()
+    }
+
+    /// Type from where you stand.
+    pub fn stand(&mut self, window: W) {
+        self.window = Some(window);
+    }
+
+    /// Glide to `view`, square to the window.
+    pub fn snap(&mut self, window: W, camera: &Camera, view: Camera) {
+        self.window = Some(window);
+        self.back.get_or_insert(*camera);
+        self.glide_to(camera, view);
+    }
+
+    /// The right view changed under a snapped window: it was resized, say.
+    pub fn resnap(&mut self, camera: &Camera, view: Camera) {
+        let heading = self.glide.map_or(*camera, |g| g.to);
+        if self.snapped() && heading != view {
+            self.glide_to(camera, view);
+        }
+    }
+
+    /// Give the keyboard back, returning to where you stood.
+    pub fn release(&mut self, camera: &Camera) {
+        self.window = None;
+        if let Some(back) = self.back.take() {
+            self.glide_to(camera, back);
+        }
+    }
+
+    fn glide_to(&mut self, from: &Camera, to: Camera) {
+        self.glide = Some(Glide {
+            from: *from,
+            to,
+            done: 0.0,
+        });
+    }
+
+    /// Move the camera along. True while it is moving.
+    pub fn advance(&mut self, camera: &mut Camera, dt: f32) -> bool {
+        let Some(glide) = &mut self.glide else {
+            return false;
+        };
+        glide.done += dt / GLIDE;
+        if glide.done >= 1.0 {
+            *camera = glide.to;
+            self.glide = None;
+        } else {
+            *camera = Camera::between(&glide.from, &glide.to, glide.done);
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::vec3;
+
+    const HERE: Camera = Camera {
+        at: vec3(1.0, 1.65, 3.0),
+        yaw: 0.4,
+        pitch: 0.1,
+    };
+    const THERE: Camera = Camera {
+        at: vec3(0.0, 1.7, -2.0),
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+
+    fn settle(focus: &mut Focus<u32>, camera: &mut Camera) {
+        while focus.advance(camera, 0.05) {}
+    }
+
+    #[test]
+    fn a_snap_returns_you_exactly() {
+        let mut camera = HERE;
+        let mut focus = Focus::default();
+        focus.snap(7, &camera, THERE);
+        assert!(!focus.walking());
+        settle(&mut focus, &mut camera);
+        assert_eq!(camera, THERE);
+        assert_eq!(focus.window(), Some(&7));
+
+        focus.release(&camera);
+        assert_eq!(focus.window(), None);
+        assert!(!focus.walking(), "keys must not walk during the glide");
+        settle(&mut focus, &mut camera);
+        assert_eq!(camera, HERE);
+        assert!(focus.walking());
+    }
+
+    #[test]
+    fn standing_leaves_the_camera_alone() {
+        let mut camera = HERE;
+        let mut focus = Focus::default();
+        focus.stand(7);
+        assert!(!focus.walking() && !focus.snapped());
+        settle(&mut focus, &mut camera);
+        focus.release(&camera);
+        assert!(focus.walking());
+        assert_eq!(camera, HERE);
+    }
+
+    #[test]
+    fn releasing_halfway_still_returns_you() {
+        let mut camera = HERE;
+        let mut focus = Focus::default();
+        focus.snap(7, &camera, THERE);
+        focus.advance(&mut camera, 0.1);
+        focus.release(&camera);
+        settle(&mut focus, &mut camera);
+        assert_eq!(camera, HERE);
+    }
+}

@@ -1,0 +1,17 @@
+Defenestrate is a toy desktop environment you walk around in: directories are
+rooms, and applications are windows on the wall.
+
+It runs as a window on a Wayland desktop:
+
+    nix run . -- ~/some/directory
+
+  WASD, mouse      walk and look (click first, to capture the mouse)
+  Click            type in the window you are aiming at
+  Shift+click      the same, from where you stand
+  Tap Right Ctrl   stop typing; tap again to get the mouse back
+  T                open a terminal
+
+Doors, portals and the filing cabinet are only scenery so far.
+
+Design:        docs/design.md
+Architecture:  docs/architecture.md

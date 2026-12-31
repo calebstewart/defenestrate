@@ -1,0 +1,90 @@
+{
+  description = "Defenestrate: a toy desktop you walk around in";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      inherit (nixpkgs) lib;
+
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+
+      mkPackages = pkgs: {
+        defenestrate = pkgs.callPackage ./nix/package.nix { };
+      };
+
+      formatter =
+        pkgs:
+        pkgs.nixfmt-tree.override {
+          runtimeInputs = [ pkgs.rustfmt ];
+          settings.formatter.rustfmt = {
+            command = "rustfmt";
+            options = [
+              "--edition"
+              "2024"
+            ];
+            includes = [ "*.rs" ];
+          };
+        };
+    in
+    {
+      packages = forAllSystems (
+        pkgs:
+        let
+          packages = mkPackages pkgs;
+        in
+        packages // { default = packages.defenestrate; }
+      );
+
+      overlays.default = final: _prev: mkPackages final;
+
+      formatter = forAllSystems formatter;
+
+      checks = forAllSystems (
+        pkgs:
+        # Building the package also runs clippy and the tests.
+        mkPackages pkgs
+        // {
+          # The tree root is explicit: the sandbox has no git checkout to find
+          # it from.
+          formatting =
+            pkgs.runCommand "defenestrate-formatting" { nativeBuildInputs = [ (formatter pkgs) ]; }
+              ''
+                cp -r ${self} src
+                chmod -R u+w src
+                cd src
+                treefmt --ci --walk filesystem --tree-root "$PWD"
+                touch $out
+              '';
+        }
+      );
+
+      devShells = forAllSystems (
+        pkgs:
+        let
+          packages = mkPackages pkgs;
+        in
+        {
+          default = pkgs.mkShell {
+            name = "defenestrate";
+            inputsFrom = [ packages.defenestrate ];
+            packages = with pkgs; [
+              cargo
+              rustc
+              clippy
+              rustfmt
+              rust-analyzer
+              foot
+              (formatter pkgs)
+            ];
+            RUSTFLAGS = packages.defenestrate.rustflags;
+          };
+        }
+      );
+    };
+}

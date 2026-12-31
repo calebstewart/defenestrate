@@ -1,0 +1,263 @@
+//! Running with no display, driven by a list of steps. For tests, and for
+//! seeing what a change looks like.
+
+use super::Event;
+use crate::app::App;
+use anyhow::{Context, Result, bail};
+use smithay::{
+    backend::{
+        egl::{EGLContext, EGLDisplay, native::EGLSurfacelessDisplay},
+        renderer::glow::GlowRenderer,
+    },
+    reexports::calloop::EventLoop,
+};
+use std::{
+    fs::File,
+    io::BufWriter,
+    path::{Path, PathBuf},
+    str::FromStr,
+    time::{Duration, Instant},
+};
+
+const FRAME: Duration = Duration::from_micros(16_667);
+
+pub fn open() -> Result<GlowRenderer> {
+    unsafe {
+        let display = EGLDisplay::new(EGLSurfacelessDisplay).context("EGL without a display")?;
+        let context = EGLContext::new(&display)?;
+        Ok(GlowRenderer::new(context)?)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    Wait(Duration),
+    /// Wait until this many windows have drawn something.
+    Windows(usize),
+    /// Hold a key down for this long.
+    Key(u32, Duration),
+    Type(String),
+    Look(f64, f64),
+    Click {
+        shift: bool,
+    },
+    Screenshot(PathBuf),
+}
+
+const SHIFT: u32 = 42;
+const TAP: Duration = Duration::from_millis(20);
+/// Unshifted and shifted characters by key code, on a US keyboard.
+const ROWS: [(u32, &str, &str); 5] = [
+    (2, "1234567890-=", "!@#$%^&*()_+"),
+    (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+    (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+    (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+    (57, " ", ""),
+];
+
+fn key_for(wanted: char) -> Option<(u32, bool)> {
+    ROWS.iter().find_map(|(first, plain, shifted)| {
+        let find = |row: &str| row.chars().position(|c| c == wanted);
+        find(plain)
+            .map(|i| (first + i as u32, false))
+            .or_else(|| find(shifted).map(|i| (first + i as u32, true)))
+    })
+}
+
+fn named_key(name: &str) -> Result<u32> {
+    Ok(match name {
+        "enter" => 28,
+        "esc" => 1,
+        "right-ctrl" => 97,
+        "super" => 125,
+        "up" => 103,
+        "down" => 108,
+        "left" => 105,
+        "right" => 106,
+        _ => {
+            let mut chars = name.chars();
+            match (chars.next().and_then(key_for), chars.next()) {
+                (Some((code, false)), None) => code,
+                _ => bail!("unknown key {name:?}"),
+            }
+        }
+    })
+}
+
+impl FromStr for Step {
+    type Err = anyhow::Error;
+
+    fn from_str(step: &str) -> Result<Step> {
+        let step = step.trim_start();
+        let (verb, rest) = step.split_once(' ').unwrap_or((step.trim_end(), ""));
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let ms = |text: &str| Ok::<_, anyhow::Error>(Duration::from_millis(text.parse()?));
+        Ok(match (verb, &words[..]) {
+            ("wait", [time]) => Step::Wait(ms(time)?),
+            ("windows", [count]) => Step::Windows(count.parse()?),
+            ("key", [name]) => Step::Key(named_key(name)?, TAP),
+            ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
+            ("type", [_, ..]) => Step::Type(rest.to_owned()),
+            ("look", [x, y]) => Step::Look(x.parse()?, y.parse()?),
+            ("click", []) => Step::Click { shift: false },
+            ("shift-click", []) => Step::Click { shift: true },
+            ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
+            _ => bail!("unknown step {step:?}"),
+        })
+    }
+}
+
+/// Steps are separated by semicolons or newlines. So `type` cannot type a
+/// semicolon; nothing has needed to.
+pub fn parse(steps: &str) -> Result<Vec<Step>> {
+    steps
+        .split([';', '\n'])
+        .filter(|step| !step.trim().is_empty())
+        .map(str::parse)
+        .collect()
+}
+
+struct Stage<'a> {
+    events: EventLoop<'static, App>,
+    app: &'a mut App,
+}
+
+impl Stage<'_> {
+    fn frame(&mut self) -> Result<()> {
+        let next = Instant::now() + FRAME;
+        self.app.draw()?;
+        self.app.frame_done();
+        self.app.flush();
+        loop {
+            let left = next.saturating_duration_since(Instant::now());
+            self.events.dispatch(left, self.app)?;
+            self.app.flush();
+            if left.is_zero() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn run_for(&mut self, time: Duration) -> Result<()> {
+        let end = Instant::now() + time;
+        while Instant::now() < end {
+            self.frame()?;
+        }
+        Ok(())
+    }
+
+    fn press(&mut self, code: u32, time: Duration) -> Result<()> {
+        self.app.input(Event::Key {
+            code,
+            pressed: true,
+        });
+        self.run_for(time)?;
+        self.app.input(Event::Key {
+            code,
+            pressed: false,
+        });
+        Ok(())
+    }
+
+    fn shifted(&mut self, shift: bool, act: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
+        let set = |stage: &mut Self, pressed| {
+            if shift {
+                stage.app.input(Event::Key {
+                    code: SHIFT,
+                    pressed,
+                });
+            }
+        };
+        set(self, true);
+        act(self)?;
+        set(self, false);
+        Ok(())
+    }
+
+    fn step(&mut self, step: &Step) -> Result<()> {
+        match step {
+            Step::Wait(time) => self.run_for(*time)?,
+            Step::Windows(count) => {
+                let end = Instant::now() + Duration::from_secs(20);
+                while self.app.windows_shown() < *count {
+                    if Instant::now() > end {
+                        bail!("waited 20 seconds for {count} windows");
+                    }
+                    self.frame()?;
+                }
+            }
+            Step::Key(code, time) => self.press(*code, *time)?,
+            Step::Type(text) => {
+                for c in text.chars() {
+                    let (code, shift) = key_for(c).with_context(|| format!("no key for {c:?}"))?;
+                    self.shifted(shift, |stage| stage.press(code, Duration::ZERO))?;
+                }
+            }
+            Step::Look(x, y) => self.app.input(Event::Motion { x: *x, y: *y }),
+            Step::Click { shift } => self.shifted(*shift, |stage| {
+                for pressed in [true, false] {
+                    stage.app.input(Event::Button {
+                        code: 0x110,
+                        pressed,
+                    });
+                }
+                Ok(())
+            })?,
+            Step::Screenshot(path) => {
+                self.app.draw()?;
+                save(self.app, path)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Result<()> {
+    let mut stage = Stage { events, app };
+    for step in steps {
+        stage.step(step).with_context(|| format!("{step:?}"))?;
+    }
+    Ok(())
+}
+
+fn save(app: &mut App, path: &Path) -> Result<()> {
+    let gl = app.renderer.with_context(std::sync::Arc::clone)?;
+    let (w, h, rgba) = app.scene.read(&gl).context("nothing drawn yet")?;
+    let file = File::create(path).with_context(|| format!("writing {}", path.display()))?;
+    let mut encoder = png::Encoder::new(BufWriter::new(file), w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&rgba)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_steps() {
+        let steps = parse("windows 1; key w 300\nclick;type echo  Hi!; key right-ctrl;").unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Windows(1),
+                Step::Key(17, Duration::from_millis(300)),
+                Step::Click { shift: false },
+                Step::Type("echo  Hi!".into()),
+                Step::Key(97, TAP),
+            ]
+        );
+        assert!(parse("dance").is_err());
+        assert!(parse("key nope").is_err());
+    }
+
+    #[test]
+    fn knows_a_us_keyboard() {
+        assert_eq!(key_for('a'), Some((30, false)));
+        assert_eq!(key_for('/'), Some((53, false)));
+        assert_eq!(key_for('>'), Some((52, true)));
+        assert_eq!(key_for('\\'), Some((43, false)));
+        assert_eq!(key_for('é'), None);
+    }
+}

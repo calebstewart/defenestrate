@@ -1,0 +1,464 @@
+//! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
+
+pub mod cozy;
+pub mod mesh;
+pub mod surface;
+
+use anyhow::{Context, Result, anyhow};
+use defenestrate_world::{
+    camera::Camera,
+    room::{Place, Room},
+};
+use glam::{Mat4, Vec2, Vec3, vec2, vec3};
+use glow::HasContext;
+use mesh::{Colour, Mesh, Vertex, rgb};
+
+const SAMPLES: i32 = 4;
+/// How far a hung window stands out from the wall, and its frame from that.
+pub const HANG: f32 = 0.03;
+const FRAME: f32 = 0.06;
+
+const COLOUR_VERTEX: &str = "#version 300 es
+layout(location = 0) in vec3 at;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec4 colour;
+uniform mat4 view;
+uniform bool lit;
+flat out vec4 shade;
+void main() {
+    // One soft light, from above and a little behind your left shoulder.
+    float facing = dot(normal, normalize(vec3(-0.35, 0.8, 0.5)));
+    float light = lit ? 0.96 + 0.07 * facing : 1.0;
+    shade = vec4(min(colour.rgb * light, 1.0), colour.a);
+    gl_Position = view * vec4(at, 1.0);
+}";
+const COLOUR_FRAGMENT: &str = "#version 300 es
+precision mediump float;
+flat in vec4 shade;
+out vec4 colour;
+void main() { colour = shade; }";
+
+const WINDOW_VERTEX: &str = "#version 300 es
+uniform mat4 view;
+uniform vec3 corner;
+uniform vec3 across;
+uniform vec3 down;
+out highp vec2 uv;
+void main() {
+    uv = vec2(gl_VertexID & 1, gl_VertexID >> 1);
+    gl_Position = view * vec4(corner + across * uv.x + down * uv.y, 1.0);
+}";
+// The bias keeps text a touch sharper at a distance than plain mipmapping.
+const WINDOW_FRAGMENT: &str = "#version 300 es
+precision mediump float;
+uniform sampler2D image;
+in highp vec2 uv;
+out vec4 colour;
+void main() { colour = vec4(texture(image, uv, -0.35).rgb, 1.0); }";
+
+/// How a window stands out from the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    None,
+    /// Under the crosshair: a click would select it.
+    Aimed,
+    /// Has the keyboard.
+    Focused,
+}
+
+/// An app window to draw.
+pub struct Pane {
+    pub place: Place,
+    /// Missing until the app has drawn something.
+    pub texture: Option<glow::Texture>,
+    pub mark: Mark,
+}
+
+struct Target {
+    size: (i32, i32),
+    /// Drawn to: multisampled, with depth.
+    draw: glow::Framebuffer,
+    draw_colour: glow::Renderbuffer,
+    draw_depth: glow::Renderbuffer,
+    /// The finished picture.
+    done: glow::Framebuffer,
+    done_colour: glow::Renderbuffer,
+}
+
+pub struct Scene {
+    colour: glow::Program,
+    window: glow::Program,
+    room: Buffer,
+    /// Rebuilt every frame: frames, outlines, the crosshair.
+    moving: Buffer,
+    /// For quads made in the vertex shader, which read no buffer.
+    empty: glow::VertexArray,
+    target: Option<Target>,
+}
+
+struct Buffer {
+    array: glow::VertexArray,
+    vertices: glow::Buffer,
+    count: i32,
+}
+
+fn gl_err(message: String) -> anyhow::Error {
+    anyhow!("OpenGL: {message}")
+}
+
+impl Buffer {
+    unsafe fn new(gl: &glow::Context) -> Result<Buffer> {
+        unsafe {
+            let array = gl.create_vertex_array().map_err(gl_err)?;
+            let vertices = gl.create_buffer().map_err(gl_err)?;
+            gl.bind_vertex_array(Some(array));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vertices));
+            let stride = size_of::<Vertex>() as i32;
+            for (index, floats, offset) in [(0, 3, 0), (1, 3, 12), (2, 4, 24)] {
+                gl.enable_vertex_attrib_array(index);
+                gl.vertex_attrib_pointer_f32(index, floats, glow::FLOAT, false, stride, offset);
+            }
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            Ok(Buffer {
+                array,
+                vertices,
+                count: 0,
+            })
+        }
+    }
+
+    unsafe fn upload(&mut self, gl: &glow::Context, mesh: &Mesh, usage: u32) {
+        let vertices = &mesh.vertices;
+        // SAFETY: Vertex is repr(C) and all floats, so it has no padding.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(vertices.as_ptr().cast::<u8>(), size_of_val(&vertices[..]))
+        };
+        unsafe {
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vertices));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, usage);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+        }
+        self.count = vertices.len() as i32;
+    }
+
+    unsafe fn draw(&self, gl: &glow::Context) {
+        unsafe {
+            gl.bind_vertex_array(Some(self.array));
+            gl.draw_arrays(glow::TRIANGLES, 0, self.count);
+        }
+    }
+}
+
+unsafe fn program(gl: &glow::Context, vertex: &str, fragment: &str) -> Result<glow::Program> {
+    unsafe {
+        let program = gl.create_program().map_err(gl_err)?;
+        for (kind, source) in [
+            (glow::VERTEX_SHADER, vertex),
+            (glow::FRAGMENT_SHADER, fragment),
+        ] {
+            let shader = gl.create_shader(kind).map_err(gl_err)?;
+            gl.shader_source(shader, source);
+            gl.compile_shader(shader);
+            if !gl.get_shader_compile_status(shader) {
+                return Err(gl_err(gl.get_shader_info_log(shader)));
+            }
+            gl.attach_shader(program, shader);
+            gl.delete_shader(shader);
+        }
+        gl.link_program(program);
+        if !gl.get_program_link_status(program) {
+            return Err(gl_err(gl.get_program_info_log(program)));
+        }
+        Ok(program)
+    }
+}
+
+impl Target {
+    unsafe fn new(gl: &glow::Context, size: (i32, i32)) -> Result<Target> {
+        let (w, h) = size;
+        let attach = |samples, format, point| unsafe {
+            let buffer = gl.create_renderbuffer().map_err(gl_err)?;
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(buffer));
+            gl.renderbuffer_storage_multisample(glow::RENDERBUFFER, samples, format, w, h);
+            gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, point, glow::RENDERBUFFER, Some(buffer));
+            Ok::<_, anyhow::Error>(buffer)
+        };
+        let framebuffer = || unsafe {
+            let framebuffer = gl.create_framebuffer().map_err(gl_err)?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
+            Ok::<_, anyhow::Error>(framebuffer)
+        };
+        let check = || unsafe {
+            match gl.check_framebuffer_status(glow::FRAMEBUFFER) {
+                glow::FRAMEBUFFER_COMPLETE => Ok(()),
+                status => Err(anyhow!("OpenGL: unusable framebuffer ({status:#x})")),
+            }
+        };
+        let draw = framebuffer()?;
+        let draw_colour = attach(SAMPLES, glow::RGBA8, glow::COLOR_ATTACHMENT0)?;
+        let draw_depth = attach(SAMPLES, glow::DEPTH_COMPONENT24, glow::DEPTH_ATTACHMENT)?;
+        check()?;
+        let done = framebuffer()?;
+        let done_colour = attach(0, glow::RGBA8, glow::COLOR_ATTACHMENT0)?;
+        check()?;
+        Ok(Target {
+            size,
+            draw,
+            draw_colour,
+            draw_depth,
+            done,
+            done_colour,
+        })
+    }
+
+    unsafe fn delete(self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_framebuffer(self.draw);
+            gl.delete_framebuffer(self.done);
+            for buffer in [self.draw_colour, self.draw_depth, self.done_colour] {
+                gl.delete_renderbuffer(buffer);
+            }
+        }
+    }
+}
+
+impl Scene {
+    /// Call with the renderer's context current, as for everything here.
+    pub fn new(gl: &glow::Context) -> Result<Scene> {
+        unsafe {
+            Ok(Scene {
+                colour: program(gl, COLOUR_VERTEX, COLOUR_FRAGMENT).context("colour shader")?,
+                window: program(gl, WINDOW_VERTEX, WINDOW_FRAGMENT).context("window shader")?,
+                room: Buffer::new(gl)?,
+                moving: Buffer::new(gl)?,
+                empty: gl.create_vertex_array().map_err(gl_err)?,
+                target: None,
+            })
+        }
+    }
+
+    pub fn enter(&mut self, gl: &glow::Context, room: &Room) {
+        unsafe { self.room.upload(gl, &cozy::room(room), glow::STATIC_DRAW) };
+    }
+
+    /// Draw a frame. `pointer` is where to put the crosshair, in pixels.
+    pub fn draw(
+        &mut self,
+        gl: &glow::Context,
+        size: (i32, i32),
+        camera: &Camera,
+        panes: &[Pane],
+        pointer: Option<Vec2>,
+    ) -> Result<()> {
+        unsafe {
+            if self.target.as_ref().is_none_or(|t| t.size != size) {
+                if let Some(old) = self.target.take() {
+                    old.delete(gl);
+                }
+                self.target = Some(Target::new(gl, size)?);
+            }
+            let target = self.target.as_ref().expect("made above");
+            let view_size = vec2(size.0 as f32, size.1 as f32);
+            let view = camera.view_projection(view_size);
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.draw));
+            gl.viewport(0, 0, size.0, size.1);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::CULL_FACE);
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LEQUAL);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.clear_color(0.95, 0.9, 0.8, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+
+            self.set_view(gl, &view, true);
+            self.room.draw(gl);
+
+            let mut frames = Mesh::default();
+            for pane in panes {
+                let place = pane.place;
+                frames.frame(&place, FRAME, HANG + 0.03, cozy::FRAME);
+                if pane.texture.is_none() {
+                    frames.fill(&place.raised(HANG), rgb(0x16181d));
+                }
+            }
+            self.moving.upload(gl, &frames, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+
+            let mut marks = Mesh::default();
+            for pane in panes {
+                outline(&mut marks, &pane.place, pane.mark);
+            }
+            self.set_view(gl, &view, false);
+            self.moving.upload(gl, &marks, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+
+            self.draw_windows(gl, &view, panes);
+
+            if let Some(at) = pointer {
+                gl.disable(glow::DEPTH_TEST);
+                let flat =
+                    Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
+                self.set_view(gl, &flat, false);
+                self.moving.upload(gl, &crosshair(at), glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
+
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.draw));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target.done));
+            blit(gl, size);
+
+            // Smithay draws in this context too, and expects these.
+            gl.disable(glow::DEPTH_TEST);
+            gl.bind_vertex_array(None);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            gl.use_program(None);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        Ok(())
+    }
+
+    unsafe fn set_view(&self, gl: &glow::Context, view: &Mat4, lit: bool) {
+        unsafe {
+            gl.use_program(Some(self.colour));
+            let at = gl.get_uniform_location(self.colour, "view");
+            gl.uniform_matrix_4_f32_slice(at.as_ref(), false, &view.to_cols_array());
+            let at = gl.get_uniform_location(self.colour, "lit");
+            gl.uniform_1_i32(at.as_ref(), lit as i32);
+        }
+    }
+
+    unsafe fn draw_windows(&self, gl: &glow::Context, view: &Mat4, panes: &[Pane]) {
+        unsafe {
+            gl.use_program(Some(self.window));
+            gl.bind_vertex_array(Some(self.empty));
+            gl.active_texture(glow::TEXTURE0);
+            let uniform = |name| gl.get_uniform_location(self.window, name);
+            gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
+            gl.uniform_1_i32(uniform("image").as_ref(), 0);
+            let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
+            for pane in panes {
+                let Some(texture) = pane.texture else {
+                    continue;
+                };
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                let place = pane.place.raised(HANG);
+                let corner = place.point(Vec2::ZERO);
+                set("corner", corner);
+                set("across", place.point(vec2(1.0, 0.0)) - corner);
+                set("down", place.point(vec2(0.0, 1.0)) - corner);
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+        }
+    }
+
+    /// Copy the finished picture to the framebuffer now bound for drawing.
+    pub fn present(&self, gl: &glow::Context) {
+        if let Some(target) = &self.target {
+            unsafe {
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
+                blit(gl, target.size);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+            }
+        }
+    }
+
+    /// The finished picture as RGBA rows, from the top.
+    pub fn read(&self, gl: &glow::Context) -> Option<(u32, u32, Vec<u8>)> {
+        let target = self.target.as_ref()?;
+        let (w, h) = target.size;
+        let mut rows = vec![0; (w * h * 4) as usize];
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
+            gl.read_pixels(
+                0,
+                0,
+                w,
+                h,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut rows)),
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+        }
+        let flipped = rows.chunks((w * 4) as usize).rev().flatten().copied();
+        Some((w as u32, h as u32, flipped.collect()))
+    }
+}
+
+unsafe fn blit(gl: &glow::Context, (w, h): (i32, i32)) {
+    unsafe {
+        gl.blit_framebuffer(
+            0,
+            0,
+            w,
+            h,
+            0,
+            0,
+            w,
+            h,
+            glow::COLOR_BUFFER_BIT,
+            glow::NEAREST,
+        );
+    }
+}
+
+fn outline(m: &mut Mesh, place: &Place, mark: Mark) {
+    let dash = match mark {
+        Mark::None => return,
+        Mark::Aimed => 0.12,
+        Mark::Focused => f32::INFINITY,
+    };
+    const WIDTH: f32 = 0.035;
+    let place = place.raised(HANG + 0.035);
+    let outer = place.size / 2.0 + FRAME + WIDTH / 2.0;
+    // Two edges along the top and bottom, two up the sides.
+    for (along, edge, length, offset) in [
+        (place.right(), Vec3::Y, outer.x, outer.y),
+        (Vec3::Y, place.right(), outer.y, outer.x),
+    ] {
+        let length = length + WIDTH / 2.0;
+        for side in [-1.0, 1.0] {
+            let mut from = -length;
+            while from < length {
+                let to = (from + dash).min(length);
+                let middle = place.centre + edge * offset * side;
+                let (a, b) = (middle + along * from, middle + along * to);
+                let half = edge * WIDTH / 2.0;
+                m.polygon(
+                    &[a - half, b - half, b + half, a + half],
+                    place.normal(),
+                    cozy::HIGHLIGHT,
+                );
+                from = to + dash;
+            }
+        }
+    }
+}
+
+fn crosshair(at: Vec2) -> Mesh {
+    let mut m = Mesh::default();
+    let mut ring = |inner: f32, outer: f32, colour: Colour| {
+        let point = |i: i32, r: f32| {
+            let angle = i as f32 / 24.0 * std::f32::consts::TAU;
+            vec3(at.x + angle.cos() * r, at.y + angle.sin() * r, 0.0)
+        };
+        for i in 0..24 {
+            m.polygon(
+                &[
+                    point(i, inner),
+                    point(i, outer),
+                    point(i + 1, outer),
+                    point(i + 1, inner),
+                ],
+                Vec3::Z,
+                colour,
+            );
+        }
+    };
+    ring(3.5, 8.5, Colour(0x101018, 0.55));
+    ring(4.5, 7.5, rgb(0xffffff));
+    m
+}

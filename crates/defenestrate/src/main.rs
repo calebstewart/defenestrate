@@ -1,0 +1,229 @@
+//! Defenestrate: a toy desktop you walk around in.
+
+mod app;
+mod backend;
+mod input;
+mod render;
+mod wayland;
+
+use anyhow::{Context, Result, bail};
+use app::App;
+use clap::Parser;
+use defenestrate_world::{camera::Camera, focus::Focus, room::Room, scan::scan};
+use glam::Vec2;
+use input::{Held, ReleaseKey};
+use smithay::{
+    backend::renderer::glow::GlowRenderer,
+    output::{Output, PhysicalProperties, Subpixel},
+    reexports::{
+        calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
+        wayland_server::Display,
+    },
+    wayland::socket::ListeningSocketSource,
+};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
+};
+
+/// A toy desktop you walk around in. Directories are rooms, and apps are
+/// windows on the wall.
+///
+/// Walk with WASD and look with the mouse. Click a window to type in it, or
+/// Shift+click to type from where you stand. Tap Right Ctrl to stop typing,
+/// and again to get the mouse back. T opens a terminal.
+#[derive(Parser)]
+#[command(version)]
+struct Args {
+    /// The directory to start in [default: your home directory]
+    path: Option<PathBuf>,
+
+    /// The terminal to open [default: $TERMINAL, or alacritty, or foot]
+    #[arg(long, value_name = "COMMAND")]
+    terminal: Option<String>,
+
+    /// Start with bare walls
+    #[arg(long)]
+    no_terminal: bool,
+
+    /// The key that takes the keyboard back from a window when tapped
+    #[arg(long, value_enum, default_value = "right-ctrl")]
+    release_key: ReleaseKey,
+
+    /// Run without a display, as --do says
+    #[arg(long)]
+    headless: bool,
+
+    /// The size of the headless picture
+    #[arg(long, value_parser = size, default_value = "1280x800", requires = "headless")]
+    size: (i32, i32),
+
+    /// What to do when headless, e.g. "windows 1; click; type ls; key enter"
+    #[arg(
+        long = "do",
+        value_name = "STEPS",
+        requires = "headless",
+        default_value = ""
+    )]
+    steps: String,
+
+    /// Save the last headless picture as a PNG
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    screenshot: Option<PathBuf>,
+}
+
+fn size(text: &str) -> Result<(i32, i32)> {
+    let (w, h) = text.split_once('x').context("expected WIDTHxHEIGHT")?;
+    let (w, h) = (w.parse()?, h.parse()?);
+    if !(1..=8192).contains(&w) || !(1..=8192).contains(&h) {
+        bail!("each side must be from 1 to 8192");
+    }
+    Ok((w, h))
+}
+
+fn main() -> Result<()> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| "warn,defenestrate=info".into());
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+    let args = Args::parse();
+
+    let path = match args.path {
+        Some(path) => path,
+        None => env::home_dir().context("no home directory; name one to start in")?,
+    };
+    let listing = scan(&path).with_context(|| format!("opening {}", path.display()))?;
+    let room = Room::new(&listing);
+    let mut terminal = Vec::new();
+    if !args.no_terminal {
+        terminal = find_terminal(args.terminal)?;
+    }
+    let held = Held::new(args.release_key);
+
+    if args.headless {
+        let mut steps = backend::headless::parse(&args.steps)?;
+        steps.extend(args.screenshot.map(backend::headless::Step::Screenshot));
+        let renderer = backend::headless::open()?;
+        let (events, mut app) = start(renderer, args.size, room, terminal, held)?;
+        backend::headless::run(events, &mut app, &steps)
+    } else {
+        let (host, winit, renderer) = backend::window::open(args.release_key.name())?;
+        let (events, mut app) = start(renderer, host.size(), room, terminal, held)?;
+        backend::window::run(host, winit, events, &mut app)
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    let paths = env::var_os("PATH").unwrap_or_default();
+    program.contains('/') && Path::new(program).exists()
+        || env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+}
+
+fn find_terminal(asked: Option<String>) -> Result<Vec<String>> {
+    let words = |command: String| command.split_whitespace().map(str::to_owned).collect();
+    if let Some(command) = asked {
+        let words: Vec<String> = words(command);
+        match words.first() {
+            Some(program) if on_path(program) => return Ok(words),
+            Some(program) => bail!("no terminal called {program}"),
+            None => bail!("--terminal is empty; did you mean --no-terminal?"),
+        }
+    }
+    let candidates = env::var("TERMINAL").into_iter();
+    candidates
+        .chain(["alacritty".to_owned(), "foot".to_owned()])
+        .map(words)
+        .find(|words: &Vec<String>| words.first().is_some_and(|p| on_path(p)))
+        .context("found no terminal; name one with --terminal, or use --no-terminal")
+}
+
+/// Start listening for apps, hang the first terminal, and open the room.
+fn start(
+    mut renderer: GlowRenderer,
+    view: (i32, i32),
+    room: Room,
+    terminal: Vec<String>,
+    held: Held,
+) -> Result<(EventLoop<'static, App>, App)> {
+    let events: EventLoop<App> = EventLoop::try_new()?;
+    let display: Display<App> = Display::new()?;
+    let handle = display.handle();
+
+    let socket = ListeningSocketSource::new_auto().context("opening a socket for apps")?;
+    let socket_name = socket.socket_name().to_owned();
+    let insert = |e: String| anyhow::anyhow!("event loop: {e}");
+    events
+        .handle()
+        .insert_source(socket, |stream, _, app| {
+            let state = Arc::new(wayland::ClientState::default());
+            if let Err(error) = app.display.insert_client(stream, state) {
+                tracing::warn!("an app could not connect: {error}");
+            }
+        })
+        .map_err(|e| insert(e.to_string()))?;
+    events
+        .handle()
+        .insert_source(
+            Generic::new(display, Interest::READ, Mode::Level),
+            |_, display, app| {
+                // SAFETY: the display is not dropped or replaced.
+                unsafe { display.get_mut().dispatch_clients(app)? };
+                Ok(PostAction::Continue)
+            },
+        )
+        .map_err(|e| insert(e.to_string()))?;
+
+    let mut protocols = wayland::Protocols::new(&handle, &renderer);
+    let mut seat = protocols.seat.new_wl_seat(&handle, "defenestrate");
+    let keyboard = seat
+        .add_keyboard(Default::default(), 300, 30)
+        .context("loading the keyboard layout")?;
+    let pointer = seat.add_pointer();
+    let output = Output::new(
+        "defenestrate".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::None,
+            make: "Defenestrate".into(),
+            model: "World".into(),
+        },
+    );
+    output.create_global::<App>(&handle);
+
+    let gl = renderer.with_context(Arc::clone)?;
+    let mut scene = render::Scene::new(&gl)?;
+    scene.enter(&gl, &room);
+
+    let mut app = App {
+        display: handle,
+        protocols,
+        keyboard,
+        pointer,
+        output,
+        renderer,
+        scene,
+        view,
+        scale: app::scale_for(view, &room),
+        camera: Camera::entering(&room),
+        room,
+        focus: Focus::default(),
+        cursor: Vec2::ZERO,
+        held,
+        windows: Vec::new(),
+        next_id: 0,
+        terminal,
+        socket: socket_name,
+        children: Vec::new(),
+        started: Instant::now(),
+        last_frame: Instant::now(),
+        stale: true,
+        free_mouse: false,
+    };
+    app.announce_output();
+    app.open_terminal();
+    Ok((events, app))
+}

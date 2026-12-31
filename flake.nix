@@ -79,6 +79,7 @@
               clippy
               rustfmt
               rust-analyzer
+              dbus
               foot
               (formatter pkgs)
             ];

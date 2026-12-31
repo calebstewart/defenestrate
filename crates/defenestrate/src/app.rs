@@ -1,6 +1,7 @@
 //! The running program: the room you are in and the windows hanging in it.
 
 use crate::{
+    beeper::Belt,
     files::Watch,
     gun::{Bolt, Gate},
     hands::OpenBag,
@@ -75,6 +76,8 @@ pub enum Subject {
     Raised,
     /// The Rolodex, open in front of you.
     Rolodex,
+    /// The beeper, held up to read.
+    Beeper,
 }
 
 /// What the crosshair is on.
@@ -134,7 +137,7 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet, a board or the Rolodex: from (0, 0) to (1, 1).
+    /// the cabinet, a board, the Rolodex or the beeper: from (0, 0) to (1, 1).
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
@@ -152,6 +155,7 @@ pub struct App {
     pub launcher: Launcher,
     pub luggage: Luggage,
     pub parcels: Parcels,
+    pub belt: Belt,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -350,6 +354,7 @@ impl App {
             || self.launching()
             || self.unpacking()
             || self.handling_files()
+            || self.beeping()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -390,7 +395,7 @@ impl App {
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
                 let up = self.raised() || *on == Subject::Rolodex;
-                !(window || up) || matches!(on, Subject::Board | Subject::Bag)
+                !(window || up) || matches!(on, Subject::Board | Subject::Bag | Subject::Beeper)
             }),
         };
         // One Rolodex at a time.
@@ -404,6 +409,7 @@ impl App {
         self.work_launcher(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
+        self.work_beeper(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -525,6 +531,7 @@ impl App {
         self.luggage_contents(&mut contents);
         self.parcel_contents(&mut contents);
         self.bag_contents(&mut contents);
+        self.beeper_contents(&mut contents);
         if let Some(open) = self.drawer_out()
             && self.focus.on() != Some(&Subject::Cabinet)
         {
@@ -622,7 +629,9 @@ impl App {
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
             });
-        } else if let Some(Subject::Board | Subject::Bed | Subject::Rolodex) = self.focus.on() {
+        } else if let Some(Subject::Board | Subject::Bed | Subject::Rolodex | Subject::Beeper) =
+            self.focus.on()
+        {
             contents.pointer = Some(self.cursor * size);
         } else if self.focus.on() == Some(&Subject::Bag) {
             contents.pointer = Some(self.cursor * size);
@@ -639,7 +648,9 @@ impl App {
             contents.veil = Some(light);
         }
         if let Some(caption) = caption {
-            contents.captions.push(self.caption(caption));
+            let mut caption = self.caption(caption);
+            caption.centre.y = (caption.centre.y - self.over_beeper()).round();
+            contents.captions.push(caption);
         }
         contents
     }
@@ -865,6 +876,7 @@ impl App {
             // Or apps could open on the desktop outside instead.
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_SOCKET");
+        self.belt.connect(&mut command);
         // Toolkits differ in which they read.
         for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
             match token {

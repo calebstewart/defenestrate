@@ -2,6 +2,8 @@
 
 mod app;
 mod backend;
+mod beeper;
+mod bus;
 mod disk;
 mod files;
 mod gun;
@@ -12,16 +14,19 @@ mod launcher;
 mod lift;
 mod lock;
 mod luggage;
+mod notify;
 mod parcels;
 mod properties;
 mod render;
 mod shutdown;
+mod sound;
 mod tablet;
 mod wayland;
 mod windows;
 
 use anyhow::{Context, Result, bail};
 use app::App;
+use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
     board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, room::Room, scan::scan,
@@ -59,7 +64,8 @@ use std::{
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
 /// terminal. Right-click uses what you hold: the portal gun opens a way home.
 /// Tab looks in your bag, where new windows go and the Rolodex opens every other
-/// app. E takes out the newest window, and hangs up what you hold.
+/// app. E takes out the newest window, and hangs up what you hold. R reads the
+/// beeper on your belt, where notifications come in.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -81,6 +87,15 @@ struct Args {
     /// The key that takes the keyboard back from a window when tapped
     #[arg(long, value_enum, default_value = "right-ctrl")]
     release_key: ReleaseKey,
+
+    /// The D-Bus session bus for apps in here. Only on their own do notifications
+    /// come to the beeper [default: own, or none if headless]
+    #[arg(long, value_enum, value_name = "WHICH")]
+    bus: Option<Which>,
+
+    /// Keep the beeper from making a sound
+    #[arg(long)]
+    no_beep: bool,
 
     /// Run without a display, as --do says
     #[arg(long)]
@@ -134,7 +149,14 @@ fn main() -> Result<()> {
         found => found?,
     };
     let opener = args.opener.split_whitespace().map(str::to_owned).collect();
+    let usual = if args.headless {
+        Which::None
+    } else {
+        Which::Own
+    };
     let setup = Setup {
+        bus: args.bus.unwrap_or(usual),
+        sound: !args.no_beep && !args.headless,
         room,
         terminal,
         bare: args.no_terminal,
@@ -189,6 +211,9 @@ struct Setup {
     held: Held,
     /// Start at the front door rather than in the room.
     walk_in: bool,
+    bus: Which,
+    /// Whether the beeper may beep.
+    sound: bool,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -246,6 +271,13 @@ fn start(
     let scene = render::Scene::new(&gl)?;
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
     let parcels = parcels::Parcels::new(events.handle())?;
+    let line = beeper::Line::open(setup.bus, &events.handle())?;
+    let sound = if setup.sound {
+        sound::Sound::new().ok()
+    } else {
+        None
+    };
+    let belt = beeper::Belt::new(line, sound, events.handle());
     let room = setup.room;
 
     let mut app = App {
@@ -282,6 +314,7 @@ fn start(
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
         parcels,
+        belt,
         flights: Vec::new(),
         gate: None,
         bolt: None,

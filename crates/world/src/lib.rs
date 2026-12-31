@@ -8,6 +8,7 @@
 pub mod aim;
 pub mod apps;
 pub mod bag;
+pub mod beeper;
 pub mod board;
 pub mod cabinet;
 pub mod camera;

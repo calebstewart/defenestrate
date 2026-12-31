@@ -23,6 +23,10 @@ rustix = { version = "1", features = ["event", "fs", "process"] }
 jiff = "1"
 # Apps' icons, and painting the cards they are on.
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+# Notifications, on a bus of our own.
+zbus = "6"
+# The beeps. It speaks the protocol itself, so there is no library to link.
+pulseaudio = "0.3"
 
 [dependencies.smithay]
 version = "0.7.1"

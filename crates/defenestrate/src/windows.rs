@@ -74,6 +74,8 @@ pub struct AppWindow {
     pub opened: Instant,
     /// It has had something to show.
     pub seen: bool,
+    /// When you last had it in front of you to type in.
+    pub used: Instant,
     /// When you asked for it yourself.
     pub asked: Option<Instant>,
     /// The room it was opened from, if that is another.
@@ -354,6 +356,7 @@ impl App {
             changed: false,
             opened: Instant::now(),
             seen: false,
+            used: Instant::now(),
             asked,
             from: from.filter(|from| *from != here),
             thrown: None,

@@ -4,6 +4,7 @@
 use super::Event;
 use crate::app::App;
 use anyhow::{Context, Result, bail};
+use defenestrate_world::beeper::{Message, Urgency};
 use smithay::{
     backend::{
         egl::{EGLContext, EGLDisplay, native::EGLSurfacelessDisplay},
@@ -34,6 +35,8 @@ pub enum Step {
     Wait(Duration),
     /// Wait until exactly this many windows have something to show.
     Windows(usize),
+    /// Wait until the beeper has exactly this many messages.
+    Messages(usize),
     /// Wait until you are in this directory.
     Room(PathBuf),
     /// Hold a key down for this long.
@@ -51,6 +54,8 @@ pub enum Step {
     RightClick,
     /// Wait until you have logged out.
     LoggedOut,
+    /// A message for the beeper, as if from an app.
+    Notify(Box<Message>),
     Screenshot(PathBuf),
 }
 
@@ -78,6 +83,7 @@ fn named_key(name: &str) -> Result<u32> {
     Ok(match name {
         "enter" => 28,
         "backspace" => 14,
+        "delete" => 111,
         "page-down" => 109,
         "esc" => 1,
         "tab" => 15,
@@ -98,6 +104,24 @@ fn named_key(name: &str) -> Result<u32> {
     })
 }
 
+/// `APP | SUMMARY | BODY`, and `| low` or `| critical` after that.
+fn message(text: &str) -> Result<Message> {
+    let parts: Vec<&str> = text.split('|').map(str::trim).collect();
+    let (app, summary, body, urgency) = match parts[..] {
+        [app, summary, body] => (app, summary, body, Urgency::Normal),
+        [app, summary, body, "low"] => (app, summary, body, Urgency::Low),
+        [app, summary, body, "critical"] => (app, summary, body, Urgency::Critical),
+        _ => bail!("expected APP | SUMMARY | BODY [| low or critical]"),
+    };
+    Ok(Message {
+        app: app.into(),
+        summary: summary.into(),
+        body: body.into(),
+        urgency,
+        ..Message::default()
+    })
+}
+
 impl FromStr for Step {
     type Err = anyhow::Error;
 
@@ -109,6 +133,7 @@ impl FromStr for Step {
         Ok(match (verb, &words[..]) {
             ("wait", [time]) => Step::Wait(ms(time)?),
             ("windows", [count]) => Step::Windows(count.parse()?),
+            ("messages", [count]) => Step::Messages(count.parse()?),
             ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
             ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
@@ -120,6 +145,7 @@ impl FromStr for Step {
             ("shift-click", []) => Step::Click { shift: true },
             ("right-click", []) => Step::RightClick,
             ("logged-out", []) => Step::LoggedOut,
+            ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
         })
@@ -205,6 +231,15 @@ impl Stage<'_> {
                     self.frame()?;
                 }
             }
+            Step::Messages(count) => {
+                let end = Instant::now() + Duration::from_secs(20);
+                while self.app.messages() != *count {
+                    if Instant::now() > end {
+                        bail!("waited 20 seconds for {count} messages");
+                    }
+                    self.frame()?;
+                }
+            }
             Step::Key(code, time) => self.press(*code, *time)?,
             Step::Chord(held, code) => {
                 let set = |stage: &mut Self, pressed| {
@@ -260,6 +295,7 @@ impl Stage<'_> {
                     self.frame()?;
                 }
             }
+            Step::Notify(message) => self.app.pretend(message.as_ref().clone()),
             Step::Screenshot(path) => {
                 self.app.draw()?;
                 save(self.app, path)?;

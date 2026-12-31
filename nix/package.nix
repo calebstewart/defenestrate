@@ -4,6 +4,7 @@
   pkg-config,
   makeWrapper,
   clippy,
+  dbus,
   foot,
   dejavu_fonts,
   makeFontsConf,
@@ -53,9 +54,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   );
 
   # tests/headless.rs draws with Mesa's software renderer and types into a real
-  # terminal, neither of which the sandbox has by default. util-linux has setsid.
+  # terminal, neither of which the sandbox has by default. dbus has the bus for
+  # notifications, and util-linux has setsid.
   nativeCheckInputs = [
     clippy
+    dbus
     foot
     util-linux
   ];
@@ -71,10 +74,11 @@ rustPlatform.buildRustPackage (finalAttrs: {
   '';
 
   # foot is the terminal of last resort, after $TERMINAL and Alacritty.
-  # xdg-utils opens files from the cabinet.
+  # xdg-utils opens files from the cabinet, and dbus carries notifications.
   postFixup = ''
     wrapProgram $out/bin/defenestrate --suffix PATH : ${
       lib.makeBinPath [
+        dbus
         foot
         xdg-utils
       ]

@@ -306,6 +306,15 @@ impl App {
         true
     }
 
+    /// This program, which runs already, may open a window for you.
+    pub fn expect(&mut self, pid: u32, token: String) {
+        self.luggage.asked.push(Asked {
+            program: Program::new(pid),
+            token,
+            terminal: false,
+        });
+    }
+
     /// Whether this process has the window you asked for, and since when.
     pub fn asked_for(&mut self, pid: Option<u32>) -> Option<Instant> {
         self.forget_late();
@@ -365,7 +374,7 @@ impl App {
             && !self.ending()
     }
 
-    fn hand_over(&mut self, id: Id) {
+    pub fn hand_over(&mut self, id: Id) {
         self.luggage
             .falling
             .retain(|(falling, _)| *falling != Item::Window(id));
@@ -436,11 +445,10 @@ impl App {
         }
     }
 
-    /// As far up as it gets without covering what you type in.
-    fn beside_window(&self) -> f32 {
-        let Some(window) = self.focused() else {
-            return REST;
-        };
+    /// How much room there is to the left of the window you type in and below
+    /// it, in a picture 1280 wide.
+    pub fn below_window(&self) -> Option<(f32, f32)> {
+        let window = self.focused()?;
         // Its frame, and a little air.
         const EDGE: f32 = 26.0;
         let view = self.view_size();
@@ -448,11 +456,14 @@ impl App {
         let place = self.face(window);
         let foot = seen.project_point3(place.point(glam::vec2(0.0, 1.0)));
         let units = vec3(foot.x + 1.0, foot.y + 1.0, 0.0) * 640.0;
-        let (left, below) = (units.x, units.y * view.y / view.x);
-        if left - EDGE > WIDE {
-            REST
-        } else {
-            (below - EDGE - TIPS).clamp(HIDDEN, REST)
+        Some((units.x - EDGE, units.y * view.y / view.x - EDGE))
+    }
+
+    /// As far up as it gets without covering what you type in.
+    fn beside_window(&self) -> f32 {
+        match self.below_window() {
+            Some((left, below)) if left <= WIDE => (below - TIPS).clamp(HIDDEN, REST),
+            _ => REST,
         }
     }
 

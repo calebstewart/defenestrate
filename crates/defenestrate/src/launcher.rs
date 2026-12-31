@@ -136,7 +136,8 @@ pub fn descends(mut pid: u32, from: u32) -> bool {
     false
 }
 
-fn app_id(window: &AppWindow) -> Option<String> {
+/// What a window's app calls itself.
+pub fn app_id(window: &AppWindow) -> Option<String> {
     with_states(window.toplevel().wl_surface(), |states| {
         let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
         data.lock().ok()?.app_id.clone()
@@ -700,6 +701,7 @@ impl App {
         match card {
             Some((card, true)) => self.claim(card, id),
             Some(_) => {}
+            None if self.runs_errand(token, id) => {}
             None => self.answers_you(token, id),
         }
     }

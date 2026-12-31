@@ -3,6 +3,7 @@
 use crate::{
     app::{Aimed, App, Id, Subject},
     backend::Event,
+    beeper::KEY_R,
 };
 use defenestrate_world::{cabinet::flick, hands::Item};
 use glam::{Vec2, vec2};
@@ -16,7 +17,7 @@ use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER},
 };
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Instant};
 
 /// Radians turned per pixel of mouse movement.
 const TURN: f64 = 0.0022;
@@ -238,6 +239,10 @@ impl App {
             if pressed {
                 self.bag_key(code);
             }
+        } else if self.focus.on() == Some(&Subject::Beeper) {
+            if pressed {
+                self.beeper_key(code);
+            }
         } else if pressed && self.walking() {
             let held = self.in_hand();
             let aimed = match self.aimed() {
@@ -250,6 +255,7 @@ impl App {
                 }
                 (KEY_TAB, _, _) => self.open_bag(),
                 (KEY_G, _, _) => self.use_item(),
+                (KEY_R, _, _) => self.lift_beeper(),
                 (KEY_E, Some(_), _) => self.put_down(),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
                 (KEY_E, None, None) => {
@@ -273,7 +279,12 @@ impl App {
             self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
         } else if let Some(
-            Subject::Cabinet | Subject::Board | Subject::Bed | Subject::Bag | Subject::Rolodex,
+            Subject::Cabinet
+            | Subject::Board
+            | Subject::Bed
+            | Subject::Bag
+            | Subject::Rolodex
+            | Subject::Beeper,
         ) = self.focus.on()
         {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
@@ -403,6 +414,8 @@ impl App {
             self.jump();
         } else if self.focus.on() == Some(&Subject::Bag) {
             self.click_in_bag();
+        } else if self.focus.on() == Some(&Subject::Beeper) {
+            self.click_beeper();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, _)) if self.window(id).is_none() => {
@@ -447,6 +460,9 @@ impl App {
         if self.focus.on() == Some(&Subject::Rolodex) {
             return self.flip(y);
         }
+        if self.focus.on() == Some(&Subject::Beeper) {
+            return self.beeper_wheel(y);
+        }
         if self.focused().is_none() {
             return self.turn_wheel(y);
         }
@@ -467,6 +483,9 @@ impl App {
     pub fn select(&mut self, id: Id, uv: Vec2, standing: bool) {
         self.dismiss_menus();
         self.leave();
+        if let Some(window) = self.window_mut(id) {
+            window.used = Instant::now();
+        }
         let Some(window) = self.window(id) else {
             return;
         };
@@ -513,6 +532,7 @@ impl App {
         self.leave();
         self.focus.release(&self.camera);
         self.close_folder();
+        self.drop_beeper();
         self.silence();
         self.stale = true;
     }

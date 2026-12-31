@@ -20,6 +20,8 @@ pub struct Text {
     /// Bytes of the first line to put a marker pen through.
     pub marked: Option<(usize, usize)>,
     pub struck_through: bool,
+    /// With thin strokes rather than bold ones.
+    pub thin: bool,
 }
 
 impl Text {
@@ -54,9 +56,12 @@ impl Writer {
     }
 
     pub fn write(&mut self, text: &Text) -> Bitmap {
-        let attributes = Attrs::new()
-            .family(Family::Name("Nunito"))
-            .weight(Weight::BOLD);
+        let weight = if text.thin {
+            Weight::NORMAL
+        } else {
+            Weight::BOLD
+        };
+        let attributes = Attrs::new().family(Family::Name("Nunito")).weight(weight);
         let mut lines = Vec::new();
         for (line, size) in &text.lines {
             // File names may hold anything but a slash and a zero.

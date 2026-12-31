@@ -216,6 +216,57 @@ are; hanging the new window straight on the wall, which saves a key but makes
 you choose the spot before you choose the app; R to open it from anywhere, since
 the bag and the wheel are enough; and a list of recent apps on disk.
 
+### The beeper
+
+Chosen from an interactive mock-up, on 2026-12-31.
+
+Notifications come in on a pager on your belt: a dark, bevelled thing of the
+nineties with a green screen of four lines, a green and a red button, and four
+arrows.
+
+- When a message comes, the beeper shakes, beeps and rises beside the corner of
+  your bag with the first lines of it. After six seconds only its tip is left,
+  with a light that blinks until you have read everything.
+- **It never takes the keyboard.** While you type it only rises as high as fits
+  below your window. Where there is no room, it covers the edge of the window
+  with two lines for four seconds and is gone.
+- **R**, while you walk, lifts it in front of you. The arrows go through the text
+  and from message to message, Enter reads on and Delete deletes. The wheel and
+  clicks on its buttons work too. Esc, R or a click beside it puts it away.
+- After the text come the things you can do: what the app offers, then **Go to
+  window**, which takes you to its room and in front of it, and **Fetch window**,
+  which puts it in your hands. Paging never does more than choose the first.
+
+| Message | What it does |
+| --- | --- |
+| Low urgency | Neither shakes nor beeps. Only the light says so |
+| Critical | Shakes longer, and stays up until you read it. While you type, for ten seconds |
+| Replaces another | Takes its place. Shakes again only after ten seconds, so a progress bar does not rattle |
+| Has a time limit | Its actions go when that is up. What it said stays, unless it was only passing |
+| Taken back by its app | Disappears |
+
+- It keeps the last 50, forgetting the ones you have read first. Nothing goes to
+  disk, so they last until you quit.
+- **On the porch** it shows nothing, beeps for nothing and does not say how many
+  there are. When you come back in it rises once for all of them.
+- It beeps three times, briefly and quietly. `--no-beep` stops that, and an app
+  can ask for silence.
+- Its letters are dots. It has Latin letters of its own, and makes others from
+  the system's fonts. Dense ones, such as many Chinese characters, are hard to
+  read that small. Emoji become a smiley, a heart or a star.
+
+The apps in here talk to a bus of their own, so their notifications come here
+and those of the desktop outside stay there. The price is that they do not reach
+that desktop's keyring, portals or settings service. Browsers may forget that
+you signed in, for one. `--bus outside` puts them on the desktop's bus, which
+then shows their notifications, and the beeper stays quiet.
+
+Not chosen: keeping it in the bag, where you would not notice it, or on the
+nightstand, where you would seldom be; a wider screen with smaller letters;
+covering what you type in with all four lines, or never with anything but the
+light; passing on everything but notifications to the desktop's bus, listening in
+on that, or taking over only while nothing else shows notifications.
+
 ### The home room
 
 Your home directory is a normal room with a bedroom built onto the back, 4 m
@@ -439,7 +490,7 @@ mid-room.
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a
-  window in another room, to go to a directory by name, notifications, a clock
+  window in another room, to go to a directory by name, a clock
   and other status, and a lock that checks passwords.
 - Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with

@@ -1,6 +1,8 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
+pub mod beeper;
 pub mod cozy;
+mod dots;
 pub mod folder;
 pub mod gun;
 pub mod hands;

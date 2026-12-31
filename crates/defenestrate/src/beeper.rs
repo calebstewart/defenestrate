@@ -1,0 +1,641 @@
+//! The beeper on your belt, where the apps' notifications come in.
+//!
+//! It never takes the keyboard by itself: you lift it to read. On the porch it
+//! only collects, and neither shows nor sounds.
+
+use crate::{
+    app::{App, Id, Subject},
+    bus::{Bus, NOWHERE, Which},
+    launcher::{app_id, descends},
+    lift::look_in,
+    notify::{DEFAULT, News, Origin, Reason, Service},
+    render::{Contents, beeper as draw, rolodex::Face},
+    sound::Sound,
+    windows::{AppWindow, Spot},
+};
+use anyhow::{Result, anyhow};
+use defenestrate_world::{
+    beeper::{
+        ALL_LINES, Beeper, Button, Choice, HIDDEN, Message, Pressed, SCREEN, Sight, Space, TIP,
+        button_at, towards,
+    },
+    camera::{Camera, EYE},
+    hands::Item,
+    room::{Place, Quad, Room},
+    travel::{Journey, Trip},
+};
+use glam::{Vec2, vec2};
+use smithay::reexports::calloop::{
+    LoopHandle,
+    channel::{self, Event},
+    timer::{TimeoutAction, Timer},
+};
+use std::{
+    collections::HashMap,
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const KEY_ESC: u32 = 1;
+const KEY_BACKSPACE: u32 = 14;
+const KEY_TAB: u32 = 15;
+pub const KEY_R: u32 = 19;
+const KEY_ENTER: u32 = 28;
+const KEY_KEYPAD_ENTER: u32 = 96;
+const KEY_UP: u32 = 103;
+const KEY_LEFT: u32 = 105;
+const KEY_RIGHT: u32 = 106;
+const KEY_DOWN: u32 = 108;
+const KEY_DELETE: u32 = 111;
+
+/// Seconds to lift it in front of you, or to put it back.
+const LIFT: f32 = 0.25;
+/// How long a button stays down.
+const PUSH: Duration = Duration::from_millis(120);
+/// How long an app has to say which of its windows it means.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// How far from a window you stand to look at it, in metres.
+const LOOK: f32 = 1.5;
+/// How much room there is between it and what you type in, in pixels to a dot.
+const AIR: f32 = 16.0;
+
+/// The local date or time.
+fn now_as(format: &str) -> String {
+    let now = jiff::Timestamp::now().to_zoned_datetime(jiff::tz::TimeZone::system());
+    now.strftime(format).to_string()
+}
+
+/// What there is to talk to apps with.
+pub struct Line {
+    pub which: Which,
+    /// It ends when this does.
+    _bus: Option<Bus>,
+    address: Option<String>,
+    service: Option<Service>,
+}
+
+impl Line {
+    /// Before any app starts, as they look for it only then.
+    pub fn open(which: Which, events: &LoopHandle<'static, App>) -> Result<Line> {
+        let mut line = Line {
+            which,
+            _bus: None,
+            address: None,
+            service: None,
+        };
+        if which != Which::Own {
+            return Ok(line);
+        }
+        let bus = match Bus::start() {
+            Ok(bus) => bus,
+            Err(error) => {
+                tracing::warn!("apps cannot reach the beeper: {error:#}");
+                line.which = Which::Outside;
+                return Ok(line);
+            }
+        };
+        let (news, inbox) = channel::channel();
+        match Service::start(&bus.address, news) {
+            Ok(service) => line.service = Some(service),
+            Err(error) => tracing::warn!("the beeper hears nothing: {error}"),
+        }
+        events
+            .insert_source(inbox, |event, _, app| {
+                if let Event::Msg(news) = event {
+                    app.news(news);
+                }
+            })
+            .map_err(|e| anyhow!("event loop: {}", e.error))?;
+        line.address = Some(bus.address.clone());
+        line._bus = Some(bus);
+        Ok(line)
+    }
+
+    /// Show a program which bus to use.
+    pub fn connect(&self, command: &mut Command) {
+        const NAME: &str = "DBUS_SESSION_BUS_ADDRESS";
+        match (self.which, &self.address) {
+            (Which::Own, Some(address)) => command.env(NAME, address),
+            (Which::None, _) => command.env(NAME, NOWHERE),
+            _ => command,
+        };
+    }
+}
+
+/// You want to see the window of an app that has several, and it has yet to say
+/// which.
+struct Errand {
+    token: String,
+    choice: Choice,
+    /// The best guess.
+    window: Id,
+    until: Instant,
+}
+
+pub struct Belt {
+    beeper: Beeper,
+    line: Line,
+    sound: Option<Sound>,
+    timers: LoopHandle<'static, App>,
+    origins: HashMap<u32, Origin>,
+    /// How far up it is on your belt, and how far lifted, from 0 to 1.
+    level: f32,
+    up: f32,
+    /// What its screen said last, and whether its light was on.
+    lines: [String; 4],
+    lit: bool,
+    pushed: Option<(Button, Instant)>,
+    /// The part of a notch that the wheel has turned.
+    wheel: f64,
+    errand: Option<Errand>,
+    /// The number of the last message that came from no app.
+    made_up: u32,
+}
+
+impl Belt {
+    pub fn new(line: Line, sound: Option<Sound>, timers: LoopHandle<'static, App>) -> Belt {
+        Belt {
+            beeper: Beeper::default(),
+            line,
+            sound,
+            timers,
+            origins: HashMap::new(),
+            level: HIDDEN,
+            up: 0.0,
+            lines: Default::default(),
+            lit: false,
+            pushed: None,
+            wheel: 0.0,
+            errand: None,
+            made_up: u32::MAX,
+        }
+    }
+
+    pub fn connect(&self, command: &mut Command) {
+        self.line.connect(command);
+    }
+
+    fn close(&mut self, id: u32, why: Reason) {
+        if let Some(service) = &self.line.service {
+            service.close(id, why);
+        }
+        if self.beeper.message(id).is_none() {
+            self.origins.remove(&id);
+        }
+    }
+
+    fn beep(&self) {
+        if let Some(sound) = &self.sound {
+            sound.beep();
+        }
+    }
+}
+
+/// What comes in.
+impl App {
+    fn news(&mut self, news: News) {
+        match news {
+            News::Message {
+                message,
+                origin,
+                lasts,
+                quiet,
+            } => self.message(*message, origin, lasts, quiet),
+            News::Withdrawn(id) => {
+                self.belt.beeper.remove(id);
+                self.belt.origins.remove(&id);
+                self.repaint();
+            }
+            News::Left(ids) => {
+                for id in ids {
+                    self.belt.beeper.end(id);
+                }
+                self.repaint();
+            }
+        }
+    }
+
+    /// The next picture may be different, unless nobody may see that.
+    fn repaint(&mut self) {
+        if !self.outside() {
+            self.stale = true;
+        }
+    }
+
+    /// A message from nobody, to see what it looks like.
+    pub fn pretend(&mut self, message: Message) {
+        self.belt.made_up -= 1;
+        let id = self.belt.made_up;
+        self.message(Message { id, ..message }, Origin::default(), None, true);
+    }
+
+    fn message(&mut self, message: Message, origin: Origin, lasts: Option<Duration>, quiet: bool) {
+        let (now, id) = (self.time(), message.id);
+        let message = Message {
+            time: now_as("%H:%M"),
+            expires: lasts.map(|lasts| now + lasts),
+            ..message
+        };
+        self.belt.origins.insert(id, origin);
+        let seen = !self.outside();
+        let (dropped, shakes) = self.belt.beeper.receive(message, now, seen);
+        for id in dropped {
+            self.belt.close(id, Reason::Dropped);
+        }
+        if shakes && !quiet {
+            self.belt.beep();
+        }
+        if shakes && self.walking() && self.notice.is_none() {
+            self.notice_for("R to read", Duration::from_secs(4));
+        }
+        if let Some(lasts) = lasts {
+            // If it is replaced meanwhile, this finds nothing to do.
+            let timer = Timer::from_duration(lasts + Duration::from_millis(1));
+            let set = self.belt.timers.insert_source(timer, |_, _, app| {
+                app.expire();
+                TimeoutAction::Drop
+            });
+            if let Err(error) = set {
+                tracing::warn!("a notification will not expire: {error}");
+            }
+        }
+        self.repaint();
+    }
+
+    pub fn messages(&self) -> usize {
+        self.belt.beeper.count()
+    }
+
+    fn expire(&mut self) {
+        let now = self.time();
+        for id in self.belt.beeper.expire(now) {
+            self.belt.close(id, Reason::Expired);
+        }
+        self.repaint();
+    }
+
+    /// You are back from the porch.
+    pub fn check_beeper(&mut self) {
+        self.belt.level = HIDDEN;
+        let now = self.time();
+        if self.belt.beeper.back(now) {
+            self.belt.beep();
+        }
+    }
+}
+
+/// Holding it up.
+impl App {
+    pub fn lift_beeper(&mut self) {
+        self.belt.beeper.open();
+        self.belt.wheel = 0.0;
+        self.focus.stand(Subject::Beeper);
+        self.cursor = vec2(0.5, 0.5);
+        self.notice = None;
+        if self.belt.beeper.open_message().is_some() {
+            let hint = "Enter reads on, Delete deletes, Esc puts it away";
+            self.notice_for(hint, Duration::from_secs(4));
+        }
+        self.stale = true;
+    }
+
+    /// Whatever else you turn to, you no longer read.
+    pub fn drop_beeper(&mut self) {
+        if self.belt.beeper.is_open() {
+            // It was about the keys.
+            self.notice = None;
+        }
+        self.belt.beeper.close();
+    }
+
+    pub fn beeper_key(&mut self, code: u32) {
+        let button = match code {
+            KEY_ESC | KEY_R | KEY_TAB => return self.release(),
+            KEY_ENTER | KEY_KEYPAD_ENTER => Button::Green,
+            KEY_DELETE | KEY_BACKSPACE => Button::Red,
+            KEY_UP => Button::Up,
+            KEY_DOWN => Button::Down,
+            KEY_LEFT => Button::Left,
+            KEY_RIGHT => Button::Right,
+            _ => return,
+        };
+        self.push(button);
+    }
+
+    pub fn beeper_wheel(&mut self, y: f64) {
+        self.belt.wheel += y;
+        while self.belt.wheel.abs() >= 1.0 {
+            let by = self.belt.wheel.signum();
+            self.belt.wheel -= by;
+            self.push(if by > 0.0 { Button::Down } else { Button::Up });
+        }
+    }
+
+    pub fn click_beeper(&mut self) {
+        let sight = self.lifted_beeper();
+        let at = sight.dot_at(self.cursor * self.view_size());
+        if let Some(button) = button_at(at) {
+            self.push(button);
+        } else if at.cmplt(Vec2::ZERO).any() || at.cmpgt(defenestrate_world::beeper::SIZE).any() {
+            self.release();
+        }
+    }
+
+    fn push(&mut self, button: Button) {
+        self.belt.pushed = Some((button, Instant::now()));
+        let choices = self.choices();
+        match self.belt.beeper.press(button, &choices) {
+            Pressed::Nothing => {}
+            Pressed::Deleted(id) => self.belt.close(id, Reason::Dismissed),
+            Pressed::Chose(id, choice) => self.act_on(id, choice),
+            Pressed::Done => self.release(),
+        }
+        self.stale = true;
+    }
+
+    /// What you can do about the message in front of you.
+    fn choices(&self) -> Vec<Choice> {
+        let Some(message) = self.belt.beeper.open_message() else {
+            return Vec::new();
+        };
+        let mut all = Vec::new();
+        if !message.over {
+            all.extend((0..message.actions.len()).map(Choice::App));
+        }
+        let window = self.sender_windows(message).first().copied();
+        match window.and_then(|id| self.window(id)) {
+            Some(window) if matches!(window.spot, Spot::Wall(_)) => {
+                all.extend([Choice::Go, Choice::Fetch]);
+            }
+            Some(window) => {
+                let item = match window.spot {
+                    Spot::Tablet => Item::Tablet,
+                    _ => Item::Window(window.id),
+                };
+                if self.hands.held() != item {
+                    all.push(Choice::Fetch);
+                }
+            }
+            None if !message.over && message.default.is_some() => all.push(Choice::Open),
+            None => {}
+        }
+        all
+    }
+
+    /// The windows that a message may come from, the likeliest first. Only the
+    /// best kind of evidence there is counts.
+    fn sender_windows(&self, message: &Message) -> Vec<Id> {
+        let Some(origin) = self.belt.origins.get(&message.id) else {
+            return Vec::new();
+        };
+        let whole = |w: &&AppWindow| !matches!(w.spot, Spot::Over(_)) && w.thrown.is_none();
+        let windows: Vec<&AppWindow> = self.windows.iter().filter(whole).collect();
+        let sorted = |mut found: Vec<&AppWindow>| -> Vec<Id> {
+            found.sort_by_key(|w| std::cmp::Reverse(w.used));
+            found.iter().map(|w| w.id).collect()
+        };
+        let which = |matches: &dyn Fn(&AppWindow) -> bool| {
+            let found = windows.iter().copied().filter(|w| matches(w)).collect();
+            sorted(found)
+        };
+        // Its own, or that of what started it: a terminal, say.
+        for pid in &origin.pids {
+            let found = which(&|w| w.pid == Some(*pid));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        // Or it started one that has. Its number may be another's once it ends.
+        if let Some(pid) = origin.pids.first().filter(|_| !message.over) {
+            let found = which(&|w| w.pid.is_some_and(|own| descends(own, *pid)));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+        let Some(entry) = &origin.entry else {
+            return Vec::new();
+        };
+        which(&|w| app_id(w).is_some_and(|id| id.eq_ignore_ascii_case(entry)))
+    }
+
+    fn act_on(&mut self, id: u32, choice: Choice) {
+        let Some(message) = self.belt.beeper.message(id).cloned() else {
+            return;
+        };
+        let windows = self.sender_windows(&message);
+        let key = match &choice {
+            Choice::App(index) => message.actions.get(*index).map(|a| a.key.as_str()),
+            _ => message.default.as_deref().map(|_| DEFAULT),
+        };
+        let key = key.filter(|_| !message.over);
+        let token = self.protocols.token();
+        if let (Some(key), Some(service)) = (key, &self.belt.line.service) {
+            service.invoke(id, key, &token);
+            if !message.resident {
+                self.belt.close(id, Reason::Dismissed);
+                self.belt.beeper.end(id);
+            }
+        }
+        self.release();
+        match (choice, windows.first()) {
+            (Choice::Go | Choice::Fetch, None) => {
+                self.protocols.forget(&token);
+                self.notice("That window is gone");
+            }
+            // The app may know better which one it is about.
+            (choice @ (Choice::Go | Choice::Fetch), Some(window))
+                if windows.len() > 1 && key.is_some() =>
+            {
+                self.belt.errand = Some(Errand {
+                    token,
+                    choice,
+                    window: *window,
+                    until: Instant::now() + PATIENCE,
+                });
+            }
+            (choice @ (Choice::Go | Choice::Fetch), Some(window)) => {
+                self.protocols.forget(&token);
+                self.see(*window, choice);
+            }
+            (Choice::App(_) | Choice::Open, _) => {
+                // If it opens a window, you asked for that.
+                let origin = self.belt.origins.get(&id);
+                match origin.and_then(|origin| origin.pids.first().copied()) {
+                    Some(pid) => self.expect(pid, token),
+                    None => self.protocols.forget(&token),
+                }
+            }
+        }
+    }
+
+    /// An app shows the token it got for a window you want to see. False if it
+    /// is about something else.
+    pub fn runs_errand(&mut self, token: &str, window: Id) -> bool {
+        let errand = self.belt.errand.take_if(|errand| errand.token == token);
+        let Some(errand) = errand else {
+            return false;
+        };
+        self.protocols.forget(&errand.token);
+        self.see(window, errand.choice);
+        true
+    }
+
+    /// Have this window in your hands, or go to it.
+    fn see(&mut self, id: Id, choice: Choice) {
+        if self.outside() || self.ending() || self.trip.is_some() || self.focus.on().is_some() {
+            // You have found something else to do.
+            return;
+        }
+        let Some(window) = self.window(id) else {
+            self.notice("That window is gone");
+            return;
+        };
+        let window = self.root(window);
+        let (id, room) = (window.id, window.room.clone());
+        match window.spot {
+            Spot::Tablet => self.take(Item::Tablet),
+            Spot::Wall(slot) if choice == Choice::Go => match look_in(&room) {
+                Ok(listing) => self.stand_before(Room::new(&listing), slot),
+                Err((why, _)) => self.notice(why),
+            },
+            _ => {
+                let here = self.room.path.clone();
+                let family: Vec<Id> = (self.windows.iter())
+                    .filter(|w| self.root(w).id == id)
+                    .map(|w| w.id)
+                    .collect();
+                for window in &mut self.windows {
+                    if family.contains(&window.id) {
+                        window.room = here.clone();
+                        window.changed = true;
+                        window.seen = true;
+                    }
+                }
+                self.hand_over(id);
+                self.close_ranks();
+            }
+        }
+    }
+
+    /// Be in `room`, in front of one of its spots.
+    fn stand_before(&mut self, room: Room, slot: usize) {
+        let place: Place = room.slots[slot % room.slots.len()];
+        let mut at = place.centre + place.normal() * LOOK;
+        at.y = EYE;
+        let mut landing = Camera {
+            at,
+            yaw: (-place.angle).rem_euclid(std::f32::consts::TAU),
+            pitch: 0.0,
+        };
+        landing.settle(&room);
+        let mut trip = Trip::towards(&self.camera, self.camera, room);
+        trip.landing = Some(landing);
+        self.trip = Some(Journey::Walk(trip));
+        self.stale = true;
+    }
+}
+
+/// How it looks.
+impl App {
+    fn beeper_space(&self) -> Space {
+        if self.ending() || self.asleep() || self.outside() {
+            return Space::None;
+        }
+        match self.focus.on() {
+            None => Space::Full,
+            Some(Subject::Beeper) => Space::None,
+            Some(Subject::Window(_)) => {
+                let view = self.view_size();
+                let dot = defenestrate_world::beeper::belt_dot(view);
+                let high = (ALL_LINES * dot + AIR) * 1280.0 / view.x;
+                let below = self.below_window().is_none_or(|(_, below)| below > high);
+                if below { Space::Beside } else { Space::Tight }
+            }
+            Some(_) => Space::Half,
+        }
+    }
+
+    fn beeper_level(&self) -> f32 {
+        // One beeper at a time.
+        if self.belt.up > 0.0 {
+            return HIDDEN;
+        }
+        self.belt.beeper.level(self.time(), self.beeper_space())
+    }
+
+    fn lifted_beeper(&self) -> Sight {
+        Sight::lifted(&self.camera, self.view_size(), self.belt.up)
+    }
+
+    /// Move it on by `dt` seconds.
+    pub fn work_beeper(&mut self, dt: f32) {
+        if let Some(errand) = (self.belt.errand).take_if(|e| Instant::now() >= e.until) {
+            self.protocols.forget(&errand.token);
+            self.see(errand.window, errand.choice);
+        }
+        let (now, open) = (self.time(), self.belt.beeper.is_open());
+        let to = self.beeper_level();
+        if to > HIDDEN {
+            self.belt.lines = self.belt.beeper.arrival();
+        }
+        // Out of the way faster if you are waiting for it.
+        let hurry = if open { 2.0 } else { 1.0 };
+        self.belt.level = towards(self.belt.level, to, dt * hurry);
+        if self.belt.level <= HIDDEN || self.belt.up > 0.0 {
+            let by = if open { dt } else { -dt } / LIFT;
+            self.belt.up = (self.belt.up + by).clamp(0.0, 1.0);
+            if open {
+                let (time, date) = (now_as("%H:%M"), now_as("%a %-d %b"));
+                let (choices, beeper) = (self.choices(), &self.belt.beeper);
+                self.belt.lines = beeper.page(&choices, &time, &date);
+            }
+        }
+        self.belt.pushed.take_if(|(_, at)| at.elapsed() > PUSH);
+        self.belt.lit = self.belt.beeper.light(now);
+    }
+
+    pub fn beeping(&self) -> bool {
+        let (belt, now) = (&self.belt, self.time());
+        let open = belt.beeper.is_open();
+        let lifting = if open { belt.up < 1.0 } else { belt.up > 0.0 };
+        let shown = open || belt.level > HIDDEN;
+        lifting
+            || belt.level != self.beeper_level()
+            || belt.pushed.is_some()
+            || belt.errand.is_some()
+            || (shown && belt.beeper.shaken(now).is_some())
+            || (shown && belt.lit != belt.beeper.light(now))
+    }
+
+    /// How far up captions go to stay clear of it, in pixels.
+    pub fn over_beeper(&self) -> f32 {
+        let dot = defenestrate_world::beeper::belt_dot(self.view_size());
+        (self.belt.level - TIP).max(0.0) * dot * 1.1
+    }
+
+    pub fn beeper_contents(&self, contents: &mut Contents) {
+        let belt = &self.belt;
+        let sight = if belt.up > 0.0 {
+            self.lifted_beeper()
+        } else if belt.level > HIDDEN {
+            let shaken = belt.beeper.shaken(self.time()).unwrap_or_default();
+            Sight::belt(&self.camera, self.view_size(), belt.level, shaken)
+        } else {
+            return;
+        };
+        let pushed = belt.pushed.map(|(button, _)| button);
+        draw::body(&mut contents.props, &sight, belt.lit, pushed);
+        let (from, size) = SCREEN;
+        let at = |x: f32, y: f32| sight.point(from + size * vec2(x, y), draw::ON_GLASS);
+        let quad = Quad {
+            centre: at(0.5, 0.5),
+            across: at(1.0, 0.5) - at(0.0, 0.5),
+            down: at(0.5, 1.0) - at(0.5, 0.0),
+        };
+        let lines = draw::Lines {
+            lines: belt.lines.clone(),
+            dot: sight.dot as u8,
+        };
+        contents.faces.push((quad, Face::Beeper(lines)));
+    }
+}

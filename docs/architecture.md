@@ -18,7 +18,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, what you hold and the bag it comes from, the Rolodex and which
-applications are installed, carrying and throwing windows, and where the trash can
+applications are installed, the messages in the beeper and what its screen says,
+carrying and throwing windows, and where the trash can
 and the copier stand. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
 
@@ -35,6 +36,10 @@ that changes files.
 - `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
 - `launcher.rs`: the Rolodex, and the cards that become windows
+- `beeper.rs`: the beeper, and finding the window a message came from
+- `notify.rs`: the notification service that apps talk to
+- `bus.rs`: the D-Bus session bus for apps in here
+- `sound.rs`: the beeps
 - `gun.rs`: the portal gun, and its portal
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
@@ -114,6 +119,40 @@ a moment, or be taken for the tablet's terminal. Activation does nothing else: n
 app can take the keyboard with it.
 
 Each app from a card gets a process group of its own, so that Q stops all of it.
+
+## The beeper
+
+`world/src/beeper.rs` has all its rules: what is kept, how long it stays up, how
+text is wrapped and what the buttons do. It knows no D-Bus.
+
+`bus.rs` runs a `dbus-daemon` for the apps in here, with its configuration in
+memory and its socket in `$XDG_RUNTIME_DIR`. `App::launch_in` gives apps its
+address. It ends with the program, however that ends. It starts no services on
+demand, since a second keyring or portal would fight with the desktop's over the
+same files. Without `dbus-daemon`, apps keep the bus they had and a warning says
+so.
+
+`notify.rs` answers there with `zbus`, on threads of its own, one call at a time.
+What comes in reaches the program over a channel, like any other event. Signals
+only go to the app that sent the message.
+
+The window a message came from is found by, in this order:
+
+1. the process that sent it, or the nearest above it that has a window: a
+   terminal, for `notify-send`. We look these up before we answer, as that ends
+   right after.
+2. a process that the sender started
+3. the app id, if that is the `desktop-entry` in the message
+
+If there are several, the app gets a second to say which, by showing the
+activation token that came with the action. After that it is the one you used
+last. This is the only way activation moves you, and only because you just asked.
+
+Its body and screen are drawn small and near, like the tablet, with each dot a
+whole number of pixels (`Sight`). `render/dots.rs` has the letters.
+
+A headless run gives apps no bus and makes no sound. The `notify` step stands in
+for an app. With `--bus own` a test gets a real bus, never the user's.
 
 ## Our own nested backend
 
@@ -222,4 +261,5 @@ moves the camera (`world/src/jump.rs`).
    shutting down and locking, of which the last three only pretend. A bag with
    the gun, a key and a tablet, where new windows go
 7. Applications: done. The Rolodex
-8. Later: a real session: monitors and input devices, a login entry, a NixOS module
+8. Notifications: done. The beeper
+9. Later: a real session: monitors and input devices, a login entry, a NixOS module

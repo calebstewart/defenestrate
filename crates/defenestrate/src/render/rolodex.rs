@@ -2,6 +2,7 @@
 //! can turn into a window and look the same on the way.
 
 use super::{
+    beeper,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder,
     mesh::{Colour, Mesh, rgb},
@@ -91,6 +92,8 @@ pub enum Face {
         look: Look,
         properties: Vec<(String, String)>,
     },
+    /// The beeper's screen.
+    Beeper(beeper::Lines),
 }
 
 impl Face {
@@ -280,6 +283,7 @@ impl Painter {
                 look,
                 properties,
             } => folder::spread(writer, name, *look, properties),
+            Face::Beeper(lines) => beeper::screen(writer, lines),
         }
     }
 

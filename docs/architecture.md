@@ -18,7 +18,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, workspaces and the rack with their guns, what you hold and the bag
-it comes from, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
+it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
@@ -33,7 +33,12 @@ that changes files.
 - `parcels.rs`: the files you have with you, the open folder, dropping one in the
   trash can, and the copier
 - `trash.rs`: the can in your arms or on the floor, and the papers from it
-- `disk.rs`: moving, copying and trashing. With `disk/trash.rs`, which reads the
+- `lens.rs`: the camera and the camcorder, what you see through them, and starting
+  and stopping a tape
+- `film.rs`: the thread that fills a tape, and `ffmpeg` at the end of it
+- `keepsakes.rs`: the photos and tapes you have with you, saving them, and throwing
+  them out
+- `disk.rs`: moving, copying, trashing and saving. With `disk/trash.rs`, which reads the
   trash, restores from it and deletes for good, the only code that changes files
 - `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
@@ -218,6 +223,40 @@ out on the porch:
     1.204 door-open    1.00
     1.790 door-shut    1.00
 
+## Photos and tapes
+
+`App::draw` is the only one that hands pictures to either, in the part that draws
+the room. The porch is drawn before that, and returns. `App::go_out` stops the tape
+before it changes anything else.
+
+A photo is one more picture of the same moment without anything in front of it,
+read back at once. It is kept at full size in memory, and made into a PNG on a
+thread of its own. What you see of it is a smaller texture (`Scene::keep`).
+
+A tape must not hold up the world:
+
+1. After the scene is drawn, and before the words and the crosshair, the picture is
+   copied to one as large as the video, with the lettering on it, and sent to one
+   of three buffers (`render/reel.rs`). If none is free, the tape does without.
+   A video keeps the size it started with. Later ones get black bars.
+2. A timer fetches those that have arrived, and offers them to the thread in
+   `film.rs`, which has a short queue. If that is full, again it does without.
+3. The thread runs 150 ms behind, by a clock of 30 pictures a second. For each it
+   takes the newest that is old enough, or the last one again. Where nothing moves
+   nothing is drawn, so that is most of them. A blink of the red dot asks for a new
+   picture twice a second.
+4. `ffmpeg` gets the pictures on one pipe and the sounds on another, each with a
+   thread that writes, as it reads them in no particular order. It writes H.264 and
+   AAC to the tape in pieces that can be played up to wherever it ends.
+
+The tape has the notes for the mixer too, with their times, and a mixer of its own
+that plays them by the clock of the video (`Soundtrack`). So it also has them
+without a sound server.
+
+It is a file without a name in `$XDG_CACHE_HOME/defenestrate`. If we stop, however
+suddenly, it is gone. To play one that is not saved, the opener gets a link to it
+under `/proc`, in `$XDG_RUNTIME_DIR`.
+
 ## Our own nested backend
 
 Smithay's winit backend drops relative mouse motion, which looking around
@@ -263,6 +302,7 @@ that may go wrong. It checks nothing first that could change afterwards:
 - **Copies** are written to a file without a name (`O_TMPFILE`), which gets one
   when it is complete. If we stop or crash before that, nothing is left. Disks
   without such files get a hidden `.part` file, which a crash can leave behind.
+- **Saving** a photo or a tape is a copy like that, under the first free name.
 - **A move to another disk** is a copy with everything that belongs to it, synced.
   The original goes only after that, and only if it did not change meanwhile.
 - **The trash** follows the freedesktop.org specification, also on other disks.

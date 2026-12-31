@@ -501,6 +501,14 @@ impl Beeper {
         }
     }
 
+    /// You see it again after you did not since then. What came meanwhile raises
+    /// it as if it came now.
+    pub fn seen_again(&mut self, since: Duration, now: Duration) {
+        if self.raised.is_some_and(|(_, last)| last >= since) {
+            self.raised = Some((now, now));
+        }
+    }
+
     fn is_up(&self, now: Duration, space: Space) -> bool {
         let stays = if space == Space::Tight {
             BRIEFLY
@@ -853,6 +861,17 @@ mod tests {
     }
 
     const FULL: Space = Space::Full;
+
+    #[test]
+    fn what_came_while_you_looked_elsewhere_comes_up_later() {
+        let mut beeper = with(1);
+        beeper.seen_again(secs(5), secs(20));
+        assert_eq!(beeper.level(secs(20), FULL), TIP, "that was before");
+        beeper.receive(message(2, "Dinner?"), secs(10), true);
+        assert_eq!(beeper.level(secs(20), FULL), TIP);
+        beeper.seen_again(secs(5), secs(20));
+        assert_eq!(beeper.level(secs(20), FULL), ALL_LINES);
+    }
 
     #[test]
     fn comes_up_and_leaves_its_tip_until_you_read_it() {

@@ -19,6 +19,7 @@ pub mod hands;
 pub mod home;
 pub mod hop;
 pub mod jump;
+pub mod lens;
 pub mod lift;
 pub mod machines;
 pub mod monitor;

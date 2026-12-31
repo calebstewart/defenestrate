@@ -38,6 +38,7 @@ Editorial Collection", and each one used here states CC0 1.0.
 | R20-19 | R20-19-Lift and Hang Up Telephone Receiver.wav | [Red_Library_Communications](https://archive.org/details/Red_Library_Communications) |
 | R17-26 | R17-26-Canvas Bag.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
 | SCIWeap | SCIWeap_1950s ray gun_CS_USC.wav | [SSE_Library_SCIFI](https://archive.org/details/SSE_Library_SCIFI) |
+| R19-49 | R19-49-Old Tape Recorder On and Off.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
 | R18-26 | R18-26-Open and Close Latches on Wooden Case.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
 | MECHSwtch | MECHSwtch_Footsteps; turning off several light switches_CS_USC.wav | [SSE_Library_MECHANICAL](https://archive.org/details/SSE_Library_MECHANICAL) |
 | R09-42 | R09-42-Unlocking a Door with Key Jingle.wav | [Red_Library_Doors](https://archive.org/details/Red_Library_Doors) |
@@ -49,6 +50,13 @@ From Wikimedia Commons, as stated on its pages on 2026-12-31:
 | --- | --- | --- | --- |
 | Ronflements | [Joseph Sardin - Ronflements.oga](https://commons.wikimedia.org/wiki/File:Joseph_Sardin_-_Ronflements.oga) | Joseph Sardin, [LaSonothèque](https://lasonotheque.org/ronflements-s0170.html) | CC0 1.0 |
 | Yawning | [Yawning twice.ogg](https://commons.wikimedia.org/wiki/File:Yawning_twice.ogg) | ezwa, pdsounds.org | Public domain, released by its author |
+
+## The shutter
+
+shutter.wav from [Camera Shutter Sound](https://archive.org/details/CameraShutterSound)
+on the Internet Archive, by "A Clock in the Kingdom": "recording of an Olympus E-1
+digital SLR shutter". That page states CC0 1.0, and adds "Feel free to use this
+recording in any way you want."
 
 ## The Wilhelm scream
 
@@ -129,3 +137,6 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `key-in.ogg` | R09-42 at 9.13 s for 0.2 s |
 | `bolt.ogg` | R09-42 at 11.68 s for 0.42 s |
 | `rattle.ogg` | G31-39 at 5.82 s for 0.55 s |
+| `shutter.ogg` | shutter.wav at 1.19 s for 0.2 s; R19-49 at 20 s for 1.1 s, sped up by 1.3, after 0.22 s |
+| `tape-start.ogg` | R19-49 at 14.98 s for 0.5 s; made for this: a beep, after 0.47 s |
+| `tape-stop.ogg` | R19-49 at 74.6 s for 0.3 s; made for this: two beeps, after 0.3 s and 0.48 s |

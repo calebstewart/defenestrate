@@ -87,8 +87,9 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30.
 
 You have four things with you from the start: the portal gun, a key, a tablet
-and a Rolodex. Any number of windows and files can join them, and the guns from
-the rack at home.
+and a Rolodex. Any number of windows, files, photos and tapes can join them, and
+the guns from the rack at home, and the camera and the camcorder from the dresser
+below it.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
@@ -98,11 +99,14 @@ the rack at home.
 | Rolodex | Touches the room | Opens it to find an app |
 | Window | Hangs it up, or throws it out of the real window | Nothing |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
+| Camera, camcorder | Touches the room | Raises it to your eye |
+| Photo, tape | Saves it in the cabinet, or throws it out of the real window; else touches the room | Holds the photo up, or plays the tape |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the key, the tablet,
-  the Rolodex, and the windows and files.
+  the Rolodex, the camera and the camcorder, and the windows, files, photos and
+  tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
   top. Click something, or press its number, and you look up with it in your
@@ -112,12 +116,13 @@ the rack at home.
   somewhere else. Things can be buried, and nothing promises that one jiggle is
   enough. Numbers and the wheel also reach what you cannot see.
 - **Numbers** always mean the same thing: 1 to 5 are the guns from the rack, 6
-  the gun that leads home, 7 the key, 8 the tablet and 9 the Rolodex. Windows and
-  files have none. While you walk, 1 to 5 draw those guns without the bag.
+  the gun that leads home, 7 the key, 8 the tablet and 9 the Rolodex. Nothing else
+  has one. While you walk, 1 to 5 draw those guns without the bag.
 - Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
-  and the rest. Only a window in your hands changes that, the trash can, and a
-  file at the three places that take one.
+  and the rest. Only a window in your hands changes that, the trash can, whatever
+  you hold up to your eye, and a file, a photo or a tape at the places that take
+  one.
 - **The key** leaves you two seconds to think again, like the one on the hook at
   home. That one is a spare and always hangs there.
 - **A window you hold** goes into the bag when you switch. You hold one at a
@@ -296,8 +301,9 @@ shut down.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
 - **The desk** stands opposite, with a chair and
-  [a computer that takes a window](#the-desk-computer). The dresser beside it does
-  nothing yet.
+  [a computer that takes a window](#the-desk-computer).
+- **The dresser** beside it has [a camera and a camcorder](#the-camera-and-the-camcorder)
+  on it.
 - **The rack** over the dresser holds the guns that lead to
   [workspaces](#workspaces).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
@@ -442,6 +448,58 @@ Chosen from a fourth mock-up, on 2026-12-30.
 Not chosen: a giant plug to pull out of the wall, which promises a power cut
 when this must wait for unsaved work; jumping from every room, since those are
 where you throw things out; and a sign over the bed, seen only by lying down.
+
+### The camera and the camcorder
+
+Chosen from a mock-up on 2026-12-31.
+
+Both stand on the dresser at home, below the rack, and stay there if you want
+neither. Click one to take it, and its empty place to put it back, also out of
+your bag. They are back there each time you start.
+
+- **Right-click** raises the one you hold to your eye, and lowers it again. Esc,
+  the release key and everything else you turn to lower it too. You can walk, look
+  around and go through doors with it raised, but not click anything in the room.
+- **The camera** takes a picture with a click. The shutter clacks, the finder is
+  black for a moment, and the motor pushes a photo out into your bag. It comes up
+  over three seconds. You see bright lines in the finder, which are not on the
+  photo.
+- **The camcorder** starts a tape with a click, and stops it with the next. It
+  shows what old ones did: a red dot that blinks, REC, SP, a counter, a battery,
+  the time and the date. That is in the video too. Before the tape runs it says
+  STBY. The battery loses a bar every half hour and never runs out.
+- **What they see** is the world: with the camera or the camcorder at your eye not
+  your hands, your bag or the beeper, and never the crosshair or the words at the
+  bottom.
+- **A tape goes on** when you lower the camcorder or put it in your bag, and films
+  what you see. A red dot and a counter at the top left of the screen remind you,
+  and are not in the video. It stops when you click again, put the camcorder back
+  on the dresser, or go out on the porch, and by itself when the disk is almost
+  full. It drops into your bag, wound up.
+- **On the porch** nothing is filmed. The last picture is from before you left. If
+  you turn back it does not go on by itself, and says so.
+- A tape has the sounds of the world, and none of your apps or your microphone.
+
+Photos and tapes are yours only for now:
+
+| With one in your hands | Result |
+| --- | --- |
+| Click a cabinet | It becomes a file there, and the next one comes to your hands |
+| Click the real window, or press Q | It is gone |
+| Click the trash can or the copier | Nothing: those are for files |
+| Log out | It is gone. The front door says how many are not saved |
+
+- The files are called `Photo 2026-12-31 14.17.05.png` and
+  `Tape 2026-12-31 14.17.05.mp4`. Where that is taken they become `(copy)`.
+- A photo is saved as you saw it, at full size and without its white edge.
+- If one cannot be saved, that is said in words and it stays with you.
+- Workspaces have no cabinet. Take it to a room that has.
+
+Not chosen: saving everything to Pictures and Videos, which fills them up unasked;
+number keys, which mean the same thing for everyone; a video that looks worn,
+which nobody can undo; stopping the tape as you lower the camcorder, when you need
+your hands to show something; and asking before you throw one out, or before
+logging out.
 
 ### The filing cabinet
 
@@ -674,7 +732,9 @@ recordings, and a few made for this.
 | Anything that flies out of the window | A whoosh, and a far-off crash two seconds later |
 | The bag | Canvas, and a thump for what falls in |
 | The portal gun | A ray gun of the fifties, or a sputter if there is no room |
-| The rack at home | Wood as you take a gun, and its hook as you put it back |
+| The rack and the dresser at home | Wood as you take something, and a hook as you put it back |
+| The camera | A shutter, and the motor that pushes the photo out |
+| The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, a window going on the desk computer, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |

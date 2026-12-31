@@ -6,6 +6,7 @@ use crate::{
     camera::{Camera, HALF_WIDTH},
     gun::Gun,
     hands::{Item, basis},
+    lens::{Lens, Pose},
     room::Quad,
 };
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
@@ -88,6 +89,7 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
     match item {
         Item::Window(_) => (window * (0.42 / window.x).min(0.28 / window.y), None),
         Item::File(_) => (FOLDER * 0.264, None),
+        Item::Keepsake(_) => (window * 0.24 / window.x, None),
         Item::Tablet => (vec2(0.37, 0.2355), None),
         Item::Gun(Gun::Home) => (vec2(0.36, 0.2455), Some(0.14)),
         // Smaller, or all of them would bury everything.
@@ -96,6 +98,14 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
             (vec2(0.26, 0.1773), Some(height))
         }
         Item::Rolodex => (vec2(0.25, 0.21), Some(0.18)),
+        Item::Lens(lens) => {
+            let (wide, height) = match lens {
+                Lens::Camera => (0.2, 0.16),
+                Lens::Camcorder => (0.27, 0.2),
+            };
+            let shape = Pose::shape(lens);
+            (shape * wide / shape.x, Some(height))
+        }
         Item::Key => (vec2(0.34, 0.103), Some(0.22)),
     }
 }
@@ -433,7 +443,7 @@ mod tests {
             _ => Vec2::ONE,
         };
         let windows: Vec<_> = ids.iter().map(|id| Item::Window(*id)).collect();
-        let items = items(&[], &windows)
+        let items = items(&[], &[], &windows)
             .into_iter()
             .map(|item| (item, shape(item)));
         Bag::open(

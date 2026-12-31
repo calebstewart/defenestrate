@@ -7,10 +7,12 @@ pub mod folder;
 pub mod gun;
 pub mod hands;
 pub mod home;
+pub mod lens;
 pub mod lift;
 pub mod mesh;
 mod outdoors;
 pub mod porch;
+pub mod reel;
 pub mod rolodex;
 pub mod surface;
 pub mod text;
@@ -24,8 +26,9 @@ use defenestrate_world::{
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
 use mesh::{Colour, Mesh, Vertex, rgb};
+use reel::Reel;
 use rolodex::{Face, Painter};
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use text::{Text, Writer};
 
 const SAMPLES: i32 = 4;
@@ -67,10 +70,12 @@ void main() {
 const WINDOW_FRAGMENT: &str = "#version 300 es
 precision mediump float;
 uniform sampler2D image;
+uniform float shown;
 in highp vec2 uv;
 out vec4 colour;
 void main() {
-    colour = texture(image, uv, -0.35);
+    // A photo that is still coming up starts out dark and green.
+    colour = mix(vec4(0.14, 0.15, 0.12, 1.0), texture(image, uv, -0.35), shown);
     // Or what is behind the corners of a folder would not show there.
     if (colour.a < 0.01) discard;
 }";
@@ -164,6 +169,30 @@ pub struct Leaf {
     pub framed: bool,
 }
 
+/// The picture on a photo.
+pub struct Print {
+    pub quad: Quad,
+    pub texture: glow::Texture,
+    /// How far it has come up, from 0 to 1.
+    pub shown: f32,
+}
+
+/// Textures nobody needs any more. They can only go while drawing.
+type Scraps = Rc<RefCell<Vec<glow::Texture>>>;
+
+/// A picture that was kept, for as long as this is.
+pub struct Kept {
+    pub texture: glow::Texture,
+    pub shape: Vec2,
+    scraps: Scraps,
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        self.scraps.borrow_mut().push(self.texture);
+    }
+}
+
 /// A label in the world, or on the screen.
 pub struct Sign {
     pub text: Text,
@@ -209,6 +238,7 @@ pub struct Contents {
     pub panes: Vec<Pane>,
     /// The farthest first.
     pub leaves: Vec<Leaf>,
+    pub prints: Vec<Print>,
     pub signs: Vec<Sign>,
     /// Cards, and where they are.
     pub faces: Vec<(Quad, Face)>,
@@ -221,6 +251,8 @@ pub struct Contents {
     pub screen: Option<Screen>,
     /// On the screen, in pixels from its top left.
     pub captions: Vec<Sign>,
+    /// The same for shapes, below the captions. The camcorder sees none of this.
+    pub overlay: Mesh,
     pub pointer: Option<Vec2>,
     /// The room goes dark, but for what is lit in it.
     pub night: Option<Night>,
@@ -275,6 +307,7 @@ pub struct Scene {
     /// For quads made in the vertex shader, which read no buffer.
     empty: glow::VertexArray,
     target: Option<Target>,
+    scraps: Scraps,
 }
 
 struct Buffer {
@@ -421,6 +454,7 @@ impl Scene {
                 moving: Buffer::new(gl)?,
                 empty: gl.create_vertex_array().map_err(gl_err)?,
                 target: None,
+                scraps: Scraps::default(),
             })
         }
     }
@@ -435,9 +469,13 @@ impl Scene {
         size: (i32, i32),
         camera: &Camera,
         contents: &Contents,
+        film: Option<&mut Reel>,
     ) -> Result<()> {
         let Contents { panes, .. } = contents;
         unsafe {
+            for texture in self.scraps.borrow_mut().drain(..) {
+                gl.delete_texture(texture);
+            }
             self.write_labels(gl, contents)?;
             self.paint_faces(gl, contents)?;
             if self.target.as_ref().is_none_or(|t| t.size != size) {
@@ -523,6 +561,7 @@ impl Scene {
             self.draw_windows(gl, &view, faces);
             let leaves = contents.leaves.iter().map(|l| (l.quad, l.texture));
             self.draw_windows(gl, &view, leaves);
+            self.draw_prints(gl, &view, &contents.prints);
 
             gl.disable(glow::DEPTH_TEST);
             let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
@@ -540,6 +579,18 @@ impl Scene {
                 self.set_view(gl, &flat, false);
                 self.moving
                     .upload(gl, &iris(view_size, open), glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
+            if let Some(reel) = film
+                && reel.ready()
+            {
+                self.film(gl, reel);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(draw));
+                gl.viewport(0, 0, size.0, size.1);
+            }
+            if !contents.overlay.vertices.is_empty() {
+                self.set_view(gl, &flat, false);
+                self.moving.upload(gl, &contents.overlay, glow::STREAM_DRAW);
                 self.moving.draw(gl);
             }
             self.draw_labels(gl, &flat, &contents.captions);
@@ -561,6 +612,29 @@ impl Scene {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
         Ok(())
+    }
+
+    /// Give the camcorder what is drawn so far, with its lettering on it.
+    unsafe fn film(&mut self, gl: &glow::Context, reel: &mut Reel) {
+        let Some(target) = &self.target else {
+            return;
+        };
+        let (w, h) = reel.size;
+        unsafe {
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.draw));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target.done));
+            blit(gl, target.size);
+            reel.expose(gl, target.done, target.size);
+            let size = vec2(w as f32, h as f32);
+            let mut mesh = Mesh::default();
+            lens::lettering(&mut mesh, size, &reel.says);
+            // Its rows come from the top.
+            let flat = Mat4::orthographic_rh_gl(0.0, size.x, 0.0, size.y, -1.0, 1.0);
+            self.set_view(gl, &flat, false);
+            self.moving.upload(gl, &mesh, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+            reel.send(gl);
+        }
     }
 
     /// The whole picture in one colour, more or less.
@@ -689,6 +763,7 @@ impl Scene {
             let uniform = |name| gl.get_uniform_location(self.window, name);
             gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
             gl.uniform_1_i32(uniform("image").as_ref(), 0);
+            gl.uniform_1_f32(uniform("shown").as_ref(), 1.0);
             let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
             // Wayland's colours come already multiplied by their alpha.
             let blend = |source| {
@@ -739,6 +814,75 @@ impl Scene {
         }
     }
 
+    unsafe fn draw_prints(&self, gl: &glow::Context, view: &Mat4, prints: &[Print]) {
+        for print in prints {
+            unsafe {
+                gl.use_program(Some(self.window));
+                gl.bind_vertex_array(Some(self.empty));
+                gl.active_texture(glow::TEXTURE0);
+                let uniform = |name| gl.get_uniform_location(self.window, name);
+                let view = view.to_cols_array();
+                gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view);
+                gl.uniform_1_i32(uniform("image").as_ref(), 0);
+                gl.uniform_1_f32(uniform("shown").as_ref(), print.shown);
+                gl.bind_texture(glow::TEXTURE_2D, Some(print.texture));
+                let quad = &print.quad;
+                for (name, v) in [
+                    ("corner", quad.centre - (quad.across + quad.down) / 2.0),
+                    ("across", quad.across),
+                    ("down", quad.down),
+                ] {
+                    gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
+                }
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
+        }
+    }
+
+    /// A texture of the finished picture, not much larger than you will see it.
+    pub fn keep(&self, gl: &glow::Context) -> Result<Kept> {
+        const WIDEST: f32 = 1600.0;
+        let target = self.target.as_ref().context("nothing drawn yet")?;
+        let (w, h) = target.size;
+        let by = (WIDEST / w as f32).min(1.0);
+        let small = |side: i32| ((side as f32 * by) as i32).max(1);
+        let (sw, sh) = (small(w), small(h));
+        unsafe {
+            let texture = gl.create_texture().map_err(gl_err)?;
+            let kept = Kept {
+                texture,
+                shape: vec2(w as f32, h as f32),
+                scraps: self.scraps.clone(),
+            };
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_storage_2d(
+                glow::TEXTURE_2D,
+                (sw.max(sh) as u32).ilog2() as i32 + 1,
+                glow::RGBA8,
+                sw,
+                sh,
+            );
+            let framebuffer = gl.create_framebuffer().map_err(gl_err)?;
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(framebuffer));
+            gl.framebuffer_texture_2d(
+                glow::DRAW_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
+            // Upside down, as textures start at the top here.
+            let (colours, soft) = (glow::COLOR_BUFFER_BIT, glow::LINEAR);
+            gl.blit_framebuffer(0, 0, w, h, 0, sh, sw, 0, colours, soft);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.delete_framebuffer(framebuffer);
+            surface::smooth(gl);
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            Ok(kept)
+        }
+    }
+
     /// Copy the finished picture to the framebuffer now bound for drawing.
     pub fn present(&self, gl: &glow::Context) {
         if let Some(target) = &self.target {
@@ -750,7 +894,7 @@ impl Scene {
         }
     }
 
-    /// The finished picture as RGBA rows, from the top.
+    /// The finished picture as RGBA rows, from the bottom.
     pub fn read(&self, gl: &glow::Context) -> Option<(u32, u32, Vec<u8>)> {
         let target = self.target.as_ref()?;
         let (w, h) = target.size;
@@ -768,9 +912,22 @@ impl Scene {
             );
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
         }
-        let flipped = rows.chunks((w * 4) as usize).rev().flatten().copied();
-        Some((w as u32, h as u32, flipped.collect()))
+        Some((w as u32, h as u32, rows))
     }
+}
+
+/// A PNG of what `Scene::read` gives.
+pub fn png(w: u32, h: u32, rows: &[u8]) -> Result<Vec<u8>> {
+    let mut from_top = Vec::with_capacity(rows.len());
+    for row in rows.chunks_exact(w as usize * 4).rev() {
+        from_top.extend_from_slice(row);
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, w, h);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&from_top)?;
+    Ok(file)
 }
 
 /// A texture of these pixels, with mipmaps.

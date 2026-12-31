@@ -1,7 +1,11 @@
-//! Moving, copying and trashing files, and in `disk/trash.rs` restoring and
+//! Moving, copying, trashing and saving files, and in `disk/trash.rs` restoring and
 //! deleting what is in the trash. **Nothing else in this repo changes the user's
 //! files**, and this only does when they drop one somewhere, restore one, or
 //! throw trash out of the window.
+//!
+//! A photo or a tape dropped into a cabinet becomes a new file there. Until then a
+//! photo is only in memory, and a tape a file in the cache directory that has no
+//! name.
 //!
 //! - It never overwrites: the kernel is asked to put a file under a name only if
 //!   that is free, instead of looking first and writing then.
@@ -393,8 +397,13 @@ fn copy_into(file: &Original, dir: &Path, control: &Control) -> Outcome<PathBuf>
         return Err(Trouble::Changed);
     }
     control.go_on()?;
+    publish_new(&draft, dir, file.name())
+}
+
+/// Give it this name, or that of the first copy there is none of.
+fn publish_new(draft: &Draft, dir: &Path, name: &OsStr) -> Outcome<PathBuf> {
     for n in 0..NAMES {
-        let to = dir.join(copy_name(file.name(), n));
+        let to = dir.join(copy_name(name, n));
         match draft.publish(&to) {
             Err(Trouble::Taken) => {}
             result => return result.map(|()| to),
@@ -570,6 +579,96 @@ impl Drop for Draft {
     }
 }
 
+/// What is to be a new file.
+pub enum Source {
+    /// Something that makes it, which may take a while.
+    Bytes(Box<dyn FnOnce() -> io::Result<Vec<u8>> + Send>),
+    /// All that is in an open file.
+    File(Arc<File>),
+}
+
+/// A new file in this directory, by this name or one like a copy's.
+fn save(source: Source, dir: &Path, name: &OsStr, control: &Control) -> Outcome<PathBuf> {
+    control.go_on()?;
+    let draft = Draft::new(dir, 0o666)?;
+    match source {
+        Source::Bytes(make) => {
+            let bytes = make()?;
+            control.go_on()?;
+            draft.file().write_all(&bytes)?;
+        }
+        // Opened again, as whoever wrote it left off at its end.
+        Source::File(file) => {
+            let again = File::open(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+            pour(&again, draft.file(), control)?;
+        }
+    }
+    draft.file().sync_all()?;
+    control.go_on()?;
+    publish_new(&draft, dir, name)
+}
+
+/// Where a tape is as long as nobody saved it.
+fn cache() -> Option<PathBuf> {
+    let set = env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
+    let cache = set.filter(|dir| dir.is_absolute());
+    let cache = cache.or_else(|| Some(env::home_dir()?.join(".cache")))?;
+    Some(cache.join("defenestrate"))
+}
+
+/// A file that no directory knows, for you to read and write. It goes when
+/// nobody has it open any more, however suddenly we stop.
+pub fn nameless() -> io::Result<File> {
+    let dir = cache().ok_or(io::ErrorKind::NotFound)?;
+    fs::create_dir_all(&dir)?;
+    nameless_in(&dir, OFlags::TMPFILE)
+}
+
+fn nameless_in(dir: &Path, how: OFlags) -> io::Result<File> {
+    let flags = how | OFlags::RDWR | OFlags::CLOEXEC;
+    match open(dir, flags, Mode::from_raw_mode(0o600)) {
+        Err(Errno::OPNOTSUPP | Errno::ISDIR | Errno::INVAL | Errno::NOSYS) => {}
+        result => return Ok(result?.into()),
+    }
+    // It has a name after all, but only for a moment.
+    for n in 0..NAMES {
+        let path = dir.join(format!("tape-{}-{n}", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true).mode(0o600);
+        match options.open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            result => {
+                let file = result?;
+                fs::remove_file(&path)?;
+                return Ok(file);
+            }
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// A way for other programs to open a file that has no name, as long as this is
+/// there and the file is open.
+pub struct Link {
+    pub path: PathBuf,
+}
+
+impl Link {
+    pub fn new(file: &File, extension: &str) -> io::Result<Link> {
+        let dir = env::var_os("XDG_RUNTIME_DIR").ok_or(io::ErrorKind::NotFound)?;
+        let (us, number) = (std::process::id(), file.as_raw_fd());
+        let path = Path::new(&dir).join(format!("defenestrate-{us}-{number}.{extension}"));
+        symlink(format!("/proc/{us}/fd/{number}"), &path)?;
+        Ok(Link { path })
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 /// Move a file to the trash that file managers show, as
 /// <https://specifications.freedesktop.org/trash-spec/> says.
 fn trash(file: &Original, home: Option<&Path>) -> Outcome<PathBuf> {
@@ -732,12 +831,20 @@ pub enum Report {
         kept: Vec<(trash::Key, Trouble)>,
     },
     Restored(trash::Key, Outcome<PathBuf>),
+    /// The keepsake with this number is a file now, or not.
+    Saved(u32, Outcome<PathBuf>),
 }
 
 enum Work {
     File(u32, Original, Job),
     Erase(Vec<trash::Thing>),
     Restore(Box<trash::Thing>),
+    Save {
+        id: u32,
+        source: Source,
+        dir: PathBuf,
+        name: OsString,
+    },
 }
 
 struct Task {
@@ -766,6 +873,16 @@ fn work_on(task: Task, may_erase: bool) -> Report {
             };
             tracing::info!("deleted {} of {all} from the trash", all - kept.len());
             Report::Erased { all, kept }
+        }
+        Work::Save {
+            id,
+            source,
+            dir,
+            name,
+        } => {
+            let result = save(source, &dir, &name, &task.control);
+            tracing::info!("saving {} in {}: {result:?}", name.display(), dir.display());
+            Report::Saved(id, result)
         }
         Work::Restore(thing) => {
             let result = if may_erase {
@@ -817,6 +934,16 @@ impl Worker {
         self.add(Work::Restore(Box::new(thing)));
     }
 
+    /// Make a new file of this in that directory.
+    pub fn save(&mut self, id: u32, source: Source, dir: PathBuf, name: OsString) -> Arc<Control> {
+        self.add(Work::Save {
+            id,
+            source,
+            dir,
+            name,
+        })
+    }
+
     fn add(&mut self, work: Work) -> Arc<Control> {
         let control = Arc::new(Control::default());
         self.controls.retain(|control| control.strong_count() > 0);
@@ -849,6 +976,56 @@ impl Drop for Worker {
 mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, process::Command, sync::mpsc::channel};
+
+    fn bytes(text: &'static [u8]) -> Source {
+        Source::Bytes(Box::new(|| Ok(text.to_vec())))
+    }
+
+    fn save_as(source: Source, dir: &Path, name: &str) -> Outcome<PathBuf> {
+        save(source, dir, OsStr::new(name), &Control::default())
+    }
+
+    #[test]
+    fn saving_never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("Photo 1.png");
+        fs::write(&old, "old").unwrap();
+        let new = save_as(bytes(b"new"), dir.path(), "Photo 1.png").unwrap();
+        assert_eq!(new, dir.path().join("Photo 1 (copy).png"));
+        let third = save_as(bytes(b"third"), dir.path(), "Photo 1.png").unwrap();
+        assert_eq!(third, dir.path().join("Photo 1 (copy 2).png"));
+        assert_eq!(fs::read(old).unwrap(), b"old");
+        assert_eq!(fs::read(new).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_tape_has_no_name_until_it_is_saved_whole() {
+        let cache = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The second way is for disks that cannot do the first.
+        for how in [OFlags::TMPFILE, OFlags::DIRECTORY] {
+            let mut file = nameless_in(cache.path(), how).unwrap();
+            assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+            file.write_all(b"all of it").unwrap();
+            let saved = save_as(Source::File(Arc::new(file)), dir.path(), "Tape.mp4");
+            assert_eq!(fs::read(saved.unwrap()).unwrap(), b"all of it");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_saved_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken = Source::Bytes(Box::new(|| Err(io::ErrorKind::InvalidData.into())));
+        assert!(save_as(broken, dir.path(), "a").is_err());
+        let control = Control::default();
+        control.stop();
+        let stopped = save(bytes(b"x"), dir.path(), OsStr::new("a"), &control);
+        assert!(matches!(stopped, Err(Trouble::Stopped)));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+        let gone = save_as(bytes(b"x"), &dir.path().join("gone"), "a");
+        assert!(matches!(gone, Err(Trouble::Io(_))));
+    }
 
     /// Two directories, and in the first a file.
     struct Desk {

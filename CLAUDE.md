@@ -37,6 +37,8 @@ tests that need one.
   They never overwrite. They delete for good only what is in the trash, when the
   user shakes the can out of the window or chooses "Delete forever", and the
   original of a move to another disk, once its copy is complete.
+- A photo or a tape dropped into a cabinet becomes a new file there. Until then it
+  is in memory, or a file without a name in the cache directory.
 - Tests that reach the disk use temporary directories and their own
   `XDG_DATA_HOME`, and never look for trashes on real disks. A headless run sees
   only your home's trash and deletes nothing for good, unless `--mounts FILE`

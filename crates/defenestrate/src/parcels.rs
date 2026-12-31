@@ -4,7 +4,7 @@
 
 use crate::{
     app::{Aimed, App, Subject},
-    disk::{Control, Job, Original, Report, Trouble, Worker, trash::Thing},
+    disk::{Control, Job, Original, Report, Source, Trouble, Worker, trash::Thing},
     files::pretty,
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
@@ -110,6 +110,7 @@ impl Parcels {
                     Report::File(id, result) => app.carried_out(id, result),
                     Report::Erased { all, kept } => app.erased(all, kept),
                     Report::Restored(key, result) => app.restored(&key, result),
+                    Report::Saved(id, result) => app.saved(id, result),
                 }
             })
             .map_err(|e| anyhow::anyhow!("event loop: {e}"))?;
@@ -138,6 +139,11 @@ impl Parcels {
     /// Put this back where it was before it was trashed.
     pub fn restore(&mut self, thing: Thing) {
         self.worker.restore(thing);
+    }
+
+    /// Make a new file of a keepsake.
+    pub fn save(&mut self, id: u32, what: Source, dir: PathBuf, name: OsString) -> Arc<Control> {
+        self.worker.save(id, what, dir, name)
     }
 
     fn get(&self, id: u32) -> Option<&Parcel> {
@@ -507,20 +513,18 @@ impl App {
     }
 
     /// What happened to your files while you were on the porch.
-    pub fn tell_files(&mut self) {
-        match self.parcels.untold.take() {
-            Some((text, 1)) => self.notice(text),
-            Some((text, count)) => {
-                self.notice(format!("{text}, and {} more were dealt with", count - 1));
-            }
-            None => {}
-        }
+    pub fn untold(&mut self) -> Option<String> {
+        let (text, count) = self.parcels.untold.take()?;
+        Some(match count {
+            1 => text,
+            n => format!("{text}, and {} more were dealt with", n - 1),
+        })
     }
 
     /// What keeps you from logging out, if a file does.
     pub fn unfinished(&self) -> Option<String> {
         let Some(parcel) = self.parcels.busy() else {
-            return self.trash.unfinished();
+            return self.unsaved_yet().or_else(|| self.trash.unfinished());
         };
         let to = match &parcel.work.as_ref()?.job {
             Job::Move(dir) | Job::Copy(dir) => pretty(dir),
@@ -554,6 +558,12 @@ impl App {
     fn trash_goal(&self) -> Goal {
         let can = self.room.trash();
         can.map_or(Goal::Away, |can| Goal::Into(can.top() - Vec3::Y * 0.27))
+    }
+
+    /// Open the drawer for something, and say where that goes.
+    pub fn drop_in_drawer(&mut self) -> Goal {
+        self.parcels.dropped = Some(0.0);
+        self.drawer_goal()
     }
 
     fn drawer_goal(&self) -> Goal {

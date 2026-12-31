@@ -2,7 +2,7 @@
 //! seeing what a change looks like.
 
 use super::Event;
-use crate::{app::App, files::called};
+use crate::{app::App, files::called, render::png};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     beeper::{Message, Urgency},
@@ -16,8 +16,6 @@ use smithay::{
     reexports::calloop::EventLoop,
 };
 use std::{
-    fs::File,
-    io::BufWriter,
     path::{Path, PathBuf},
     str::FromStr,
     time::{Duration, Instant},
@@ -342,13 +340,8 @@ pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Re
 
 fn save(app: &mut App, path: &Path) -> Result<()> {
     let gl = app.renderer.with_context(std::sync::Arc::clone)?;
-    let (w, h, rgba) = app.scene.read(&gl).context("nothing drawn yet")?;
-    let file = File::create(path).with_context(|| format!("writing {}", path.display()))?;
-    let mut encoder = png::Encoder::new(BufWriter::new(file), w, h);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    encoder.write_header()?.write_image_data(&rgba)?;
-    Ok(())
+    let (w, h, rows) = app.scene.read(&gl).context("nothing drawn yet")?;
+    std::fs::write(path, png(w, h, &rows)?).with_context(|| format!("writing {}", path.display()))
 }
 
 #[cfg(test)]

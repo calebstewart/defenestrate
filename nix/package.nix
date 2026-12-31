@@ -4,6 +4,7 @@
   pkg-config,
   makeWrapper,
   dbus,
+  ffmpeg-headless,
   foot,
   dejavu_fonts,
   makeFontsConf,
@@ -76,13 +77,14 @@ let
 
     # tests/headless.rs draws with Mesa's software renderer and types into a real
     # terminal, neither of which the sandbox has by default. dbus has the bus for
-    # notifications, and util-linux has setsid.
+    # notifications, ffmpeg makes the tapes, and util-linux has setsid.
     tests = craneLib.cargoTest (
       checked
       // {
         cargoTestExtraArgs = "--workspace";
         nativeCheckInputs = [
           dbus
+          ffmpeg-headless
           foot
           util-linux
         ];
@@ -108,11 +110,13 @@ craneLib.buildPackage (
     doCheck = false;
 
     # foot is the terminal of last resort, after $TERMINAL and Alacritty.
-    # xdg-utils opens files from the cabinet, and dbus carries notifications.
+    # xdg-utils opens files from the cabinet, dbus carries notifications, and
+    # ffmpeg makes the camcorder's tapes.
     postFixup = ''
       wrapProgram $out/bin/defenestrate --suffix PATH : ${
         lib.makeBinPath [
           dbus
+          ffmpeg-headless
           foot
           xdg-utils
         ]

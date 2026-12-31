@@ -7,11 +7,14 @@ mod bus;
 mod desk;
 mod disk;
 mod files;
+mod film;
 mod gun;
 mod hands;
 mod home;
 mod input;
+mod keepsakes;
 mod launcher;
+mod lens;
 mod lift;
 mod lock;
 mod luggage;
@@ -75,6 +78,11 @@ use std::{
 /// Tab looks in your bag, where new windows go and the Rolodex opens every other
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
 /// beeper on your belt, where notifications come in.
+///
+/// A camera and a camcorder stand on the dresser at home. Click one to take it.
+/// Right-click raises and lowers it, and a click takes a picture, or starts and
+/// stops a tape. Click a cabinet with the photo or the tape to save it there, or
+/// the window to throw it out. What you do not save is gone when you log out.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -208,7 +216,8 @@ fn main() -> Result<()> {
         None => Mounts::System,
     };
     let heard = !args.no_sound && !args.headless;
-    let sounds = Sounds::new(heard, !args.no_beep, args.sound_log.as_deref())?;
+    let mut sounds = Sounds::new(heard, !args.no_beep, args.sound_log.as_deref())?;
+    sounds.silent = args.no_sound;
     let setup = Setup {
         mounts,
         may_erase,
@@ -335,6 +344,7 @@ fn start(
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
     let trash = trash::Trash::new(events.handle(), setup.mounts)?;
+    let optics = lens::Optics::new(events.handle())?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
     let belt = beeper::Belt::new(line, events.handle());
     let room = setup.room;
@@ -382,6 +392,8 @@ fn start(
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
         parcels,
+        keepsakes: keepsakes::Keepsakes::default(),
+        optics,
         trash,
         belt,
         flights: Vec::new(),

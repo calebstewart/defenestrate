@@ -172,6 +172,9 @@ impl App {
     }
 
     fn go_out(&mut self, stage: Stage) {
+        // Before anything of the porch is there to be filmed or heard.
+        self.stop_tape(true);
+        self.lower();
         self.sounds.hush();
         self.dismiss_menus();
         self.porch = Porch {
@@ -200,11 +203,12 @@ impl App {
             keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
             self.point();
         }
-        self.tell_files();
+        let told = self.untold();
         self.trash.look();
         self.check_beeper();
-        if let Some(saying) = saying {
-            self.notice(saying);
+        let words = saying.into_iter().chain(told).collect::<Vec<_>>();
+        if !words.is_empty() {
+            self.notice(words.join(". "));
         }
         self.stale = true;
     }

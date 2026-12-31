@@ -3,13 +3,14 @@
 
 use crate::{
     app::{App, Id, Subject},
-    render::{Contents, Leaf, Sign, cozy, gun, hands as draw, porch, surface::Flat},
+    render::{Contents, Leaf, Sign, cozy, gun, hands as draw, lens, porch, surface::Flat},
     sound::Noise,
 };
 use defenestrate_world::{
     bag::Bag,
     gun::{Grip, Gun},
     hands::{Item, along, items},
+    lens::{Lens, Pose, TAPE},
     room::Quad,
     workspace::Workspace,
 };
@@ -55,6 +56,8 @@ impl App {
             Item::Rolodex => self.open_rolodex(),
             Item::Window(_) => {}
             Item::File(id) => self.return_file(id),
+            Item::Lens(_) => self.hold_up(),
+            Item::Keepsake(id) => self.use_keepsake(id),
         }
     }
 
@@ -82,6 +85,21 @@ impl App {
                 self.find_rolodex();
                 self.notice("Rolodex: right-click to open an app");
             }
+            Item::Lens(lens) => {
+                let name = lens.name();
+                self.notice(format!("Right-click to look through the {name}"));
+            }
+            Item::Keepsake(id) => {
+                if let Some(name) = self.keepsake_name(id) {
+                    let look = match self.keepsakes.shape(id) {
+                        TAPE => "play it",
+                        _ => "look at it",
+                    };
+                    self.notice(format!(
+                        "{name}: click a cabinet to save it, right-click to {look}"
+                    ));
+                }
+            }
             Item::Window(id) => self.touched(id),
             Item::File(id) => {
                 if let Some(name) = self.file_name(id) {
@@ -105,7 +123,7 @@ impl App {
     }
 
     fn with_you(&self) -> Vec<Item> {
-        items(&self.guns, &self.belongings())
+        items(&self.guns, self.optics.taken(), &self.belongings())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -229,7 +247,7 @@ impl App {
         };
         let count = open.bag.things.len();
         open.bag.things.retain(|thing| match thing.item {
-            Item::Window(_) | Item::File(_) => have.contains(&thing.item),
+            Item::Window(_) | Item::File(_) | Item::Keepsake(_) => have.contains(&thing.item),
             _ => true,
         });
         if open.bag.things.len() != count {
@@ -353,6 +371,9 @@ impl App {
             Item::Key => "Key".into(),
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
+            Item::Lens(Lens::Camera) => "Camera".into(),
+            Item::Lens(Lens::Camcorder) => "Camcorder".into(),
+            Item::Keepsake(id) => self.keepsake_name(id)?,
             Item::Window(id) => self.name_of(id)?,
             Item::File(id) => {
                 let name = self.file_name(id)?;
@@ -406,7 +427,13 @@ impl App {
                     });
                 }
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
-                Item::Window(_) | Item::File(_) => self.show_carried(contents, thing.item, quad),
+                Item::Lens(lens) => {
+                    let runs = self.camcorder_lit(lens);
+                    lens::lens(m, &Pose::lying(lens, &quad), lens, runs);
+                }
+                Item::Window(_) | Item::File(_) | Item::Keepsake(_) => {
+                    self.show_carried(contents, thing.item, quad);
+                }
             }
             if *picked == Some(index) && looking {
                 draw::outline(&mut contents.props, &quad);

@@ -198,6 +198,7 @@ impl App {
         self.bring_cards(&room.id);
         self.flights.clear();
         self.leave_files();
+        self.keepsakes.clear_tosses();
         self.leave_trash();
         self.camera = travel::arrive(&room, from);
         let news = self.news.take();
@@ -287,6 +288,9 @@ impl App {
     /// Slide the top drawer open and look in. With a file in your hands, drop
     /// that in instead.
     pub fn open_cabinet(&mut self) {
+        if let Some(id) = self.keepsake_in_hand() {
+            return self.save_keepsake(id);
+        }
         if let Some(id) = self.file_in_hand() {
             return self.use_file(id, &Aimed::Cabinet);
         }

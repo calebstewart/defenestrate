@@ -5,7 +5,7 @@
 //! they always are.
 
 use crate::{
-    aim::onto,
+    aim::{meets, onto},
     camera::{BODY, Camera, EYE},
     room::{Area, DOOR, LIFT, PORTAL, Place, Quad, Room},
     workspace::Workspace,
@@ -122,14 +122,6 @@ impl Piece {
         let high = vec3(self.floor.to.x, self.height, self.floor.to.y);
         meets(low, high, from, way)
     }
-}
-
-/// How far along a ray a box from `low` to `high` is, if the ray meets it.
-fn meets(low: Vec3, high: Vec3, from: Vec3, way: Vec3) -> Option<f32> {
-    let (a, b) = ((low - from) / way, (high - from) / way);
-    let enter = a.min(b).max_element();
-    let leave = a.max(b).min_element();
-    (enter > 0.0 && enter < leave).then_some(enter)
 }
 
 /// How high the desk's top is.

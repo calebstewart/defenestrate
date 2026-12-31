@@ -12,6 +12,7 @@ use super::{
 use defenestrate_world::{
     gun::{Grip, Gun},
     home::{Choice, Computer, DESKTOP, Home, Kind, Piece, Rack},
+    lens::DRESSER,
     porch::Key,
     room::{Area, Place, Quad},
     workspace::Workspace,
@@ -321,7 +322,7 @@ fn nightstand(m: &mut Mesh, piece: &Piece) {
 /// Against the left-hand wall, like the desk.
 fn dresser(m: &mut Mesh, piece: &Piece) {
     let Area { from, to } = piece.floor;
-    let top = 0.88;
+    let top = DRESSER;
     m.block(
         vec3(from.x, 0.0, from.y),
         vec3(to.x, top, to.y),
@@ -353,7 +354,7 @@ fn dresser(m: &mut Mesh, piece: &Piece) {
         m.block(a, b, rgb(colour));
     }
     let picture = Place {
-        centre: vec3(from.x + 0.09, top + 0.185, from.y + 1.22),
+        centre: vec3(from.x + 0.09, top + 0.185, from.y + 1.39),
         angle: FRAC_PI_2,
         size: vec2(0.35, 0.37),
     };

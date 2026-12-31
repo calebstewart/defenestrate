@@ -220,6 +220,8 @@ impl App {
         } else if tapped {
             if self.focus.on().is_some() {
                 self.release();
+            } else if self.holding_up() {
+                self.lower();
             } else {
                 self.free_mouse = true;
             }
@@ -278,6 +280,11 @@ impl App {
                 }
                 _ => {}
             }
+        } else if pressed && self.holding_up() && matches!(code, KEY_ESC | KEY_E | KEY_Q) {
+            // The rest does what it always does, and that lowers it.
+            if code == KEY_ESC {
+                self.lower();
+            }
         } else if pressed && self.walking() {
             let held = self.in_hand();
             let at = self.aimed();
@@ -300,6 +307,9 @@ impl App {
                     if let Some(id) = self.latest() {
                         self.take(Item::Window(id));
                     }
+                }
+                (KEY_Q, None, _) if let Some(id) = self.keepsake_in_hand() => {
+                    self.throw_out_keepsake(id);
                 }
                 (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
                 _ => {}
@@ -441,6 +451,8 @@ impl App {
             }
         } else if !pressed || code != LEFT_BUTTON {
             // Out here only those two do anything.
+        } else if self.holding_up() {
+            self.press_shutter();
         } else if self.reading() {
             self.click_folder();
         } else if self.focus.on() == Some(&Subject::Cabinet) {
@@ -473,8 +485,12 @@ impl App {
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Rack(workspace)) => self.use_rack(workspace),
+                Some(Aimed::Lens(lens)) => self.use_dresser(lens),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
                 Some(Aimed::Outside) if self.trash.in_hand() => self.empty_out(),
+                Some(Aimed::Outside) if let Some(id) = self.keepsake_in_hand() => {
+                    self.throw_out_keepsake(id);
+                }
                 Some(Aimed::Outside) => match self.in_hand() {
                     Some(id) => self.throw_out(id),
                     None => self.climb_out(),
@@ -482,7 +498,9 @@ impl App {
                 Some(Aimed::Button) => self.press_button(),
                 Some(Aimed::Key) => self.take_key(),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
-                    if let Some(id) = self.file_in_hand() {
+                    if let Some(id) = self.keepsake_in_hand() {
+                        self.refuse_keepsake(id, &at);
+                    } else if let Some(id) = self.file_in_hand() {
                         self.use_file(id, &at);
                     } else if matches!(at, Aimed::Trash) {
                         self.tip_out();

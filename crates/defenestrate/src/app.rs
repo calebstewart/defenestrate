@@ -8,7 +8,9 @@ use crate::{
     hands::OpenBag,
     home::Rest,
     input::Held,
+    keepsakes::Keepsakes,
     launcher::{Cargo, Launcher},
+    lens::Optics,
     lift::Holding,
     lock::Porch,
     luggage::Luggage,
@@ -39,6 +41,7 @@ use defenestrate_world::{
     gun::Spot,
     hands::Hands,
     hop::Hop,
+    lens::Lens,
     monitor::Monitor,
     room::{Look, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
@@ -96,6 +99,8 @@ pub enum Aimed {
     Exit(Exit),
     /// A row of the rack.
     Rack(Workspace),
+    /// The camera's or the camcorder's place on the dresser.
+    Lens(Lens),
     Cabinet,
     /// The real window: with something in your hands to throw out of it, or at
     /// home to climb out of.
@@ -184,6 +189,8 @@ pub struct App {
     pub launcher: Launcher,
     pub luggage: Luggage,
     pub parcels: Parcels,
+    pub keepsakes: Keepsakes,
+    pub optics: Optics,
     pub trash: Trash,
     pub belt: Belt,
     /// Closed windows on their way out.
@@ -219,6 +226,13 @@ pub struct App {
 /// long we have to be on another display before they do.
 const RESIZED: Duration = Duration::from_millis(200);
 const MOVED: Duration = Duration::from_millis(500);
+
+/// A sentence starts with it.
+fn capital(text: &str) -> String {
+    let mut all = text.chars();
+    let first = all.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(all).collect()
+}
 
 impl App {
     pub fn time(&self) -> Duration {
@@ -321,6 +335,9 @@ impl App {
     pub fn aimed(&self) -> Option<Aimed> {
         // With your hands full, windows, files and the bed are out of reach.
         let carrying = self.hands_full();
+        if self.holding_up() {
+            return None;
+        }
         let (at, way) = (self.camera.at, self.camera.forward());
         if self.trash.in_hand() {
             // There is only one thing to do with that.
@@ -338,7 +355,7 @@ impl App {
         {
             found.push((distance, Aimed::Gate));
         }
-        if carrying || self.room.home.is_some() {
+        if carrying || self.keepsake_in_hand().is_some() || self.room.home.is_some() {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
@@ -370,6 +387,12 @@ impl App {
                 let row = Workspace::all().nth(hit.index)?;
                 Some((hit.distance, Aimed::Rack(row)))
             }));
+            if let Some(home) = &self.room.home {
+                for lens in Lens::ALL {
+                    let hit = home.stand(lens).hit(at, way);
+                    found.extend(hit.map(|distance| (distance, Aimed::Lens(lens))));
+                }
+            }
             let bed = self.room.home.as_ref().map(|home| home.bed());
             let hit = bed.and_then(|bed| bed.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Bed)));
@@ -452,6 +475,8 @@ impl App {
             || self.launching()
             || self.unpacking()
             || self.handling_files()
+            || self.optics.moving()
+            || self.developing()
             || self.trash.moving()
             || self.beeping()
             || self.porch.moving()
@@ -471,7 +496,7 @@ impl App {
             let contents = self.porch_contents();
             let gl = self.renderer.with_context(Arc::clone)?;
             let view = defenestrate_world::porch::view();
-            self.scene.draw(&gl, self.view, &view, &contents)?;
+            self.scene.draw(&gl, self.view, &view, &contents, None)?;
             // Only now, so that the first picture is plain dark.
             self.wait_outside(dt);
             return Ok(());
@@ -479,9 +504,14 @@ impl App {
         self.advance(dt)?;
         self.picture_windows()?;
 
-        let contents = self.contents();
         let gl = self.renderer.with_context(Arc::clone)?;
-        self.scene.draw(&gl, self.view, &self.camera, &contents)
+        self.develop(&gl)?;
+        self.letter_tape();
+        let contents = self.contents(false);
+        // Nothing is ever filmed but this.
+        let film = self.optics.reel();
+        self.scene
+            .draw(&gl, self.view, &self.camera, &contents, film)
     }
 
     /// Move on by all the time that has passed since the last picture, without
@@ -544,6 +574,8 @@ impl App {
         self.work_launcher(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
+        self.work_lens(dt);
+        self.work_keepsakes(dt);
         self.work_trash(dt);
         self.work_beeper(dt);
 
@@ -641,8 +673,9 @@ impl App {
             || (self.room.exits()).any(|exit| exit.to == *room && near(exit.place.centre))
     }
 
-    /// Everything to draw besides the room.
-    fn contents(&self) -> Contents {
+    /// Everything to draw besides the room, or of that only what belongs on a
+    /// `photo` of it.
+    pub fn contents(&self, photo: bool) -> Contents {
         let size = self.view_size();
         let aimed = self.walking().then(|| self.aimed()).flatten();
         let mut contents = Contents {
@@ -677,11 +710,20 @@ impl App {
         self.tablet_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
-        self.luggage_contents(&mut contents);
+        // Your bag, the beeper and your hands are not in the finder. Only the
+        // corner of the bag comes up to it, when a photo drops in.
+        let looking = self.looking_through();
+        if !photo && looking != Some(Lens::Camcorder) {
+            self.luggage_contents(&mut contents);
+        }
+        self.lens_contents(&mut contents, &aimed);
+        self.keepsake_contents(&mut contents);
         self.parcel_contents(&mut contents);
         self.trash_contents(&mut contents);
         self.bag_contents(&mut contents);
-        self.beeper_contents(&mut contents);
+        if looking.is_none() {
+            self.beeper_contents(&mut contents);
+        }
         // While you are at the cabinet, its drawer comes with the caption below.
         if self.focus.on() != Some(&Subject::Cabinet) {
             match self.drawer_out() {
@@ -750,9 +792,23 @@ impl App {
         let machine = self.machine_mark(&aimed);
         contents.marks.extend(machine.map(|m| (m, Mark::Aimed)));
 
+        if photo {
+            contents.pointer = None;
+            return contents;
+        }
+        self.finder_contents(&mut contents);
+        if self.holding_up() {
+            contents.pointer = None;
+        }
+
+        let unsaved = self.keepsakes.unsaved();
+        let log_out = match &unsaved {
+            Some(what) => format!("Click to log out. {}", capital(what)),
+            None => "Click to log out".into(),
+        };
         let leaving = match &aimed {
             Some(Aimed::Key) => Some("Click to lock"),
-            Some(Aimed::Exit(exit)) if exit.kind == Kind::FrontDoor => Some("Click to log out"),
+            Some(Aimed::Exit(exit)) if exit.kind == Kind::FrontDoor => Some(&*log_out),
             _ => None,
         };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
@@ -772,9 +828,12 @@ impl App {
                 }
             };
             caption = caption.or(hint.map(str::to_owned));
+        } else if let Some(hint) = self.keepsake_hint(&aimed) {
+            caption = caption.or(Some(hint));
         } else {
             caption = self.shutdown_hint(&aimed, caption);
             caption = caption.or_else(|| self.rack_hint(&aimed));
+            caption = caption.or_else(|| self.dresser_hint(&aimed));
             caption = caption.or_else(|| self.file_hint(&aimed));
         }
         caption = caption.or_else(|| self.desk_hint(&aimed));

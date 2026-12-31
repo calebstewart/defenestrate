@@ -278,6 +278,13 @@ impl App {
 
 /// Holding it up.
 impl App {
+    /// You see it again, after you did not since then.
+    pub fn beeper_again(&mut self, since: Duration) {
+        let now = self.time();
+        self.belt.level = HIDDEN;
+        self.belt.beeper.seen_again(since, now);
+    }
+
     pub fn lift_beeper(&mut self) {
         self.belt.beeper.open();
         self.belt.wheel = 0.0;
@@ -556,7 +563,8 @@ fn before_spot(room: &Room, slot: usize) -> Camera {
 /// How it looks.
 impl App {
     fn beeper_space(&self) -> Space {
-        if self.ending() || self.asleep() || self.outside() {
+        let looking = self.looking_through().is_some();
+        if self.ending() || self.asleep() || self.outside() || looking {
             return Space::None;
         }
         match self.focus.on() {

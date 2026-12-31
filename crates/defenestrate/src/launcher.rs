@@ -8,6 +8,7 @@
 use crate::{
     app::{Aimed, App, Id, Subject},
     files::parent_of,
+    keepsakes::Sight,
     render::{
         Contents, FRAME, HANG, Leaf, Pane, backing, leaf_edge,
         rolodex::{Face, Note, Shows, rolodex},
@@ -812,6 +813,7 @@ impl App {
 pub enum Cargo {
     Window(Flat),
     Card(Face),
+    Keepsake(Sight),
 }
 
 /// Drawing them.

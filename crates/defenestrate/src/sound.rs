@@ -7,7 +7,7 @@ use anyhow::{Context as _, Result};
 use lewton::inside_ogg::OggStreamReader;
 use pulseaudio::{AsPlaybackSource, Client, PlaybackStream, protocol};
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fs::File,
     io::{Cursor, Write},
     path::Path,
@@ -137,6 +137,9 @@ noises! {
     KeyIn "key-in" ["key-in"],
     Bolt "bolt" ["bolt"],
     Rattle "rattle" ["rattle"],
+    Shutter "shutter" ["shutter"],
+    TapeStart "tape-start" ["tape-start"],
+    TapeStop "tape-stop" ["tape-stop"],
 }
 
 impl Noise {
@@ -165,6 +168,7 @@ pub fn passed(time: f32, dt: f32, at: f32) -> bool {
     time >= at && time - dt < at
 }
 
+#[derive(Debug, Clone, Copy)]
 enum Order {
     Play(Noise, f32),
     Start(Noise),
@@ -188,6 +192,9 @@ pub struct Sounds {
     /// Whether you are on the porch, where you hear nothing of the room.
     outside: Cell<bool>,
     motor: Cell<bool>,
+    /// The tape that runs hears all of it too, unless there is to be no sound.
+    tape: RefCell<Option<mpsc::Sender<(Order, Instant)>>>,
+    pub silent: bool,
 }
 
 impl Sounds {
@@ -202,6 +209,8 @@ impl Sounds {
             beeps,
             outside: Cell::new(false),
             motor: Cell::new(false),
+            tape: RefCell::new(None),
+            silent: false,
         })
     }
 
@@ -257,8 +266,27 @@ impl Sounds {
         self.outside.set(false);
     }
 
+    /// Have a tape hear everything from now on, until `stop_recording`.
+    pub fn record(&self) -> Recorded {
+        let (tape, notes) = mpsc::channel();
+        if !self.silent {
+            if self.motor.get() {
+                let _ = tape.send((Order::Start(Noise::LiftMotor), Instant::now()));
+            }
+            *self.tape.borrow_mut() = Some(tape);
+        }
+        Recorded(notes)
+    }
+
+    pub fn stop_recording(&self) {
+        *self.tape.borrow_mut() = None;
+    }
+
     /// Never waits. If the queue is full, nobody hears this one.
     fn send(&self, order: Order) {
+        if let Some(tape) = &*self.tape.borrow() {
+            let _ = tape.send((order, Instant::now()));
+        }
         if let Some(queue) = &self.queue {
             let _ = queue.try_send(Message::Order(order, Instant::now()));
         }
@@ -496,6 +524,44 @@ impl Mixer {
         }
         rest.fill(0);
         out.len()
+    }
+}
+
+/// What a tape hears, and when it did.
+pub struct Recorded(mpsc::Receiver<(Order, Instant)>);
+
+/// Plays that again for the tape, by the tape's own clock.
+pub struct Soundtrack {
+    mixer: Mixer,
+    notes: mpsc::Receiver<(Order, Instant)>,
+    /// The first that is not due yet.
+    next: Option<(Order, Instant)>,
+}
+
+impl Soundtrack {
+    pub const RATE: u32 = RATE;
+
+    /// Reads all recordings, so not where anybody waits for it.
+    pub fn new(Recorded(notes): Recorded) -> Soundtrack {
+        Soundtrack {
+            mixer: Mixer::new(library()),
+            notes,
+            next: None,
+        }
+    }
+
+    /// The next `count` samples, two bytes each, with what came until `now`.
+    pub fn play(&mut self, now: Instant, count: usize) -> Vec<u8> {
+        while let Some((order, at)) = self.next.take().or_else(|| self.notes.try_recv().ok()) {
+            if at > now {
+                self.next = Some((order, at));
+                break;
+            }
+            self.mixer.take(order);
+        }
+        let mut out = vec![0; count * 2];
+        self.mixer.fill(&mut out);
+        out
     }
 }
 
@@ -868,6 +934,29 @@ mod tests {
             sounds.play(Noise::Step);
         }
         assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_tape_hears_what_came_while_it_ran() {
+        let sounds = Sounds::new(false, true, None).unwrap();
+        sounds.play(Noise::Hop);
+        let mut tape = Soundtrack::new(sounds.record());
+        let start = Instant::now();
+        sounds.play(Noise::Land);
+        sounds.stop_recording();
+        sounds.play(Noise::Hop);
+        let quiet = |bytes: &[u8]| bytes.iter().all(|b| *b == 0);
+        assert!(quiet(&tape.play(start - Duration::from_secs(1), 4800)));
+        assert!(!quiet(&tape.play(Instant::now(), 4800)));
+        assert_eq!(tape.mixer.voices.len(), 1);
+
+        let sounds = Sounds {
+            silent: true,
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        let mut tape = Soundtrack::new(sounds.record());
+        sounds.play(Noise::Land);
+        assert!(quiet(&tape.play(Instant::now(), 4800)));
     }
 
     #[test]

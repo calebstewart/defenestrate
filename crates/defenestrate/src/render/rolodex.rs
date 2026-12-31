@@ -4,7 +4,7 @@
 use super::{
     beeper,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
-    folder,
+    folder, lens,
     mesh::{Colour, Mesh, rgb},
     text::{Bitmap, Text, Writer},
     trash,
@@ -97,6 +97,13 @@ pub enum Face {
     Beeper(beeper::Lines),
     /// A paper out of the trash, smoothed out.
     Sheet(trash::Sheet),
+    /// The paper of a photo: where it was taken, and when.
+    Photo { place: String, date: String },
+    Tape {
+        place: String,
+        date: String,
+        length: String,
+    },
 }
 
 impl Face {
@@ -301,6 +308,12 @@ impl Painter {
             } => folder::spread(writer, name, *look, properties),
             Face::Beeper(lines) => beeper::screen(writer, lines),
             Face::Sheet(sheet) => trash::sheet(writer, sheet),
+            Face::Photo { place, date } => lens::photo(writer, place, date),
+            Face::Tape {
+                place,
+                date,
+                length,
+            } => lens::tape(writer, place, date, length),
         }
     }
 

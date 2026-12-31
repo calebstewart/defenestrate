@@ -89,6 +89,7 @@
               rustfmt
               rust-analyzer
               dbus
+              ffmpeg-headless
               foot
               (formatter pkgs)
             ];

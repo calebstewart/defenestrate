@@ -46,6 +46,14 @@ pub fn along(from: Vec3, forward: Vec3, places: impl IntoIterator<Item = Place>)
         .min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
+/// How far along a ray a box square to the walls is, if the ray meets it.
+pub fn meets(low: Vec3, high: Vec3, from: Vec3, way: Vec3) -> Option<f32> {
+    let (a, b) = ((low - from) / way, (high - from) / way);
+    let enter = a.min(b).max_element();
+    let leave = a.max(b).min_element();
+    (enter > 0.0 && enter < leave).then_some(enter)
+}
+
 /// Where a ray meets a flat thing at any angle, from either side, and how far
 /// along it that is.
 pub fn onto(from: Vec3, way: Vec3, quad: &Quad) -> Option<(Vec2, f32)> {

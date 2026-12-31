@@ -113,7 +113,7 @@ struct Asked {
 }
 
 /// A room's path, or only the end of it if that is long.
-fn short(room: &RoomId) -> String {
+pub fn short(room: &RoomId) -> String {
     let all = called(room);
     match room.dir().and_then(Path::file_name) {
         Some(name) if all.chars().count() > 24 => format!("…/{}", name.display()),
@@ -144,7 +144,8 @@ impl App {
     pub fn belongings(&self) -> Vec<Item> {
         let windows = self.luggage().into_iter().map(Item::Window);
         let files = self.parcels.ids().map(Item::File);
-        let mut all: Vec<Item> = windows.chain(files).collect();
+        let keepsakes = self.keepsakes.ids().map(Item::Keepsake);
+        let mut all: Vec<Item> = windows.chain(files).chain(keepsakes).collect();
         all.sort_by_key(|item| self.since(*item));
         all
     }
@@ -169,6 +170,7 @@ impl App {
         match item {
             Item::Window(id) => self.shape_of(id),
             Item::File(_) => FOLDER,
+            Item::Keepsake(id) => self.keepsakes.shape(id),
             _ => Vec2::ONE,
         }
     }
@@ -255,7 +257,8 @@ impl App {
     pub fn check_luggage(&mut self) {
         let have = self.belongings();
         for item in [self.hands.held(), self.hands.shown()] {
-            if matches!(item, Item::Window(_) | Item::File(_)) && !have.contains(&item) {
+            let passing = matches!(item, Item::Window(_) | Item::File(_) | Item::Keepsake(_));
+            if passing && !have.contains(&item) {
                 self.lose(item);
             }
         }
@@ -437,7 +440,8 @@ impl App {
         if self.luggage.falling.iter().any(|(_, time)| *time < SINKS) {
             return RAISED;
         }
-        if self.packed().is_empty() || self.ending() {
+        let looking = self.looking_through().is_some();
+        if self.packed().is_empty() || self.ending() || looking {
             return HIDDEN;
         }
         match self.focus.on() {
@@ -549,6 +553,12 @@ impl App {
             Item::File(id) => {
                 let face = self.file_face(id);
                 return contents.faces.extend(face.map(|face| (quad, face)));
+            }
+            Item::Keepsake(id) => {
+                if let Some(sight) = self.keepsakes.sight(id) {
+                    sight.show(contents, quad);
+                }
+                return;
             }
             _ => return,
         };

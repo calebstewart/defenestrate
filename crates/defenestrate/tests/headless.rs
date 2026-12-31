@@ -72,6 +72,7 @@ fn run_with(
     let nobody = tempfile::tempdir().unwrap();
     command.env("HOME", home.unwrap_or(nobody.path()));
     command.env("XDG_DATA_HOME", nobody.path().join("share"));
+    command.env("XDG_CACHE_HOME", nobody.path().join("cache"));
     command.envs(set.iter().map(|(name, value)| (name, value)));
     // There are only so many names for sockets in one directory.
     let sockets = tempfile::tempdir().unwrap();
@@ -3348,4 +3349,239 @@ fn a_message_leads_to_the_computer() {
             assert_eq!((w, h), WINDOW_SIZE, "a click sits you down");
         }
     });
+}
+
+/// From the entrance of your home, take one off the dresser and look at the door.
+const TAKE_CAMERA: &str = "wait 200; look -492 60; wait 100; click; wait 600; look 354 -45";
+const TAKE_CAMCORDER: &str = "wait 200; look -471 57; wait 100; click; wait 600; look 333 -42";
+/// Raise it, or lower it.
+const RAISE: &str = "right-click; wait 600";
+/// From that door: to the cabinet, to the window, and what came last in hand.
+const TO_CABINET: &str = "look 284 5; wait 100";
+const TO_WINDOW: &str = "look 324 -25; wait 100";
+const KEEPSAKE: &str = "scroll 1; wait 700";
+
+/// Run these steps at home, as `at_home` does, and say what is in the cache
+/// directory too.
+fn with_lens(steps: &str) -> Option<(tempfile::TempDir, usize)> {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let cache = tmp.path().join("cache");
+    fs::create_dir_all(home.join("far")).unwrap();
+    let steps = steps
+        .replace("HOME", home.to_str().unwrap())
+        .replace("TMP", tmp.path().to_str().unwrap());
+    let log = tmp.path().join("log");
+    let extra = ["--no-terminal", "--sound-log", log.to_str().unwrap()];
+    let set = [("XDG_CACHE_HOME", cache.clone())];
+    run_with(Some(&home), Some(&home), &set, &extra, &steps).then(|| {
+        let ours = fs::read_dir(cache.join("defenestrate"));
+        (tmp, ours.map_or(0, |dir| dir.count()))
+    })
+}
+
+/// All files in a directory of that home.
+fn files_in(tmp: &tempfile::TempDir, dir: &str) -> Vec<std::path::PathBuf> {
+    let entries = fs::read_dir(tmp.path().join(dir)).unwrap();
+    let paths = entries.map(|entry| entry.unwrap().path());
+    paths.filter(|path| path.is_file()).collect()
+}
+
+/// It is what you saw, without the marks of the finder, and nowhere on disk
+/// until you drop it into a cabinet.
+#[test]
+fn a_photo_is_saved_in_a_cabinet() {
+    let shoot = format!("{TAKE_CAMERA}; {RAISE}; screenshot TMP/finder.png; click; wait 1500");
+    let steps = format!("{shoot}; {RAISE}; {TO_CABINET}; {KEEPSAKE}; click; wait 1500");
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let files = files_in(&tmp, "home");
+    let [photo] = &files[..] else {
+        panic!("{files:?}");
+    };
+    let name = photo.file_name().unwrap().to_str().unwrap();
+    assert!(
+        name.starts_with("Photo 2") && name.ends_with(".png"),
+        "{name}"
+    );
+    let (photo, finder) = (
+        Picture::open(photo),
+        Picture::open(&tmp.path().join("finder.png")),
+    );
+    let rubber = |r, g, b| (r, g, b) == (0x10, 0x0d, 0x0b);
+    assert!(finder.share(rubber) > 0.05);
+    assert_eq!(photo.share(rubber), 0.0);
+    // Between the ring and the corners there is nothing in the finder.
+    let part = |p: &Picture| {
+        let rows = (110..180).flat_map(|y| (y * 800 + 150) * 4..(y * 800 + 650) * 4);
+        rows.map(|i| p.0[i]).collect::<Vec<_>>()
+    };
+    assert!(part(&photo) == part(&finder), "another picture");
+    let log = fs::read_to_string(tmp.path().join("log")).unwrap();
+    assert!(log.contains("shutter"), "{log}");
+
+    let (tmp, _) = with_lens(&shoot).unwrap();
+    assert!(files_in(&tmp, "home").is_empty());
+}
+
+/// Out of the window it is gone, and you do not climb after it.
+#[test]
+fn a_photo_can_be_thrown_out() {
+    let shoot = format!("{TAKE_CAMERA}; {RAISE}; click; wait 1500; {RAISE}");
+    let steps = format!(
+        "{shoot}; {TO_WINDOW}; {KEEPSAKE}; screenshot TMP/before.png; click; wait 1500;
+         screenshot TMP/after.png; look -40 30; {KEEPSAKE}; click; wait 1000"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let paper = |r, g, b| (r, g, b) == (0xfd, 0xf8, 0xec);
+    let held = |name| Picture::open(&tmp.path().join(name)).held(paper);
+    assert!(held("before.png") > 0.02);
+    assert!(held("after.png") < 0.01);
+    assert!(files_in(&tmp, "home").is_empty());
+}
+
+/// Whether there is an ffmpeg to film with. The sandbox must have one.
+fn can_film() -> bool {
+    let there = ["ffmpeg", "ffprobe"].iter().all(|name| {
+        let run = Command::new(name).arg("-version").output();
+        run.is_ok()
+    });
+    let must = env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_some();
+    assert!(there || !must, "no ffmpeg");
+    there
+}
+
+/// Its pictures, as small as this and grey.
+fn frames(tape: &Path) -> Vec<Vec<u8>> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(tape)
+        .args([
+            "-vf",
+            "scale=80:50",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    output.stdout.chunks(80 * 50).map(<[u8]>::to_vec).collect()
+}
+
+/// How different two of those are, from 0 to 255.
+fn apart(a: &[u8], b: &[u8]) -> f32 {
+    let all = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f32);
+    all.sum::<f32>() / a.len() as f32
+}
+
+/// It goes on while you lower the camcorder and walk into another room. There it
+/// can be saved, and has nothing but the video in the end.
+#[test]
+fn a_tape_is_saved_in_a_cabinet() {
+    if !can_film() {
+        return;
+    }
+    let steps = format!(
+        "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {RAISE}; click; room HOME/far;
+         {RAISE}; click; wait 1500; {RAISE}; look 219 43; wait 100; {KEEPSAKE}; click;
+         wait 1500"
+    );
+    let Some((tmp, cached)) = with_lens(&steps) else {
+        return;
+    };
+    assert_eq!(cached, 0);
+    assert!(files_in(&tmp, "home").is_empty());
+    let files = files_in(&tmp, "home/far");
+    let [tape] = &files[..] else {
+        panic!("{files:?}");
+    };
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-of", "csv=p=0", "-show_entries"])
+        .arg("stream=codec_name,width,height")
+        .arg(tape)
+        .output()
+        .unwrap();
+    let streams = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(streams.trim(), "h264,800,500\naac");
+
+    let log = fs::read_to_string(tmp.path().join("log")).unwrap();
+    let at = |name: &str| {
+        let line = log.lines().find(|line| line.contains(name)).unwrap();
+        line.split(' ').next().unwrap().parse::<f32>().unwrap()
+    };
+    let frames = frames(tape);
+    let (ran, length) = (
+        at("tape-stop") - at("tape-start"),
+        frames.len() as f32 / 30.0,
+    );
+    assert!((ran - length).abs() < 0.25, "{length} s of {ran} s");
+    // Two rooms.
+    assert!(apart(&frames[0], &frames[frames.len() - 1]) > 10.0);
+}
+
+/// Nothing of the porch is on it, however soon you lock, and it does not go on
+/// once you are back.
+#[test]
+fn a_tape_stops_when_you_lock() {
+    if !can_film() {
+        return;
+    }
+    let steps = format!(
+        "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {LOCK}; wait 1500; {UNLOCK};
+         {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let files = files_in(&tmp, "home");
+    let [tape] = &files[..] else {
+        panic!("{files:?}");
+    };
+    let frames = frames(tape);
+    assert!((25..50).contains(&frames.len()), "{} frames", frames.len());
+    for (n, frame) in frames.iter().enumerate() {
+        let apart = apart(&frames[0], frame);
+        assert!(apart < 3.0, "picture {n} is {apart} off");
+    }
+}
+
+/// It stops when you put the camcorder back, too, and is yours to keep.
+#[test]
+fn a_tape_stops_when_you_put_the_camcorder_back() {
+    if !can_film() {
+        return;
+    }
+    let steps = format!(
+        "{TAKE_CAMCORDER}; {RAISE}; click; wait 700; {RAISE}; look -333 42; click; wait 1500;
+         look 617 -37; scroll -1; wait 700; click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    assert_eq!(files_in(&tmp, "home").len(), 1);
+    let log = fs::read_to_string(tmp.path().join("log")).unwrap();
+    let count = |name: &str| log.lines().filter(|line| line.contains(name)).count();
+    assert_eq!((count("tape-start"), count("tape-stop")), (1, 1), "{log}");
+}
+
+/// If you leave with a tape running, there is nothing left of it.
+#[test]
+fn an_unsaved_tape_is_gone() {
+    if !can_film() {
+        return;
+    }
+    let film = format!("{TAKE_CAMCORDER}; {RAISE}; click; wait 700");
+    for steps in [film.clone(), format!("{film}; click; wait 1000")] {
+        let Some((tmp, cached)) = with_lens(&steps) else {
+            return;
+        };
+        assert_eq!(cached, 0);
+        assert!(files_in(&tmp, "home").is_empty());
+    }
 }

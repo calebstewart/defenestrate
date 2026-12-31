@@ -244,6 +244,11 @@ impl Scene {
         self.sights.get(&id)?.picture.as_ref()
     }
 
+    pub(super) fn display_picture(&self, id: DisplayId) -> Option<(glow::Framebuffer, (i32, i32))> {
+        self.picture(id)
+            .map(|picture| (picture.framebuffer, picture.size))
+    }
+
     /// Copy a display's picture to the framebuffer now bound for drawing.
     pub fn present_display(&self, gl: &glow::Context, id: DisplayId) {
         if let Some(picture) = self.picture(id) {

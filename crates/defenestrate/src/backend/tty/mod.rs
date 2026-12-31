@@ -1,4 +1,4 @@
-//! Running as a session of its own, from a virtual terminal: we have the screen,
+//! Running as a session of its own, from a virtual terminal: we have the screens,
 //! the keyboard and the mouse to ourselves.
 //!
 //! libseat hands us the devices and takes them away again when you switch to
@@ -8,6 +8,8 @@
 
 mod input;
 mod screen;
+
+pub use screen::{Scale, Wishes};
 
 use super::Event;
 use crate::{app::App, log::Watchdog};
@@ -19,13 +21,14 @@ use screen::Card;
 use smithay::{
     backend::{
         drm::{DrmDeviceNotifier, DrmEvent},
-        input::InputEvent,
+        input::{InputEvent, Switch, SwitchState, SwitchToggleEvent},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::glow::GlowRenderer,
         session::{
             Event as SessionEvent, Session,
             libseat::{LibSeatSession, LibSeatSessionNotifier},
         },
+        udev::{UdevBackend, UdevEvent},
     },
     reexports::{
         calloop::{EventLoop, RegistrationToken},
@@ -59,13 +62,15 @@ enum Happening {
     Input(InputEvent<LibinputInputBackend>),
     /// The session has the devices, or has not.
     Active(bool),
-    /// A picture is on the screen.
+    /// A picture is on a screen.
     Shown(crtc::Handle),
+    /// A display was plugged in or out, perhaps.
+    Plugged,
 }
 
 pub fn open(
     watchdog: Watchdog,
-    scale: Option<f32>,
+    wishes: Wishes,
     quit_after: Option<Duration>,
 ) -> Result<(Host, GlowRenderer)> {
     let (mut session, switches) = LibSeatSession::new()
@@ -75,7 +80,7 @@ pub fn open(
     if !session.is_active() {
         bail!("this terminal is not the one on the screen");
     }
-    let (card, flips, renderer) = Card::open(&mut session, scale)?;
+    let (card, flips, renderer) = Card::open(&mut session, wishes)?;
     let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
     if libinput.udev_assign_seat(&seat).is_err() {
         bail!("no input devices on {seat}");
@@ -101,12 +106,10 @@ fn suspended() -> Duration {
 }
 
 impl Host {
-    pub fn size(&self) -> (i32, i32) {
-        self.card.screen.size
-    }
-
-    pub fn monitor(&self) -> Monitor {
-        self.card.screen.monitor
+    /// The size and the monitor of the display you look through.
+    pub fn view(&mut self) -> Option<((i32, i32), Monitor)> {
+        let main = self.card.main()?;
+        Some((main.size, main.monitor))
     }
 
     /// Have the event loop collect everything there is to know.
@@ -130,6 +133,14 @@ impl Host {
             });
             tokens.push(token.map_err(|e| failed(e.to_string()))?);
         }
+        let plugs = UdevBackend::new(self.session.seat()).context("watching for displays")?;
+        let plugged = tell(happened);
+        let token = handle.insert_source(plugs, move |event, _, _| {
+            if let UdevEvent::Changed { .. } = event {
+                plugged(Happening::Plugged);
+            }
+        });
+        tokens.push(token.map_err(|e| failed(e.to_string()))?);
         let input = LibinputInputBackend::new(self.libinput.clone());
         let heard = tell(happened);
         let token = handle.insert_source(input, move |event, _, _| heard(Happening::Input(event)));
@@ -159,6 +170,8 @@ impl Host {
         let mut resting = None;
         let mut active = true;
         let mut slept = suspended();
+        // Whether to look which displays there are.
+        let mut look = true;
         loop {
             self.watchdog.fed();
             let news: Vec<Happening> = happened.borrow_mut().drain(..).collect();
@@ -172,6 +185,13 @@ impl Host {
                     }
                     Happening::Input(InputEvent::DeviceRemoved { device }) => {
                         touchpads.retain(|touchpad| *touchpad != device);
+                    }
+                    Happening::Input(InputEvent::SwitchToggle { event }) => {
+                        if SwitchToggleEvent::switch(&event) == Some(Switch::Lid) {
+                            self.card.shut = SwitchToggleEvent::state(&event) == SwitchState::On;
+                            tracing::info!(shut = self.card.shut, "the lid moved");
+                            look = true;
+                        }
                     }
                     Happening::Input(event) => match keys.act(&event) {
                         Some(Act::Quit) => {
@@ -190,7 +210,7 @@ impl Host {
                         Some(Act::Event(_)) | None => {}
                     },
                     Happening::Active(false) => {
-                        tracing::info!("somebody else has the screen");
+                        tracing::info!("somebody else has the screens");
                         active = false;
                         self.libinput.suspend();
                         self.card.pause();
@@ -198,19 +218,17 @@ impl Host {
                         app.input(Event::Lost);
                     }
                     Happening::Active(true) => {
-                        tracing::info!("the screen is ours again");
+                        tracing::info!("the screens are ours again");
                         active = true;
                         if self.libinput.resume().is_err() {
                             // Without it nobody could get out any more.
                             bail!("the input devices did not come back");
                         }
                         self.card.resume();
-                        app.stale = true;
+                        look = true;
                     }
-                    Happening::Shown(crtc) if crtc == self.card.screen.crtc => {
-                        self.card.screen.shown();
-                    }
-                    Happening::Shown(_) => {}
+                    Happening::Shown(crtc) => self.card.shown(crtc),
+                    Happening::Plugged => look = true,
                 }
             }
             if self.until.is_some_and(|until| Instant::now() >= until) {
@@ -220,12 +238,22 @@ impl Host {
             let now = suspended();
             if now > slept + SLEPT {
                 tracing::info!("the computer slept for {:?}", now - slept);
-                app.stale = true;
+                look = true;
             }
             slept = now;
+            if active
+                && std::mem::take(&mut look)
+                && let Err(error) = self.card.arrange(app)
+            {
+                // Perhaps we are just losing them to another terminal.
+                tracing::warn!("looking for displays: {error:#}");
+            }
 
-            app.resize(self.size());
-            app.settle(Some(self.monitor()));
+            let view = self.view();
+            if let Some((size, _)) = view {
+                app.resize(size);
+            }
+            app.settle(view.map(|(_, monitor)| monitor));
             app.attend(active);
             app.doze();
             // There is no desktop to give it to.
@@ -239,19 +267,27 @@ impl Host {
             }
 
             let mut nap = Duration::from_millis(if app.settling() { 50 } else { 500 });
-            if active {
-                let wait = self.card.screen.wait();
-                if wait.is_none() && app.wants_redraw() {
-                    app.draw()?;
-                    if app.quit {
-                        return Ok(());
+            for screen in self.card.screens().filter(|_| active) {
+                if screen.wait().is_none() && screen.wanted(app) {
+                    match screen.id() {
+                        None => {
+                            app.draw()?;
+                            if app.quit {
+                                return Ok(());
+                            }
+                            screen.present(app)?;
+                            app.frame_done();
+                        }
+                        Some(id) => {
+                            app.draw_display(id)?;
+                            screen.present(app)?;
+                            app.display_done(id);
+                        }
                     }
-                    self.card.screen.present(app)?;
-                    app.frame_done();
                 }
-                if app.wants_redraw() {
+                if screen.wanted(app) {
                     // The screen says when it is ready, or nobody does.
-                    nap = nap.min(self.card.screen.wait().unwrap_or_default());
+                    nap = nap.min(screen.wait().unwrap_or_default());
                 }
             }
             app.flush();
@@ -265,8 +301,8 @@ pub fn run(mut events: EventLoop<'static, App>, mut host: Host, app: &mut App) -
     let happened = Rc::default();
     let tokens = host.listen(&events, &happened)?;
     let result = host.go_round(&mut events, &happened, app);
-    tracing::info!("giving the screen back");
-    // The card first, which puts back what was on the screen before us.
+    tracing::info!("giving the screens back");
+    // The card first, which puts back what was on the screens before us.
     drop(host);
     for token in tokens {
         events.handle().remove(token);

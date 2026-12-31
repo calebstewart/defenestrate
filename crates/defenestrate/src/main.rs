@@ -35,7 +35,10 @@ mod windows;
 
 use anyhow::{Context, Result, bail};
 use app::App;
-use backend::window::Monitors;
+use backend::{
+    tty::{Scale, Wishes},
+    window::Monitors,
+};
 use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
@@ -140,10 +143,15 @@ struct Args {
     #[arg(long, conflicts_with_all = ["headless", "monitors"])]
     session: bool,
 
-    /// How many of the screen's pixels an app counts as one, in a session
-    /// [default: what suits the size of the screen]
-    #[arg(long, value_parser = scale, value_name = "SCALE", requires = "session")]
-    scale: Option<f32>,
+    /// How many of a screen's pixels an app counts as one, in a session, for all
+    /// displays or for one: 1.5 or DP-1=2 [default: what suits the size of each]
+    #[arg(long, value_name = "[NAME=]SCALE", requires = "session")]
+    scale: Vec<Scale>,
+
+    /// The display to look through in a session, such as DP-1. The log has their names
+    /// [default: the laptop's own, or else the first]
+    #[arg(long, value_name = "NAME", requires = "session")]
+    main_display: Option<String>,
 
     /// Quit the session by itself after this long, such as 60s or 5m. For a first
     /// try on a computer
@@ -342,8 +350,13 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         backend::headless::run(events, &mut app, &steps)
     } else if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
-        let (host, renderer) = backend::tty::open(watchdog, args.scale, quit_after)?;
-        let (events, mut app) = start(renderer, host.size(), host.monitor(), setup)?;
+        let wishes = Wishes {
+            scales: args.scale,
+            main: args.main_display,
+        };
+        let (mut host, renderer) = backend::tty::open(watchdog, wishes, quit_after)?;
+        let (view, monitor) = host.view().context("no display is connected")?;
+        let (events, mut app) = start(renderer, view, monitor, setup)?;
         backend::tty::run(events, host, &mut app)
     } else {
         let (mut host, winit, renderer) = backend::window::open(release_key.name())?;

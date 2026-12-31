@@ -15,7 +15,9 @@ testers.runNixOSTest {
       virtualisation = {
         cores = 8;
         memorySize = 4096;
-        qemu.options = [ "-vga none -device virtio-gpu-pci,xres=1280,yres=800 -device virtio-mouse-pci" ];
+        qemu.options = [
+          "-vga none -device virtio-gpu-pci,id=gpu,max_outputs=2,xres=1280,yres=800 -device virtio-mouse-pci"
+        ];
       };
       hardware.graphics.enable = true;
       # logind asks it who may switch terminals. Any desktop has it.
@@ -62,6 +64,16 @@ testers.runNixOSTest {
         # The keyboard and the screen are the terminal's again.
         machine.succeed("test $(cat /sys/class/tty/tty0/active) = tty1")
 
+    def plug(number, on):
+        state = "on" if on else "off"
+        machine.succeed(f"echo {state} > /sys/class/drm/card0-Virtual-{number}/status")
+        # The kernel only tells by itself when a real plug moves.
+        machine.succeed("udevadm trigger --action=change /sys/class/drm/card0")
+
+    def second_screen(name):
+        path = driver.out_dir / f"{name}.ppm"
+        machine.send_monitor_command(f"screendump {path} gpu 1")
+
     machine.wait_for_unit("multi-user.target")
     machine.wait_until_succeeds("pgrep -u alice bash", timeout=10)
 
@@ -82,24 +94,48 @@ testers.runNixOSTest {
 
     with subtest("Another terminal and back"):
         machine.send_key("ctrl-alt-f2")
-        said("somebody else has the screen")
+        said("somebody else has the screens")
         machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty2")
         machine.sleep(2)
         machine.screenshot("4-other-terminal")
         machine.send_key("ctrl-alt-f1")
-        said("the screen is ours again")
+        said("the screens are ours again")
         machine.sleep(2)
         machine.screenshot("5-back")
         machine.send_monitor_command("mouse_move -200 0")
         machine.sleep(1)
         machine.screenshot("6-looked-left")
 
+    with subtest("Displays come and go"):
+        plug(2, True)
+        said("showing 1024x768.*on Virtual-2")
+        machine.sleep(2)
+        second_screen("7-second")
+        machine.send_key("ctrl-alt-f2")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty2")
+        machine.sleep(1)
+        machine.send_key("ctrl-alt-f1")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty1")
+        machine.sleep(2)
+        machine.screenshot("8-both-back")
+        second_screen("8-second-back")
+        # The one you look through goes, and you look through the other.
+        plug(1, False)
+        said("you look through Virtual-2")
+        machine.sleep(2)
+        second_screen("9-only-second")
+        plug(2, False)
+        said("no display is left")
+        plug(1, True)
+        machine.sleep(3)
+        machine.screenshot("10-first-again")
+
     with subtest("It quits at once"):
         machine.send_key("ctrl-alt-backspace")
         ended(0)
         said("the end")
         machine.sleep(1)
-        machine.screenshot("7-quit")
+        machine.screenshot("11-quit")
 
     with subtest("It quits by itself"):
         start("--quit-after 5s --scale 1.25")
@@ -121,7 +157,7 @@ testers.runNixOSTest {
         # 128 and SIGABRT. The core dump takes a moment.
         ended(134, within=20)
         machine.sleep(1)
-        machine.screenshot("8-hung")
+        machine.screenshot("12-hung")
 
     machine.copy_from_machine("/home/alice/.local/state/defenestrate", "")
   '';

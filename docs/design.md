@@ -602,6 +602,9 @@ Everything looks and works the same, except:
   and you do not nod off meanwhile.
 - Ctrl+Alt+Backspace quits at once, wherever you are, without asking your apps. It is
   for when something is wrong. The way to leave is still the front door.
+- Every display that is plugged in has a monitor on the desk at home. If the one you
+  look through goes, you look through another until it is back. What was on that is in
+  your bag.
 - The lock still only pretends, and so do shutting down and the bed. Whoever sits down at
   the computer can get in, or quit to the terminal you started it from.
 

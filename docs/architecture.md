@@ -111,7 +111,7 @@ treated as moving on the window's own plane.
 scale of the display. The nested backend asks the desktop which monitor its window
 is on, and waits for that before any app starts. A headless run is told, with
 `--display`. A session works it out from the size of the screen
-(`likely_scale`), or takes `--scale`. A window's scale on the wall follows from its spot
+(`likely_scale`), or takes `--scale`, also for one display (`--scale DP-1=2`). A window's scale on the wall follows from its spot
 (`App::metres_per_pixel`), so nothing else may assume how many pixels go in a
 metre.
 
@@ -311,12 +311,18 @@ includes [pull request 2354](https://github.com/Smithay/smithay/pull/2354).
 `defenestrate --session`, on a virtual terminal you logged in on, has no desktop
 around it (`backend/tty/`). libseat hands us the graphics card and the input devices,
 and logind asks polkit whether we may switch terminals. There is no entry for a login
-screen yet, and only one display is used: the computer's own, or else the first.
+screen yet, and only one graphics card is used.
 
 - **The picture** is copied, upside down, into a buffer that the screen reads. The next
   is drawn once that one is on the screen, so the screen sets the pace. If the
-  screen never answers we go on after a second. If it refuses a hundred pictures in a
-  row we quit.
+  screen never answers we go on after a second. If the one you look through refuses
+  pictures for five seconds we quit. Another one is asked again every second.
+- **Displays.** `Card::arrange` looks which there are, when the kernel says that
+  something was plugged, when the lid moves, and after a suspend or another terminal.
+  Each has its own `Screen`, at its own pace. You look through the one from
+  `--main-display`, or else the one you began with, which is the laptop's own if it
+  has one. If that goes you look through another until it is back. With none left the
+  world waits. A shut laptop's own display counts as gone while there is another.
 - **Input** comes from libinput, with the pointer acceleration that desktops use.
   Touchpads take taps. While you walk they do not rest when a key is down, or you
   could not look around with W held. While something has the keyboard they do.
@@ -484,5 +490,5 @@ moves the camera (`world/src/jump.rs`).
    the gun and a tablet, where new windows go. Nodding off, which locks
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
-9. A real session: under way. One screen, input, and switching terminals. Later: more
-   monitors, a login entry, a NixOS module, a lock that locks
+9. A real session: under way. Displays that come and go, input, and switching
+   terminals. Later: a login entry, a NixOS module, a lock that locks

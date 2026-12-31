@@ -5,6 +5,7 @@ pub mod gun;
 pub mod home;
 pub mod lift;
 pub mod mesh;
+mod outdoors;
 pub mod surface;
 pub mod text;
 
@@ -150,9 +151,12 @@ pub struct Contents {
     pub night: Option<Night>,
     /// Over everything but the captions.
     pub veil: Option<Colour>,
+    /// Black closes in from all sides: how far it is still open, from 1 to 0.
+    pub iris: Option<f32>,
 }
 
 /// What you still see when the lights are low.
+#[derive(Default)]
 pub struct Night {
     pub shade: Colour,
     pub props: Mesh,
@@ -431,6 +435,12 @@ impl Scene {
             if let Some(veil) = contents.veil {
                 self.cover(gl, &flat, view_size, veil);
             }
+            if let Some(open) = contents.iris {
+                self.set_view(gl, &flat, false);
+                self.moving
+                    .upload(gl, &iris(view_size, open), glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
             self.draw_labels(gl, &flat, &contents.captions);
             if let Some(at) = contents.pointer {
                 self.set_view(gl, &flat, false);
@@ -684,6 +694,29 @@ fn outline(m: &mut Mesh, place: &Place, mark: Mark) {
             }
         }
     }
+}
+
+/// Everything but a circle in the middle of the picture, in black.
+fn iris(size: Vec2, open: f32) -> Mesh {
+    const SIDES: i32 = 64;
+    let mut m = Mesh::default();
+    let corner = size.length() / 2.0;
+    let point = |i: i32, r: f32| {
+        let turn = Vec2::from_angle(i as f32 / SIDES as f32 * std::f32::consts::TAU);
+        (size / 2.0 + turn * r).extend(0.0)
+    };
+    // Its sides cut the corners a little.
+    let (inner, outer) = (corner * 1.01 * open, corner * 1.1);
+    for i in 0..SIDES {
+        let ring = [
+            point(i, inner),
+            point(i, outer),
+            point(i + 1, outer),
+            point(i + 1, inner),
+        ];
+        m.polygon(&ring, Vec3::Z, rgb(0x080614));
+    }
+    m
 }
 
 fn crosshair(at: Vec2) -> Mesh {

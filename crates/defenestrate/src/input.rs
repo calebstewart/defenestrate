@@ -26,6 +26,7 @@ const RIGHT_BUTTON: u32 = 0x111;
 const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
+const KEY_S: u32 = 31;
 const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
 const KEY_UP: u32 = 103;
@@ -165,10 +166,11 @@ impl App {
             },
         );
         let resting = self.focus.on() == Some(&Subject::Bed);
-        if self.asleep() {
+        let climbing = self.focus.on() == Some(&Subject::Sill);
+        if self.asleep() || self.ending() {
             // Not now.
         } else if tapped {
-            if forward || browsing || boarding || resting {
+            if forward || browsing || boarding || resting || climbing {
                 self.release();
             } else {
                 self.free_mouse = true;
@@ -177,6 +179,11 @@ impl App {
             self.board_key(code, typed.flatten(), pressed);
         } else if pressed && resting {
             if code == KEY_ESC {
+                self.release();
+            }
+        } else if pressed && climbing {
+            // Back is back, in either sense.
+            if matches!(code, KEY_ESC | KEY_S | KEY_DOWN) {
                 self.release();
             }
         } else if pressed && browsing {
@@ -217,7 +224,6 @@ impl App {
             if self.focus.on() == Some(&Subject::Board) {
                 self.point_at_board();
             }
-            self.look_at_choices();
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -314,6 +320,8 @@ impl App {
             self.click_board();
         } else if self.focus.on() == Some(&Subject::Bed) {
             self.choose_in_bed();
+        } else if self.focus.on() == Some(&Subject::Sill) {
+            self.jump();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, hit)) => {
@@ -323,11 +331,11 @@ impl App {
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
-                Some(Aimed::Outside) => {
-                    if let Some(id) = self.carrying().map(|w| w.id) {
-                        self.throw_out(id);
-                    }
-                }
+                Some(Aimed::Outside) => match self.carrying().map(|w| w.id) {
+                    Some(id) => self.throw_out(id),
+                    None => self.climb_out(),
+                },
+                Some(Aimed::Button) => self.press_button(),
                 None if self.carrying().is_some() => self.put_down(),
                 None => {}
             }

@@ -3,6 +3,7 @@
 use super::{
     home, lift,
     mesh::{Colour, Mesh, rgb},
+    outdoors::outdoors,
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, REACH, TOP_DRAWER},
@@ -26,9 +27,14 @@ pub fn room(room: &Room) -> Mesh {
     let down = room.lift.map(|lift| lift.place);
     let arch = room.home.as_ref().map(|home| home.arch);
     let [front, left, right, back] = room.walls();
+    let open = room.home.is_some().then_some(room.outside);
+    if let Some(window) = &open {
+        // First, since the panes of the open window are see-through.
+        outdoors(&mut m, window);
+    }
     wall(&mut m, &front, 0xe6c294, down);
     wall(&mut m, &left, 0xd8ad80, None);
-    wall(&mut m, &right, 0xefd2a9, None);
+    wall(&mut m, &right, 0xefd2a9, open);
     wall(&mut m, &back, 0xdbb285, arch.or(up));
     floor(&mut m, &room.floor);
     ceiling(&mut m, &room.floor);
@@ -47,7 +53,11 @@ pub fn room(room: &Room) -> Mesh {
     for portal in &room.portals {
         self::portal(&mut m, &portal.place, portal.broken);
     }
-    outside(&mut m, &room.outside);
+    if open.is_some() {
+        home::open_window(&mut m, &room.outside);
+    } else {
+        outside(&mut m, &room.outside);
+    }
     cabinet(&mut m, room);
 
     // Sunlight last: it is see-through, and lies over the floorboards.
@@ -69,7 +79,7 @@ pub fn room(room: &Room) -> Mesh {
     m
 }
 
-/// A wall, which may have a hole for a lift or an arch.
+/// A wall, which may have a hole for a lift, an arch or a window.
 pub fn wall(m: &mut Mesh, wall: &Place, colour: u32, hole: Option<Place>) {
     let width = wall.size.x;
     // Where the hole starts and ends, as shares of the width.
@@ -79,17 +89,18 @@ pub fn wall(m: &mut Mesh, wall: &Place, colour: u32, hole: Option<Place>) {
         (at - half, at + half)
     });
     if let Some(hole) = hole {
-        let top = 1.0 - hole.size.y / HEIGHT;
+        let level = |y: f32| 1.0 - y / HEIGHT;
+        let top = level(hole.centre.y + hole.size.y / 2.0);
         m.rect(wall, vec2(from, 0.0), vec2(to, top), rgb(colour));
+        let sill = hole.centre.y - hole.size.y / 2.0;
+        if sill > 0.01 {
+            m.rect(wall, vec2(from, level(sill)), vec2(to, 1.0), rgb(colour));
+            skirting(m, wall, from, to);
+        }
     }
     for (from, to) in [(0.0, from), (to, 1.0)] {
         if from < to {
-            let skirting = Place {
-                centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
-                size: vec2((to - from) * width, 0.14),
-                ..*wall
-            };
-            m.slab(&skirting, 0.02, SKIRTING);
+            skirting(m, wall, from, to);
             m.rect(wall, vec2(from, 0.0), vec2(to, 1.0), rgb(colour));
         }
     }
@@ -108,6 +119,16 @@ pub fn wall(m: &mut Mesh, wall: &Place, colour: u32, hole: Option<Place>) {
         ],
         Colour(0xffffff, 0.08),
     );
+}
+
+/// Along the foot of a wall, between these shares of its width.
+fn skirting(m: &mut Mesh, wall: &Place, from: f32, to: f32) {
+    let board = Place {
+        centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
+        size: vec2((to - from) * wall.size.x, 0.14),
+        ..*wall
+    };
+    m.slab(&board, 0.02, SKIRTING);
 }
 
 pub fn floor(m: &mut Mesh, floor: &Area) {
@@ -252,6 +273,11 @@ fn outside(m: &mut Mesh, place: &Place) {
         rgb(0x5f9e63),
     );
     m.frame(place, 0.09, 0.08, CREAM);
+    crossbars(m, place);
+}
+
+/// Between a window's four panes.
+pub fn crossbars(m: &mut Mesh, place: &Place) {
     let bar = |size| Place { size, ..*place };
     m.slab(&bar(vec2(0.06, place.size.y)), 0.05, CREAM);
     m.slab(&bar(vec2(place.size.x, 0.06)), 0.05, CREAM);

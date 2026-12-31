@@ -82,14 +82,15 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Your home directory is a normal room with a bedroom built onto the back, 4 m
 longer than any other. The front part is unchanged, and only the two window
 spots on the back wall move. The furniture stays clear of every window spot and
-of your view of it.
+of your view of it. Each way out means one thing: the bed is for sleeping, the
+front door logs out, and the window and the red button shut down.
 
 - **The bed** has its headboard against the right-hand wall and a nightstand on
-  each side. Click it to lie down. Sleep, Shut down and Get up hang from the
-  ceiling, and the lights go down. Esc or the release key gets you up.
-- For now it only pretends: the lights go out and you wake up. Shut down asks
-  twice. Once Defenestrate runs as a session of its own both become real, and
-  shutting down asks the apps to close first, as logging out does.
+  each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
+  the lights go down. Esc or the release key gets you up. For now sleeping only
+  pretends: the lights go out and you wake up.
+- **The window** stands open, with curtains, two steps up to it and a sign.
+- **The red button** is in the foyer, beside the front door.
 - **The dresser and the desk**, with a CRT computer and a chair, stand opposite.
   They do nothing yet.
 - **The foyer** is a small hall behind the room, through a wide arch. The front
@@ -101,6 +102,33 @@ Logging out quits Defenestrate. The picture fades to daylight for two seconds,
 and stepping back in that time means you stay. Then every app is asked to close.
 One that does not, say because of unsaved work, keeps you in and is named along
 with its room.
+
+### Shutting down
+
+Chosen from a fourth mock-up, on 2026-12-30.
+
+- **Defenestrate yourself.** With empty hands, click the home room's window and
+  you climb up to it. Click again and you jump, past the floors below, towards a
+  mattress on the lawn. The picture closes in a circle before you land.
+- **The big red button** is the plain way, on the knob side of the front door
+  like a light switch. Click to lift its cover, and again to press it. The
+  lights go out in three steps, and the button glows last.
+- The first click is always safe, and waits as long as you like. S, Esc or the
+  release key takes you back from the window. The cover falls shut if you step
+  back or look away. A double click counts as one, and walking into either does
+  nothing.
+- What you hold decides what the window does. A window in your hands is thrown
+  out, as anywhere. Other rooms' windows are shut, without steps or a sign, and
+  with empty hands they do nothing.
+- For now it only pretends. Your apps stay open, and after a moment of black you
+  wake up in bed.
+- Once Defenestrate runs as a session of its own, the second click asks every
+  app to close before you fall or the lights go out. One that does not keeps you
+  in, as with logging out. Then the picture stays black.
+
+Not chosen: a giant plug to pull out of the wall, which promises a power cut
+when this must wait for unsaved work; jumping from every room, since those are
+where you throw things out; and a sign over the bed, seen only by lying down.
 
 ### The filing cabinet
 

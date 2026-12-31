@@ -666,31 +666,115 @@ fn logging_out_asks_the_apps_first() {
     });
 }
 
-/// Shutting down takes two clicks, and then only pretends: the lights go out
-/// and come back on, and the app is still there.
+/// Sleeping only pretends: the lights go out and come back on, and the app is
+/// still there.
 #[test]
 fn the_bed_only_pretends() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
-    // Lying down, the mouse starts on Shut down.
+    // Lying down, the mouse starts between the two signs.
     let steps = format!(
-        "windows 1; wait 300; look 475 116; click; wait 900; screenshot {};
-         click; wait 1200; screenshot {}; click; wait 1200; screenshot {};
-         wait 2000; screenshot {}; windows 1",
+        "windows 1; wait 300; look 475 116; click; wait 900; look 0 -40; screenshot {};
+         click; wait 1200; screenshot {}; wait 2000; screenshot {}; windows 1",
         shot("lying.png").display(),
-        shot("sure.png").display(),
         shot("asleep.png").display(),
         shot("awake.png").display(),
     );
     let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
         return;
     };
-    let black = |name| Picture::open(&shot(name)).share(|r, g, b| r.max(g).max(b) < 40);
-    let white = |name| Picture::open(&shot(name)).share(|r, g, b| r.min(g).min(b) > 250);
-    assert!(white("lying.png") > 0.02, "no sign to click");
-    assert!(white("sure.png") > 0.02, "one click was enough");
-    assert_ne!(white("lying.png"), white("sure.png"), "it does not ask");
-    assert!(black("asleep.png") > 0.95, "the lights stayed on");
-    assert!(black("awake.png") < 0.1, "you never woke up");
+    let white = Picture::open(&shot("lying.png")).share(|r, g, b| r.min(g).min(b) > 250);
+    assert!(white > 0.02, "no sign to click");
+    assert!(black(&shot("asleep.png")) > 0.95, "the lights stayed on");
+    assert!(black(&shot("awake.png")) < 0.1, "you never woke up");
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+}
+
+fn black(shot: &Path) -> f32 {
+    Picture::open(shot).share(|r, g, b| r.max(g).max(b) < 40)
+}
+
+/// How much of the lawn you see: a lot from up at the window, else hardly any.
+fn lawn(shot: &Path) -> f32 {
+    Picture::open(shot).share(|r, g, b| {
+        let near = |a: u8, b: u8| a.abs_diff(b) < 8;
+        near(r, 0x86) && near(g, 0xbe) && near(b, 0x74)
+    })
+}
+
+/// From the entrance of the home room.
+const AT_THE_WINDOW: &str = "look 200 0";
+const AT_THE_BUTTON: &str = "look 1571 28";
+
+/// Out of the window it takes two clicks, but not a double click, and you can
+/// step back in between. It only pretends: the app is still there.
+#[test]
+fn jumping_out_of_the_window_only_pretends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; {AT_THE_WINDOW}; click; wait 100; click; wait 1500; screenshot {};
+         key s; wait 800; screenshot {};
+         click; wait 900; click; wait 2500; screenshot {};
+         wait 2800; screenshot {}; windows 1",
+        shot("sill.png").display(),
+        shot("back.png").display(),
+        shot("black.png").display(),
+        shot("awake.png").display(),
+    );
+    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+        return;
+    };
+    let seen = lawn(&shot("sill.png"));
+    assert!(seen > 0.25, "you are not at the window: {seen}");
+    let seen = lawn(&shot("back.png"));
+    assert!(seen < 0.1, "you did not step back: {seen}");
+    assert!(black(&shot("black.png")) > 0.95, "you did not jump");
+    assert!(black(&shot("awake.png")) < 0.1, "you never woke up");
+    assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+}
+
+/// So does the button, and its cover falls shut when you look away.
+#[test]
+fn the_button_only_pretends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 100; click; wait 2500; screenshot {};
+         look 300 0; wait 1200; look -300 0; click; wait 2500; screenshot {};
+         click; wait 2600; screenshot {};
+         wait 2800; screenshot {}; windows 1",
+        shot("lifted.png").display(),
+        shot("again.png").display(),
+        shot("black.png").display(),
+        shot("awake.png").display(),
+    );
+    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+        return;
+    };
+    let dark = |name| black(&shot(name));
+    assert!(dark("lifted.png") < 0.5, "a double click was enough");
+    assert!(dark("again.png") < 0.5, "the cover stayed open");
+    assert!(dark("black.png") > 0.95, "the button did nothing");
+    assert!(dark("awake.png") < 0.1, "you never woke up");
+    assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+}
+
+/// At home too, what you carry goes out of the window and you do not. The next
+/// click only takes you up to it.
+#[test]
+fn throwing_a_window_out_at_home_shuts_nothing_down() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("sill.png");
+    let steps = format!(
+        "windows 1; wait 300; look -59 0; key e; wait 100; look 259 0; click; windows 0;
+         wait 1200; click; wait 3000; screenshot {}",
+        shot.display()
+    );
+    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+        return;
+    };
+    let asked = log.iter().filter(|l| *l == "asked to close Window");
+    assert_eq!(asked.count(), 1);
+    assert!(lawn(&shot) > 0.25, "you are not at the window");
 }

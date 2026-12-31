@@ -30,6 +30,7 @@ pub fn home(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
             Kind::Dresser => dresser(m, piece),
             Kind::Desk => desk(m, piece),
             Kind::Chair => chair(m, piece),
+            Kind::Steps => steps(m, piece),
         }
     }
 }
@@ -310,14 +311,253 @@ fn chair(m: &mut Mesh, piece: &Piece) {
     m.block(vec3(to.x - 0.06, 0.49, from.y + 0.01), back, WOOD);
 }
 
-/// The signs over the bed. `sure` once Shut down has been clicked.
-pub fn choices(
-    m: &mut Mesh,
-    signs: &mut Vec<Sign>,
-    home: &Home,
-    picked: Option<Choice>,
-    sure: bool,
-) {
+/// Up to the window.
+fn steps(m: &mut Mesh, piece: &Piece) {
+    const CARPET: Colour = rgb(0xc4523a);
+    let Area { from, to } = piece.floor;
+    let middle = (from.x + to.x) / 2.0;
+    for (x, top, wood) in [
+        ([from.x, middle], piece.height / 2.0, 0xb0754c),
+        ([middle, to.x], piece.height, 0x9a6139),
+    ] {
+        m.block(vec3(x[0], 0.0, from.y), vec3(x[1], top, to.y), rgb(wood));
+        let (a, b) = (
+            vec2(x[0] + 0.02, from.y + 0.15),
+            vec2(x[1] - 0.02, to.y - 0.15),
+        );
+        m.flat(a, b, top + 0.005, true, CARPET);
+    }
+}
+
+/// Where the sign over the window says that you can shut down there.
+pub fn window_label(window: &Place) -> Place {
+    let mut label = window.raised(0.055);
+    label.centre.y = 2.925;
+    label.centre += window.right() * 0.13;
+    label
+}
+
+/// And the one under the button, clear of its cover.
+pub fn button_label(button: &Place) -> Place {
+    let mut label = button.raised(0.03);
+    label.centre.y -= 0.52;
+    label
+}
+
+/// The home room's window, wide open: frame, sashes, curtains and sign.
+pub fn open_window(m: &mut Mesh, window: &Place) {
+    const DEEP: f32 = 0.12;
+    let (right, out) = (window.right(), -window.normal());
+    let (w, h) = (window.size.x, window.size.y);
+    m.frame(window, 0.09, 0.08, CREAM);
+    // The thickness of the wall.
+    for (x, y, size) in [
+        (0.0, h / 2.0 + 0.02, vec2(w + 0.08, 0.04)),
+        (-(w / 2.0 + 0.02), 0.0, vec2(0.04, h)),
+        (w / 2.0 + 0.02, 0.0, vec2(0.04, h)),
+    ] {
+        let side = Place {
+            centre: window.centre + right * x + Vec3::Y * y + out * DEEP / 2.0,
+            size,
+            ..*window
+        };
+        m.cuboid(&side, DEEP, CREAM);
+    }
+    let sill = Place {
+        centre: window.centre - Vec3::Y * (h / 2.0 + 0.04),
+        size: vec2(w + 0.24, 0.08),
+        ..*window
+    };
+    m.cuboid(&sill, 0.28, CREAM);
+
+    let rod = Place {
+        centre: window.centre + Vec3::Y * (h / 2.0 + 0.055) - out * 0.13,
+        size: vec2(w + 0.8, 0.05),
+        ..*window
+    };
+    m.cuboid(&rod, 0.05, WOOD);
+    for side in [-1.0, 1.0] {
+        for (i, colour) in [0xe08a5a, 0xd9794a, 0xe08a5a].into_iter().enumerate() {
+            let along = side * (w / 2.0 + 0.06 + i as f32 * 0.1);
+            // Each fold hangs a little farther out than the last.
+            let fold = Place {
+                centre: window.centre + right * along
+                    - out * (0.13 + 0.02 * (i % 2) as f32)
+                    - Vec3::Y * 0.1,
+                size: vec2(0.11, h + 0.3),
+                ..*window
+            };
+            m.fill(&fold, rgb(colour));
+        }
+    }
+
+    // The board the sign is on, with someone going out head first.
+    let board = Place {
+        centre: window.centre.with_y(2.925),
+        size: vec2(1.3, 0.24),
+        ..*window
+    };
+    m.slab(&board, 0.04, FRAME);
+    let paper = board.raised(0.043);
+    m.rect(&paper, vec2(0.015, 0.08), vec2(0.985, 0.92), CREAM);
+    let at = |x: f32, y: f32| board.raised(0.05).centre + right * (x - 0.43) + Vec3::Y * y;
+    let corners = [
+        at(-0.13, -0.08),
+        at(-0.13, 0.08),
+        at(0.0, 0.08),
+        at(0.0, -0.08),
+    ];
+    for i in 0..4 {
+        m.bar(corners[i], corners[(i + 1) % 4], 0.012, INK);
+    }
+    const RED: Colour = rgb(0xd8402c);
+    for (a, b) in [
+        ((-0.03, 0.035), (0.06, -0.015)),
+        ((-0.03, 0.035), (-0.1, 0.06)),
+        ((-0.03, 0.035), (-0.09, 0.005)),
+        ((0.05, -0.01), (0.1, 0.02)),
+    ] {
+        m.bar(at(a.0, a.1), at(b.0, b.1), 0.02, RED);
+    }
+    let head = Place {
+        centre: at(0.095, -0.05),
+        size: Vec2::splat(0.045),
+        ..*window
+    };
+    m.ellipse(&head.raised(0.01), Vec2::splat(0.5), Vec2::ONE, RED);
+
+    // The sashes, swung outwards. Last, for the glass.
+    for side in [-1.0f32, 1.0] {
+        const WIDE: f32 = 1.1;
+        // To this far past straight out.
+        let swung = side * 0.48;
+        let along = out * swung.abs().cos() + right * swung.sin();
+        let hinge = window.centre + right * side * (w / 2.0) + out * (DEEP + 0.05);
+        let sash = Place {
+            centre: hinge + along * WIDE / 2.0,
+            angle: (-along.z).atan2(along.x),
+            size: vec2(WIDE, h - 0.1),
+        };
+        for x in [-0.5, 0.0, 0.5] {
+            let foot = sash.centre + along * x * WIDE;
+            let half = Vec3::Y * sash.size.y / 2.0;
+            m.bar(foot - half, foot + half, 0.06, CREAM);
+        }
+        for y in [-0.5, 0.0, 0.5] {
+            let middle = sash.centre + Vec3::Y * y * sash.size.y;
+            let half = along * (WIDE / 2.0 + 0.03);
+            m.bar(middle - half, middle + half, 0.06, CREAM);
+        }
+        m.fill(&sash, GLASS);
+    }
+}
+
+const GLASS: Colour = Colour(0xcfeaf5, 0.3);
+
+/// The big red button. `cover` is how far it is open, from 0 to 1.
+pub fn button(m: &mut Mesh, place: &Place, cover: f32, pressed: bool) {
+    let middle = Vec2::splat(0.5);
+    m.slab(place, 0.06, BRASS);
+    let plate = place.raised(0.063);
+    for i in 0..6 {
+        for y in [0.02, 0.91] {
+            let x = 0.02 + i as f32 / 6.0;
+            let stripe = [
+                vec2(x + 0.03, y),
+                vec2(x + 0.11, y),
+                vec2(x + 0.08, y + 0.07),
+                vec2(x, y + 0.07),
+            ];
+            m.on(&plate, &stripe, rgb(0x33302c));
+        }
+    }
+    m.ellipse(
+        &plate.raised(0.003),
+        middle,
+        Vec2::splat(0.78),
+        rgb(0x5d5d60),
+    );
+    let out = if pressed { 0.03 } else { 0.12 };
+    for i in 0..8 {
+        let layer = plate.raised(0.006 + out * i as f32 / 8.0);
+        m.ellipse(&layer, middle, CAP, rgb(0x9c2a1c));
+    }
+    let top = plate.raised(0.006 + out);
+    let red = if pressed { LIT } else { rgb(0xe23a26) };
+    m.ellipse(&top, middle, CAP, red);
+    let gleam = Colour(0xffffff, 0.35);
+    m.ellipse(
+        &top.raised(0.003),
+        vec2(0.42, 0.38),
+        vec2(0.24, 0.16),
+        gleam,
+    );
+
+    // The cover hangs from a hinge along its top edge.
+    let angle = cover * 1.95;
+    let (normal, right) = (place.normal(), place.right());
+    let down = normal * angle.sin() - Vec3::Y * angle.cos();
+    let away = normal * angle.cos() + Vec3::Y * angle.sin();
+    let hinge = place.point(vec2(0.5, 0.0)) + normal * 0.065;
+    let at = |x: f32, y: f32, z: f32| {
+        hinge + right * x * place.size.x * 0.48 + down * y * place.size.y + away * z * 0.22
+    };
+    const EDGE: Colour = rgb(0xf6fbfd);
+    for x in [-1.0, 1.0] {
+        let side = [
+            at(x, 0.0, 0.0),
+            at(x, 0.0, 1.0),
+            at(x, 1.0, 1.0),
+            at(x, 1.0, 0.0),
+        ];
+        for i in 0..4 {
+            m.bar(side[i], side[(i + 1) % 4], 0.018, EDGE);
+        }
+    }
+    for (y, z) in [(0.0, 1.0), (1.0, 1.0)] {
+        m.bar(at(-1.0, y, z), at(1.0, y, z), 0.018, EDGE);
+    }
+    m.bar(
+        at(-0.25, 1.03, 1.0),
+        at(0.25, 1.03, 1.0),
+        0.05,
+        rgb(0xc4523a),
+    );
+    for x in [-1.0, 1.0] {
+        let side = [
+            at(x, 0.0, 0.0),
+            at(x, 0.0, 1.0),
+            at(x, 1.0, 1.0),
+            at(x, 1.0, 0.0),
+        ];
+        m.polygon(&side, right, GLASS);
+    }
+    let face = [
+        at(-1.0, 0.0, 1.0),
+        at(1.0, 0.0, 1.0),
+        at(1.0, 1.0, 1.0),
+        at(-1.0, 1.0, 1.0),
+    ];
+    m.polygon(&face, away, GLASS);
+}
+
+const CAP: Vec2 = Vec2::splat(0.64);
+const LIT: Colour = rgb(0xff6a3d);
+
+/// The pressed button, still lit when the lights are out.
+pub fn glow(m: &mut Mesh, place: &Place) {
+    let top = place.raised(0.1);
+    let middle = Vec2::splat(0.5);
+    for i in 0..10 {
+        let size = 2.6 - i as f32 * 0.2;
+        m.ellipse(&top, middle, Vec2::splat(size), Colour(0xff5a2d, 0.05));
+    }
+    m.ellipse(&top, middle, CAP, LIT);
+    m.ellipse(&top, middle, CAP * 0.6, Colour(0xffb27a, 0.5));
+}
+
+/// The signs over the bed.
+pub fn choices(m: &mut Mesh, signs: &mut Vec<Sign>, home: &Home, picked: Option<Choice>) {
     const DENSITY: f32 = 600.0;
     for choice in Choice::ALL {
         let quad = home.sign(choice);
@@ -339,14 +579,12 @@ pub fn choices(
         if here {
             board([-1.0, 1.0], [0.84, 1.0], HIGHLIGHT);
         }
-        let (words, height) = match choice {
-            Choice::Sleep => ("Sleep", 110),
-            Choice::ShutDown if sure => ("Really shut down?", 82),
-            Choice::ShutDown => ("Shut down", 110),
-            Choice::GetUp => ("Get up", 110),
+        let words = match choice {
+            Choice::Sleep => "Sleep",
+            Choice::GetUp => "Get up",
         };
         signs.push(Sign {
-            text: Text::line(words, height, (quad.across.length() * DENSITY) as u16),
+            text: Text::line(words, 110, (quad.across.length() * DENSITY) as u16),
             centre: quad.centre - down * 0.08,
             before: 0.5,
             right: quad.across.normalize() / DENSITY,

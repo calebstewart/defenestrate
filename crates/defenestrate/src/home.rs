@@ -1,4 +1,4 @@
-//! What you do at home: lie down, and leave.
+//! What you do at home: lie down, and log out.
 
 use crate::{
     app::{App, Subject},
@@ -39,8 +39,6 @@ pub struct Leaving {
 /// In bed.
 #[derive(Default)]
 pub struct Rest {
-    /// Shut down has been clicked once.
-    sure: bool,
     /// How far the lights are down, from 0 to 1.
     dusk: f32,
     /// How long you have slept, and what you hear on waking up.
@@ -136,28 +134,36 @@ impl App {
         home.choice(&self.camera, way)
     }
 
-    /// The mouse moved in bed.
-    pub fn look_at_choices(&mut self) {
-        if self.choice() != Some(Choice::ShutDown) {
-            self.rest.sure = false;
-        }
-    }
-
-    /// Neither of these does anything to the computer yet: they only pretend.
+    /// Sleeping does nothing to the computer yet: it only pretends.
     pub fn choose_in_bed(&mut self) {
         if !self.in_bed() {
             return;
         }
         match self.choice() {
             Some(Choice::Sleep) => self.rest.asleep = Some((0.0, "Good morning")),
-            Some(Choice::ShutDown) if self.rest.sure => {
-                self.rest.sure = false;
-                self.rest.asleep = Some((0.0, "Good morning. It was only pretending"));
-            }
-            Some(Choice::ShutDown) => self.rest.sure = true,
             Some(Choice::GetUp) | None => self.release(),
         }
         self.stale = true;
+    }
+
+    /// It is the middle of the night, and what went before was a dream.
+    pub fn wake_up(&mut self, waking: &'static str) {
+        self.release();
+        self.focus.let_go();
+        let Some(home) = &self.room.home else {
+            // It went while you were on your way out.
+            self.camera.settle(&self.room);
+            return;
+        };
+        self.camera = home.beside_bed();
+        self.focus.snap(Subject::Bed, &self.camera, home.lying());
+        // You are there already.
+        self.focus.advance(&mut self.camera, f32::INFINITY);
+        self.cursor = vec2(0.5, 0.5);
+        self.rest = Rest {
+            dusk: 1.0,
+            asleep: Some((NIGHT / 2.0, waking)),
+        };
     }
 
     /// Whether you are asleep, and nothing you do matters.
@@ -170,6 +176,7 @@ impl App {
         if self.leaving.is_some() {
             self.leave_world(dt);
         }
+        self.shut_down(dt);
         let down = self.focus.on() == Some(&Subject::Bed) && !self.focus.gliding();
         let by = if down { dt } else { -dt } / DUSK;
         self.rest.dusk = (self.rest.dusk + by).clamp(0.0, 1.0);
@@ -186,6 +193,7 @@ impl App {
 
     pub fn living(&self) -> bool {
         self.leaving.is_some()
+            || self.shutdown.moving()
             || self.rest.asleep.is_some()
             || (self.rest.dusk > 0.0 && self.rest.dusk < 1.0)
             // It has only just become time for the lights to go down, or up.
@@ -201,7 +209,7 @@ impl App {
             };
             if let Some(home) = self.room.home.as_ref().filter(|_| self.in_bed()) {
                 let (m, signs) = (&mut night.props, &mut night.signs);
-                draw::choices(m, signs, home, self.choice(), self.rest.sure);
+                draw::choices(m, signs, home, self.choice());
             }
             contents.night = Some(night);
         }

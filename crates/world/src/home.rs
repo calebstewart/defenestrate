@@ -23,6 +23,7 @@ const FOYER_BACK: f32 = 12.2;
 /// Where along the foyer `../` and the portal face each other.
 const ASIDE: f32 = 10.6;
 const FRONT_DOOR: Vec2 = vec2(1.3, 2.34);
+const BUTTON: Vec2 = vec2(0.62, 0.62);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
@@ -31,6 +32,8 @@ pub struct Home {
     pub arch: Place,
     /// Leads out of the world altogether.
     pub front_door: Place,
+    /// Shuts down. On the front door's knob side, like a light switch.
+    pub button: Place,
     /// Where the way back opens after you come home by portal.
     pub way_back: Place,
     pub furniture: Vec<Piece>,
@@ -44,6 +47,8 @@ pub enum Kind {
     /// With a computer on it.
     Desk,
     Chair,
+    /// Two of them, up to the window.
+    Steps,
 }
 
 /// A piece of furniture. You cannot walk through it.
@@ -90,6 +95,11 @@ impl Home {
             },
             arch: facing_in(ARCH.y / 2.0, BACK, ARCH),
             front_door: facing_in(FRONT_DOOR.y / 2.0, FOYER_BACK, FRONT_DOOR),
+            button: Place {
+                centre: vec3(-1.24, 1.4, FOYER_BACK),
+                angle: PI,
+                size: BUTTON,
+            },
             way_back: Place {
                 centre: vec3(half, PORTAL.y / 2.0 + 0.11, ASIDE),
                 angle: -FRAC_PI_2,
@@ -102,6 +112,7 @@ impl Home {
                 piece(Kind::Dresser, (-4.98, 4.9), (-4.48, 6.5), 1.25),
                 piece(Kind::Desk, (-4.98, 6.95), (-4.24, 8.45), 1.33),
                 piece(Kind::Chair, (-4.0, 7.46), (-3.51, 7.92), 0.95),
+                piece(Kind::Steps, (4.1, -2.75), (4.98, -1.75), 0.44),
             ],
         }
     }
@@ -167,12 +178,22 @@ impl Home {
         }
     }
 
+    /// Standing beside the bed, looking into the room.
+    pub fn beside_bed(&self) -> Camera {
+        let bed = self.bed().floor;
+        Camera {
+            at: vec3(bed.from.x + 0.8, EYE, bed.from.y - 0.7),
+            yaw: 0.0,
+            pitch: 0.0,
+        }
+    }
+
     /// Where a choice hangs over the bed, readable by someone lying in it.
     pub fn sign(&self, choice: Choice) -> Quad {
         let bed = self.bed().floor;
         let along = Choice::ALL.iter().position(|c| *c == choice).unwrap_or(0);
         Quad {
-            centre: vec3(bed.to.x - 0.98 - along as f32 * 0.52, 3.0, bed.middle().y),
+            centre: vec3(bed.to.x - 1.24 - along as f32 * 0.52, 3.0, bed.middle().y),
             across: vec3(0.0, 0.0, -1.35),
             down: vec3(-0.4, 0.0, 0.0),
         }
@@ -189,12 +210,11 @@ impl Home {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     Sleep,
-    ShutDown,
     GetUp,
 }
 
 impl Choice {
-    pub const ALL: [Choice; 3] = [Choice::Sleep, Choice::ShutDown, Choice::GetUp];
+    pub const ALL: [Choice; 2] = [Choice::Sleep, Choice::GetUp];
 }
 
 impl Room {
@@ -326,6 +346,42 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_button_has_a_place_of_its_own() {
+        for room in kinds() {
+            let home = room.home.as_ref().unwrap();
+            let button = home.button;
+            let beside = (button.centre.x - home.front_door.centre.x).abs();
+            // The door's own frame is 0.1 wide.
+            assert!(beside - (button.size.x + home.front_door.size.x) / 2.0 > 0.15);
+            assert!(home.foyer.holds(
+                vec2(button.centre.x, button.centre.z),
+                vec2(button.size.x / 2.0, 0.0)
+            ));
+            let up = room.doors.last().unwrap().place;
+            assert!(button.centre.z - up.centre.z > SIGN_WIDTH / 2.0 + 0.5);
+
+            // From where you come out of the portal, once you turn round.
+            let mut camera = home.in_foyer();
+            let to = button.centre - camera.at;
+            camera.look(to.x.atan2(-to.z), (to.y / to.with_y(0.0).length()).atan());
+            let places = room.exits().map(|e| e.place).chain([button]);
+            let hit = aim(&camera, places).unwrap();
+            assert_eq!(hit.index, room.exits().count());
+        }
+    }
+
+    #[test]
+    fn you_can_stand_beside_the_bed() {
+        for room in kinds() {
+            let there = room.home.as_ref().unwrap().beside_bed();
+            let mut camera = there;
+            camera.settle(&room);
+            assert_eq!(camera, there);
+            assert_eq!(room.walked_into(&camera, 1.0, 0.0), None);
         }
     }
 

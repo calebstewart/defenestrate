@@ -8,6 +8,7 @@ mod home;
 mod input;
 mod lift;
 mod render;
+mod shutdown;
 mod wayland;
 mod windows;
 
@@ -265,6 +266,7 @@ fn start(
         kick: 0.0,
         rest: home::Rest::default(),
         leaving: None,
+        shutdown: shutdown::Shutdown::default(),
         quit: false,
         terminal: setup.terminal,
         opener: setup.opener,

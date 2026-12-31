@@ -12,7 +12,7 @@ pub struct Vertex {
     pub colour: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Colour(pub u32, pub f32);
 
 /// An opaque 0xRRGGBB colour.
@@ -126,6 +126,17 @@ impl Mesh {
             size: vec2(size.x, size.y),
         };
         self.cuboid(&middle, size.z, colour);
+    }
+
+    /// A square bar from `a` to `b`, at any angle.
+    pub fn bar(&mut self, a: Vec3, b: Vec3, width: f32, colour: Colour) {
+        let along = (b - a).normalize_or(Vec3::Y);
+        let side = along.any_orthonormal_vector();
+        let other = along.cross(side);
+        for (out, across) in [(side, other), (-side, other), (other, side), (-other, side)] {
+            let (o, w) = (out * width / 2.0, across * width / 2.0);
+            self.polygon(&[a + o - w, b + o - w, b + o + w, a + o + w], out, colour);
+        }
     }
 
     /// A frame of slabs around the outside of a place.

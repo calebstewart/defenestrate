@@ -13,6 +13,7 @@ pub mod carry;
 pub mod focus;
 pub mod gun;
 pub mod home;
+pub mod jump;
 pub mod lift;
 pub mod room;
 pub mod scan;

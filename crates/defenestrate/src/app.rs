@@ -7,9 +7,15 @@ use crate::{
     input::Held,
     lift::Holding,
     render::{
-        Contents, Mark, Pane, Scene, Sign, cozy, gun::End, home::bed_outline, lift::grouped,
-        mesh::Colour, surface, text::Text,
+        Contents, Mark, Pane, Scene, Sign, cozy,
+        gun::End,
+        home::{bed_outline, button_label, window_label},
+        lift::grouped,
+        mesh::Colour,
+        surface,
+        text::Text,
     },
+    shutdown::Shutdown,
     wayland::Protocols,
     windows::AppWindow,
 };
@@ -54,6 +60,8 @@ pub enum Subject {
     Board,
     /// The signs over the bed.
     Bed,
+    /// The way down from the home room's window.
+    Sill,
 }
 
 /// What the crosshair is on.
@@ -61,8 +69,11 @@ pub enum Aimed {
     Window(Id, Hit),
     Exit(Exit),
     Cabinet,
-    /// The real window, with something in your hands to throw out of it.
+    /// The real window: with something in your hands to throw out of it, or at
+    /// home to climb out of.
     Outside,
+    /// The one that shuts down.
+    Button,
     /// The portal you opened yourself.
     Gate,
     Bed,
@@ -124,6 +135,7 @@ pub struct App {
     pub kick: f32,
     pub rest: Rest,
     pub leaving: Option<Leaving>,
+    pub shutdown: Shutdown,
     /// You have logged out. It is time to stop.
     pub quit: bool,
 
@@ -202,7 +214,7 @@ impl App {
 
     /// Whether keys and mouse move you about.
     pub fn walking(&self) -> bool {
-        self.focus.walking() && self.trip.is_none() && !self.packing()
+        self.focus.walking() && self.trip.is_none() && !self.packing() && !self.ending()
     }
 
     pub fn aimed(&self) -> Option<Aimed> {
@@ -219,10 +231,14 @@ impl App {
         {
             found.push((distance, Aimed::Gate));
         }
-        if carrying {
+        if carrying || self.room.home.is_some() {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
-        } else {
+        }
+        if !carrying {
+            let button = self.room.home.as_ref().map(|home| home.button);
+            let hit = aim(&self.camera, button);
+            found.extend(hit.map(|hit| (hit.distance, Aimed::Button)));
             let hit = aim(&self.camera, [self.room.cabinet_front()]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Cabinet)));
             let window = self.aimed_window();
@@ -351,7 +367,11 @@ impl App {
             }
             return Ok(());
         }
-        if self.focus.advance(&mut self.camera, dt) || !self.focus.walking() || self.packing() {
+        if self.focus.advance(&mut self.camera, dt)
+            || !self.focus.walking()
+            || self.packing()
+            || self.ending()
+        {
             return Ok(());
         }
 
@@ -437,6 +457,7 @@ impl App {
         self.lift_contents(&mut contents);
         self.gun_contents(&mut contents);
         self.home_contents(&mut contents);
+        self.shutdown_contents(&mut contents);
         match &aimed {
             Some(Aimed::Exit(exit)) => {
                 // Around the door's own frame.
@@ -465,7 +486,14 @@ impl App {
                     size: self.room.outside.size + 0.06,
                     ..self.room.outside
                 };
-                contents.marks.push((place.raised(0.05), Mark::Aimed));
+                // At home, clear of the curtains.
+                let out = if self.room.home.is_some() { 0.2 } else { 0.05 };
+                contents.marks.push((place.raised(out), Mark::Aimed));
+            }
+            Some(Aimed::Button) => {
+                if let Some(home) = &self.room.home {
+                    contents.marks.push((home.button, Mark::Aimed));
+                }
             }
             _ => {}
         }
@@ -482,6 +510,8 @@ impl App {
                 }
             };
             caption = caption.or(hint.map(str::to_owned));
+        } else {
+            caption = self.shutdown_hint(&aimed, caption);
         }
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);
@@ -573,8 +603,18 @@ impl App {
             let text = text(vec![(name, 60), (crate::files::pretty(&to), 34)]);
             Some(Sign::hung(text, &over(&place), SIGN_DENSITY))
         });
+        let down = self.room.home.iter().flat_map(|home| {
+            let label = |place: &Place, height| {
+                let text = Text::line("Shut down", height, (SIGN_WIDTH * SIGN_DENSITY) as u16);
+                Sign::hung(text, place, SIGN_DENSITY)
+            };
+            [
+                label(&window_label(&self.room.outside), 64),
+                label(&button_label(&home.button), 56),
+            ]
+        });
         let ways = doors.chain(portals).chain(lift);
-        ways.chain(front).chain(gate).collect()
+        ways.chain(front).chain(gate).chain(down).collect()
     }
 
     /// Put the open drawer in the picture. Returns the folder pointed at.

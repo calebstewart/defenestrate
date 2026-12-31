@@ -16,6 +16,8 @@ Inside `nix develop` (or direnv):
 
 - `nix build .#session-test`: runs `--session` on a virtual computer, with pictures of
   its screen in `result/`. Needs KVM. Run it after touching `backend/tty/` or `log.rs`
+- `nix build .#login-test`: the same from a login screen. Run it after touching
+  `nix/module.nix`, or how a session starts and ends
 
 ## Seeing a change
 

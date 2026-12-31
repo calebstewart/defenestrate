@@ -142,6 +142,21 @@ testers.runNixOSTest {
         said("scale 1.25")
         ended(0)
 
+    with subtest("It waits until its terminal is on the screen"):
+        machine.succeed("chvt 2")
+        start("--quit-after 3s")
+        said("waiting for the screens")
+        machine.succeed("chvt 1")
+        said("showing 1280x800")
+        ended(0)
+
+    with subtest("But not for good"):
+        machine.succeed("chvt 2")
+        start()
+        said("this terminal is not the one on the screen")
+        machine.succeed("chvt 1")
+        ended(1)
+
     with subtest("It does not hang for good"):
         start()
         said("showing 1280x800")

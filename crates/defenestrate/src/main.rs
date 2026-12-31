@@ -236,20 +236,18 @@ fn scale(text: &str) -> Result<f32> {
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
-    if !args.session {
+    let args = Args::try_parse();
+    let session = match &args {
+        Ok(args) => args.session,
+        // A login screen shows no errors, so this one belongs in the log too.
+        Err(error) => error.use_stderr() && env::args_os().any(|arg| arg == "--session"),
+    };
+    if !session {
+        let args = args.unwrap_or_else(|error| error.exit());
         trace("warn,defenestrate=info", true);
         return run(args, None);
     }
-    if env::var_os("WAYLAND_DISPLAY").is_some() {
-        bail!("there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3");
-    }
-    // SAFETY: there are no other threads yet.
-    unsafe {
-        // Apps go by these, and so do the entries for the Rolodex.
-        env::set_var("XDG_SESSION_TYPE", "wayland");
-        env::set_var("XDG_CURRENT_DESKTOP", "Defenestrate");
-    }
+    // Before anything that can fail.
     let log = log::Log::keep()?;
     // What there is to know about the screen, but nothing of what you type.
     trace(
@@ -258,12 +256,36 @@ fn main() -> Result<()> {
         false,
     );
     tracing::info!("Defenestrate {}", env!("CARGO_PKG_VERSION"));
-    let result = log.watchdog().and_then(|dog| run(args, Some(dog)));
+    let result = args.map_err(misread).and_then(|args| alone(args, &log));
     log.close(&result);
     if result.is_err() {
         std::process::exit(1);
     }
     Ok(())
+}
+
+/// What is wrong with the arguments, without the "error:" that we add ourselves.
+fn misread(error: clap::Error) -> anyhow::Error {
+    let text = error.to_string();
+    anyhow::anyhow!(
+        "{}",
+        text.trim_start_matches("error: ").trim_end().to_owned()
+    )
+}
+
+/// Run as a session of our own.
+fn alone(args: Args, log: &log::Log) -> Result<()> {
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        bail!("there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3");
+    }
+    // Before the watchdog, which is a thread.
+    // SAFETY: there are no other threads yet.
+    unsafe {
+        // Apps go by these, and so do the entries for the Rolodex.
+        env::set_var("XDG_SESSION_TYPE", "wayland");
+        env::set_var("XDG_CURRENT_DESKTOP", "Defenestrate");
+    }
+    run(args, Some(log.watchdog()?))
 }
 
 /// Write down what happens, on standard error.

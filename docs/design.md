@@ -593,7 +593,8 @@ logging out.
 
 ### A session of its own
 
-`defenestrate --session` runs without a desktop around it, from a virtual terminal.
+`defenestrate --session` runs without a desktop around it, from a virtual terminal or
+picked on the login screen.
 Everything looks and works the same, except:
 
 - The mouse is always yours to look around with, as there is nothing to give it back to.
@@ -607,6 +608,8 @@ Everything looks and works the same, except:
   your bag.
 - The lock still only pretends, and so do shutting down and the bed. Whoever sits down at
   the computer can get in, or quit to the terminal you started it from.
+- Started from the login screen, leaving brings that back, however you leave. So does a
+  start that fails, and the log says why. Only logging out keeps others out.
 
 ### The filing cabinet
 

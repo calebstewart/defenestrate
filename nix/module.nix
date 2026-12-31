@@ -1,0 +1,87 @@
+# `programs.defenestrate`: installs it and lists it on the login screen. It takes
+# what builds our packages from a nixpkgs, so that the program comes from that of
+# the system and suits its graphics drivers.
+mkPackages:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  cfg = config.programs.defenestrate;
+  inherit (config.services.xserver) xkb;
+
+  # What the login screen runs. A shell would be left if it did not `exec`.
+  login = pkgs.writeShellScript "defenestrate-login" ''
+    # A login manager may pass on what an earlier desktop told systemd.
+    unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY
+    # The system's keyboard, unless you chose one yourself.
+    if [ -z "''${!XKB_DEFAULT_@}" ]; then
+      export XKB_DEFAULT_MODEL=${lib.escapeShellArg xkb.model}
+      export XKB_DEFAULT_LAYOUT=${lib.escapeShellArg xkb.layout}
+      export XKB_DEFAULT_VARIANT=${lib.escapeShellArg xkb.variant}
+      export XKB_DEFAULT_OPTIONS=${lib.escapeShellArg xkb.options}
+    fi
+    exec ${lib.getExe cfg.package} --session ${lib.escapeShellArgs cfg.extraArgs}
+  '';
+
+  entry = pkgs.writeTextFile {
+    name = "defenestrate-session";
+    destination = "/share/wayland-sessions/defenestrate.desktop";
+    text = ''
+      [Desktop Entry]
+      Type=Application
+      Name=Defenestrate
+      Comment=A toy desktop you walk around in
+      DesktopNames=Defenestrate
+      Exec=${login}
+    '';
+    derivationArgs.passthru.providedSessions = [ "defenestrate" ];
+  };
+in
+{
+  options.programs.defenestrate = {
+    enable = lib.mkEnableOption null // {
+      description = ''
+        Whether to install Defenestrate, a toy desktop you walk around in, and to
+        list it on the login screen.
+
+        Its lock protects nothing: whoever is at the computer can open it
+        with any key. Log out before you walk away.
+      '';
+    };
+
+    package = lib.mkOption {
+      type = lib.types.package;
+      default = (mkPackages pkgs).defenestrate;
+      defaultText = lib.literalMD "Defenestrate, built with the system's nixpkgs";
+      description = "The Defenestrate package to use.";
+    };
+
+    extraArgs = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [
+        "--scale"
+        "DP-1=2"
+        "--sleep-after"
+        "never"
+      ];
+      description = ''
+        More arguments for Defenestrate when it is started from the login screen.
+        `defenestrate --help` lists them. If it does not start, the reason is in
+        {file}`~/.local/state/defenestrate/session.log`.
+      '';
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    environment.systemPackages = [ cfg.package ];
+    # Last, as the first may be what an automatic login starts.
+    services.displayManager.sessionPackages = lib.mkAfter [ entry ];
+    hardware.graphics.enable = lib.mkDefault true;
+    # logind asks it who may switch terminals.
+    security.polkit.enable = lib.mkDefault true;
+  };
+}

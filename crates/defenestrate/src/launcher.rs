@@ -7,6 +7,8 @@
 
 use crate::{
     app::{Aimed, App, Id, Subject},
+    desk::ON_GLASS,
+    displays::DisplayId,
     files::parent_of,
     keepsakes::Sight,
     render::{
@@ -21,6 +23,7 @@ use defenestrate_world::{
     apps::{self, Entry},
     carry::Flight,
     hands::Item,
+    monitor::metres_per_pixel,
     rolodex::{Pull, Rolodex, front},
     room::{Place, Quad},
     workspace::RoomId,
@@ -412,10 +415,13 @@ impl App {
         self.launcher.open != up as u8 as f32
             || self.launcher.sinking.is_some()
             || self.launcher.rolodex.flipping()
-            // One in another room turns over when you get there.
+            // One in another room turns over when you get there, unless it is
+            // on a display.
             || self.launcher.cards.iter().any(|card| {
                 let window = self.window(card.id);
-                window.is_none_or(|window| window.room == self.room.id)
+                window.is_none_or(|window| {
+                    window.room == self.room.id || self.display_of(window).is_some()
+                })
             })
     }
 
@@ -478,11 +484,19 @@ impl App {
         }
     }
 
-    pub fn card_on_desk(&self) -> Option<Id> {
+    pub fn card_on_display(&self, display: DisplayId) -> Option<Id> {
         let mut waiting = self.waiting();
         waiting
-            .find(|card| card.spot == Spot::Desk)
+            .find(|card| card.spot == Spot::Display(display))
             .map(|card| card.id)
+    }
+
+    /// Have a card with you that waits for its window, if this is one.
+    pub fn pack_card(&mut self, id: Id) {
+        let here = self.room.id.clone();
+        if let Some(card) = self.waiting_mut().find(|card| card.id == id) {
+            (card.spot, card.room, card.pull) = (Spot::Carried, here, None);
+        }
     }
 
     /// Whether a card waits in this spot.
@@ -501,7 +515,7 @@ impl App {
     /// In app pixels: that of its window, once that has something to show.
     fn card_size(&self, card: &Card) -> Vec2 {
         let window = self.window(card.id).filter(|w| w.picture.is_some());
-        window.map_or(self.monitor.window(), AppWindow::pixels)
+        window.map_or_else(|| self.usual(self.whereabouts(card).0), AppWindow::pixels)
     }
 
     /// Where a card hangs, if it does so in this room.
@@ -510,14 +524,15 @@ impl App {
         if room != self.room.id {
             return None;
         }
-        let spot = match spot {
+        let place = match spot {
             Spot::Wall(slot) => self.slot(slot),
-            Spot::Desk => self.computer()?.spot,
+            Spot::Display(id) => self.displays.place(id)?.raised(ON_GLASS),
             _ => return None,
         };
+        let pixels = self.card_size(card);
         Some(Place {
-            size: self.hung_size(spot.size, self.card_size(card)),
-            ..spot
+            size: pixels * metres_per_pixel(place.size, self.usual(spot), pixels),
+            ..place
         })
     }
 
@@ -525,7 +540,7 @@ impl App {
     /// wide its frame is.
     fn card_rest(&self, card: &Card) -> Option<(Quad, f32)> {
         if let Some(place) = self.card_place(card) {
-            if self.whereabouts(card).0 == Spot::Desk {
+            if matches!(self.whereabouts(card).0, Spot::Display(_)) {
                 return Some((place.raised(0.002).quad(), 0.0));
             }
             return Some((place.raised(HANG + 0.002).quad(), FRAME));
@@ -653,7 +668,7 @@ impl App {
             let slot = self.free_slot(new);
             for card in self.waiting_mut().filter(|card| card.id == id) {
                 card.room = new.clone();
-                if matches!(card.spot, Spot::Wall(_) | Spot::Desk) {
+                if matches!(card.spot, Spot::Wall(_) | Spot::Display(_)) {
                     card.spot = Spot::Wall(slot);
                 }
             }
@@ -719,7 +734,7 @@ impl App {
             another && alone
         });
         let free = match window.spot {
-            Spot::Wall(_) | Spot::Desk | Spot::Carried => true,
+            Spot::Wall(_) | Spot::Display(_) | Spot::Carried => true,
             Spot::Tablet => self.is_guess(window.id),
             _ => false,
         };
@@ -857,7 +872,7 @@ impl App {
                 continue;
             }
             match self.card_place(card) {
-                // The computer has a frame of its own.
+                // A monitor has a frame of its own.
                 Some(_) if edge == 0.0 => {}
                 Some(place) => contents.panes.push(Pane {
                     place,

@@ -12,7 +12,7 @@ pub struct Vertex {
     pub colour: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Colour(pub u32, pub f32);
 
 /// An opaque 0xRRGGBB colour.

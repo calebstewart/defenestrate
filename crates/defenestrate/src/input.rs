@@ -506,9 +506,10 @@ impl App {
                         self.tip_out();
                     }
                 }
-                Some(Aimed::Computer) | None if self.in_hand().is_some() => self.put_down(),
-                Some(Aimed::Computer) => {
-                    self.notice("Hold a window and click to put it here");
+                Some(Aimed::Display(_)) | None if self.in_hand().is_some() => self.put_down(),
+                Some(Aimed::Display(id)) => {
+                    let number = self.displays.number(id);
+                    self.notice(format!("Display {number} is empty. Bring it a window"));
                 }
                 None => {}
             }

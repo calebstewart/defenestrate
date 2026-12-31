@@ -203,7 +203,8 @@ impl App {
             keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
             self.point();
         }
-        let told = self.untold();
+        let mut told: Vec<String> = self.untold().into_iter().collect();
+        told.extend(self.displays.news());
         self.trash.look();
         self.check_beeper();
         let words = saying.into_iter().chain(told).collect::<Vec<_>>();

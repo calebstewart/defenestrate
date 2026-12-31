@@ -99,7 +99,7 @@ pub enum Kind {
     Bed,
     Nightstand,
     Dresser,
-    /// With a computer on it.
+    /// With a monitor for each display but the main one.
     Desk,
     Chair,
     /// Two of them, up to the window.
@@ -127,49 +127,100 @@ impl Piece {
 /// How high the desk's top is.
 pub const DESKTOP: f32 = 0.78;
 
-/// The one on the desk. A window can go on its screen.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Computer {
-    /// Opposite corners of all of it, but for the keyboard and the mouse.
-    pub from: Vec3,
-    pub to: Vec3,
-    /// The front of the monitor's case.
-    pub front: Place,
-    pub glass: Place,
-    /// The most a window may take up: less than the glass, whose corners are
-    /// round.
-    pub spot: Place,
+/// The most monitors that fit on the desk.
+pub const MOST: usize = 6;
+/// How wide the frame around a monitor's screen is.
+pub const BEZEL: f32 = 0.024;
+/// Between two screens, frames included.
+const GAP: f32 = 0.05;
+/// The most that all screens in a row take up.
+const ROW_WIDTH: f32 = 1.72;
+/// The widest a screen may be, and the highest: alone in its row's height, and
+/// with another row over it.
+const WIDEST: f32 = 0.84;
+const HIGHEST: [f32; 2] = [0.62, 0.4];
+/// From the desk to the lowest screens, and between the rows.
+const FOOT: f32 = 0.1;
+const SHELF: f32 = 0.075;
+
+/// The least a screen may measure, as a share of the largest. Any smaller and you
+/// could not sit at it.
+const LEAST: f32 = 0.35;
+
+/// Where the desk stands.
+fn desk() -> Area {
+    Area {
+        from: vec2(-4.98, 6.6),
+        to: vec2(-4.24, 8.5),
+    }
 }
 
-impl Computer {
-    fn on(desk: &Area) -> Computer {
-        let at = |x: f32, y: f32, z: f32| vec3(desk.from.x + x, y, desk.from.y + z);
-        let front = Place {
-            centre: at(0.54, 1.18, 0.72),
-            angle: FRAC_PI_2,
-            size: vec2(0.7, 0.56),
-        };
-        let glass = Place {
-            centre: at(0.54, 1.2, 0.72),
-            size: vec2(0.6, 0.39),
-            ..front
-        };
-        Computer {
-            from: at(0.02, DESKTOP, 0.37),
-            to: at(0.56, 1.46, 1.07),
-            front,
-            glass,
-            spot: Place {
-                size: vec2(0.56, 0.355),
-                ..glass.raised(0.012)
-            },
-        }
-    }
+/// A screen on the desk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Screen {
+    pub place: Place,
+    /// Whether it is in the row over the first.
+    pub upper: bool,
+}
 
-    /// How far along a ray it is, if the ray meets it.
-    pub fn hit(&self, from: Vec3, way: Vec3) -> Option<f32> {
-        meets(self.from, self.to, from, way)
+/// The screens on the desk, from left to right and the lower row first, for
+/// displays of these sizes. They share one scale, as large as fits, but for one
+/// that would be tiny. Those beyond `MOST` get none.
+pub fn screens(sizes: &[Vec2]) -> Vec<Screen> {
+    let sizes = &sizes[..sizes.len().min(MOST)];
+    let largest = sizes.iter().map(|size| size.max_element());
+    let least = largest.fold(0.0, f32::max) * LEAST;
+    let grown = |size: &Vec2| *size * (least / size.max_element()).max(1.0);
+    let sizes: Vec<Vec2> = sizes.iter().map(grown).collect();
+    let first = match sizes.len() {
+        4 => 2,
+        few => few.min(3),
+    };
+    let rows = [&sizes[..first], &sizes[first..]];
+    let two = !rows[1].is_empty();
+    let most = vec2(WIDEST, HIGHEST[two as usize]);
+    let gaps = |row: &[Vec2]| GAP * row.len().saturating_sub(1) as f32;
+    let scale = rows
+        .iter()
+        .filter(|row| !row.is_empty())
+        .flat_map(|row| {
+            let wide = row.iter().map(|size| size.x).sum::<f32>();
+            let each = row.iter().map(|size| (most / *size).min_element());
+            each.chain([(ROW_WIDTH - gaps(row)) / wide])
+        })
+        .fold(f32::INFINITY, f32::min);
+
+    let desk = desk();
+    let mut all = Vec::new();
+    let mut foot = DESKTOP + FOOT;
+    for (index, row) in rows.into_iter().enumerate() {
+        let high = row.iter().map(|size| size.y * scale).fold(0.0, f32::max);
+        let wide = row.iter().map(|size| size.x * scale).sum::<f32>() + gaps(row);
+        let mut left = -wide / 2.0;
+        for size in row {
+            let size = *size * scale;
+            let along = left + size.x / 2.0;
+            left += size.x + GAP;
+            // The outer ones stand further forward, turned in to the chair.
+            let out = along / (ROW_WIDTH / 2.0);
+            let back = if two { 0.14 } else { 0.2 };
+            all.push(Screen {
+                place: Place {
+                    centre: vec3(
+                        desk.from.x + back + out * out * 0.11,
+                        foot + high / 2.0,
+                        // Its right is towards -z.
+                        desk.middle().y - along,
+                    ),
+                    angle: FRAC_PI_2 - out * 0.34,
+                    size,
+                },
+                upper: index > 0,
+            });
+        }
+        foot += high + SHELF;
     }
+    all
 }
 
 impl Home {
@@ -216,8 +267,12 @@ impl Home {
                 piece(Kind::Nightstand, (4.5, 4.81), (4.98, 5.29), 1.03),
                 piece(Kind::Nightstand, (4.5, 7.11), (4.98, 7.59), 1.03),
                 piece(Kind::Dresser, (-4.98, 4.9), (-4.48, 6.5), 1.25),
-                piece(Kind::Desk, (-4.98, 6.95), (-4.24, 8.45), 1.46),
-                piece(Kind::Chair, (-4.0, 7.46), (-3.51, 7.92), 0.95),
+                Piece {
+                    kind: Kind::Desk,
+                    floor: desk(),
+                    height: DESKTOP,
+                },
+                piece(Kind::Chair, (-4.0, 7.32), (-3.51, 7.78), 0.95),
                 piece(Kind::Steps, (4.1, -2.75), (4.98, -1.75), 0.44),
             ],
         }
@@ -244,19 +299,15 @@ impl Home {
         self.the(Kind::Bed)
     }
 
-    pub fn computer(&self) -> Computer {
-        Computer::on(&self.the(Kind::Desk).floor)
-    }
-
-    /// Standing behind the chair, looking down at the computer.
-    pub fn behind_chair(&self) -> Camera {
-        let glass = self.computer().glass;
-        let x = self.the(Kind::Chair).floor.to.x + BODY + 0.1;
-        let at = vec3(x, EYE, glass.centre.z);
+    /// Standing behind the chair, looking down at this screen.
+    pub fn behind_chair(&self, screen: &Place) -> Camera {
+        let chair = self.the(Kind::Chair).floor;
+        let at = vec3(chair.to.x + BODY + 0.1, EYE, chair.middle().y);
+        let to = screen.centre - at;
         Camera {
             at,
-            yaw: TAU - glass.angle,
-            pitch: ((glass.centre.y - EYE) / (x - glass.centre.x)).atan(),
+            yaw: to.x.atan2(-to.z).rem_euclid(TAU),
+            pitch: (to.y / to.with_y(0.0).length()).atan(),
         }
     }
 
@@ -559,61 +610,132 @@ mod tests {
         }
     }
 
-    /// Sitting down brings your eye over the chair, clear of its back.
-    #[test]
-    fn there_is_room_to_sit_at_the_computer() {
-        let room = home(3, 0, false);
-        let home = room.home.as_ref().unwrap();
-        let computer = home.computer();
-        let chair = home.the(Kind::Chair).floor;
-        for (window, camera) in snaps(&room, &computer.spot) {
-            let (view, eye) = (window.size, camera.at);
-            // Even what stands out from the window is not too near to see.
-            assert!(eye.x - computer.to.x > 0.25, "{view}: {eye}");
-            assert!(eye.x < chair.to.x - 0.2, "{view}: {eye}");
-            assert!(chair.from.y < eye.z && eye.z < chair.to.y, "{view}: {eye}");
-        }
+    /// Displays as people have them, and some that nobody has.
+    fn desks() -> Vec<Vec<Vec2>> {
+        let (wide, tall) = (vec2(1920.0, 1080.0), vec2(1080.0, 1920.0));
+        let (large, flat) = (vec2(2560.0, 1440.0), vec2(3440.0, 1440.0));
+        let mut all: Vec<_> = (0..=8).map(|count| vec![wide; count]).collect();
+        all.extend([
+            vec![tall, large, wide],
+            vec![flat, tall],
+            vec![tall; 6],
+            vec![flat; 5],
+            vec![vec2(320.0, 200.0), large, flat, tall],
+        ]);
+        all
     }
 
     #[test]
-    fn the_computer_stands_on_its_desk() {
-        let room = home(3, 0, false);
-        let home = room.home.as_ref().unwrap();
-        let (computer, desk) = (home.computer(), home.the(Kind::Desk));
-        for corner in [computer.from, computer.to] {
-            assert!(desk.floor.holds(vec2(corner.x, corner.z), Vec2::ZERO));
-        }
-        assert_eq!(computer.to.y, desk.height);
-        // One in the other, all within the case.
-        for (inner, outer) in [
-            (computer.spot, computer.glass),
-            (computer.glass, computer.front),
-        ] {
-            for uv in [Vec2::ZERO, Vec2::ONE] {
-                let off = (inner.point(uv) - outer.centre).abs();
-                assert!(off.dot(outer.right().abs()) < outer.size.x / 2.0);
-                assert!(off.y < outer.size.y / 2.0);
+    fn a_desk_has_a_screen_for_each_display() {
+        for sizes in desks() {
+            let screens = screens(&sizes);
+            assert_eq!(screens.len(), sizes.len().min(MOST));
+            // All to one scale, but for one that nobody could read.
+            let sound = screens
+                .iter()
+                .zip(&sizes)
+                .filter(|(_, size)| size.x > 1000.0);
+            let scales: Vec<_> = sound.map(|(s, size)| s.place.size / *size).collect();
+            for scale in &scales {
+                assert!((*scale - scales[0]).abs().max_element() < 1e-6);
             }
         }
+        assert!(!screens(&[vec2(1920.0, 1080.0); 3])[2].upper);
+        assert!(screens(&[vec2(1920.0, 1080.0); 4])[2].upper);
+    }
+
+    #[test]
+    fn the_screens_stand_on_the_desk_and_apart() {
+        let room = home(3, 0, false);
+        let home = room.home.as_ref().unwrap();
+        let desk = home.the(Kind::Desk).floor;
+        let corners = [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE];
         let rack = home.rack.board;
-        assert!(rack.point(Vec2::ZERO).z.max(rack.point(Vec2::ONE).z) < computer.from.z);
+        for sizes in desks() {
+            let screens = screens(&sizes);
+            for (i, screen) in screens.iter().enumerate() {
+                let cased = Place {
+                    size: screen.place.size + 2.0 * BEZEL,
+                    ..screen.place
+                };
+                for corner in corners.map(|uv| cased.point(uv)) {
+                    assert!(desk.holds(vec2(corner.x, corner.z), Vec2::ZERO), "{corner}");
+                    // Room for its foot, and for the lamp over it.
+                    assert!(corner.y > DESKTOP + 0.05 && corner.y < 2.0, "{corner}");
+                    assert!(corner.z > rack.centre.z + rack.size.x / 2.0);
+                }
+                for other in &screens[i + 1..] {
+                    let along = |uv: Vec2| [cased.point(uv), other.place.point(uv)];
+                    let ([left, l], [right, r]) = (along(vec2(0.0, 1.0)), along(vec2(1.0, 0.0)));
+                    let beside = right.z > l.z || r.z > left.z;
+                    let over = left.y > r.y || l.y > right.y;
+                    assert!(beside || over, "{screen:?} {other:?}");
+                }
+            }
+        }
+    }
+
+    /// Sitting down brings your eye in front of a screen, not too near to see
+    /// what stands out from it, and with no other in between.
+    #[test]
+    fn there_is_room_to_sit_at_every_screen() {
+        let room = home(3, 0, false);
+        for sizes in desks() {
+            let screens = screens(&sizes);
+            for (i, (screen, size)) in screens.iter().zip(&sizes).enumerate() {
+                for view in [
+                    vec2(1920.0, 1080.0),
+                    vec2(1440.0, 900.0),
+                    vec2(900.0, 1200.0),
+                ] {
+                    let camera = Camera::snapped(&room, &screen.place, *size, 1.0, view);
+                    let off = camera.at - screen.place.centre;
+                    let away = off.dot(screen.place.normal());
+                    assert!(away > 0.15, "{size} of {}: {away}", sizes.len());
+                    assert!(room.floor.holds(vec2(camera.at.x, camera.at.z), Vec2::ZERO));
+                    let hit = aim(&camera, screens.iter().map(|s| s.place)).unwrap();
+                    assert_eq!(hit.index, i);
+                }
+            }
+        }
+    }
+
+    /// Nor do they hide a window on the wall once you snapped to that.
+    #[test]
+    fn screens_block_no_view_of_a_window() {
+        for room in kinds() {
+            for screen in desks().iter().flat_map(|sizes| screens(sizes)) {
+                for (slot, camera) in room.slots.iter().flat_map(|slot| snaps(&room, slot)) {
+                    for corner in [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE] {
+                        let way = slot.point(corner) - camera.at;
+                        let hit = onto(camera.at, way, &screen.place.quad());
+                        assert!(hit.is_none_or(|(_, t)| t > 1.0), "{screen:?} {slot:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
     fn you_can_stand_behind_the_chair() {
         for room in kinds() {
             let home = room.home.as_ref().unwrap();
-            let there = home.behind_chair();
-            let mut camera = there;
-            camera.settle(&room);
-            assert_eq!(camera, there);
-            // Over the chair's back, straight at the screen.
-            let (at, way) = (camera.at, camera.forward());
-            let far = home.computer().hit(at, way).unwrap();
-            let chair = home.the(Kind::Chair).hit(at, way);
-            assert!(chair.is_none_or(|chair| chair > far));
-            let hit = aim(&camera, [home.computer().glass]).unwrap();
-            assert!((hit.uv - 0.5).length() < 0.01, "{}", hit.uv);
+            for sizes in desks() {
+                let screens = screens(&sizes);
+                for (i, screen) in screens.iter().enumerate() {
+                    let there = home.behind_chair(&screen.place);
+                    let mut camera = there;
+                    camera.settle(&room);
+                    assert_eq!(camera, there);
+                    // Over the chair's back, straight at the screen.
+                    let (at, way) = (camera.at, camera.forward());
+                    let hit = aim(&camera, screens.iter().map(|s| s.place)).unwrap();
+                    assert_eq!(hit.index, i);
+                    assert!((hit.uv - 0.5).length() < 0.01, "{}", hit.uv);
+                    let chair = home.the(Kind::Chair).hit(at, way);
+                    assert!(chair.is_none_or(|chair| chair > hit.distance));
+                }
+            }
         }
     }
 

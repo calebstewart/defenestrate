@@ -155,7 +155,7 @@ impl App {
         let item = match root.spot {
             Spot::Carried => Item::Window(root.id),
             Spot::Tablet => Item::Tablet,
-            Spot::Wall(_) | Spot::Desk | Spot::Over(_) => return false,
+            Spot::Wall(_) | Spot::Display(_) | Spot::Over(_) => return false,
         };
         self.hands.shown() != item && self.bag.is_none()
     }
@@ -178,7 +178,7 @@ impl App {
             ..SCREEN
         }
         .raised(HANG);
-        let eye = self.facing_place(face, pixels);
+        let eye = self.facing_place(face, pixels, self.scale);
         let here = |quad: Quad| raised(&quad, face.centre, &eye, &self.camera);
         let hand = self.arms.hold(&self.camera, pixels);
         let quad = between(&hand, &here(face.quad()), up);

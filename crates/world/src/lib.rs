@@ -23,6 +23,7 @@ pub mod lens;
 pub mod lift;
 pub mod machines;
 pub mod monitor;
+pub mod outlook;
 pub mod porch;
 pub mod rolodex;
 pub mod room;

@@ -2,7 +2,7 @@
 //! seeing what a change looks like.
 
 use super::Event;
-use crate::{app::App, files::called, render::png};
+use crate::{app::App, display, displays::DisplayId, files::called, render::png};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     beeper::{Message, Urgency},
@@ -18,6 +18,7 @@ use smithay::{
 use std::{
     path::{Path, PathBuf},
     str::FromStr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -62,6 +63,13 @@ pub enum Step {
     /// A message for the beeper, as if from an app.
     Notify(Box<Message>),
     Screenshot(PathBuf),
+    /// What the display with this number shows. The main one is 1.
+    Shot(usize, PathBuf),
+    /// Another display, of this size and scale.
+    Plug((i32, i32), f32),
+    Unplug(usize),
+    /// This display becomes another size or scale.
+    Display(usize, (i32, i32), f32),
 }
 
 const SHIFT: u32 = 42;
@@ -153,6 +161,19 @@ impl FromStr for Step {
             ("right-click", []) => Step::RightClick,
             ("logged-out", []) => Step::LoggedOut,
             ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
+            ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
+                let (_, path) = rest.trim().split_once(' ').context("no file")?;
+                Step::Shot(number, path.trim().into())
+            }
+            ("plug", [new]) => {
+                let (view, scale) = display(new)?;
+                Step::Plug(view, scale)
+            }
+            ("unplug", [number]) => Step::Unplug(number.parse()?),
+            ("display", [number, new]) => {
+                let (view, scale) = display(new)?;
+                Step::Display(number.parse()?, view, scale)
+            }
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
         })
@@ -177,8 +198,15 @@ struct Stage<'a> {
 impl Stage<'_> {
     fn frame(&mut self) -> Result<()> {
         let next = Instant::now() + FRAME;
+        self.app.settle_displays();
         self.app.draw()?;
         self.app.frame_done();
+        for id in self.app.displays.ids() {
+            if self.app.display_waits(id) {
+                self.app.draw_display(id)?;
+                self.app.display_done(id);
+            }
+        }
         self.app.flush();
         loop {
             let left = next.saturating_duration_since(Instant::now());
@@ -188,6 +216,11 @@ impl Stage<'_> {
                 return self.app.catch_up();
             }
         }
+    }
+
+    fn numbered(&self, number: usize) -> Result<DisplayId> {
+        let id = self.app.displays.numbered(number);
+        id.with_context(|| format!("no display {number}"))
     }
 
     fn run_for(&mut self, time: Duration) -> Result<()> {
@@ -320,7 +353,23 @@ impl Stage<'_> {
             Step::Notify(message) => self.app.pretend(message.as_ref().clone()),
             Step::Screenshot(path) => {
                 self.app.draw()?;
-                save(self.app, path)?;
+                let gl = self.app.renderer.with_context(Arc::clone)?;
+                save(self.app.scene.read(&gl), path)?;
+            }
+            Step::Shot(1, path) => self.step(&Step::Screenshot(path.clone()))?,
+            Step::Shot(number, path) => {
+                let id = self.numbered(*number)?;
+                self.app.draw_display(id)?;
+                let gl = self.app.renderer.with_context(Arc::clone)?;
+                save(self.app.scene.read_display(&gl, id), path)?;
+            }
+            Step::Plug(view, scale) => {
+                self.app.plug(*view, *scale);
+            }
+            Step::Unplug(number) => self.app.unplug(self.numbered(*number)?),
+            Step::Display(number, view, scale) => {
+                let id = self.numbered(*number)?;
+                self.app.display_is(id, *view, *scale);
             }
         }
         Ok(())
@@ -330,7 +379,7 @@ impl Stage<'_> {
 pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Result<()> {
     let mut stage = Stage { events, app };
     for step in steps {
-        if stage.app.quit && !matches!(step, Step::Screenshot(_)) {
+        if stage.app.quit && !matches!(step, Step::Screenshot(_) | Step::Shot(..)) {
             bail!("logged out before {step:?}");
         }
         stage.step(step).with_context(|| format!("{step:?}"))?;
@@ -338,9 +387,8 @@ pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Re
     Ok(())
 }
 
-fn save(app: &mut App, path: &Path) -> Result<()> {
-    let gl = app.renderer.with_context(std::sync::Arc::clone)?;
-    let (w, h, rows) = app.scene.read(&gl).context("nothing drawn yet")?;
+fn save(picture: Option<(u32, u32, Vec<u8>)>, path: &Path) -> Result<()> {
+    let (w, h, rows) = picture.context("nothing drawn yet")?;
     std::fs::write(path, png(w, h, &rows)?).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -359,6 +407,14 @@ mod tests {
                 Step::Click { shift: false },
                 Step::Type("echo  Hi!".into()),
                 Step::Key(97, TAP),
+            ]
+        );
+        assert_eq!(
+            parse("screenshot 2 a b.png; screenshot 2.png; plug 800x600@2").unwrap(),
+            [
+                Step::Shot(2, "a b.png".into()),
+                Step::Screenshot("2.png".into()),
+                Step::Plug((800, 600), 2.0),
             ]
         );
         assert!(parse("dance").is_err());

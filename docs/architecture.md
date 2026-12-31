@@ -42,7 +42,8 @@ that changes files.
   trash, restores from it and deletes for good, the only code that changes files
 - `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
-- `desk.rs`: the computer at home and the window on it
+- `displays.rs`: the displays besides the main one, and what they show
+- `desk.rs`: their monitors on the desk at home
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `notify.rs`: the notification service that apps talk to
@@ -57,7 +58,7 @@ that changes files.
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
-- `backend/window.rs`: running nested, as a window on another desktop
+- `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
 
@@ -83,7 +84,7 @@ treated as moving on the window's own plane.
 
 ## Sharp text
 
-`world/src/monitor.rs` works out the one size windows have, from the size and
+`world/src/monitor.rs` works out the one size windows have off a display of their own, from the size and
 scale of the display. The nested backend asks the desktop which monitor its window
 is on, and waits for that before any app starts. A headless run is told, with
 `--display`. A window's scale on the wall follows from its spot
@@ -118,21 +119,39 @@ the first new window, within five seconds, of a process older than the command.
 else to raise needs a `Subject` of its own, as the Rolodex has. Another thing to
 hold is one more `Item`, with a size in `world/src/bag.rs` and a drawing.
 
-## The desk computer
+## Displays
 
-`Spot::Desk` is a spot like those on the walls, with its place in
-`world/src/home.rs` (`Computer`), so sitting down is the usual snapping. There are
-two differences:
+`displays.rs` keeps the displays besides the main one. A backend plugs them in
+(`App::plug`), says what size and scale they have (`App::display_is`), and takes
+their pictures. `DisplayId` stays the same for as long as one is plugged in. The
+number you see does not.
 
-- You sit about half a metre from it. A dialog stands out only a little, and is
-  made smaller to match, as on the tablet (`App::faced`, `App::face`). The camera
-  always faces the screen, never a dialog.
-- Its window has no wooden frame. It is drawn in a pass of its own, with the glass
-  around it (`SCREEN_FRAGMENT` in `render/mod.rs`). `old` says how much of the old
-  screen there is to see. At 0, which is whenever the window has the keyboard,
-  the app's pixels come through untouched. `the_computer_is_pixel_for_pixel`
-  measures that. Lines finer than the picture's pixels only dim it, or they would
-  shimmer.
+`Spot::Display` is a spot like those on the walls, with its place from
+`world/src/home.rs` (`screens`), so sitting down is the usual snapping. There are
+some differences:
+
+- Its window has a size and a scale of its own. Ask `App::usual` and
+  `App::scale_of` rather than the main monitor. `App::fit_windows` tells an app
+  whenever these are not what it was told last, wherever its window went.
+- You sit close to it. A dialog stands out only a little, and is made smaller to
+  match, as on the tablet (`App::faced`, `App::face`). The camera always faces the
+  monitor, never a dialog.
+- It is pictured and may draw while you are in another room, at the pace of its
+  display (`App::paced`). Its commits do not redraw the main view from there.
+
+What a display shows is not a view of the room but a flat picture
+(`render/display.rs`): the lawn, the window over it and the mouse. `Show` holds
+all there is to it. One that equals the last is not drawn again. The lawn never
+moves, so each display keeps one picture of it, which its monitor on the desk
+shows too (`world/src/outlook.rs` says which way it looks).
+
+While `App::outside` holds, a `Show` is dark and has nothing else in it, so it
+cannot tell what is on the display. Anything else to put on one must go through
+`App::show` too.
+
+Nested, every display is a window with an EGL surface of its own, and all share
+one context. Each is drawn when the desktop asks for it, so a hidden one holds
+nothing up.
 
 ## The Rolodex
 

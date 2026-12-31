@@ -6,6 +6,7 @@ mod beeper;
 mod bus;
 mod desk;
 mod disk;
+mod displays;
 mod files;
 mod film;
 mod gun;
@@ -32,6 +33,7 @@ mod windows;
 
 use anyhow::{Context, Result, bail};
 use app::App;
+use backend::window::Monitors;
 use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
@@ -126,8 +128,20 @@ struct Args {
     #[arg(long, value_parser = size, value_name = "WIDTHxHEIGHT", requires = "headless")]
     size: Option<(i32, i32)>,
 
+    /// How many displays there are: the one you look through, and windows that
+    /// stand in for the others, each with a monitor on the desk at home. `all`
+    /// fills every other monitor of the desktop around this one
+    #[arg(
+        long,
+        value_name = "NUMBER|all",
+        default_value = "1",
+        conflicts_with = "headless"
+    )]
+    monitors: Monitors,
+
     /// The display a headless run pretends to be on, which windows get their size
-    /// from: its pixels, and how many of them an app counts as one
+    /// from: its pixels, and how many of them an app counts as one. Any more have
+    /// a monitor each on the desk at home
     #[arg(
         long,
         value_parser = display,
@@ -135,7 +149,7 @@ struct Args {
         default_value = "1920x1080@1",
         requires = "headless"
     )]
-    display: ((i32, i32), f32),
+    display: Vec<((i32, i32), f32)>,
 
     /// What to do when headless, e.g. "windows 1; click; type ls; key enter"
     #[arg(
@@ -235,14 +249,18 @@ fn main() -> Result<()> {
         let mut steps = backend::headless::parse(&args.steps)?;
         steps.extend(args.screenshot.map(backend::headless::Step::Screenshot));
         let renderer = backend::headless::open()?;
-        let (pixels, scale) = args.display;
+        let (pixels, scale) = args.display[0];
         let view = args.size.unwrap_or(pixels);
         let (events, mut app) = start(renderer, view, Monitor::new(pixels, scale), setup)?;
+        for (view, scale) in &args.display[1..] {
+            app.plug(*view, *scale);
+        }
         backend::headless::run(events, &mut app, &steps)
     } else {
-        let (host, winit, renderer) = backend::window::open(args.release_key.name())?;
+        let (mut host, winit, renderer) = backend::window::open(args.release_key.name())?;
         let monitor = host.monitor();
         let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
+        host.stand_in(&winit, &mut app, args.monitors)?;
         backend::window::run(host, winit, events, &mut app)
     }
 }
@@ -388,7 +406,7 @@ fn start(
         bag: None,
         tosses: 0,
         tablet: tablet::Tablet::default(),
-        desk: desk::Desk::default(),
+        displays: displays::Displays::default(),
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
         parcels,

@@ -101,8 +101,13 @@ impl Camera {
     }
 
     pub fn view_projection(&self, view: Vec2) -> Mat4 {
-        let half = vec2(HALF_WIDTH, HALF_WIDTH * view.y / view.x);
-        let fov_y = 2.0 * half.y.atan();
+        self.projection(view, HALF_WIDTH * view.y / view.x)
+    }
+
+    /// The same as wide or narrow as you like: `high` is half the picture's height
+    /// at a distance of one metre.
+    pub(crate) fn projection(&self, view: Vec2, high: f32) -> Mat4 {
+        let fov_y = 2.0 * high.atan();
         Mat4::perspective_rh_gl(fov_y, view.x / view.y, 0.08, 400.0)
             * Mat4::look_to_rh(self.at, self.forward(), Vec3::Y)
     }

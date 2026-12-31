@@ -188,6 +188,22 @@ impl App {
         last.map(own).or(notice).or(first.map(own))
     }
 
+    /// How dark the other displays are while you shut down: they go with the
+    /// lights, or as you jump.
+    pub fn dusk(&self) -> Option<Colour> {
+        let Ending { way, time } = self.shutdown.ending.as_ref()?;
+        let dark = match way {
+            Way::Window(_) => (time / FADE).min(1.0),
+            Way::Button => {
+                let out = ((*time / LIGHTS) as usize).min(DARK.len());
+                let lights = out.checked_sub(1).map_or(0.0, |out| DARK[out]);
+                let black = ((time - GLOW) / FADE).clamp(0.0, 1.0);
+                1.0 - (1.0 - lights) * (1.0 - black)
+            }
+        };
+        Some(Colour(NIGHT, dark))
+    }
+
     pub fn shutdown_contents(&self, contents: &mut Contents) {
         let Some(home) = &self.room.home else {
             return;

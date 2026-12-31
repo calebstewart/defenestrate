@@ -226,7 +226,7 @@ Apps that need X11 do not work yet. They are in there, but end with one of the
 stamps.
 
 Not chosen: a shelf of boxes in every room, which takes up a wall and holds only
-a few; the computer on the desk at home, which is a walk away from wherever you
+a few; a computer on the desk at home, which is a walk away from wherever you
 are; hanging the new window straight on the wall, which saves a key but makes
 you choose the spot before you choose the app; R to open it from anywhere, since
 the bag and the wheel are enough; and a list of recent apps on disk.
@@ -300,8 +300,8 @@ shut down.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
-- **The desk** stands opposite, with a chair and
-  [a computer that takes a window](#the-desk-computer).
+- **The desk** stands opposite, with a chair, a lamp on the wall and
+  [a monitor for every other display](#the-monitors-on-the-desk).
 - **The dresser** beside it has [a camera and a camcorder](#the-camera-and-the-camcorder)
   on it.
 - **The rack** over the dresser holds the guns that lead to
@@ -311,36 +311,52 @@ shut down.
   lift, coming down in it brings you out here.
 - With no directory named, you start just inside the front door.
 
-### The desk computer
+### The monitors on the desk
 
-Chosen from a mock-up on 2026-12-31. The old computer on the desk at home is one
-more place for a window, and a silly one.
+Chosen from a design with mock-ups on 2026-12-31, in place of an old computer
+that held one window. You look through your main display. Every other one has a
+monitor on the desk at home, in the same order from left to right and in its
+display's shape. With only one display the desk is bare.
 
-- With a window in your hands, aim at the computer and press E or click. The
-  window goes on its screen. All of the computer counts, not only the glass. A
-  card from the Rolodex can go there too, before its app is ready.
-- **Click it to sit down.** You glide to the chair, and the window has the
-  keyboard. The release key gets you up again. Shift+click types from where you
-  stand.
+- **A monitor is a little window**, with a cream frame and a sill, on a wooden
+  foot. While it is empty it looks out on the lawn, and so does its display. The
+  next one along looks further along.
+- **What you put on it fills it**, and the real display too, at that display's
+  size and scale. Taken off, the window gets its usual size back. An app that will
+  not be that size sits in the middle, with the lawn around it.
+- With a window in your hands, aim at a monitor and press E or click. The frame
+  counts too, and a card from the Rolodex can go there before its app is ready.
+  Another window swaps places with the first, which comes to your hands.
+- **Click it to sit down.** You glide to the chair and face that monitor, and the
+  window has the keyboard. The release key gets you up again. Shift+click types
+  from where you stand.
 - E takes the window off, and Q throws it out. If the app has a question, that
-  comes up on the screen.
-- **From across the room it looks its age:** the picture bulges and has lines,
-  dark corners and a reflection. That fades as you sit down. What you type in is
-  as sharp as on a wall, and so are its menus and dialogs.
-- Empty, it says NO WINDOW.
-- **It holds one window.** Another swaps places with it, and the first comes to
-  your hands.
-- The window stays there while you are elsewhere. Go to window takes you behind
-  the chair.
+  comes up on the monitor.
+- **The display shows just what its monitor shows**, with the window's menus and
+  dialogs. While you type in it there is a thin orange line around it, and the
+  mouse. Input only ever goes through the main view, and so do captions, the
+  beeper and what you hold.
+- The window stays there and goes on while you are elsewhere. Go to window takes
+  you behind the chair, facing it.
+- **Unplugged,** a display's monitor goes, and its window is in your bag. A caption
+  says so. If you were typing in it you stand up first. A display that changes its
+  size or scale takes its window along half a second later.
+- **Room for six:** up to three stand in a row, four are two rows of two, and more
+  are rows of three. The upper row looks at the sky. All are to one scale. Any
+  more displays only show the lawn, which a caption says once.
+- **When you lock or log out** every other display goes plain dark at once, the
+  same whatever is on it, until you are back in. What was unplugged meanwhile you
+  hear then. When you shut down they go with the lights.
+- Nested in another desktop, `--monitors 3` opens two more windows that stand in
+  for displays, and `--monitors all` fills each other monitor there. Closing one
+  unplugs it.
 
-The monitor is wide, since windows are. On a nearly square one they would have
-thick black bars and be too small to recognise from across the room.
+The main display is number 1, so the first monitor is Display 2.
 
-Not chosen: a green screen, which spoils photos and coloured text; a flat
-picture without any of that; a window bouncing about on the empty screen, which
-would have to be drawn all the time; refusing a second window, or dropping the
-first in your bag; and asking the app for a window as square as an old screen,
-when every window has one size.
+Not chosen: bulky old screens, or plain dark ones; a window of the usual size with
+the lawn around it, which leaves most of a large display unused; walking the mouse
+off the edge onto another display, when it moves your head everywhere else; and
+sending a window to a display from another room.
 
 ### Workspaces
 
@@ -648,7 +664,8 @@ Every app is told the same size for its windows: two thirds of the real display'
 width and height, in the pixels apps count in. That is 1280×720 on a 1920×1080
 monitor, and 1704×960 on one of 3840×2160 at a scale of 1.5. We scale the picture
 to wherever it is shown, so hanging a window elsewhere never makes its app lay
-itself out again.
+itself out again. The one exception is a window on
+[a display of its own](#the-monitors-on-the-desk), which it fills.
 
 - **The real display** is the monitor Defenestrate is on, also when it runs in a
   window there. Making that window smaller changes nothing for apps. Moving it to
@@ -736,7 +753,7 @@ recordings, and a few made for this.
 | The camera | A shutter, and the motor that pushes the photo out |
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
-| Buttons, a window going on the desk computer, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| Buttons, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
 | Sleeping | Two snores in the dark |
 | Waking up, also after shutting down | A wind-up alarm clock while it is still dark, then a yawn as the light returns |

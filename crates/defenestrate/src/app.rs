@@ -2,7 +2,7 @@
 
 use crate::{
     beeper::Belt,
-    desk::Desk,
+    displays::{DisplayId, Displays},
     files::Watch,
     gun::{Bolt, Gate, Left},
     hands::OpenBag,
@@ -50,7 +50,7 @@ use defenestrate_world::{
 use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
     backend::renderer::glow::GlowRenderer,
-    desktop::{PopupGrab, PopupManager, Window, utils::with_surfaces_surface_tree},
+    desktop::{PopupGrab, PopupManager, utils::with_surfaces_surface_tree},
     input::{keyboard::KeyboardHandle, pointer::PointerHandle},
     output::Output,
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
@@ -112,8 +112,8 @@ pub enum Aimed {
     /// The portal you opened yourself.
     Gate,
     Bed,
-    /// The one on the desk: with a window in your hands, or no window on it.
-    Computer,
+    /// A monitor on the desk: with a window in your hands, or no window on it.
+    Display(DisplayId),
     /// The two beside the cabinet that do something with a file.
     Trash,
     Copier,
@@ -185,7 +185,7 @@ pub struct App {
     /// How often you have looked in the bag.
     pub tosses: u64,
     pub tablet: Tablet,
-    pub desk: Desk,
+    pub displays: Displays,
     pub launcher: Launcher,
     pub luggage: Luggage,
     pub parcels: Parcels,
@@ -261,7 +261,6 @@ impl App {
                     if since.elapsed() >= MOVED {
                         self.moving = None;
                         self.monitor = monitor;
-                        self.ask_all();
                         self.rescale();
                     }
                 }
@@ -272,11 +271,12 @@ impl App {
         if self.resized.is_some_and(|at| at.elapsed() >= RESIZED) {
             self.rescale();
         }
+        self.settle_displays();
     }
 
     /// Whether to call that again soon.
     pub fn settling(&self) -> bool {
-        self.moving.is_some() || self.resized.is_some()
+        self.moving.is_some() || self.resized.is_some() || self.displays_settling()
     }
 
     fn rescale(&mut self) {
@@ -303,17 +303,18 @@ impl App {
             .change_current_state(Some(mode), None, Some(scale), None);
         self.output.set_preferred(mode);
         for window in &self.windows {
-            self.announce_scale(&window.window);
+            self.announce_scale(window);
         }
     }
 
-    pub fn announce_scale(&self, window: &Window) {
+    pub fn announce_scale(&self, window: &AppWindow) {
+        let (window, scale) = (&window.window, self.scale_of(window));
         let announce = |surface: &WlSurface, states: &_| {
             self.output.enter(surface);
             // For apps that only know whole scales. We shrink what they draw.
-            let whole = self.scale.ceil() as i32;
+            let whole = scale.ceil() as i32;
             send_surface_state(surface, states, whole, Transform::Normal);
-            with_fractional_scale(states, |s| s.set_preferred_scale(self.scale.into()));
+            with_fractional_scale(states, |s| s.set_preferred_scale(scale.into()));
         };
         window.with_surfaces(announce);
         if let Some(toplevel) = window.toplevel() {
@@ -359,7 +360,7 @@ impl App {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
-        found.extend(self.aimed_computer());
+        found.extend(self.aimed_monitor());
         let key = self.room.home.as_ref().map(|home| home.key);
         let hit = aim(&self.camera, key);
         found.extend(hit.map(|hit| (hit.distance, Aimed::Key)));
@@ -422,12 +423,12 @@ impl App {
     /// The view square in front of a window.
     pub fn facing(&self, window: &AppWindow) -> Camera {
         let faced = self.faced(window);
-        self.facing_place(self.face(faced), faced.pixels())
+        self.facing_place(self.face(faced), faced.pixels(), self.scale_of(faced))
     }
 
-    /// The same, for something this many app pixels large.
-    pub fn facing_place(&self, place: Place, pixels: Vec2) -> Camera {
-        Camera::snapped(&self.room, &place, pixels, self.scale, self.view_size())
+    /// The same, for something this many app pixels large, drawn this densely.
+    pub fn facing_place(&self, place: Place, pixels: Vec2, scale: f32) -> Camera {
+        Camera::snapped(&self.room, &place, pixels, scale, self.view_size())
     }
 
     /// Follow a snapped window that changed size, or a screen that did.
@@ -471,7 +472,6 @@ impl App {
             || self.living()
             || self.rummaging()
             || self.raising()
-            || self.desk_fades()
             || self.launching()
             || self.unpacking()
             || self.handling_files()
@@ -490,6 +490,7 @@ impl App {
         let dt = self.last_frame.elapsed().min(LONGEST_FRAME).as_secs_f32();
         self.last_frame = Instant::now();
         self.stale = false;
+        self.fit_windows();
         if self.outside() {
             // Apps may come and go, but nothing else happens in there.
             self.picture_windows()?;
@@ -570,7 +571,6 @@ impl App {
         }
         self.rummage(dt);
         self.work_tablet(dt);
-        self.work_desk(dt);
         self.work_launcher(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
@@ -694,7 +694,7 @@ impl App {
         };
         contents.panes = self
             .hung()
-            .filter(|window| !self.has_card(window.id) && !self.is_on_desk(window))
+            .filter(|window| !self.has_card(window.id) && self.display_of(window).is_none())
             .map(|window| Pane {
                 place: self.place(window),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
@@ -816,7 +816,7 @@ impl App {
             caption = self.stake(aimed.is_some());
         } else if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
-                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key | Aimed::Computer) => None,
+                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key | Aimed::Display(_)) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
                 _ => {
                     let (_, mut place) = self.hanging_spot();
@@ -1045,17 +1045,10 @@ impl App {
 
     /// The frame is on its way to the screen: apps may draw their next.
     pub fn frame_done(&mut self) {
-        let time = self.time();
         // Apps in other rooms rest until you come back, as they all do while
         // you are out.
-        let seen = self.here().filter(|w| !self.outside() && !self.put_away(w));
-        for window in seen {
-            window
-                .window
-                .send_frame(&self.output, time, Some(Duration::ZERO), |_, _| {
-                    Some(self.output.clone())
-                });
-        }
+        let seen = |w: &&AppWindow| !self.outside() && !self.put_away(w) && !self.paced(w);
+        self.send_frames(self.here().filter(seen));
         self.popups.cleanup();
         let mut ended = Vec::new();
         self.children
@@ -1069,6 +1062,17 @@ impl App {
             });
         for (pid, well) in ended {
             self.child_ended(pid, well);
+        }
+    }
+
+    pub fn send_frames<'a>(&self, windows: impl Iterator<Item = &'a AppWindow>) {
+        let time = self.time();
+        for window in windows {
+            window
+                .window
+                .send_frame(&self.output, time, Some(Duration::ZERO), |_, _| {
+                    Some(self.output.clone())
+                });
         }
     }
 

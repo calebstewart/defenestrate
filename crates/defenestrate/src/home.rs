@@ -186,11 +186,17 @@ impl App {
             }
             contents.night = Some(night);
         }
-        if let Some((time, _)) = self.rest.asleep {
-            let black = black(time);
-            let eased = black * black * (3.0 - 2.0 * black);
-            contents.veil = Some(Colour(0x080614, eased));
+        if let Some(black) = self.blackness() {
+            contents.veil = Some(black);
         }
+    }
+
+    /// How black it is while you are asleep.
+    pub fn blackness(&self) -> Option<Colour> {
+        let (time, _) = self.rest.asleep?;
+        let black = black(time);
+        let eased = black * black * (3.0 - 2.0 * black);
+        Some(Colour(0x080614, eased))
     }
 }
 

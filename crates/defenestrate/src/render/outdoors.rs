@@ -20,6 +20,12 @@ const ROAD: Colour = rgb(0xe3d3ae);
 const ROOFS: [Colour; 2] = [rgb(0xc4523a), rgb(0xa63d2f)];
 
 pub fn outdoors(m: &mut Mesh, window: &Place) {
+    land(m);
+    building(m, window);
+}
+
+/// All but the building.
+pub fn land(m: &mut Mesh) {
     sky(m);
     m.floor_ellipse(vec3(0.0, GROUND, 0.0), Vec2::splat(SKY), LAWN);
     hills(m);
@@ -52,7 +58,6 @@ pub fn outdoors(m: &mut Mesh, window: &Place) {
         tree(m, at, 5.0 + (i % 4) as f32);
     }
     mattress(m);
-    building(m, window);
 }
 
 fn sky(m: &mut Mesh) {

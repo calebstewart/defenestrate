@@ -1,167 +1,152 @@
-//! The computer on the desk at home: one more place for a window.
-//!
-//! You see it as on an old screen, until the window has the keyboard. Then all
-//! that is gone, and it is as flat and sharp as any other.
+//! The monitors on the desk at home, one for each display but the main one.
+//! What those show is in `displays.rs`.
 
 use crate::{
     app::{Aimed, App, Id},
-    render::{Contents, Leaf, Mark, Screen, home::no_window, leaf_edge, surface::Flat},
+    displays::DisplayId,
+    render::{Contents, Lawn, Leaf, Mark, home::monitors, leaf_edge, surface::Flat},
     sound::Noise,
-    windows::{AppWindow, Spot},
+    windows::Spot,
 };
 use defenestrate_world::{
     aim::{Hit, aim},
-    home::{Computer, Home},
+    home::BEZEL,
     room::Place,
 };
 use glam::Vec2;
 
-/// Seconds for the screen to become sharp, or old again: as long as you take to
-/// sit down.
-const FADE: f32 = 0.35;
-
-#[derive(Default)]
-pub struct Desk {
-    /// How far the screen has become sharp, from 0 to 1.
-    sharp: f32,
-}
+/// How far a window is in front of the lawn, and outlines in front of the frame.
+pub const ON_GLASS: f32 = 0.003;
+const ON_FRAME: f32 = 0.013;
 
 impl App {
-    pub fn computer(&self) -> Option<Computer> {
-        self.room.home.as_ref().map(Home::computer)
-    }
-
-    /// The window on the computer, or the card that waits there for one.
-    pub fn on_desk(&self) -> Option<Id> {
-        let window = self.windows.iter().find(|w| w.spot == Spot::Desk);
-        window.map(|w| w.id).or_else(|| self.card_on_desk())
-    }
-
-    pub fn is_on_desk(&self, window: &AppWindow) -> bool {
-        self.root(window).spot == Spot::Desk
-    }
-
-    /// Whether you type in the window there, or in one of its dialogs.
-    fn at_desk(&self) -> bool {
-        self.focused().is_some_and(|w| self.is_on_desk(w))
-    }
-
-    /// What the crosshair is on if it is on the computer, and how far away.
-    pub fn aimed_computer(&self) -> Option<(f32, Aimed)> {
-        let computer = self.computer()?;
-        let distance = computer.hit(self.camera.at, self.camera.forward())?;
-        let id = self.on_desk().filter(|_| !self.hands_full());
-        let aimed = match id {
+    /// What the crosshair is on if it is on a monitor, and how far away.
+    pub fn aimed_monitor(&self) -> Option<(f32, Aimed)> {
+        self.room.home.as_ref()?;
+        let screens: Vec<_> = self.displays.screens().collect();
+        // The frame counts too.
+        let cased = screens.iter().map(|(_, screen)| Place {
+            size: screen.place.size + 2.0 * BEZEL,
+            ..screen.place
+        });
+        let hit = aim(&self.camera, cased)?;
+        let (display, _) = screens[hit.index];
+        let on = self.on_display(display).filter(|_| !self.hands_full());
+        let aimed = match on {
             Some(id) => {
                 let face = self.window(id).map(|w| self.face(w));
                 let middle = Hit {
                     index: 0,
                     uv: Vec2::splat(0.5),
-                    distance,
+                    distance: hit.distance,
                 };
                 Aimed::Window(id, aim(&self.camera, face).unwrap_or(middle))
             }
-            None => Aimed::Computer,
+            None => Aimed::Display(display),
         };
-        Some((distance, aimed))
+        Some((hit.distance, aimed))
     }
 
-    /// Put what you hold on the computer. What was there comes to your hands.
-    pub fn put_on_computer(&mut self, id: Id) {
-        let Some(computer) = self.computer() else {
+    /// Put what you hold on a monitor. What was there comes to your hands.
+    pub fn put_on_display(&mut self, id: Id, display: DisplayId) {
+        let Some(place) = self.displays.place(display) else {
             return;
         };
-        let before = self.on_desk();
-        if !self.put_down_card(id, Spot::Desk) {
+        let before = self.on_display(display);
+        if !self.put_down_card(id, Spot::Display(display)) {
             let window = self.window_mut(id).filter(|w| w.spot == Spot::Carried);
             let Some(window) = window else {
                 return;
             };
-            window.spot = Spot::Desk;
+            window.spot = Spot::Display(display);
             // Its app may never have shown a thing.
             window.seen = true;
             self.lose_window(id);
         }
-        self.hear(Noise::Button, computer.glass.centre);
+        self.hear(Noise::Button, place.centre);
         if let Some(before) = before {
             self.pick_up(before);
         }
         self.stale = true;
     }
 
-    /// What a click on the computer would do, or E with a window in your hands.
+    /// What a click on a monitor would do, or E with a window in your hands.
     pub fn desk_hint(&self, aimed: &Option<Aimed>) -> Option<String> {
         match aimed {
-            Some(Aimed::Computer) if self.ready_to_hang() => {
-                let what = match self.on_desk().and_then(|id| self.name_of(id)) {
-                    Some(name) => format!("swap it with {name}"),
-                    None => "put it on the computer".into(),
+            Some(Aimed::Display(id)) if self.ready_to_hang() => {
+                let number = self.displays.number(*id);
+                let what = match self.on_display(*id).and_then(|id| self.name_of(id)) {
+                    Some(name) => format!("swap it with {name} on display {number}"),
+                    None => format!("put it on display {number}"),
                 };
                 Some(format!("E to {what}, Q to throw it out"))
             }
-            Some(Aimed::Window(id, _)) if self.window(*id).is_some_and(|w| self.is_on_desk(w)) => {
+            Some(Aimed::Window(id, _)) => {
+                self.display_of(self.window(*id)?)?;
                 Some("Click to sit down".into())
             }
             _ => None,
         }
     }
 
-    /// Move it on by `dt` seconds.
-    pub fn work_desk(&mut self, dt: f32) {
-        let by = if self.at_desk() { dt } else { -dt } / FADE;
-        self.desk.sharp = (self.desk.sharp + by).clamp(0.0, 1.0);
-    }
-
-    /// Whether the screen is changing.
-    pub fn desk_fades(&self) -> bool {
-        self.desk.sharp != if self.at_desk() { 1.0 } else { 0.0 }
-    }
-
     pub fn desk_contents(&self, contents: &mut Contents, aimed: &Option<Aimed>) {
-        let Some(computer) = self.computer() else {
+        if self.room.home.is_none() {
             return;
-        };
-        let glass = Place {
-            size: computer.glass.size,
-            ..computer.spot
-        };
-        let on = self.on_desk();
-        // A card is drawn like any other.
-        let window = on.filter(|id| !self.has_card(*id));
-        let window = window.and_then(|id| self.window(id));
-        let sharp = self.desk.sharp;
-        contents.screen = Some(Screen {
-            glass,
-            window: window.map_or(Vec2::ZERO, |w| self.face(w).size),
-            texture: window.and_then(|w| w.picture.as_ref()).and_then(Flat::id),
-            old: 1.0 - sharp * sharp * (3.0 - 2.0 * sharp),
-        });
-        if on.is_none() {
-            no_window(&mut contents.props, &glass.raised(0.002));
         }
-        let pointed = match aimed {
-            Some(Aimed::Computer) => !self.hands_full() || self.ready_to_hang(),
-            Some(Aimed::Window(id, _)) => on == Some(*id),
-            _ => false,
-        };
-        if pointed {
-            contents.rims.push((glass, Mark::Aimed));
-        }
-        for member in self.hung().filter(|w| self.is_on_desk(w)) {
-            let mark = self.mark(member.id, aimed);
-            let mut face = self.face(member);
-            if Some(member.id) != on {
-                let quad = face.quad();
-                contents.leaves.push(Leaf {
-                    quad,
-                    texture: member.picture.as_ref().and_then(Flat::id),
-                    framed: true,
+        let screens: Vec<_> = self.displays.screens().collect();
+        monitors(
+            &mut contents.props,
+            screens.iter().map(|(_, screen)| *screen),
+        );
+        for (display, screen) in screens {
+            if let Some((size, outlook)) = self.displays.lawn(display) {
+                contents.lawns.push(Lawn {
+                    display,
+                    size,
+                    outlook,
+                    quad: screen.place.quad(),
                 });
-                face.size += 2.0 * leaf_edge(&quad);
-            } else if mark == Mark::Aimed {
-                // The glass has that already.
+            }
+            let on = self.on_display(display);
+            let pointed = match aimed {
+                Some(Aimed::Display(id)) => {
+                    *id == display && (!self.hands_full() || self.ready_to_hang())
+                }
+                Some(Aimed::Window(id, _)) => on == Some(*id),
+                _ => false,
+            };
+            if pointed {
+                contents
+                    .rims
+                    .push((screen.place.raised(ON_FRAME), Mark::Aimed));
+            }
+        }
+        for member in self.hung() {
+            // A card is drawn like any other.
+            let Some(display) = self
+                .display_of(member)
+                .filter(|_| !self.has_card(member.id))
+            else {
+                continue;
+            };
+            let texture = member.picture.as_ref().and_then(Flat::id);
+            let mut face = self.face(member);
+            let mark = self.mark(member.id, aimed);
+            if Some(member.id) == self.on_display(display) {
+                contents.screens.push((face.quad(), texture));
+                // The frame has an outline already if you only point at it.
+                if mark == Mark::Focused {
+                    contents.rims.push((face.raised(ON_FRAME), mark));
+                }
                 continue;
             }
+            let quad = face.quad();
+            contents.leaves.push(Leaf {
+                quad,
+                texture,
+                framed: true,
+            });
+            face.size += 2.0 * leaf_edge(&quad);
             contents.rims.push((face, mark));
         }
     }

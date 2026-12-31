@@ -2,6 +2,7 @@
 
 pub mod beeper;
 pub mod cozy;
+pub mod display;
 mod dots;
 pub mod folder;
 pub mod gun;
@@ -18,9 +19,11 @@ pub mod surface;
 pub mod text;
 pub mod trash;
 
+use crate::displays::DisplayId;
 use anyhow::{Context, Result, anyhow};
 use defenestrate_world::{
     camera::Camera,
+    outlook::Outlook,
     room::{Place, Quad, Room},
 };
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
@@ -80,47 +83,6 @@ void main() {
     if (colour.a < 0.01) discard;
 }";
 
-// The computer's screen, on a quad as large as its glass. `old` runs from 0,
-// where the window's pixels are just as the app drew them, to 1.
-const SCREEN_FRAGMENT: &str = "#version 300 es
-precision highp float;
-uniform sampler2D image;
-uniform bool on;
-uniform vec2 share; // of the glass that the window takes up
-uniform float old;
-in highp vec2 uv;
-out vec4 colour;
-const float LINES = 130.0;
-// How much of a pixel is inside, from how far inside its middle is.
-float inside(vec2 by) {
-    vec2 part = clamp(by / fwidth(by) + 0.5, 0.0, 1.0);
-    return part.x * part.y;
-}
-void main() {
-    vec2 at = uv * 2.0 - 1.0;
-    vec2 off = at.yx * at.yx;
-    float glass = inside(1.0 - 0.05 * off - abs(at));
-    if (glass < 0.01) discard;
-
-    // The picture bulges.
-    vec2 on_window = at * (1.0 + 0.07 * old * off) / max(share, 0.001);
-    vec3 picture = texture(image, on_window * 0.5 + 0.5, -0.35).rgb;
-    float shown = on ? inside(1.0 - abs(on_window)) : 0.0;
-    vec3 light = mix(vec3(0.05, 0.08, 0.07), picture, shown);
-
-    // Lines finer than the pixels would shimmer, so those only dim it.
-    float line = uv.y * LINES;
-    float seen = 1.0 - smoothstep(0.25, 0.5, fwidth(line));
-    light *= 1.0 - old * (0.11 + 0.11 * seen * cos(line * 6.2832));
-    light *= 1.0 - old * 0.45 * smoothstep(0.5, 1.9, dot(at, at));
-
-    // A reflection of the room's window.
-    vec2 gleam = vec2(uv.x - 0.045, min(0.52 - uv.y, 1.02 - 2.4 * uv.x - uv.y));
-    float bright = inside(gleam) * inside(vec2(1.0, uv.y - 0.06 + 0.04 * uv.x) );
-    light = mix(light, vec3(0.84, 0.94, 0.89), old * bright * (on ? 0.1 : 0.2));
-    colour = vec4(light * glass, glass);
-}";
-
 const LABEL_FRAGMENT: &str = "#version 300 es
 precision mediump float;
 uniform sampler2D image;
@@ -152,14 +114,13 @@ pub struct Pane {
     pub mark: Mark,
 }
 
-/// The computer's screen.
-pub struct Screen {
-    pub glass: Place,
-    /// How large the window on it is, in metres. Nothing if there is none.
-    pub window: Vec2,
-    pub texture: Option<glow::Texture>,
-    /// How much it looks its age, from 0 to 1.
-    pub old: f32,
+/// The view of the lawn on a monitor.
+pub struct Lawn {
+    pub display: DisplayId,
+    /// That of the display, in pixels.
+    pub size: (i32, i32),
+    pub outlook: Outlook,
+    pub quad: Quad,
 }
 
 /// An app's picture that hangs on no wall, and may be partly see-through.
@@ -246,9 +207,11 @@ pub struct Contents {
     pub props: Mesh,
     /// Outlines other than the panes' own.
     pub marks: Vec<(Place, Mark)>,
-    /// The same for what is on the computer: small, and seen from up close.
+    /// The same for what is on a monitor: small, and seen from up close.
     pub rims: Vec<(Place, Mark)>,
-    pub screen: Option<Screen>,
+    pub lawns: Vec<Lawn>,
+    /// The windows on the monitors, in front of those.
+    pub screens: Vec<(Quad, Option<glow::Texture>)>,
     /// On the screen, in pixels from its top left.
     pub captions: Vec<Sign>,
     /// The same for shapes, below the captions. The camcorder sees none of this.
@@ -296,7 +259,6 @@ pub struct Scene {
     colour: glow::Program,
     window: glow::Program,
     label: glow::Program,
-    screen: glow::Program,
     writer: Writer,
     labels: HashMap<Text, Label>,
     painter: Painter,
@@ -308,6 +270,12 @@ pub struct Scene {
     empty: glow::VertexArray,
     target: Option<Target>,
     scraps: Scraps,
+    /// What the other displays show.
+    sights: HashMap<DisplayId, display::Sight>,
+    /// The same of those that are gone.
+    gone: Vec<display::Sight>,
+    /// All there is to see from an empty one, once that has been needed.
+    land: Option<Buffer>,
 }
 
 struct Buffer {
@@ -445,7 +413,6 @@ impl Scene {
                 colour: program(gl, COLOUR_VERTEX, COLOUR_FRAGMENT).context("colour shader")?,
                 window: program(gl, WINDOW_VERTEX, WINDOW_FRAGMENT).context("window shader")?,
                 label: program(gl, WINDOW_VERTEX, LABEL_FRAGMENT).context("label shader")?,
-                screen: program(gl, WINDOW_VERTEX, SCREEN_FRAGMENT).context("screen shader")?,
                 writer: Writer::new(),
                 labels: HashMap::new(),
                 painter: Painter::new(),
@@ -455,6 +422,9 @@ impl Scene {
                 empty: gl.create_vertex_array().map_err(gl_err)?,
                 target: None,
                 scraps: Scraps::default(),
+                sights: HashMap::new(),
+                gone: Vec::new(),
+                land: None,
             })
         }
     }
@@ -473,11 +443,14 @@ impl Scene {
     ) -> Result<()> {
         let Contents { panes, .. } = contents;
         unsafe {
-            for texture in self.scraps.borrow_mut().drain(..) {
-                gl.delete_texture(texture);
-            }
+            self.sweep(gl);
             self.write_labels(gl, contents)?;
-            self.paint_faces(gl, contents)?;
+            self.paint_faces(gl, &contents.faces)?;
+            let mut lawns = Vec::new();
+            for lawn in &contents.lawns {
+                let texture = self.lawn(gl, lawn.display, lawn.size, lawn.outlook)?;
+                lawns.push((lawn.quad, Some(texture)));
+            }
             if self.target.as_ref().is_none_or(|t| t.size != size) {
                 if let Some(old) = self.target.take() {
                     old.delete(gl);
@@ -550,9 +523,8 @@ impl Scene {
                 .iter()
                 .map(|pane| (pane.place.raised(HANG).quad(), pane.texture));
             self.draw_windows(gl, &view, hung);
-            if let Some(screen) = &contents.screen {
-                self.draw_screen(gl, &view, screen);
-            }
+            self.draw_windows(gl, &view, lawns.into_iter());
+            self.draw_windows(gl, &view, contents.screens.iter().copied());
             self.draw_labels(gl, &view, &contents.signs);
             let faces = contents.faces.iter().map(|(quad, face)| {
                 let label = self.faces.get(face);
@@ -693,11 +665,11 @@ impl Scene {
     }
 
     /// The same for the cards.
-    unsafe fn paint_faces(&mut self, gl: &glow::Context, contents: &Contents) -> Result<()> {
+    unsafe fn paint_faces(&mut self, gl: &glow::Context, faces: &[(Quad, Face)]) -> Result<()> {
         for label in self.faces.values_mut() {
             label.used = false;
         }
-        for (_, face) in &contents.faces {
+        for (_, face) in faces {
             if let Some(label) = self.faces.get_mut(face) {
                 label.used = true;
                 continue;
@@ -785,35 +757,6 @@ impl Scene {
         }
     }
 
-    unsafe fn draw_screen(&self, gl: &glow::Context, view: &Mat4, screen: &Screen) {
-        let quad = screen.glass.quad();
-        let share = screen.window / screen.glass.size;
-        unsafe {
-            gl.use_program(Some(self.screen));
-            gl.bind_vertex_array(Some(self.empty));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, screen.texture);
-            let uniform = |name| gl.get_uniform_location(self.screen, name);
-            gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
-            gl.uniform_1_i32(uniform("image").as_ref(), 0);
-            gl.uniform_1_i32(uniform("on").as_ref(), screen.texture.is_some() as i32);
-            gl.uniform_1_f32(uniform("old").as_ref(), screen.old);
-            gl.uniform_2_f32(uniform("share").as_ref(), share.x, share.y);
-            let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
-            set("corner", quad.centre - (quad.across + quad.down) / 2.0);
-            set("across", quad.across);
-            set("down", quad.down);
-            gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
-            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
-            gl.blend_func_separate(
-                glow::SRC_ALPHA,
-                glow::ONE_MINUS_SRC_ALPHA,
-                glow::ZERO,
-                glow::ONE,
-            );
-        }
-    }
-
     unsafe fn draw_prints(&self, gl: &glow::Context, view: &Mat4, prints: &[Print]) {
         for print in prints {
             unsafe {
@@ -847,40 +790,11 @@ impl Scene {
         let by = (WIDEST / w as f32).min(1.0);
         let small = |side: i32| ((side as f32 * by) as i32).max(1);
         let (sw, sh) = (small(w), small(h));
-        unsafe {
-            let texture = gl.create_texture().map_err(gl_err)?;
-            let kept = Kept {
-                texture,
-                shape: vec2(w as f32, h as f32),
-                scraps: self.scraps.clone(),
-            };
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.tex_storage_2d(
-                glow::TEXTURE_2D,
-                (sw.max(sh) as u32).ilog2() as i32 + 1,
-                glow::RGBA8,
-                sw,
-                sh,
-            );
-            let framebuffer = gl.create_framebuffer().map_err(gl_err)?;
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(framebuffer));
-            gl.framebuffer_texture_2d(
-                glow::DRAW_FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                Some(texture),
-                0,
-            );
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
-            // Upside down, as textures start at the top here.
-            let (colours, soft) = (glow::COLOR_BUFFER_BIT, glow::LINEAR);
-            gl.blit_framebuffer(0, 0, w, h, 0, sh, sw, 0, colours, soft);
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.delete_framebuffer(framebuffer);
-            surface::smooth(gl);
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            Ok(kept)
-        }
+        Ok(Kept {
+            texture: unsafe { copied(gl, target, (sw, sh))? },
+            shape: vec2(w as f32, h as f32),
+            scraps: self.scraps.clone(),
+        })
     }
 
     /// Copy the finished picture to the framebuffer now bound for drawing.
@@ -897,22 +811,67 @@ impl Scene {
     /// The finished picture as RGBA rows, from the bottom.
     pub fn read(&self, gl: &glow::Context) -> Option<(u32, u32, Vec<u8>)> {
         let target = self.target.as_ref()?;
-        let (w, h) = target.size;
-        let mut rows = vec![0; (w * h * 4) as usize];
-        unsafe {
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
-            gl.read_pixels(
-                0,
-                0,
-                w,
-                h,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelPackData::Slice(Some(&mut rows)),
-            );
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
-        }
-        Some((w as u32, h as u32, rows))
+        Some(unsafe { read(gl, target.done, target.size) })
+    }
+}
+
+unsafe fn read(
+    gl: &glow::Context,
+    framebuffer: glow::Framebuffer,
+    (w, h): (i32, i32),
+) -> (u32, u32, Vec<u8>) {
+    let mut rows = vec![0; (w * h * 4) as usize];
+    unsafe {
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(framebuffer));
+        gl.read_pixels(
+            0,
+            0,
+            w,
+            h,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut rows)),
+        );
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, None);
+    }
+    (w as u32, h as u32, rows)
+}
+
+/// A texture of a finished picture, at this size.
+unsafe fn copied(
+    gl: &glow::Context,
+    target: &Target,
+    (sw, sh): (i32, i32),
+) -> Result<glow::Texture> {
+    let (w, h) = target.size;
+    unsafe {
+        let texture = gl.create_texture().map_err(gl_err)?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.tex_storage_2d(
+            glow::TEXTURE_2D,
+            (sw.max(sh) as u32).ilog2() as i32 + 1,
+            glow::RGBA8,
+            sw,
+            sh,
+        );
+        let framebuffer = gl.create_framebuffer().map_err(gl_err)?;
+        gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(framebuffer));
+        gl.framebuffer_texture_2d(
+            glow::DRAW_FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(texture),
+            0,
+        );
+        gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.done));
+        // Upside down, as textures start at the top here.
+        let (colours, soft) = (glow::COLOR_BUFFER_BIT, glow::LINEAR);
+        gl.blit_framebuffer(0, 0, w, h, 0, sh, sw, 0, colours, soft);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        gl.delete_framebuffer(framebuffer);
+        surface::smooth(gl);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        Ok(texture)
     }
 }
 
@@ -1013,7 +972,7 @@ const HUNG: Edge = Edge {
     width: 0.035,
     dash: 0.12,
 };
-/// On the computer, as you see it from across the room.
+/// On a monitor, as you see it from across the room.
 const ON_DESK: Edge = Edge {
     out: 0.0,
     off: 0.004,

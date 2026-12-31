@@ -174,7 +174,9 @@ impl CompositorHandler for App {
         window.window.on_commit();
         window.changed = true;
         let resized = window.window.geometry().size != before;
-        self.stale = true;
+        // One on a display in another room changes nothing where you are.
+        let window = &self.windows[index];
+        self.stale |= window.room == self.room.id || self.display_of(window).is_none();
 
         let window = self.windows[index].window.clone();
         if let Some(toplevel) = window.toplevel()
@@ -182,7 +184,7 @@ impl CompositorHandler for App {
         {
             toplevel.send_configure();
         }
-        self.announce_scale(&window);
+        self.announce_scale(&self.windows[index]);
         if resized {
             self.keep_snapped();
         }

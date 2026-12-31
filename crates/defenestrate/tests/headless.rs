@@ -109,12 +109,18 @@ struct Picture(Vec<u8>);
 
 impl Picture {
     fn open(path: &Path) -> Picture {
+        let (picture, size) = Picture::sized(path);
+        assert_eq!(size, SIZE);
+        picture
+    }
+
+    /// One that may be of another display.
+    fn sized(path: &Path) -> (Picture, (u32, u32)) {
         let decoder = png::Decoder::new(BufReader::new(File::open(path).unwrap()));
         let mut reader = decoder.read_info().unwrap();
         let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut pixels).unwrap();
-        assert_eq!((info.width, info.height), SIZE);
-        Picture(pixels)
+        (Picture(pixels), (info.width, info.height))
     }
 
     /// The share of pixels that `matches`, given red, green and blue.
@@ -1013,18 +1019,24 @@ fn the_bed_only_pretends() {
     // Lying down, the mouse starts between the two signs.
     let steps = format!(
         "windows 1; wait 300; look 475 116; click; wait 900; look 0 -40; screenshot {};
-         click; wait 3000; screenshot {}; wait 4000; screenshot {}; windows 1",
+         click; wait 3000; screenshot {}; screenshot 2 {}; wait 4000; screenshot {}; screenshot 2 {}; windows 1",
         shot("lying.png").display(),
         shot("asleep.png").display(),
+        shot("dark-2.png").display(),
         shot("awake.png").display(),
+        shot("lit-2.png").display(),
     );
-    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+    let Some(log) = little_app_with(tmp.path(), Some("room"), false, &MONITOR, &steps) else {
         return;
     };
     let white = Picture::open(&shot("lying.png")).share(|r, g, b| r.min(g).min(b) > 250);
     assert!(white > 0.02, "no sign to click");
     assert!(black(&shot("asleep.png")) > 0.95, "the lights stayed on");
     assert!(black(&shot("awake.png")) < 0.1, "you never woke up");
+    let there = |name| Picture::sized(&shot(name)).0;
+    let black = |r: u8, g: u8, b: u8| r.max(g).max(b) < 40;
+    assert_eq!(there("dark-2.png").share(black), 1.0);
+    assert!(there("lit-2.png").share(is_grass) > 0.3);
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
 }
 
@@ -1053,14 +1065,16 @@ fn jumping_out_of_the_window_only_pretends() {
     let steps = format!(
         "windows 1; wait 300; {AT_THE_WINDOW}; click; wait 100; click; wait 1500; screenshot {};
          key s; wait 800; screenshot {};
-         click; wait 900; click; wait 2500; screenshot {};
-         wait 3800; screenshot {}; windows 1",
+         click; wait 900; click; wait 2500; screenshot {}; screenshot 2 {};
+         wait 3800; screenshot {}; screenshot 2 {}; windows 1",
         shot("sill.png").display(),
         shot("back.png").display(),
         shot("black.png").display(),
+        shot("dark-2.png").display(),
         shot("awake.png").display(),
+        shot("lit-2.png").display(),
     );
-    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+    let Some(log) = little_app_with(tmp.path(), Some("room"), false, &MONITOR, &steps) else {
         return;
     };
     let seen = lawn(&shot("sill.png"));
@@ -1069,6 +1083,10 @@ fn jumping_out_of_the_window_only_pretends() {
     assert!(seen < 0.1, "you did not step back: {seen}");
     assert!(black(&shot("black.png")) > 0.95, "you did not jump");
     assert!(black(&shot("awake.png")) < 0.1, "you never woke up");
+    let there = |name| Picture::sized(&shot(name)).0;
+    let black = |r: u8, g: u8, b: u8| r.max(g).max(b) < 40;
+    assert_eq!(there("dark-2.png").share(black), 1.0);
+    assert!(there("lit-2.png").share(is_grass) > 0.3);
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
 }
 
@@ -1080,14 +1098,16 @@ fn the_button_only_pretends() {
     let steps = format!(
         "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 100; click; wait 2500; screenshot {};
          look 300 0; wait 1200; look -300 0; click; wait 2500; screenshot {};
-         click; wait 2600; screenshot {};
-         wait 3800; screenshot {}; windows 1",
+         click; wait 2600; screenshot {}; screenshot 2 {};
+         wait 3800; screenshot {}; screenshot 2 {}; windows 1",
         shot("lifted.png").display(),
         shot("again.png").display(),
         shot("black.png").display(),
+        shot("dark-2.png").display(),
         shot("awake.png").display(),
+        shot("lit-2.png").display(),
     );
-    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+    let Some(log) = little_app_with(tmp.path(), Some("room"), false, &MONITOR, &steps) else {
         return;
     };
     let dark = |name| black(&shot(name));
@@ -1095,6 +1115,10 @@ fn the_button_only_pretends() {
     assert!(dark("again.png") < 0.5, "the cover stayed open");
     assert!(dark("black.png") > 0.95, "the button did nothing");
     assert!(dark("awake.png") < 0.1, "you never woke up");
+    let there = |name| Picture::sized(&shot(name)).0;
+    let black = |r: u8, g: u8, b: u8| r.max(g).max(b) < 40;
+    assert_eq!(there("dark-2.png").share(black), 1.0);
+    assert!(there("lit-2.png").share(is_grass) > 0.3);
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
 }
 
@@ -3127,7 +3151,10 @@ fn headless_runs_need_a_log_to_say_what_they_sound_like() {
     assert!(error.contains("--headless"), "{error}");
 }
 
-/// From the entrance of the home room, at the computer on the desk with a new
+/// Another display besides the usual one. A window fills it.
+const MONITOR: [&str; 4] = ["--display", DISPLAY, "--display", "656x416"];
+
+/// From the entrance of the home room, at its monitor on the desk with a new
 /// window in your hands.
 const AT_THE_DESK: &str = "wait 200; look -640 45; key t; windows 1; wait 900";
 
@@ -3136,66 +3163,115 @@ fn ahead(picture: &Picture, matches: impl Fn(u8, u8, u8) -> bool) -> f32 {
     picture.part((0.47, 0.46), (0.53, 0.54), matches)
 }
 
-/// Red or blue as seen on an old screen, which is darker.
-fn is_reddish(r: u8, g: u8, b: u8) -> bool {
-    r > 120 && g < 60 && b < 60
+fn is_grass(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0x86) < 6 && g.abs_diff(0xbe) < 6 && b.abs_diff(0x74) < 6
 }
 
-fn is_bluish(r: u8, g: u8, b: u8) -> bool {
-    b > 120 && r < 60 && g < 60
+/// The home of a little app that starts on the monitor.
+fn little_app_at_desk(tmp: &Path, stubborn: bool, steps: &str) -> Option<Vec<String>> {
+    let extra = [&["--no-terminal"][..], &MONITOR].concat();
+    little_app_with(tmp, Some("room"), stubborn, &extra, steps)
 }
 
-/// Seated at the computer, a window is as sharp as on a wall. Getting up leaves
-/// you where you were, and the window on the screen.
+/// There is a monitor for each display but the first, which shows the lawn as
+/// that does. They come and go with it.
 #[test]
-fn the_computer_is_pixel_for_pixel() {
+fn a_monitor_for_every_other_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 200; look -640 45; wait 200; screenshot {}; plug 1920x1080@1.5; wait 100;
+         screenshot {}; screenshot 2 {}; unplug 2; wait 100; screenshot {}",
+        shot("none.png").display(),
+        shot("one.png").display(),
+        shot("display.png").display(),
+        shot("gone.png").display(),
+    );
+    let home = Some(tmp.path());
+    if !run_from(home, home, &["--no-terminal"], &steps) {
+        return;
+    }
+    let grass = |name| ahead(&Picture::open(&shot(name)), is_grass);
+    assert_eq!(grass("none.png"), 0.0);
+    assert!(grass("one.png") > 0.2, "{}", grass("one.png"));
+    assert_eq!(grass("gone.png"), 0.0);
+    let (display, size) = Picture::sized(&shot("display.png"));
+    assert_eq!(size, (1920, 1080));
+    assert!(display.share(is_grass) > 0.3);
+}
+
+/// A window fills its display. Seated at the monitor, it is as sharp as on a wall.
+/// Getting up leaves you where you were, and the window on the screen.
+#[test]
+fn a_monitor_is_pixel_for_pixel() {
     let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     each(
         &[
-            (DISPLAY, WINDOW_SIZE),
-            ("750x480@1.5", (492, 312)),
-            ("1485x945@1.5", (738, 468)),
+            ("656x416", (656, 416)),
+            ("720x450@1.5", (720, 450)),
+            // Not a whole number of the app's pixels, so there is a little more
+            // to the window than the display shows.
+            ("700x431@1.5", (701, 432)),
+            // Larger than your view, so you see less of it than there is.
+            ("1312x832", (741, 470)),
         ],
         |(display, seen)| {
             let tmp = tempfile::tempdir().unwrap();
             let shot = |name: &str| tmp.path().join(name);
             let steps = format!(
                 "{AT_THE_DESK}; key e; wait 900; screenshot {}; click; wait 900; screenshot {};
-                 key right-ctrl; wait 1800; screenshot {}",
+                 screenshot 2 {}; key right-ctrl; wait 1800; screenshot {}",
                 shot("before.png").display(),
                 shot("seated.png").display(),
+                shot("display.png").display(),
                 shot("back.png").display(),
             );
-            let extra = ["--no-terminal", "--display", display, "--terminal", red];
+            let mut extra = vec!["--no-terminal", "--terminal", red];
+            extra.extend(["--display", DISPLAY, "--display", display]);
             if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
                 return;
             }
             let before = Picture::open(&shot("before.png"));
-            assert!(ahead(&before, is_reddish) > 0.5, "{display}");
+            assert!(ahead(&before, is_red) > 0.5, "{display}");
             assert_eq!(before.held(is_red), 0.0, "not in your hands any more");
             let seated = Picture::open(&shot("seated.png"));
             assert_eq!(seated.red_extent(), *seen, "{display}");
             assert!(same(&shot("before.png"), &shot("back.png")), "{display}");
+            // All of it but the line around it and the mouse. Terminals have things
+            // to say in the upper half.
+            let (shown, (w, h)) = Picture::sized(&shot("display.png"));
+            assert!(display.starts_with(&format!("{w}x{h}")), "{w} by {h}");
+            let lower = h - h / 2;
+            let from = (h / 2 * w * 4) as usize;
+            let rest = Picture(shown.0[from..].to_vec()).share(|r, g, b| !is_red(r, g, b));
+            let rest = rest * (w * lower) as f32;
+            let line = (3 * (w + 2 * lower)) as f32;
+            assert!(
+                (line - 40.0..line + 600.0).contains(&rest),
+                "{rest} not {line}"
+            );
         },
     );
 }
 
 /// Seated, menus and dialogs are as large and as sharp as the window, and take
-/// clicks.
+/// clicks. The display shows them too.
 #[test]
-fn menus_and_dialogs_open_on_the_computer() {
+fn menus_and_dialogs_open_on_a_monitor() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "{AT_THE_DESK}; key e; wait 900; click; wait 900; click; menus 1; screenshot {};
+        "{AT_THE_DESK}; key e; wait 900; click; wait 900; click; menus 1; screenshot {}; screenshot 2 {};
          look 100 60; click; menus 0; look -60 -60;
-         type d; windows 2; wait 500; screenshot {}; type a;
+         type d; windows 2; wait 500; screenshot {}; screenshot 2 {}; type a;
          look 220 0; click; wait 300; type b; wait 200; screenshot {}",
         shot("menu.png").display(),
+        shot("menu-2.png").display(),
         shot("dialog.png").display(),
+        shot("dialog-2.png").display(),
         shot("beside.png").display(),
     );
-    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+    let Some(log) = little_app_at_desk(tmp.path(), false, &steps) else {
         return;
     };
     let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
@@ -3207,6 +3283,12 @@ fn menus_and_dialogs_open_on_the_computer() {
         let dialog = Picture::open(&shot(name)).red() * SCREEN;
         assert!((59_500.0..=60_001.0).contains(&dialog), "{dialog} pixels");
     }
+    let there = |name: &str| Picture::sized(&shot(name)).0;
+    let all = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
+    let menu = there("menu-2.png").share(is_green) * all;
+    assert!((29_600.0..=30_000.0).contains(&menu), "{menu} there");
+    let dialog = there("dialog-2.png").red() * all;
+    assert!((59_300.0..=60_001.0).contains(&dialog), "{dialog} there");
     assert!(log.iter().any(|l| l == "click on Some(Menu)"), "{log:?}");
     let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
     assert_eq!(
@@ -3219,10 +3301,10 @@ fn menus_and_dialogs_open_on_the_computer() {
     );
 }
 
-/// Thrown out, a window that has a question stays on the computer, with that in
-/// front. Without one it leaves the screen empty, also if you sit there.
+/// Thrown out, a window that has a question stays on the monitor, with that in
+/// front. Without one there is the lawn again, also if you sit there.
 #[test]
-fn a_window_leaves_the_computer_if_it_will() {
+fn a_window_leaves_a_monitor_if_it_will() {
     each(&[true, false], |stubborn| {
         let tmp = tempfile::tempdir().unwrap();
         let shot = tmp.path().join("shot.png");
@@ -3235,19 +3317,20 @@ fn a_window_leaves_the_computer_if_it_will() {
             "{AT_THE_DESK}; key e; wait 900; key q; {then}; screenshot {}",
             shot.display()
         );
-        if with_little_app_on_tablet(tmp.path(), *stubborn, &steps).is_none() {
+        if little_app_at_desk(tmp.path(), *stubborn, &steps).is_none() {
             return;
         }
         let picture = Picture::open(&shot);
         assert_eq!(picture.share(is_red) > 0.0, *stubborn);
-        assert_eq!(picture.share(is_bluish) > 0.0, *stubborn);
+        assert_eq!(picture.share(is_blue) > 0.0, *stubborn);
+        assert_eq!(ahead(&picture, is_grass) > 0.3, !stubborn);
         assert_eq!(picture.held(is_blue), 0.0);
     });
 }
 
 /// Locked while you sit there, you come back still seated.
 #[test]
-fn locks_while_you_sit_at_the_computer() {
+fn locks_while_you_sit_at_a_monitor() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
@@ -3256,7 +3339,7 @@ fn locks_while_you_sit_at_the_computer() {
         shot("before.png").display(),
         shot("back.png").display(),
     );
-    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+    let Some(log) = little_app_at_desk(tmp.path(), false, &steps) else {
         return;
     };
     assert!(same(&shot("before.png"), &shot("back.png")));
@@ -3267,7 +3350,7 @@ fn locks_while_you_sit_at_the_computer() {
 /// A second window swaps places with the first. It may still be a card, whose
 /// app then comes up on the screen. E takes a window off again.
 #[test]
-fn windows_swap_places_on_the_computer() {
+fn windows_swap_places_on_a_monitor() {
     let desk = Desk::new();
     desk.install_little_app("2");
     let shot = |name| desk.path(name).display().to_string();
@@ -3289,7 +3372,7 @@ fn windows_swap_places_on_the_computer() {
             ("XDG_DATA_HOME", desk.path("share")),
             ("XDG_DATA_DIRS", home.clone()),
         ],
-        &["--no-terminal", "--terminal", red],
+        &[&["--no-terminal", "--terminal", red][..], &MONITOR].concat(),
         &steps,
     );
     if !ran {
@@ -3297,19 +3380,19 @@ fn windows_swap_places_on_the_computer() {
     }
     let card = desk.picture("card.png");
     assert!(card.held(is_red) > 0.05, "the first is in your hands");
-    assert_eq!(ahead(&card, is_reddish) + ahead(&card, is_bluish), 0.0);
+    assert_eq!(ahead(&card, is_red) + ahead(&card, is_blue), 0.0);
     let little = desk.picture("little.png");
-    assert!(little.held(is_red) > 0.05 && ahead(&little, is_bluish) > 0.5);
+    assert!(little.held(is_red) > 0.05 && ahead(&little, is_blue) > 0.5);
     let swapped = desk.picture("swapped.png");
-    assert!(swapped.held(is_blue) > 0.05 && ahead(&swapped, is_reddish) > 0.5);
+    assert!(swapped.held(is_blue) > 0.05 && ahead(&swapped, is_red) > 0.5);
     let both = desk.picture("both.png");
     assert!(both.held(is_blue) > 0.05 || both.held(is_red) > 0.05);
 }
 
-/// The window on the computer stays there while you are elsewhere. A message
+/// The window on a monitor stays there while you are elsewhere. A message
 /// from its app takes you behind the chair, or brings you the window.
 #[test]
-fn a_message_leads_to_the_computer() {
+fn a_message_leads_to_a_monitor() {
     let (go, fetch) = ("key enter; key enter", "key enter; key down; key enter");
     each(&[(go, true), (fetch, false)], |(choose, goes)| {
         let tmp = tempfile::tempdir().unwrap();
@@ -3336,19 +3419,145 @@ fn a_message_leads_to_the_computer() {
             shot("then.png").display(),
         );
         let terminal = notifier::terminal(tmp.path());
-        let extra = ["--bus", "own", "--no-terminal", "--terminal", &terminal];
+        let mut extra = vec!["--bus", "own", "--no-terminal", "--terminal", &terminal];
+        extra.extend(MONITOR);
         if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
             return;
         }
         app.join().unwrap().expect("the program ended too early");
         let there = Picture::open(&shot("there.png"));
-        assert_eq!(ahead(&there, is_reddish) > 0.5, *goes);
+        assert_eq!(ahead(&there, is_red) > 0.5, *goes);
         assert_eq!(there.held(is_red) > 0.2, !goes);
         if *goes {
             let (w, h) = Picture::open(&shot("then.png")).red_extent();
             assert_eq!((w, h), WINDOW_SIZE, "a click sits you down");
         }
     });
+}
+
+/// It goes on there while you are in another room.
+#[test]
+fn a_display_is_live_from_other_rooms() {
+    let tmp = tempfile::tempdir().unwrap();
+    let other = tmp.path().join("a");
+    fs::create_dir(&other).unwrap();
+    // Red and green in turn.
+    let script = "while :; do for c in 1 2; do
+        printf '\\033]11;#%s\\007' $(test $c = 1 && echo ff0000 || echo 00ff00); sleep 0.3
+        done; done";
+    let program = tmp.path().join("blink");
+    fs::write(&program, script).unwrap();
+    let shots: Vec<_> = (0..12)
+        .map(|i| tmp.path().join(format!("{i}.png")))
+        .collect();
+    let watch: String = (shots.iter())
+        .map(|shot| format!("; wait 170; screenshot 2 {}", shot.display()))
+        .collect();
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 700; look 502 -28; click; room {}; windows 0; wait 300{watch}",
+        other.display()
+    );
+    let terminal = format!("foot --config=/dev/null sh {}", program.display());
+    let extra = [&["--no-terminal", "--terminal", &terminal][..], &MONITOR].concat();
+    if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+        return;
+    }
+    let seen = |colour: fn(u8, u8, u8) -> bool| {
+        let shares = shots
+            .iter()
+            .map(|shot| Picture::sized(shot).0.share(colour));
+        shares.filter(|share| *share > 0.9).count()
+    };
+    assert!(seen(is_red) > 0 && seen(is_green) > 0);
+}
+
+/// Its window comes with you if you unplug it, even while you type, and has its
+/// usual size again. It follows a display that changes, a little later.
+#[test]
+fn an_unplugged_display_leaves_its_window_in_the_bag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sizes = tmp.path().join("sizes");
+    let script = format!("export LITTLE_APP_SIZES='{}'", sizes.display());
+    fs::write(tmp.path().join("set"), script).unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 700; click; wait 900; type a; display 2 1000x500@2; wait 1200;
+         screenshot 2 {}; unplug 2; wait 100; type b; wait 1800; screenshot {}; windows 1;
+         key e; wait 900; screenshot {}",
+        shot("changed.png").display(),
+        shot("gone.png").display(),
+        shot("held.png").display(),
+    );
+    let extra = [
+        "--no-terminal",
+        "--display",
+        DISPLAY,
+        "--display",
+        "600x400",
+    ];
+    let Some(log) = little_app_with(tmp.path(), Some("room"), false, &extra, &steps) else {
+        return;
+    };
+    let (changed, size) = Picture::sized(&shot("changed.png"));
+    assert_eq!(size, (1000, 500));
+    assert!(changed.share(is_blue) > 0.9);
+    let gone = Picture::open(&shot("gone.png"));
+    assert_eq!(
+        gone.held(is_blue) + ahead(&gone, is_blue) + ahead(&gone, is_grass),
+        0.0
+    );
+    assert!(Picture::open(&shot("held.png")).held(is_blue) > 0.05);
+    let keys = log.iter().filter(|l| l.starts_with("key")).count();
+    assert_eq!(keys, 1, "{log:?}");
+    let sizes = fs::read_to_string(&sizes).unwrap();
+    let mut sizes: Vec<_> = sizes.lines().collect();
+    sizes.dedup();
+    let usual = format!("{}x{}", WINDOW_SIZE.0, WINDOW_SIZE.1);
+    assert_eq!(sizes, [&usual, "600x400", "500x250", &usual]);
+}
+
+/// Locked, the other displays show nothing from the first picture on, and nobody
+/// can tell what is on them. That one of them went you hear once you are back.
+#[test]
+fn a_locked_display_gives_nothing_away() {
+    let shoot = |home: &Path, hang: bool, unplug: bool| {
+        let steps = format!(
+            "{AT_THE_DESK}; {}; {LOCK}; screenshot 2 {}; wait 700; screenshot 2 {}; {};
+             wait 700; screenshot {}; {UNLOCK}; screenshot {}",
+            if hang {
+                "key e; wait 700; click; wait 900"
+            } else {
+                "wait 100"
+            },
+            home.join("first.png").display(),
+            home.join("later.png").display(),
+            if unplug { "unplug 2" } else { "wait 1" },
+            home.join("porch.png").display(),
+            home.join("back.png").display(),
+        );
+        let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+        let extra = [&["--no-terminal", "--terminal", red][..], &MONITOR].concat();
+        run_from(Some(home), Some(home), &extra, &steps)
+    };
+    let homes = [0; 3].map(|_| tempfile::tempdir().unwrap());
+    let ran = std::thread::scope(|scope| {
+        let ways = [(true, true), (true, false), (false, false)];
+        let runs: Vec<_> = (homes.iter().zip(ways))
+            .map(|(home, (hang, unplug))| scope.spawn(move || shoot(home.path(), hang, unplug)))
+            .collect();
+        runs.into_iter().all(|run| run.join().unwrap())
+    });
+    if !ran {
+        return;
+    }
+    let picture = |home: usize, name: &str| Picture::sized(&homes[home].path().join(name)).0.0;
+    let dark = picture(0, "first.png");
+    assert!(dark.chunks(4).all(|p| p == &dark[..4]), "one colour");
+    for home in 0..3 {
+        assert!(picture(home, "first.png") == dark && picture(home, "later.png") == dark);
+        assert!(picture(home, "porch.png") == picture(0, "porch.png"));
+    }
+    assert!(picture(0, "back.png") != picture(1, "back.png"));
 }
 
 /// From the entrance of your home, take one off the dresser and look at the door.

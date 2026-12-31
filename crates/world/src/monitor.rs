@@ -46,6 +46,17 @@ impl Monitor {
         ((size / STEP + 0.001).floor() * STEP).max(Vec2::splat(STEP))
     }
 
+    /// The size of a window that fills it, in app pixels. If that is not whole, up
+    /// to one pixel is cut off rather than left over.
+    pub fn filled(&self) -> Vec2 {
+        (self.size - 0.01).ceil().max(Vec2::ONE)
+    }
+
+    /// How densely an app draws a window that fills it.
+    pub fn sharpest(&self) -> f32 {
+        self.scale.max(1.0)
+    }
+
     /// How densely apps should draw to be sharp once you have snapped to them,
     /// in a picture of this many real pixels: like the display, if a window
     /// then fits. Else less, but never below 1.
@@ -126,6 +137,23 @@ pub(crate) mod tests {
         ] {
             let monitor = Monitor::new(pixels, scale);
             assert_eq!(monitor.window(), window.into(), "{pixels:?} at {scale}");
+        }
+    }
+
+    #[test]
+    fn a_window_can_fill_a_display() {
+        for (pixels, scale, window) in [
+            ((1920, 1080), 1.0, (1920.0, 1080.0)),
+            ((1080, 1920), 1.0, (1080.0, 1920.0)),
+            ((3840, 2160), 2.0, (1920.0, 1080.0)),
+            ((2304, 1296), 1.2, (1920.0, 1080.0)),
+            // 1706 and two thirds.
+            ((2560, 1440), 1.5, (1707.0, 960.0)),
+        ] {
+            let monitor = Monitor::new(pixels, scale);
+            assert_eq!(monitor.filled(), window.into(), "{pixels:?} at {scale}");
+            let over = monitor.filled() * monitor.sharpest() - monitor.size * scale;
+            assert!(over.min_element() > -0.5 && over.max_element() < scale);
         }
     }
 

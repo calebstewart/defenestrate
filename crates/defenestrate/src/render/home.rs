@@ -3,7 +3,6 @@
 use super::{
     Sign,
     cozy::{self, CREAM, FRAME, HIGHLIGHT, INK, WHITE},
-    dots,
     gun::{Palette, gun, number},
     mesh::{Colour, Mesh, rgb},
     porch::key as draw_key,
@@ -11,7 +10,7 @@ use super::{
 };
 use defenestrate_world::{
     gun::{Grip, Gun},
-    home::{Choice, Computer, DESKTOP, Home, Kind, Piece, Rack},
+    home::{BEZEL, Choice, DESKTOP, Home, Kind, Piece, Rack, Screen},
     lens::DRESSER,
     porch::Key,
     room::{Area, Place, Quad},
@@ -37,7 +36,7 @@ pub fn home(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
             Kind::Bed => bed(m, piece),
             Kind::Nightstand => nightstand(m, piece),
             Kind::Dresser => dresser(m, piece),
-            Kind::Desk => desk(m, piece, &home.computer()),
+            Kind::Desk => desk(m, piece),
             Kind::Chair => chair(m, piece),
             Kind::Steps => steps(m, piece),
         }
@@ -371,70 +370,107 @@ fn dresser(m: &mut Mesh, piece: &Piece) {
     m.on(&inside.raised(0.003), &hill, rgb(0x84bb72));
 }
 
-/// With a computer that does nothing yet.
-fn desk(m: &mut Mesh, piece: &Piece, computer: &Computer) {
-    const PLASTIC: Colour = rgb(0xe3dac4);
+/// Without the monitors, which come and go.
+fn desk(m: &mut Mesh, piece: &Piece) {
     let Area { from, to } = piece.floor;
-    let (back, top) = (from.x, DESKTOP);
-    let at = |x: f32, y: f32, z: f32| vec3(back + x, y, from.y + z);
-    for z in [0.05, 1.45] {
-        m.block(at(0.02, 0.0, z - 0.03), at(0.68, 0.72, z + 0.03), WOOD);
+    let (back, top) = (from.x, piece.height);
+    let under = top - 0.06;
+    let at = |x: f32, y: f32, z: f32| vec3(back + x, y, z);
+    for z in [from.y + 0.05, to.y - 0.05] {
+        m.block(at(0.02, 0.0, z - 0.03), at(0.68, under, z + 0.03), WOOD);
     }
-    m.block(at(0.03, 0.0, 1.0), at(0.58, 0.72, 1.36), rgb(0x9a6139));
+    let (a, b) = (to.y - 0.5, to.y - 0.14);
+    m.block(at(0.03, 0.0, a), at(0.58, under, b), rgb(0x9a6139));
+    for i in 0..3 {
+        let drawer = Place {
+            centre: at(0.581, 0.6 - i as f32 * 0.21, (a + b) / 2.0),
+            angle: FRAC_PI_2,
+            size: vec2(0.32, 0.18),
+        };
+        m.slab(&drawer, 0.008, rgb(0xa86f45));
+        let pull = drawer.raised(0.012);
+        m.rect(&pull, vec2(0.38, 0.42), vec2(0.62, 0.58), rgb(0xf0d9a8));
+    }
     let surface = vec3(to.x, top, to.y);
-    m.block(at(0.0, 0.72, 0.0), surface, rgb(0xb0754c));
+    m.block(at(0.0, under, from.y), surface, rgb(0xb0754c));
 
-    // The box, the back of the tube, and its front.
-    m.block(at(0.08, top, 0.47), at(0.56, 0.9, 0.97), rgb(0xd8cfb8));
-    let front = computer.front;
-    let (low, high) = (front.point(vec2(0.0, 1.0)), front.point(vec2(1.0, 0.0)));
-    // Its right is towards -z.
-    let (left, right, foot, head) = (low.z, high.z, low.y, high.y);
-    let tube = [
-        vec3(back + 0.02, foot + 0.06, right + 0.09),
-        vec3(back + 0.26, head - 0.09, left - 0.09),
-    ];
-    m.block(tube[0], tube[1], rgb(0xc4baa1));
+    // The lamp hangs on the wall, clear of any monitor.
+    const LAMP: Colour = rgb(0xc4523a);
+    let z = piece.floor.middle().y;
+    m.block(vec3(-5.0, 2.3, z - 0.07), vec3(-4.97, 2.5, z + 0.07), LAMP);
     m.block(
-        vec3(back + 0.26, foot, right),
-        vec3(front.centre.x, head, left),
-        PLASTIC,
+        vec3(-4.97, 2.44, z - 0.02),
+        vec3(-4.66, 2.48, z + 0.02),
+        LAMP,
     );
-    let screen = computer.glass;
-    let edge = 0.018 / screen.size;
-    m.rect(&screen.raised(0.004), -edge, 1.0 + edge, rgb(0xb9af96));
-    let light = front.raised(0.008);
-    m.rect(&light, vec2(0.89, 0.92), vec2(0.93, 0.965), rgb(0x7bd88f));
-    let slot = Place {
-        centre: at(0.56, 0.84, 0.72),
-        size: vec2(0.5, 0.12),
-        ..front
-    };
-    m.rect(
-        &slot.raised(0.006),
-        vec2(0.56, 0.35),
-        vec2(0.92, 0.5),
-        rgb(0x6d6654),
-    );
-
-    // Keyboard, mouse and lamp.
-    m.block(at(0.6, top, 0.49), at(0.72, top + 0.025, 0.91), PLASTIC);
-    m.block(at(0.62, top, 1.0), at(0.7, top + 0.03, 1.06), PLASTIC);
-    m.block(at(0.12, top, 0.1), at(0.18, 1.1, 0.16), rgb(0xc4523a));
-    m.block(at(0.08, 1.1, 0.04), at(0.32, 1.2, 0.22), rgb(0xd9694f));
+    let shade = [vec3(-4.78, 2.26, z - 0.17), vec3(-4.54, 2.44, z + 0.17)];
+    m.block(shade[0], shade[1], rgb(0xd9694f));
+    let bulb = [vec3(-4.76, 2.25, z - 0.15), vec3(-4.56, 2.262, z + 0.15)];
+    m.block(bulb[0], bulb[1], rgb(0xffe3a0));
 }
 
-/// What the computer's screen says while there is nothing on it, in the
-/// beeper's letters.
-pub fn no_window(m: &mut Mesh, glass: &Place) {
-    const TEXT: &str = "NO WINDOW";
-    const DOT: f32 = 0.0085;
-    let size = vec2((TEXT.len() * dots::ACROSS - 1) as f32, 7.0) * DOT;
-    let words = Place { size, ..*glass };
-    for (x, y) in dots::plain(TEXT) {
-        let at = vec2(x as f32, y as f32) * DOT / size;
-        m.rect(&words, at, at + DOT / size, rgb(0x7bd88f));
+/// Little windows, with a sill and a wooden foot, and what you type on. Nothing
+/// if there are none.
+pub fn monitors(m: &mut Mesh, screens: impl Iterator<Item = Screen> + Clone) {
+    const PLASTIC: Colour = rgb(0xe3dac4);
+    let Some(first) = screens.clone().next() else {
+        return;
+    };
+    for Screen { place, upper } in screens.clone() {
+        let cased = place.size + 2.0 * BEZEL;
+        let back = Place {
+            size: cased,
+            ..place.raised(-0.045)
+        };
+        // Clear of the glass, or that would not show.
+        m.slab(&back, 0.043, rgb(0xd8cfb8));
+        m.frame(&place.raised(-0.012), BEZEL, 0.024, CREAM);
+        let mut sill = place.raised(0.012);
+        sill.centre.y -= cased.y / 2.0 + 0.008;
+        sill.size = vec2(cased.x + 0.03, 0.018);
+        m.cuboid(&sill, 0.06, CREAM);
+        if upper {
+            continue;
+        }
+        let mut pole = place.raised(-0.055);
+        pole.size = vec2(0.05, pole.centre.y - DESKTOP);
+        pole.centre.y = DESKTOP + pole.size.y / 2.0;
+        m.slab(&pole, 0.025, WOOD);
+        let mut foot = place.raised(-0.03);
+        foot.centre.y = DESKTOP + 0.01;
+        foot.size = vec2((place.size.x * 0.6).min(0.26), 0.02);
+        m.cuboid(&foot, 0.2, WOOD);
     }
+
+    // The upper row has two poles behind it.
+    let middle = desk_middle(&first, screens.clone());
+    let highest = screens.filter(|screen| screen.upper);
+    let highest = highest.map(|screen| screen.place.centre.y);
+    if let Some(top) = highest.reduce(f32::max) {
+        for aside in [-0.3, 0.3] {
+            let foot = vec3(-4.95, DESKTOP, middle + aside);
+            m.bar(foot, foot.with_y(top), 0.035, WOOD);
+        }
+        let (a, b) = (vec2(-4.96, middle - 0.42), vec2(-4.72, middle + 0.42));
+        m.block(
+            vec3(a.x, DESKTOP, a.y),
+            vec3(b.x, DESKTOP + 0.02, b.y),
+            WOOD,
+        );
+    }
+
+    let at = |x: f32, y: f32, z: f32| vec3(-4.98 + x, DESKTOP + y, middle + z);
+    m.block(at(0.58, 0.0, -0.21), at(0.7, 0.025, 0.21), PLASTIC);
+    m.block(at(0.6, 0.0, -0.36), at(0.68, 0.03, -0.3), PLASTIC);
+}
+
+/// The outer edges of a row are as far from the middle of the desk.
+fn desk_middle(first: &Screen, screens: impl Iterator<Item = Screen>) -> f32 {
+    let edge =
+        |screen: &Screen, side: f32| screen.place.centre.z - side * screen.place.size.x / 2.0;
+    let last = screens.take_while(|screen| !screen.upper).last();
+    let last = last.unwrap_or(*first);
+    (edge(first, -1.0) + edge(&last, 1.0)) / 2.0
 }
 
 /// Facing the desk, which is to its left as you come in.

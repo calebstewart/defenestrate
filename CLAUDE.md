@@ -25,6 +25,10 @@ getting around. The steps are listed in `crates/defenestrate/src/backend/headles
 walking, a typed T opens another terminal, so check that a click hit its window
 before typing.
 
+A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
+`screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
+`display 2 WxH[@SCALE]` change them on the way.
+
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 

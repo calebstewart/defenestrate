@@ -5,7 +5,7 @@
 //! https://github.com/Smithay/smithay/pull/2354 this can probably go.
 
 use super::Event;
-use crate::{app::App, files::titled};
+use crate::{app::App, displays::DisplayId, files::titled};
 use anyhow::{Context, Result, bail};
 use defenestrate_world::monitor::Monitor;
 use glow::HasContext;
@@ -23,6 +23,7 @@ use smithay::{
 };
 use std::{
     os::fd::AsFd,
+    str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -37,7 +38,7 @@ use winit::{
         scancode::PhysicalKeyExtScancode,
     },
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
-    window::{CursorGrabMode, Window, WindowId},
+    window::{CursorGrabMode, Fullscreen, Window, WindowAttributes, WindowId},
 };
 
 /// How long the desktop has to say which monitor we are on.
@@ -45,14 +46,48 @@ const PATIENCE: Duration = Duration::from_millis(500);
 
 pub struct Host {
     window: Arc<Window>,
-    // Fields drop in order: the surface has to go before its display.
+    // Fields drop in order: the surfaces have to go before their display.
     surface: EGLSurface,
+    /// The other displays.
+    stand_ins: Vec<StandIn>,
     _display: EGLDisplay,
     size: (i32, i32),
     captured: bool,
     release_key: &'static str,
     /// The directory you are in, for the title.
     room: String,
+}
+
+/// How many displays there are, counting the one you look through.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Monitors {
+    Count(usize),
+    /// As many as the desktop around this one has.
+    All,
+}
+
+impl FromStr for Monitors {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Monitors> {
+        match text.parse() {
+            _ if text == "all" => Ok(Monitors::All),
+            Ok(count) if (1..=16).contains(&count) => Ok(Monitors::Count(count)),
+            _ => bail!("expected a number from 1 to 16, or all"),
+        }
+    }
+}
+
+/// A window that stands in for a display besides the main one. It only shows
+/// pictures: input is for the main window.
+struct StandIn {
+    id: DisplayId,
+    // The surface has to go before its window.
+    surface: EGLSurface,
+    window: Arc<Window>,
+    size: (i32, i32),
+    redraw: bool,
+    closed: bool,
 }
 
 /// Collects what winit reports during one pump.
@@ -102,6 +137,7 @@ pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRende
     let mut host = Host {
         window,
         surface,
+        stand_ins: Vec::new(),
         _display: display,
         size,
         captured: false,
@@ -204,26 +240,158 @@ impl Host {
     }
 
     fn present(&mut self, app: &mut App) -> Result<()> {
-        // Before the surface becomes current, or Mesa keeps the old size.
-        if self.surface.get_size().map(|s| (s.w, s.h)) != Some(self.size) {
-            self.surface.resize(self.size.0, self.size.1, 0, 0);
-        }
-        let gl = app.renderer.with_context(Arc::clone)?;
-        unsafe {
+        present(&self.window, &self.surface, self.size, app, |app, gl| {
+            app.scene.present(gl);
+        })
+    }
+
+    /// Open windows for the other displays, and plug those in.
+    pub fn stand_in(
+        &mut self,
+        winit: &EventLoop<()>,
+        app: &mut App,
+        monitors: Monitors,
+    ) -> Result<()> {
+        let each: Vec<WindowAttributes> = match monitors {
+            Monitors::Count(count) => {
+                let small =
+                    || Window::default_attributes().with_inner_size(LogicalSize::new(960.0, 600.0));
+                (1..count).map(|_| small()).collect()
+            }
+            Monitors::All => {
+                let ours = self.window.current_monitor();
+                let others = self.window.available_monitors();
+                let others = others.filter(|other| Some(other) != ours.as_ref());
+                let whole = |monitor| Some(Fullscreen::Borderless(Some(monitor)));
+                others
+                    .map(|other| Window::default_attributes().with_fullscreen(whole(other)))
+                    .collect()
+            }
+        };
+        for attributes in each {
+            let attributes = attributes.with_min_inner_size(LogicalSize::new(320.0, 200.0));
+            // As for the main window.
+            #[allow(deprecated)]
+            let window = Arc::new(winit.create_window(attributes)?);
+            let RawWindowHandle::Wayland(handle) = window.window_handle()?.as_raw() else {
+                bail!("only Wayland desktops are supported");
+            };
+            let size: (i32, i32) = window.inner_size().into();
             let context = app.renderer.egl_context();
-            context.make_current_with_surface(&self.surface)?;
+            let format = context.pixel_format().context("no pixel format")?;
+            let surface = unsafe {
+                let raw = handle.surface.as_ptr().cast();
+                let native = WlEglSurface::new_from_raw(raw, size.0, size.1)?;
+                EGLSurface::new(context.display(), format, context.config_id(), native)
+                    .map_err(smithay::backend::egl::Error::CreationFailed)?
+            };
+            self.stand_ins.push(StandIn {
+                id: app.plug(size, window.scale_factor() as f32),
+                surface,
+                window,
+                size,
+                redraw: false,
+                closed: false,
+            });
         }
-        app.scene.present(&gl);
-        self.window.pre_present_notify();
-        self.surface.swap_buffers(None)?;
+        self.name_stand_ins(app);
         Ok(())
     }
+
+    /// They count anew when one goes.
+    fn name_stand_ins(&self, app: &App) {
+        for stand_in in &self.stand_ins {
+            let number = app.displays.number(stand_in.id);
+            let title = format!("Display {number} - Defenestrate");
+            stand_in.window.set_title(&title);
+        }
+    }
+
+    /// Whether any of them still has something to show.
+    fn work_stand_ins(&mut self, app: &mut App) -> Result<bool> {
+        let (closed, open): (Vec<_>, Vec<_>) = self
+            .stand_ins
+            .drain(..)
+            .partition(|stand_in| stand_in.closed);
+        self.stand_ins = open;
+        if !closed.is_empty() {
+            for stand_in in closed {
+                app.unplug(stand_in.id);
+                // This lets go of any surface, which may be that one's.
+                unsafe { app.renderer.egl_context().make_current()? };
+            }
+            self.name_stand_ins(app);
+        }
+        let mut waiting = false;
+        for stand_in in &mut self.stand_ins {
+            let id = stand_in.id;
+            let scale = stand_in.window.scale_factor() as f32;
+            app.display_is(id, stand_in.size, scale);
+            if std::mem::take(&mut stand_in.redraw) {
+                app.draw_display(id)?;
+                let StandIn {
+                    window,
+                    surface,
+                    size,
+                    ..
+                } = stand_in;
+                present(window, surface, *size, app, |app, gl| {
+                    app.scene.present_display(gl, id);
+                })?;
+                app.display_done(id);
+            }
+            if app.display_waits(id) {
+                // If it is hidden the desktop never answers, and that is fine.
+                stand_in.window.request_redraw();
+                waiting = true;
+            }
+        }
+        Ok(waiting)
+    }
+}
+
+fn present(
+    window: &Window,
+    surface: &EGLSurface,
+    size: (i32, i32),
+    app: &mut App,
+    copy: impl FnOnce(&App, &glow::Context),
+) -> Result<()> {
+    // Before the surface becomes current, or Mesa keeps the old size.
+    if surface.get_size().map(|s| (s.w, s.h)) != Some(size) {
+        surface.resize(size.0, size.1, 0, 0);
+    }
+    let gl = app.renderer.with_context(Arc::clone)?;
+    unsafe {
+        let context = app.renderer.egl_context();
+        context.make_current_with_surface(surface)?;
+    }
+    copy(app, &gl);
+    window.pre_present_notify();
+    surface.swap_buffers(None)?;
+    Ok(())
 }
 
 impl ApplicationHandler for Inbox<'_> {
     fn resumed(&mut self, _: &ActiveEventLoop) {}
 
-    fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, _: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if id != self.host.window.id() {
+            let mut all = self.host.stand_ins.iter_mut();
+            let Some(stand_in) = all.find(|stand_in| stand_in.window.id() == id) else {
+                return;
+            };
+            match event {
+                WindowEvent::Resized(size) => {
+                    stand_in.size = (size.width.max(1) as i32, size.height.max(1) as i32);
+                    stand_in.redraw = true;
+                }
+                WindowEvent::RedrawRequested => stand_in.redraw = true,
+                WindowEvent::CloseRequested => stand_in.closed = true,
+                _ => {}
+            }
+            return;
+        }
         match event {
             WindowEvent::Resized(size) => {
                 self.host.size = (size.width.max(1) as i32, size.height.max(1) as i32);
@@ -343,10 +511,11 @@ pub fn run(
             host.present(app)?;
             app.frame_done();
         }
-        let waiting = app.wants_redraw();
+        let mut waiting = app.wants_redraw();
         if waiting {
             host.window.request_redraw();
         }
+        waiting |= host.work_stand_ins(app)?;
         app.flush();
         let nap = Duration::from_millis(match (waiting, app.settling()) {
             (true, _) => 16,

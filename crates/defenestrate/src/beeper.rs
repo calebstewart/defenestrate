@@ -20,7 +20,6 @@ use defenestrate_world::{
     },
     camera::{Camera, EYE},
     hands::Item,
-    home::Home,
     room::{Place, Quad, Room},
     travel::{Journey, Trip},
 };
@@ -364,7 +363,7 @@ impl App {
         }
         let window = self.sender_windows(message).first().copied();
         match window.and_then(|id| self.window(id)) {
-            Some(window) if matches!(window.spot, Spot::Wall(_) | Spot::Desk) => {
+            Some(window) if matches!(window.spot, Spot::Wall(_) | Spot::Display(_)) => {
                 all.extend([Choice::Go, Choice::Fetch]);
             }
             Some(window) => {
@@ -501,9 +500,12 @@ impl App {
                 }
                 Err(why) => self.notice(why),
             },
-            Spot::Desk if choice == Choice::Go => match self.look_into(&room) {
+            Spot::Display(id) if choice == Choice::Go => match self.look_into(&room) {
                 Ok(there) => {
-                    if let Some(landing) = there.home.as_ref().map(Home::behind_chair) {
+                    let screen = self.displays.place(id);
+                    let home = there.home.as_ref();
+                    let landing = home.zip(screen).map(|(home, at)| home.behind_chair(&at));
+                    if let Some(landing) = landing {
                         self.land(there, landing);
                     }
                 }

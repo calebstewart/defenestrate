@@ -23,15 +23,24 @@ use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Physical, Rectangle, Size, Transform},
 };
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static VERSIONS: AtomicU64 = AtomicU64::new(1);
 
 pub struct Flat {
     texture: GlesTexture,
+    version: u64,
     size: Size<i32, Physical>,
 }
 
 impl Flat {
     pub fn id(&self) -> Option<glow::Texture> {
         std::num::NonZeroU32::new(self.texture.tex_id()).map(glow::NativeTexture)
+    }
+
+    /// Another number whenever there is something else on it.
+    pub fn version(&self) -> u64 {
+        self.version
     }
 }
 
@@ -70,9 +79,11 @@ pub fn flatten(
         Some(flat) if flat.size == size => flat,
         _ => Flat {
             texture: renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?,
+            version: 0,
             size,
         },
     };
+    flat.version = VERSIONS.fetch_add(1, Ordering::Relaxed);
     {
         let all = [Rectangle::from_size(size)];
         let mut target = renderer.bind(&mut flat.texture)?;

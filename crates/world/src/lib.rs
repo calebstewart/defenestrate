@@ -2,6 +2,8 @@
 //! and aim in it. Knows nothing about Wayland or the GPU.
 //!
 //! Lengths are metres. +x is right, +y is up, and you enter a room facing -z.
+//! The origin is on the floor, 5 metres from the front wall and midway between the
+//! side walls.
 
 pub mod aim;
 pub mod board;
@@ -9,6 +11,8 @@ pub mod cabinet;
 pub mod camera;
 pub mod carry;
 pub mod focus;
+pub mod gun;
+pub mod home;
 pub mod lift;
 pub mod room;
 pub mod scan;

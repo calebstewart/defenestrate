@@ -1,0 +1,453 @@
+//! What only the home room has: a bedroom at its back, and a foyer behind that
+//! with the front door.
+//!
+//! The front of the room is like any other, so its doors and windows are where
+//! they always are.
+
+use crate::{
+    aim::onto,
+    camera::{BODY, Camera, EYE},
+    room::{Area, DOOR, LIFT, PORTAL, Place, Quad, Room},
+};
+use glam::{Vec2, Vec3, vec2, vec3};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
+
+/// How far back the back wall is. In other rooms it is at 5.
+pub(crate) const BACK: f32 = 9.0;
+/// The opening between the room and the foyer.
+const ARCH: Vec2 = vec2(2.6, 2.7);
+/// How thick the wall around it is.
+const THICK: f32 = 0.12;
+const FOYER_WIDTH: f32 = 3.4;
+const FOYER_BACK: f32 = 12.2;
+/// Where along the foyer `../` and the portal face each other.
+const ASIDE: f32 = 10.6;
+const FRONT_DOOR: Vec2 = vec2(1.3, 2.34);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Home {
+    pub foyer: Area,
+    /// The opening to the foyer, in the room's back wall.
+    pub arch: Place,
+    /// Leads out of the world altogether.
+    pub front_door: Place,
+    /// Where the way back opens after you come home by portal.
+    pub way_back: Place,
+    pub furniture: Vec<Piece>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Bed,
+    Nightstand,
+    Dresser,
+    /// With a computer on it.
+    Desk,
+    Chair,
+}
+
+/// A piece of furniture. You cannot walk through it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Piece {
+    pub kind: Kind,
+    /// The floor it takes up.
+    pub floor: Area,
+    pub height: f32,
+}
+
+impl Piece {
+    /// How far along a ray it is, if the ray meets it.
+    pub fn hit(&self, from: Vec3, way: Vec3) -> Option<f32> {
+        let low = vec3(self.floor.from.x, 0.0, self.floor.from.y);
+        let high = vec3(self.floor.to.x, self.height, self.floor.to.y);
+        let (a, b) = ((low - from) / way, (high - from) / way);
+        let enter = a.min(b).max_element();
+        let leave = a.max(b).min_element();
+        (enter > 0.0 && enter < leave).then_some(enter)
+    }
+}
+
+impl Home {
+    pub(crate) fn new() -> Home {
+        let half = FOYER_WIDTH / 2.0;
+        let facing_in = |y: f32, z, size| Place {
+            centre: vec3(0.0, y, z),
+            angle: PI,
+            size,
+        };
+        let piece = |kind, from: (f32, f32), to: (f32, f32), height| Piece {
+            kind,
+            floor: Area {
+                from: from.into(),
+                to: to.into(),
+            },
+            height,
+        };
+        Home {
+            foyer: Area {
+                from: vec2(-half, BACK + THICK),
+                to: vec2(half, FOYER_BACK),
+            },
+            arch: facing_in(ARCH.y / 2.0, BACK, ARCH),
+            front_door: facing_in(FRONT_DOOR.y / 2.0, FOYER_BACK, FRONT_DOOR),
+            way_back: Place {
+                centre: vec3(half, PORTAL.y / 2.0 + 0.11, ASIDE),
+                angle: -FRAC_PI_2,
+                size: PORTAL,
+            },
+            furniture: vec![
+                piece(Kind::Bed, (2.82, 5.36), (4.98, 7.04), 1.1),
+                piece(Kind::Nightstand, (4.5, 4.81), (4.98, 5.29), 1.03),
+                piece(Kind::Nightstand, (4.5, 7.11), (4.98, 7.59), 1.03),
+                piece(Kind::Dresser, (-4.98, 4.9), (-4.48, 6.5), 1.25),
+                piece(Kind::Desk, (-4.98, 6.95), (-4.24, 8.45), 1.33),
+                piece(Kind::Chair, (-4.0, 7.46), (-3.51, 7.92), 0.95),
+            ],
+        }
+    }
+
+    /// `../`, on a side wall of the foyer.
+    pub(crate) fn way_up(lift: bool) -> Place {
+        let size = if lift { LIFT } else { DOOR };
+        Place {
+            centre: vec3(-FOYER_WIDTH / 2.0, size.y / 2.0, ASIDE),
+            angle: FRAC_PI_2,
+            size,
+        }
+    }
+
+    pub fn bed(&self) -> &Piece {
+        let mut pieces = self.furniture.iter();
+        pieces
+            .find(|piece| piece.kind == Kind::Bed)
+            .expect("a home has a bed")
+    }
+
+    /// Whether you can stand here, as far as the foyer is concerned.
+    pub(crate) fn open(&self, at: Vec2) -> bool {
+        let passage = Area {
+            from: vec2(-ARCH.x / 2.0, BACK - BODY),
+            to: vec2(ARCH.x / 2.0, BACK + THICK + BODY),
+        };
+        let beside = vec2(BODY, 0.0);
+        self.foyer.holds(at, Vec2::splat(BODY)) || passage.holds(at, beside)
+    }
+
+    /// Whether furniture is in the way of standing here.
+    pub(crate) fn furnished(&self, at: Vec2) -> bool {
+        let mut pieces = self.furniture.iter();
+        pieces.any(|piece| piece.floor.holds(at, Vec2::splat(-BODY)))
+    }
+
+    /// Just inside the front door.
+    pub fn at_front_door(&self) -> Camera {
+        Camera {
+            at: vec3(0.0, EYE, FOYER_BACK - 0.7),
+            yaw: 0.0,
+            pitch: 0.0,
+        }
+    }
+
+    /// In the middle of the foyer, looking into the room.
+    pub(crate) fn in_foyer(&self) -> Camera {
+        Camera {
+            at: vec3(0.0, EYE, ASIDE),
+            yaw: 0.0,
+            pitch: 0.0,
+        }
+    }
+
+    /// On your back, looking at the ceiling.
+    pub fn lying(&self) -> Camera {
+        let bed = self.bed().floor;
+        Camera {
+            at: vec3(bed.to.x - 0.58, 0.9, bed.middle().y),
+            yaw: TAU - FRAC_PI_2,
+            pitch: 1.13,
+        }
+    }
+
+    /// Where a choice hangs over the bed, readable by someone lying in it.
+    pub fn sign(&self, choice: Choice) -> Quad {
+        let bed = self.bed().floor;
+        let along = Choice::ALL.iter().position(|c| *c == choice).unwrap_or(0);
+        Quad {
+            centre: vec3(bed.to.x - 0.98 - along as f32 * 0.52, 3.0, bed.middle().y),
+            across: vec3(0.0, 0.0, -1.35),
+            down: vec3(-0.4, 0.0, 0.0),
+        }
+    }
+
+    /// The choice in this direction, for someone lying down.
+    pub fn choice(&self, camera: &Camera, way: Vec3) -> Option<Choice> {
+        let mut choices = Choice::ALL.into_iter();
+        choices.find(|c| onto(camera.at, way, &self.sign(*c)).is_some())
+    }
+}
+
+/// What you can do in bed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Sleep,
+    ShutDown,
+    GetUp,
+}
+
+impl Choice {
+    pub const ALL: [Choice; 3] = [Choice::Sleep, Choice::ShutDown, Choice::GetUp];
+}
+
+impl Room {
+    /// Whether no wall is in between. Only the one with the arch can be.
+    pub fn in_sight(&self, from: Vec3, to: Vec3) -> bool {
+        let Some(home) = &self.home else {
+            return true;
+        };
+        let (a, b) = (from.z - BACK, to.z - BACK);
+        if a * b >= 0.0 {
+            return true;
+        }
+        let through = from.lerp(to, a / (a - b));
+        through.x.abs() < home.arch.size.x / 2.0 && through.y < home.arch.size.y
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        aim::aim,
+        room::{HEIGHT, SIGN_WIDTH},
+        scan::{Entry, Kind as Entered, Listing},
+        travel::{self, before},
+    };
+    use std::path::Path;
+
+    fn home(dirs: usize, links: usize, crowded_above: bool) -> Room {
+        let entry = |prefix: &str, i, kind| Entry {
+            name: format!("{prefix}{i}").into(),
+            kind,
+        };
+        let mut entries: Vec<_> = (0..dirs).map(|i| entry("d", i, Entered::Dir)).collect();
+        entries.extend((0..links).map(|i| entry("l", i, Entered::DirLink("/x".into()))));
+        Room::new(&Listing {
+            path: "/home/me".into(),
+            entries,
+            crowded_above,
+            home: true,
+        })
+    }
+
+    fn kinds() -> [Room; 4] {
+        [
+            home(0, 0, false),
+            home(6, 3, true),
+            home(9, 3, false),
+            home(6, 9, true),
+        ]
+    }
+
+    #[test]
+    fn the_front_is_like_any_other_room() {
+        for room in kinds() {
+            let mut listing = Listing {
+                path: room.path.clone(),
+                entries: Vec::new(),
+                crowded_above: false,
+                home: false,
+            };
+            listing.entries = (0..9)
+                .map(|i| Entry {
+                    name: format!("d{i}").into(),
+                    kind: Entered::Dir,
+                })
+                .collect();
+            let other = Room::new(&listing);
+            for (i, (slot, plain)) in room.slots.iter().zip(&other.slots).enumerate() {
+                let behind = plain.normal().z < -0.9;
+                let moved = if behind { BACK - 5.0 } else { 0.0 };
+                let expected = plain.centre + Vec3::Z * moved;
+                assert!((slot.centre - expected).length() < 1e-5, "spot {i}");
+            }
+            assert_eq!(room.outside, other.outside);
+            assert_eq!(room.cabinet, other.cabinet);
+        }
+    }
+
+    #[test]
+    fn furniture_covers_nothing() {
+        for room in kinds() {
+            let furniture = &room.home.as_ref().unwrap().furniture;
+            // As wide as its sign, and with room to stand in front.
+            let exits: Vec<_> = room
+                .exits()
+                .map(|exit| (exit.place, exit.place.size.x.max(SIGN_WIDTH), 1.0))
+                .collect();
+            let slots = room.slots.iter().map(|slot| (*slot, slot.size.x, 0.0));
+            for (place, width, out) in exits.into_iter().chain(slots) {
+                let side = place.right() * width / 2.0;
+                let ends = [
+                    place.centre - side,
+                    place.centre + side + place.normal() * out,
+                ];
+                let flat = ends.map(|at| vec2(at.x, at.z));
+                for piece in furniture {
+                    let (a, b) = (flat[0].min(flat[1]), flat[0].max(flat[1]));
+                    let apart = b.cmple(piece.floor.from).any() || a.cmpge(piece.floor.to).any();
+                    assert!(apart, "{:?} is in front of {place:?}", piece.kind);
+                }
+            }
+            for (i, a) in furniture.iter().enumerate() {
+                assert!(room.floor.holds(a.floor.from, Vec2::ZERO));
+                assert!(room.floor.holds(a.floor.to, Vec2::ZERO));
+                for b in &furniture[i + 1..] {
+                    let apart = a.floor.to.cmple(b.floor.from).any()
+                        || b.floor.to.cmple(a.floor.from).any();
+                    assert!(apart, "{:?} is in {:?}", a.kind, b.kind);
+                }
+            }
+        }
+    }
+
+    /// Snapped to a window, nothing stands between you and it.
+    #[test]
+    fn furniture_blocks_no_view_of_a_window() {
+        for room in kinds() {
+            let furniture = &room.home.as_ref().unwrap().furniture;
+            for view in [vec2(1280.0, 800.0), vec2(1920.0, 1080.0)] {
+                for slot in &room.slots {
+                    let camera = Camera::facing(&room, slot, slot.size * 200.0, view);
+                    for corner in [vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0), Vec2::ONE] {
+                        let way = slot.point(corner) - camera.at;
+                        for piece in furniture {
+                            let hit = piece.hit(camera.at, way);
+                            assert!(hit.is_none_or(|t| t > 1.0), "{:?} {view}", piece.kind);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn walks_through_the_arch_but_not_beside_it() {
+        let room = home(3, 0, false);
+        for (x, through) in [
+            (0.0, true),
+            (0.9, true),
+            (-0.9, true),
+            (1.2, false),
+            (2.5, false),
+        ] {
+            let mut camera = Camera::entering(&room);
+            camera.at.x = x;
+            camera.at.z = 8.0;
+            for _ in 0..60 {
+                camera.walk(&room, -1.0, 0.0, 1.0 / 60.0);
+            }
+            assert_eq!(camera.at.z > BACK + 1.0, through, "from {x}: {}", camera.at);
+            // And back in.
+            for _ in 0..120 {
+                camera.walk(&room, 1.0, 0.0, 1.0 / 60.0);
+            }
+            assert!(camera.at.z < BACK, "from {x}: {}", camera.at);
+        }
+    }
+
+    #[test]
+    fn furniture_is_solid() {
+        let room = home(3, 0, false);
+        for piece in &room.home.as_ref().unwrap().furniture {
+            let middle = piece.floor.middle();
+            let mut camera = Camera::entering(&room);
+            camera.at = vec3(0.0, EYE, middle.y);
+            camera.yaw = if middle.x > 0.0 {
+                FRAC_PI_2
+            } else {
+                -FRAC_PI_2
+            };
+            for _ in 0..180 {
+                camera.walk(&room, 1.0, 0.0, 1.0 / 60.0);
+                let at = vec2(camera.at.x, camera.at.z);
+                assert!(!piece.floor.holds(at, Vec2::ZERO), "in {:?}", piece.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn up_and_out_are_different_doors() {
+        for room in kinds() {
+            let home = room.home.as_ref().unwrap();
+            let out: Vec<_> = room
+                .exits()
+                .filter(|exit| exit.kind == travel::Kind::FrontDoor)
+                .collect();
+            assert_eq!(out.len(), 1);
+            let up = room.doors.last().unwrap();
+            assert_eq!(up.to, Path::new("/home"));
+            for (place, others) in [(home.front_door, up.place), (up.place, home.front_door)] {
+                let mut camera = before(&place);
+                camera.at += place.normal() * 0.5;
+                for _ in 0..30 {
+                    camera.walk(&room, 1.0, 0.0, 1.0 / 60.0);
+                }
+                let into = room.walked_into(&camera, 1.0, 0.0).unwrap();
+                assert_eq!(into.place, place);
+                assert_ne!(into.place, others);
+            }
+        }
+    }
+
+    #[test]
+    fn the_wall_hides_the_foyer() {
+        let room = home(3, 0, false);
+        let home = room.home.as_ref().unwrap();
+        let door = home.front_door.centre;
+        assert!(room.in_sight(vec3(0.0, EYE, 0.0), door));
+        assert!(!room.in_sight(vec3(4.0, EYE, 7.0), door));
+        assert!(room.in_sight(vec3(4.0, EYE, 7.0), room.slots[3].centre));
+        assert!(room.in_sight(home.at_front_door().at, home.way_back.centre));
+        assert!(!room.in_sight(home.at_front_door().at, vec3(-4.9, 1.0, 6.0)));
+    }
+
+    #[test]
+    fn every_choice_can_be_read_and_picked_in_bed() {
+        let room = home(3, 0, false);
+        let home = room.home.as_ref().unwrap();
+        let camera = home.lying();
+        for view in [
+            vec2(1280.0, 800.0),
+            vec2(1920.0, 1080.0),
+            vec2(900.0, 1200.0),
+        ] {
+            for choice in Choice::ALL {
+                let sign = home.sign(choice);
+                assert!(sign.centre.y < HEIGHT - 0.14, "it is in the beams");
+                for (x, y) in [(-0.45, -0.45), (0.0, 0.0), (0.45, 0.45)] {
+                    let at = sign.centre + sign.across * x + sign.down * y;
+                    let ndc = camera.view_projection(view).project_point3(at);
+                    assert!(ndc.x.abs() < 1.0 && ndc.y.abs() < 1.0, "{choice:?}: {ndc}");
+                    let way = camera.through(vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0, view);
+                    assert_eq!(home.choice(&camera, way), Some(choice));
+                }
+                // The right way up, and not mirrored.
+                let screen = |at| camera.view_projection(view).project_point3(at);
+                assert!(screen(sign.centre + sign.across).x > screen(sign.centre).x);
+                assert!(screen(sign.centre + sign.down).y < screen(sign.centre).y);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bed_can_be_aimed_at() {
+        let room = home(3, 0, false);
+        let bed = room.home.as_ref().unwrap().bed();
+        let mut camera = Camera::entering(&room);
+        camera.at = vec3(1.0, EYE, 6.2);
+        camera.look(FRAC_PI_2, -0.4);
+        assert!(bed.hit(camera.at, camera.forward()).is_some());
+        assert!(aim(&camera, room.exits().map(|e| e.place)).is_none());
+        camera.look(PI, 0.0);
+        assert!(bed.hit(camera.at, camera.forward()).is_none());
+    }
+}

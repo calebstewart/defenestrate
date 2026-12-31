@@ -26,6 +26,15 @@ impl Colour {
         vec3(r, g, b)
     }
 
+    /// Brighter or darker.
+    pub fn lit(self, by: f32) -> Colour {
+        let channel = |shift: u32| {
+            let value = (self.0 >> shift & 0xff) as f32 * by;
+            (value.min(255.0) as u32) << shift
+        };
+        Colour(channel(16) | channel(8) | channel(0), self.1)
+    }
+
     fn array(self) -> [f32; 4] {
         let channel = |shift: u32| (self.0 >> shift & 0xff) as f32 / 255.0;
         [channel(16), channel(8), channel(0), self.1]
@@ -106,6 +115,17 @@ impl Mesh {
                 colour,
             );
         }
+    }
+
+    /// A box square to the walls, from its lowest corner to its highest.
+    pub fn block(&mut self, from: Vec3, to: Vec3, colour: Colour) {
+        let size = to - from;
+        let middle = Place {
+            centre: (from + to) / 2.0,
+            angle: 0.0,
+            size: vec2(size.x, size.y),
+        };
+        self.cuboid(&middle, size.z, colour);
     }
 
     /// A frame of slabs around the outside of a place.

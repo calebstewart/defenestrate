@@ -57,6 +57,51 @@ Not chosen: a panel with a button for each directory, which is pages long for
 hundreds; buttons for first letters, which do not help when names start alike;
 and floor numbers, which would change with every new directory.
 
+### The portal gun
+
+Chosen from a third mock-up, on 2026-12-30.
+
+- With empty hands you hold the gun. Right-click or G fires it, so a left click
+  that just misses a window never opens a portal. It is out of the way while you
+  type, browse the cabinet, ride the lift or carry a window.
+- Its portal leads home, to the entrance of the home room. It is a ragged
+  magenta swirl with a small house in it, and has no sign, so that it cannot be
+  mistaken for a symlink. It is not one: nothing is written to disk.
+- It needs 1.3 m of clear wall and slides up to a metre sideways to find that.
+  It opens in the floor too, because a full room has no such wall left.
+- It stays open until you fire again. The other end is in the foyer, signed with
+  where it leads back to.
+- A window you carry comes along: fire first, then pick it up.
+- A new door that needs its place closes it. At home the gun only fizzles.
+
+Not chosen: seeing home through the portal, which means drawing a second room
+every frame; and a house-shaped hole, more an icon than a portal.
+
+### The home room
+
+Your home directory is a normal room with a bedroom built onto the back, 4 m
+longer than any other. The front part is unchanged, and only the two window
+spots on the back wall move. The furniture stays clear of every window spot and
+of your view of it.
+
+- **The bed** has its headboard against the right-hand wall and a nightstand on
+  each side. Click it to lie down. Sleep, Shut down and Get up hang from the
+  ceiling, and the lights go down. Esc or the release key gets you up.
+- For now it only pretends: the lights go out and you wake up. Shut down asks
+  twice. Once Defenestrate runs as a session of its own both become real, and
+  shutting down asks the apps to close first, as logging out does.
+- **The dresser and the desk**, with a CRT computer and a chair, stand opposite.
+  They do nothing yet.
+- **The foyer** is a small hall behind the room, through a wide arch. The front
+  door at its end logs you out, and `../` is on its side wall. If that is a
+  lift, coming down in it brings you out here.
+- With no directory named, you start just inside the front door.
+
+Logging out quits Defenestrate. The picture fades to daylight for two seconds,
+and stepping back in that time means you stay. Then every app is asked to close.
+One that does not, say because of unsaved work, keeps you in and is named along
+with its room.
+
 ### The filing cabinet
 
 Click it and the drawer slides open, about 15 folders at a time. The full name
@@ -146,6 +191,9 @@ mid-room.
 
 ## Not decided
 
+- What Defenestrate still needs before it can run on its own: a way to open apps
+  other than terminals, to find a window in another room, to go to a directory
+  by name, notifications, a clock and other status, and locking.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.
 - What to show when a new window opens in a spot behind you.

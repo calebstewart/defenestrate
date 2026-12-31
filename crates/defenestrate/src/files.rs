@@ -128,6 +128,7 @@ impl App {
                 return;
             }
             Kind::LiftDown => return self.step_in(walked),
+            Kind::FrontDoor => return self.log_out(),
             Kind::Door | Kind::Portal | Kind::LiftUp => {}
         }
         match look_in(&exit.to) {
@@ -170,6 +171,7 @@ impl App {
         let gl = self.renderer.with_context(std::sync::Arc::clone)?;
         self.scene.enter(&gl, &room);
         self.room = room;
+        self.check_gate();
         self.tidy();
         self.fit_all();
         self.stale = true;
@@ -224,6 +226,7 @@ impl App {
             }
         }
         self.trip = None;
+        self.gate.take_if(|gate| gate.room == old);
         self.enter(Room::new(&listing), &old)?;
         self.notice(format!("{} is gone", pretty(&old)));
         Ok(())

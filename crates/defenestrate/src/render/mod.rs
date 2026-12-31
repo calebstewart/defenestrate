@@ -1,6 +1,8 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod cozy;
+pub mod gun;
+pub mod home;
 pub mod lift;
 pub mod mesh;
 pub mod surface;
@@ -144,8 +146,17 @@ pub struct Contents {
     /// On the screen, in pixels from its top left.
     pub captions: Vec<Sign>,
     pub pointer: Option<Vec2>,
-    /// From 0, clear, to 1, black.
-    pub darkness: f32,
+    /// The room goes dark, but for what is lit in it.
+    pub night: Option<Night>,
+    /// Over everything but the captions.
+    pub veil: Option<Colour>,
+}
+
+/// What you still see when the lights are low.
+pub struct Night {
+    pub shade: Colour,
+    pub props: Mesh,
+    pub signs: Vec<Sign>,
 }
 
 struct Label {
@@ -348,10 +359,11 @@ impl Scene {
                 self.target = Some(Target::new(gl, size)?);
             }
             let target = self.target.as_ref().expect("made above");
+            let (draw, done) = (target.draw, target.done);
             let view_size = vec2(size.0 as f32, size.1 as f32);
             let view = camera.view_projection(view_size);
 
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(target.draw));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(draw));
             gl.viewport(0, 0, size.0, size.1);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::CULL_FACE);
@@ -409,19 +421,15 @@ impl Scene {
 
             gl.disable(glow::DEPTH_TEST);
             let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
-            if contents.darkness > 0.0 {
-                let mut veil = Mesh::default();
-                let (w, h) = (view_size.x, view_size.y);
-                let corners = [
-                    Vec3::ZERO,
-                    vec3(w, 0.0, 0.0),
-                    vec3(w, h, 0.0),
-                    vec3(0.0, h, 0.0),
-                ];
-                veil.polygon(&corners, Vec3::Z, Colour(0x1b120c, contents.darkness));
-                self.set_view(gl, &flat, false);
-                self.moving.upload(gl, &veil, glow::STREAM_DRAW);
+            if let Some(night) = &contents.night {
+                self.cover(gl, &flat, view_size, night.shade);
+                self.set_view(gl, &view, false);
+                self.moving.upload(gl, &night.props, glow::STREAM_DRAW);
                 self.moving.draw(gl);
+                self.draw_labels(gl, &view, &night.signs);
+            }
+            if let Some(veil) = contents.veil {
+                self.cover(gl, &flat, view_size, veil);
             }
             self.draw_labels(gl, &flat, &contents.captions);
             if let Some(at) = contents.pointer {
@@ -430,8 +438,8 @@ impl Scene {
                 self.moving.draw(gl);
             }
 
-            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(target.draw));
-            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target.done));
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(draw));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(done));
             blit(gl, size);
 
             // Smithay draws in this context too, and expects these.
@@ -442,6 +450,18 @@ impl Scene {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
         Ok(())
+    }
+
+    /// The whole picture in one colour, more or less.
+    unsafe fn cover(&mut self, gl: &glow::Context, flat: &Mat4, size: Vec2, colour: Colour) {
+        let mut veil = Mesh::default();
+        let corners = [Vec2::ZERO, vec2(size.x, 0.0), size, vec2(0.0, size.y)];
+        veil.polygon(&corners.map(|at| at.extend(0.0)), Vec3::Z, colour);
+        unsafe {
+            self.set_view(gl, flat, false);
+            self.moving.upload(gl, &veil, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+        }
     }
 
     unsafe fn set_view(&self, gl: &glow::Context, view: &Mat4, lit: bool) {
@@ -459,7 +479,9 @@ impl Scene {
         for label in self.labels.values_mut() {
             label.used = false;
         }
-        for sign in contents.signs.iter().chain(&contents.captions) {
+        let lit = contents.night.iter().flat_map(|night| &night.signs);
+        let signs = contents.signs.iter().chain(&contents.captions).chain(lit);
+        for sign in signs {
             if let Some(label) = self.labels.get_mut(&sign.text) {
                 label.used = true;
                 continue;

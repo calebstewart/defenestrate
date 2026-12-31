@@ -27,7 +27,7 @@ impl Camera {
     /// Just inside a room's entrance, looking in.
     pub fn entering(room: &Room) -> Camera {
         Camera {
-            at: vec3(0.0, EYE, room.size.y / 2.0 - 0.6),
+            at: vec3(0.0, EYE, room.floor.to.y - 0.6),
             yaw: 0.0,
             pitch: 0.0,
         }
@@ -58,9 +58,9 @@ impl Camera {
         if !blocked(room, vec2(self.at.x, self.at.z)) {
             return;
         }
-        let half = room.size / 2.0 - BODY - 0.01;
-        self.at.x = self.at.x.clamp(-half.x, half.x);
-        self.at.z = self.at.z.clamp(-half.y, half.y);
+        let (from, to) = (room.floor.from + BODY + 0.01, room.floor.to - BODY - 0.01);
+        self.at.x = self.at.x.clamp(from.x, to.x);
+        self.at.z = self.at.z.clamp(from.y, to.y);
         if blocked(room, vec2(self.at.x, self.at.z)) {
             *self = Camera::entering(room);
         }
@@ -105,11 +105,8 @@ impl Camera {
         let pixel = place.size.x / window.x;
         let exact = pixel * view.x / 2.0 / HALF_WIDTH;
         // The opposite wall can be nearer than that.
-        let reach = place
-            .normal()
-            .abs()
-            .dot(vec3(room.size.x, 0.0, room.size.y))
-            - 0.1;
+        let size = room.floor.size();
+        let reach = place.normal().abs().dot(vec3(size.x, 0.0, size.y)) - 0.1;
         let distance = exact.min(reach);
         // With an odd difference in size, the middle of the picture falls on a
         // pixel's edge in one and its centre in the other: half a pixel off.
@@ -140,10 +137,11 @@ impl Camera {
 }
 
 fn blocked(room: &Room, at: Vec2) -> bool {
-    let half = room.size / 2.0 - BODY;
     let from_cabinet = (at - vec2(room.cabinet.x, room.cabinet.z)).abs();
     let cabinet = vec2(CABINET.x, CABINET.z) / 2.0 + BODY;
-    at.abs().cmpgt(half).any() || from_cabinet.cmplt(cabinet).all()
+    let home = room.home.as_ref();
+    let open = room.floor.holds(at, Vec2::splat(BODY)) || home.is_some_and(|h| h.open(at));
+    !open || from_cabinet.cmplt(cabinet).all() || home.is_some_and(|h| h.furnished(at))
 }
 
 #[cfg(test)]
@@ -156,6 +154,7 @@ mod tests {
             path: "/some/where".into(),
             entries: vec![],
             crowded_above: false,
+            home: false,
         })
     }
 

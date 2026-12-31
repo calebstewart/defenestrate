@@ -24,6 +24,18 @@ const EASE: f32 = 0.18;
 const LOWER: f32 = 0.2;
 const LOWERED: f32 = 0.2;
 
+/// Where in a stride your arms are.
+pub(crate) struct Sway {
+    /// From side to side once a stride.
+    pub side: f32,
+    /// Down with every step.
+    pub step: f32,
+    /// One arm leads as the other trails.
+    pub lead: f32,
+    pub swing: f32,
+    pub lowered: f32,
+}
+
 /// Your arms, which swing as you walk and take what they hold with them.
 #[derive(Debug, Clone, Default)]
 pub struct Arms {
@@ -51,6 +63,21 @@ impl Arms {
         }
     }
 
+    pub(crate) fn sway(&self) -> Sway {
+        Sway {
+            side: self.stride.sin() * self.swing,
+            step: (2.0 * self.stride).cos() * self.swing,
+            lead: self.stride.cos() * self.swing,
+            swing: self.swing,
+            lowered: self.lowered,
+        }
+    }
+
+    /// Whether what they hold is out of view.
+    pub fn away(&self) -> bool {
+        self.lowered >= 1.0
+    }
+
     /// Whether they are on the move by themselves.
     pub fn swinging(&self) -> bool {
         self.swing > 0.0 || (self.lowered > 0.0 && self.lowered < 1.0)
@@ -67,11 +94,9 @@ impl Arms {
     /// stand at.
     pub fn hold(&self, camera: &Camera, size: Vec2) -> Quad {
         let size = size * (0.15 / size.x).min(0.105 / size.y);
-        // From side to side once a stride, and down with every step.
-        let side = self.stride.sin() * self.swing;
-        let step = (2.0 * self.stride).cos() * self.swing;
-        // One arm leads as the other trails.
-        let lead = self.stride.cos() * self.swing;
+        let Sway {
+            side, step, lead, ..
+        } = self.sway();
 
         // To the right, up, and towards you.
         let at = Vec3::new(
@@ -187,6 +212,7 @@ mod tests {
                 })
                 .collect(),
             crowded_above: false,
+            home: false,
         })
     }
 
@@ -219,7 +245,7 @@ mod tests {
                 while flight.advance(1.0 / 60.0) {
                     last = flight.quad();
                     let c = last.centre;
-                    assert!(c.x.abs() < room.size.x / 2.0 && c.z.abs() < room.size.y / 2.0);
+                    assert!(room.floor.holds(vec2(c.x, c.z), Vec2::ZERO));
                     assert!(c.y > 0.0 && c.y < HEIGHT);
                 }
                 let off = last.centre - hole.centre;

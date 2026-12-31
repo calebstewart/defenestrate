@@ -3,6 +3,8 @@
 mod app;
 mod backend;
 mod files;
+mod gun;
+mod home;
 mod input;
 mod lift;
 mod render;
@@ -42,7 +44,7 @@ use std::{
 ///
 /// Click a window to type in it, or Shift+click to type from where you stand.
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
-/// terminal.
+/// terminal, and right-click opens a portal home.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -105,6 +107,7 @@ fn main() -> Result<()> {
         .init();
     let args = Args::parse();
 
+    let walk_in = args.path.is_none();
     let path = match args.path {
         Some(path) => path,
         None => env::home_dir().context("no home directory; name one to start in")?,
@@ -122,6 +125,7 @@ fn main() -> Result<()> {
         bare: args.no_terminal,
         opener,
         held: Held::new(args.release_key),
+        walk_in,
     };
 
     if args.headless {
@@ -168,6 +172,8 @@ struct Setup {
     bare: bool,
     opener: Vec<String>,
     held: Held,
+    /// Start at the front door rather than in the room.
+    walk_in: bool,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -254,6 +260,12 @@ fn start(
         menu: None,
         arms: Arms::default(),
         flights: Vec::new(),
+        gate: None,
+        bolt: None,
+        kick: 0.0,
+        rest: home::Rest::default(),
+        leaving: None,
+        quit: false,
         terminal: setup.terminal,
         opener: setup.opener,
         socket: socket_name,
@@ -266,6 +278,9 @@ fn start(
     app.announce_output();
     let path = room.path.clone();
     app.enter(room, &path)?;
+    if let Some(home) = app.room.home.as_ref().filter(|_| setup.walk_in) {
+        app.camera = home.at_front_door();
+    }
     if !setup.bare {
         app.open_terminal();
     }

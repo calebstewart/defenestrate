@@ -81,7 +81,7 @@ impl AppWindow {
         self.window.toplevel().expect("we only make Wayland ones")
     }
 
-    fn title(&self) -> String {
+    pub fn title(&self) -> String {
         let title = with_states(self.toplevel().wl_surface(), |states| {
             let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
             data.lock().ok()?.title.clone()
@@ -162,10 +162,13 @@ impl App {
     }
 
     fn is_taken(&self, room: &Path, slot: usize) -> bool {
+        let gate = self.gate.as_ref().filter(|gate| gate.room == room);
         let wanted = Spot::Wall(slot);
-        self.windows
-            .iter()
-            .any(|w| w.room == room && w.spot == wanted)
+        gate.is_some_and(|gate| gate.covers.contains(&slot))
+            || self
+                .windows
+                .iter()
+                .any(|w| w.room == room && w.spot == wanted)
     }
 
     /// The first spot in a room that no window has taken.
@@ -379,7 +382,11 @@ impl App {
         };
         if self.window(parent).is_some_and(|w| w.thrown.is_some()) {
             // It would like a word before it goes.
-            self.not_thrown(parent);
+            if self.packing() {
+                self.stay_for(parent);
+            } else {
+                self.not_thrown(parent);
+            }
         }
         if self.focused().is_some_and(|w| w.id == parent) {
             self.select(id, Vec2::splat(0.5), !self.focus.snapped());
@@ -509,6 +516,10 @@ impl App {
     /// Move on what is in the air. Call every frame.
     pub fn fly(&mut self, dt: f32) {
         self.flights.retain_mut(|(flight, _)| flight.advance(dt));
+        if self.packing() {
+            // Then it is not only about this one window.
+            return;
+        }
         let late = |w: &&AppWindow| w.thrown.is_some_and(|at| at.elapsed() > PATIENCE);
         let late: Vec<Id> = self.windows.iter().filter(late).map(|w| w.id).collect();
         for id in late {
@@ -518,8 +529,9 @@ impl App {
 
     /// Whether anything needs another frame soon.
     pub fn flying(&self) -> bool {
-        let swinging = self.arms.swinging() && self.carrying().is_some();
-        swinging || !self.flights.is_empty() || self.windows.iter().any(|w| w.thrown.is_some())
+        self.arms.swinging()
+            || !self.flights.is_empty()
+            || self.windows.iter().any(|w| w.thrown.is_some())
     }
 
     /// Pictures that hang on no wall: menus, and windows held or in the air.

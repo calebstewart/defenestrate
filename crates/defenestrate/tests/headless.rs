@@ -18,8 +18,18 @@ const SIZE: (u32, u32) = (800, 500);
 
 /// Run `steps`; false if this machine cannot run the test.
 fn run(room: &Path, extra: &[&str], steps: &str) -> bool {
-    let output = Command::new(env!("CARGO_BIN_EXE_defenestrate"))
-        .arg(room)
+    run_from(Some(room), None, extra, steps)
+}
+
+/// The same, with a home directory of your own. You start in `room`, or if
+/// there is none, at the front door.
+fn run_from(room: Option<&Path>, home: Option<&Path>, extra: &[&str], steps: &str) -> bool {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_defenestrate"));
+    if let Some(home) = home {
+        command.env("HOME", home);
+    }
+    let output = command
+        .args(room)
         .args(["--headless", "--size", &format!("{}x{}", SIZE.0, SIZE.1)])
         .args(extra)
         .args(["--do", steps])
@@ -332,6 +342,17 @@ fn little_app() {
 
 /// Run `steps` with the little app on the wall. Returns its log.
 fn with_little_app(tmp: &Path, stubborn: bool, steps: &str) -> Option<Vec<String>> {
+    with_little_app_and_home(tmp, None, stubborn, steps)
+}
+
+/// The same, with `tmp/HOME` for a home directory.
+fn with_little_app_and_home(
+    tmp: &Path,
+    home: Option<&str>,
+    stubborn: bool,
+    steps: &str,
+) -> Option<Vec<String>> {
+    let home = home.map(|home| tmp.join(home));
     let log = tmp.join("log");
     let app = tmp.join("app");
     let script = format!(
@@ -348,7 +369,8 @@ fn with_little_app(tmp: &Path, stubborn: bool, steps: &str) -> Option<Vec<String
     let room = tmp.join("room");
     fs::create_dir_all(room.join("a")).unwrap();
     let terminal = format!("sh {}", app.display());
-    let ran = run(&room, &["--terminal", &terminal], steps);
+    let extra = ["--terminal", &terminal];
+    let ran = run_from(Some(&room), home.as_deref(), &extra, steps);
     ran.then(|| {
         let log = fs::read_to_string(log).unwrap();
         log.lines().map(str::to_owned).collect()
@@ -511,4 +533,164 @@ fn throws_windows_out() {
         assert!(picture.share(is_blue) > 0.01, "nothing in the air");
         assert_eq!(picture.red() > 0.005, stubborn, "dialog");
     }
+}
+
+/// Fire at the bare wall ahead of the entrance.
+const FIRE: &str = "look 60 0; right-click; wait 600";
+/// From the entrance of the home room, go back through the foyer's portal.
+const WAY_BACK: &str = "look 1128 0; click";
+
+/// Home and back by clicking, then home by walking into a wall and falling
+/// through the floor. Firing at home closes nothing, and no portal is ever on
+/// the disk.
+#[test]
+fn the_portal_gun_takes_you_home_and_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    // A child of home, whose own door you must not come out of.
+    let far = home.join("far");
+    fs::create_dir_all(&far).unwrap();
+    let extra = ["--no-terminal"];
+    let go = |steps: String| run_from(Some(&far), Some(&home), &extra, &steps);
+    let (at_home, away) = (home.display(), far.display());
+    let ran = go(format!(
+        "wait 200; {FIRE}; click; room {at_home}; right-click; wait 500;
+         {WAY_BACK}; room {away}; wait 200; key g; wait 600; room {away}"
+    ));
+    if !ran {
+        return;
+    }
+    go(format!("wait 200; {FIRE}; key w 3000; room {at_home}"));
+    go(format!(
+        "wait 200; look 0 300; right-click; wait 600; key w 2000; room {at_home}"
+    ));
+    // The graphics driver keeps a hidden cache at home.
+    let names = |dir: &Path| {
+        let entries = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
+        let mut names: Vec<_> = entries.collect();
+        names.retain(|name| !name.as_encoded_bytes().starts_with(b"."));
+        names
+    };
+    assert!(names(&far).is_empty());
+    assert_eq!(names(&home), ["far"]);
+}
+
+/// If the directory you fired from goes while you are at home, so does the
+/// portal, and you stay where you are.
+#[test]
+fn a_portal_to_a_deleted_directory_closes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (home, far) = (tmp.path().join("home"), tmp.path().join("far"));
+    fs::create_dir(&home).unwrap();
+    fs::create_dir(&far).unwrap();
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500;
+         type cd / && sleep 4 && rmdir {away}; key enter; key right-ctrl; wait 500;
+         look 90 0; {FIRE}; click; room {at_home}; wait 4000;
+         {WAY_BACK}; wait 800; room {at_home}; key w 400; room {at_home}",
+        away = far.display(),
+        at_home = home.display(),
+    );
+    if run_from(Some(&far), Some(&home), &["--terminal", FOOT], &steps) {
+        assert!(!far.exists());
+    }
+}
+
+/// What you carry comes along through the portal.
+#[test]
+fn a_window_goes_home_with_you() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let steps = format!(
+        "windows 1; wait 300; {FIRE}; look -150 0; key e; look 150 0; click;
+         room {}; windows 1; key e; wait 200; {WAY_BACK}; room {}; windows 0",
+        home.display(),
+        tmp.path().join("room").display(),
+    );
+    with_little_app_and_home(tmp.path(), Some("home"), false, &steps);
+}
+
+/// With no directory named, you start at the front door. Turn round.
+const TO_THE_DOOR: &str = "wait 200; look 1428 0";
+
+#[test]
+fn the_front_door_logs_you_out_unless_you_step_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let go = |steps: &str| {
+        let steps = format!("{TO_THE_DOOR}; {steps}");
+        run_from(None, Some(&home), &["--no-terminal"], &steps)
+    };
+    if !go("click; wait 1000; logged-out") {
+        return;
+    }
+    go("key w 700; logged-out");
+    // Anything after logging out is an error, so this shows that you stay. And
+    // that you can still leave later.
+    go("key w 700; key s 400; wait 2500; key t; look 0 0; click; logged-out");
+}
+
+/// Logging out closes the apps. One with something to ask keeps you in, be it
+/// here or in another room.
+#[test]
+fn logging_out_asks_the_apps_first() {
+    let asked = |log: &[String]| log.iter().filter(|l| *l == "asked to close Window").count();
+    // From the entrance, through the arch.
+    const LEAVE: &str = "look 1428 0; click";
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let steps = format!("windows 1; wait 300; {LEAVE}; wait 1000; logged-out");
+            let log = with_little_app_and_home(tmp.path(), Some("room"), false, &steps);
+            assert!(log.is_none_or(|log| asked(&log) == 1));
+        });
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let steps = format!("windows 1; wait 300; {LEAVE}; windows 2; wait 1000; windows 2");
+            let log = with_little_app_and_home(tmp.path(), Some("room"), true, &steps);
+            assert!(log.is_none_or(|log| asked(&log) == 1));
+        });
+        scope.spawn(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            fs::create_dir(&home).unwrap();
+            let steps = format!(
+                "windows 1; wait 300; {FIRE}; click; room {}; {LEAVE}; wait 7000; windows 0",
+                home.display()
+            );
+            let log = with_little_app_and_home(tmp.path(), Some("home"), true, &steps);
+            assert!(log.is_none_or(|log| asked(&log) == 1));
+        });
+    });
+}
+
+/// Shutting down takes two clicks, and then only pretends: the lights go out
+/// and come back on, and the app is still there.
+#[test]
+fn the_bed_only_pretends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    // Lying down, the mouse starts on Shut down.
+    let steps = format!(
+        "windows 1; wait 300; look 475 116; click; wait 900; screenshot {};
+         click; wait 1200; screenshot {}; click; wait 1200; screenshot {};
+         wait 2000; screenshot {}; windows 1",
+        shot("lying.png").display(),
+        shot("sure.png").display(),
+        shot("asleep.png").display(),
+        shot("awake.png").display(),
+    );
+    let Some(log) = with_little_app_and_home(tmp.path(), Some("room"), false, &steps) else {
+        return;
+    };
+    let black = |name| Picture::open(&shot(name)).share(|r, g, b| r.max(g).max(b) < 40);
+    let white = |name| Picture::open(&shot(name)).share(|r, g, b| r.min(g).min(b) > 250);
+    assert!(white("lying.png") > 0.02, "no sign to click");
+    assert!(white("sure.png") > 0.02, "one click was enough");
+    assert_ne!(white("lying.png"), white("sure.png"), "it does not ask");
+    assert!(black("asleep.png") > 0.95, "the lights stayed on");
+    assert!(black("awake.png") < 0.1, "you never woke up");
+    assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
 }

@@ -108,6 +108,7 @@ mod tests {
             path: "/x".into(),
             entries,
             crowded_above: false,
+            home: false,
         })
     }
 

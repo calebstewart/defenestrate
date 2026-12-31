@@ -16,8 +16,13 @@ It runs as a window on a Wayland desktop:
   Shift+click      the same, from where you stand
   Tap Right Ctrl   stop typing; tap again to get the mouse back
   T                open a terminal
+  Right-click, G   fire the portal gun: it opens a way home, and back again
   E                pick up a window, and hang it up again
   Q                throw a window out, which closes it
+
+Your home directory has a bed to lie down in, which only pretends to put the
+computer to sleep or shut it down, and a front door that logs you out: it closes
+your windows and quits.
 
 Nothing you do in here changes your files, though the apps you open can.
 

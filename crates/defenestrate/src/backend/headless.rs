@@ -45,6 +45,10 @@ pub enum Step {
     Click {
         shift: bool,
     },
+    /// Fires the portal gun.
+    RightClick,
+    /// Wait until you have logged out.
+    LoggedOut,
     Screenshot(PathBuf),
 }
 
@@ -109,6 +113,8 @@ impl FromStr for Step {
             ("look", [x, y]) => Step::Look(x.parse()?, y.parse()?),
             ("click", []) => Step::Click { shift: false },
             ("shift-click", []) => Step::Click { shift: true },
+            ("right-click", []) => Step::RightClick,
+            ("logged-out", []) => Step::LoggedOut,
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
         })
@@ -222,6 +228,23 @@ impl Stage<'_> {
                 }
                 Ok(())
             })?,
+            Step::RightClick => {
+                for pressed in [true, false] {
+                    self.app.input(Event::Button {
+                        code: 0x111,
+                        pressed,
+                    });
+                }
+            }
+            Step::LoggedOut => {
+                let end = Instant::now() + Duration::from_secs(10);
+                while !self.app.quit {
+                    if Instant::now() > end {
+                        bail!("still logged in after 10 seconds");
+                    }
+                    self.frame()?;
+                }
+            }
             Step::Screenshot(path) => {
                 self.app.draw()?;
                 save(self.app, path)?;
@@ -234,6 +257,9 @@ impl Stage<'_> {
 pub fn run(events: EventLoop<'static, App>, app: &mut App, steps: &[Step]) -> Result<()> {
     let mut stage = Stage { events, app };
     for step in steps {
+        if stage.app.quit && !matches!(step, Step::Screenshot(_)) {
+            bail!("logged out before {step:?}");
+        }
         stage.step(step).with_context(|| format!("{step:?}"))?;
     }
     Ok(())

@@ -15,8 +15,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 ## Layout
 
 `crates/world` turns directories into rooms and handles walking, aiming, focus,
-travel between rooms, the lift and its board, the filing cabinet, and carrying
-and throwing windows. It knows nothing about Wayland or the GPU, and has no code
+travel between rooms, the lift and its board, the filing cabinet, the home room
+and its furniture, where a portal fits, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
 
 `crates/defenestrate` is the program:
@@ -24,6 +24,8 @@ that changes files.
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
+- `gun.rs`: the portal gun, and its portal
+- `home.rs`: the bed, and logging out
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
 - `wayland/`: what apps talk to
@@ -43,7 +45,8 @@ that changes files.
 4. The backend copies that to its window, or to a PNG.
 5. Apps are told they may draw again.
 
-Nothing is drawn while nothing changes.
+Nothing is drawn while nothing changes. The gun's portal always turns, so
+pictures keep coming while one is in view.
 
 Menus get textures of their own, since they reach outside their window. Each is
 drawn slightly nearer the eye and smaller to match (`Place::nearer`), so it
@@ -83,6 +86,21 @@ that by following its process upwards to one that has a window here, or that we
 started. Apps in other rooms keep running
 but are not asked to draw.
 
+## The home room
+
+Every room's front wall and side walls are in the same place, so the home room
+is the usual one with its back wall moved (`Room::floor`) and a second area, the
+foyer, behind that (`world/src/home.rs`). Its one inner wall, the one with the
+arch, is all that can hide something from the crosshair (`Room::in_sight`).
+
+The gun's portal belongs to the program, not to a directory: rooms are rebuilt
+from the disk, and it is not on the disk. Only one is open at a time.
+
+Logging out sends every window a normal close request and quits once none are
+left. An app that has not closed within a few seconds keeps you in. The bed
+contains no code that suspends or shuts down anything. That belongs with a real
+session.
+
 ## Order of work
 
 1. Skeleton: done
@@ -91,4 +109,5 @@ but are not asked to draw.
 4. Files: done. Doors and portals that lead somewhere, signs, an openable
    cabinet, and rooms that follow changes on disk.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
-6. **Next:** a real session: monitors and input devices, a login entry, a NixOS module
+6. The way home: done. The portal gun, the foyer and logging out, the bed
+7. Later: a real session: monitors and input devices, a login entry, a NixOS module

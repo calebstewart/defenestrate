@@ -1,6 +1,9 @@
 //! What is under the crosshair, and where on it.
 
-use crate::{camera::Camera, room::Place};
+use crate::{
+    camera::Camera,
+    room::{Place, Quad},
+};
 use glam::{Vec2, Vec3, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +46,20 @@ pub fn along(from: Vec3, forward: Vec3, places: impl IntoIterator<Item = Place>)
         .min_by(|a, b| a.distance.total_cmp(&b.distance))
 }
 
+/// Where a ray meets a flat thing at any angle, from either side, and how far
+/// along it that is.
+pub fn onto(from: Vec3, way: Vec3, quad: &Quad) -> Option<(Vec2, f32)> {
+    let normal = quad.down.cross(quad.across);
+    let distance = (quad.centre - from).dot(normal) / way.dot(normal);
+    let offset = from + way * distance - quad.centre;
+    let uv = vec2(
+        offset.dot(quad.across) / quad.across.length_squared() + 0.5,
+        offset.dot(quad.down) / quad.down.length_squared() + 0.5,
+    );
+    let inside = uv.cmpge(Vec2::ZERO).all() && uv.cmple(Vec2::ONE).all();
+    (distance.is_finite() && distance > 0.0 && inside).then_some((uv, distance))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,6 +89,26 @@ mod tests {
         assert_eq!(hit.index, 1);
         assert!((hit.uv - vec2(0.75, 0.5)).length() < 1e-4);
         assert!((hit.distance - 3.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn meets_things_at_any_angle() {
+        let mut camera = at(Vec3::Y * EYE, 0.0);
+        camera.pitch = -0.5;
+        let floor = Quad {
+            centre: vec3(0.5, 0.0, -3.0),
+            across: Vec3::X * 2.0,
+            down: Vec3::Z * 2.0,
+        };
+        let (uv, distance) = onto(camera.at, camera.forward(), &floor).unwrap();
+        assert!((uv.x - 0.25).abs() < 1e-4);
+        assert!((distance - EYE / 0.5f32.sin()).abs() < 1e-3);
+        assert!(onto(camera.at, -camera.forward(), &floor).is_none());
+        assert!(onto(camera.at, Vec3::X, &floor).is_none());
+
+        let hit = aim(&camera, [wall(-0.8)]).unwrap();
+        let (uv, distance) = onto(camera.at, camera.forward(), &wall(-0.8).quad()).unwrap();
+        assert!((hit.uv - uv).length() < 1e-4 && (hit.distance - distance).abs() < 1e-4);
     }
 
     #[test]

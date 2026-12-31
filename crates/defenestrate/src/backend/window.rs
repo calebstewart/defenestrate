@@ -259,6 +259,9 @@ pub fn run(
         }
         if redraw {
             app.draw()?;
+            if app.quit {
+                break;
+            }
             let room = pretty(&app.room.path);
             if host.room != room {
                 host.room = room;

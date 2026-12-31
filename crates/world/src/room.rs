@@ -1,6 +1,9 @@
 //! Turning a directory listing into a room.
 
-use crate::scan::{Kind, Listing, Role, crowded};
+use crate::{
+    home::{BACK, Home},
+    scan::{Kind, Listing, Role, crowded},
+};
 use glam::{Mat3, Quat, Vec2, Vec3, vec2, vec3};
 use std::{ffi::OsString, path::PathBuf};
 
@@ -19,7 +22,7 @@ pub const LIFT: Vec2 = vec2(1.3, 2.26);
 pub const LIFT_DEPTH: f32 = 1.5;
 pub const CABINET: Vec3 = vec3(0.84, 1.5, 0.88);
 
-const ROOM: Vec2 = vec2(10.0, 10.0);
+const HALF: f32 = 5.0;
 /// The widest a sign over a door or portal may be, so as not to run into what
 /// hangs beside it.
 pub const SIGN_WIDTH: f32 = 1.3;
@@ -111,6 +114,45 @@ impl Quad {
     }
 }
 
+/// Part of the floor: a rectangle of x and z.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub from: Vec2,
+    pub to: Vec2,
+}
+
+impl Area {
+    pub fn size(&self) -> Vec2 {
+        self.to - self.from
+    }
+
+    pub fn middle(&self) -> Vec2 {
+        (self.from + self.to) / 2.0
+    }
+
+    /// Whether a point is in it, at least `margin` from its edges.
+    pub fn holds(&self, at: Vec2, margin: Vec2) -> bool {
+        at.cmpge(self.from + margin).all() && at.cmple(self.to - margin).all()
+    }
+
+    /// The walls around it, facing in: front, left, right and back.
+    pub fn walls(&self) -> [Place; 4] {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let (middle, size, y) = (self.middle(), self.size(), HEIGHT / 2.0);
+        [
+            (vec3(middle.x, y, self.from.y), 0.0, size.x),
+            (vec3(self.from.x, y, middle.y), FRAC_PI_2, size.y),
+            (vec3(self.to.x, y, middle.y), -FRAC_PI_2, size.y),
+            (vec3(middle.x, y, self.to.y), PI, size.x),
+        ]
+        .map(|(centre, angle, width)| Place {
+            centre,
+            angle,
+            size: vec2(width, HEIGHT),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Door {
     pub name: OsString,
@@ -165,8 +207,10 @@ pub struct File {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
     pub path: PathBuf,
-    /// Width (x) and depth (z). The origin is the middle of the floor.
-    pub size: Vec2,
+    /// Not counting a home's foyer.
+    pub floor: Area,
+    /// Only your home directory has these.
+    pub home: Option<Home>,
     pub lift: Option<Lift>,
     /// Everywhere the lift goes, in order of name. That includes what also has
     /// a door or a portal, so that looking for a name never fails.
@@ -190,15 +234,15 @@ enum Wall {
     Back,
 }
 
-/// A place on a wall, `along` metres from the wall's middle (along +x or +z).
-fn on_wall(wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
+/// A place on a wall, at `along` metres along +x or +z.
+fn on_wall(floor: &Area, wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
     use std::f32::consts::{FRAC_PI_2, PI};
-    let half = ROOM / 2.0;
+    let (from, to) = (floor.from, floor.to);
     let (centre, angle) = match wall {
-        Wall::Front => (vec3(along, y, -half.y), 0.0),
-        Wall::Left => (vec3(-half.x, y, along), FRAC_PI_2),
-        Wall::Right => (vec3(half.x, y, along), -FRAC_PI_2),
-        Wall::Back => (vec3(along, y, half.y), PI),
+        Wall::Front => (vec3(along, y, from.y), 0.0),
+        Wall::Left => (vec3(from.x, y, along), FRAC_PI_2),
+        Wall::Right => (vec3(to.x, y, along), -FRAC_PI_2),
+        Wall::Back => (vec3(along, y, to.y), PI),
     };
     Place {
         centre,
@@ -244,6 +288,12 @@ impl Room {
             stops.push(Stop { name, to, look });
         }
 
+        let floor = Area {
+            from: vec2(-HALF, -HALF),
+            to: vec2(HALF, if listing.home { BACK } else { HALF }),
+        };
+        let on_wall = |wall, along, y, size| on_wall(&floor, wall, along, y, size);
+
         let lift = crowded(dirs, links).then(|| Lift {
             place: on_wall(Wall::Front, LIFT_SPOT, LIFT.y / 2.0, LIFT),
             // Only the kind that does not fit on the walls.
@@ -273,7 +323,11 @@ impl Room {
             doors.push(Door {
                 name: "..".into(),
                 to: parent.to_owned(),
-                place: on_wall(Wall::Back, 0.0, size.y / 2.0, size),
+                place: if listing.home {
+                    Home::way_up(lift)
+                } else {
+                    on_wall(Wall::Back, 0.0, size.y / 2.0, size)
+                },
                 lift,
             });
         }
@@ -306,7 +360,8 @@ impl Room {
 
         Room {
             path: listing.path.clone(),
-            size: ROOM,
+            floor,
+            home: listing.home.then(Home::new),
             // Kept only where there is a board to list them on.
             stops: if lift.is_some() { stops } else { Vec::new() },
             lift,
@@ -318,10 +373,15 @@ impl Room {
             slots,
         }
     }
+
+    /// Its own four walls, not counting a home's foyer.
+    pub fn walls(&self) -> [Place; 4] {
+        self.floor.walls()
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::scan::Entry;
 
@@ -336,6 +396,7 @@ mod tests {
             path: "/some/where".into(),
             entries,
             crowded_above: false,
+            home: false,
         }
     }
 
@@ -374,12 +435,7 @@ mod tests {
                 let room = Room::new(&listing);
                 let items = on_walls(&room);
                 for (i, a) in items.iter().enumerate() {
-                    let wall = if a.0.abs() == 90 {
-                        room.size.y
-                    } else {
-                        room.size.x
-                    };
-                    assert!(a.1.abs() + a.2 / 2.0 <= wall / 2.0, "{dirs}/{links}: {a:?}");
+                    assert!(a.1.abs() + a.2 / 2.0 <= HALF, "{dirs}/{links}: {a:?}");
                     for b in &items[i + 1..] {
                         let apart = a.0 != b.0 || (a.1 - b.1).abs() >= (a.2 + b.2) / 2.0;
                         assert!(apart, "{dirs} dirs, {links} links: {a:?} overlaps {b:?}");
@@ -429,6 +485,7 @@ mod tests {
             path: "/".into(),
             entries: vec![],
             crowded_above: false,
+            home: false,
         });
         assert!(root.doors.is_empty());
     }

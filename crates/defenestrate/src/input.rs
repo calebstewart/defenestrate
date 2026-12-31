@@ -22,9 +22,11 @@ use std::collections::HashSet;
 const TURN: f64 = 0.0022;
 
 const LEFT_BUTTON: u32 = 0x110;
+const RIGHT_BUTTON: u32 = 0x111;
 const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
+const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
 const KEY_UP: u32 = 103;
 const KEY_DOWN: u32 = 108;
@@ -162,14 +164,21 @@ impl App {
                 }
             },
         );
-        if tapped {
-            if forward || browsing || boarding {
+        let resting = self.focus.on() == Some(&Subject::Bed);
+        if self.asleep() {
+            // Not now.
+        } else if tapped {
+            if forward || browsing || boarding || resting {
                 self.release();
             } else {
                 self.free_mouse = true;
             }
         } else if boarding {
             self.board_key(code, typed.flatten(), pressed);
+        } else if pressed && resting {
+            if code == KEY_ESC {
+                self.release();
+            }
         } else if pressed && browsing {
             match code {
                 KEY_ESC => self.release(),
@@ -185,6 +194,7 @@ impl App {
             };
             match (code, held, aimed) {
                 (KEY_T, _, _) => self.open_terminal(),
+                (KEY_G, _, _) => self.fire(),
                 (KEY_E, Some(_), _) => self.put_down(),
                 (KEY_E, None, Some(id)) => self.pick_up(id),
                 (KEY_Q, Some(id), _) | (KEY_Q, None, Some(id)) => self.throw_out(id),
@@ -200,13 +210,14 @@ impl App {
             let (from, to) = self.mouse_limits();
             self.cursor = moved.clamp(from, to - 0.0001);
             self.point();
-        } else if let Some(Subject::Cabinet | Subject::Board) = self.focus.on() {
+        } else if let Some(Subject::Cabinet | Subject::Board | Subject::Bed) = self.focus.on() {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
             let moved = self.cursor + vec2(x as f32, y as f32) / view;
             self.cursor = moved.clamp(Vec2::ZERO, Vec2::ONE);
             if self.focus.on() == Some(&Subject::Board) {
                 self.point_at_board();
             }
+            self.look_at_choices();
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -289,8 +300,10 @@ impl App {
             let pointer = self.pointer.clone();
             pointer.button(self, &event);
             pointer.frame(self);
+        } else if pressed && code == RIGHT_BUTTON {
+            self.fire();
         } else if !pressed || code != LEFT_BUTTON {
-            // Out here only a left click does anything.
+            // Out here only those two do anything.
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             let folders = self.room.folders(self.drawer);
             match self.picked(&folders) {
@@ -299,12 +312,16 @@ impl App {
             }
         } else if self.focus.on() == Some(&Subject::Board) {
             self.click_board();
+        } else if self.focus.on() == Some(&Subject::Bed) {
+            self.choose_in_bed();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, hit)) => {
                     self.select(id, hit.uv, self.keyboard.modifier_state().shift);
                 }
                 Some(Aimed::Exit(exit)) => self.leave_by(&exit, false),
+                Some(Aimed::Gate) => self.through_gate(),
+                Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
                 Some(Aimed::Outside) => {
                     if let Some(id) = self.carrying().map(|w| w.id) {

@@ -220,7 +220,11 @@ impl Ride {
             let here = at_panel(&near_panel(&opening, 0.0), self.view);
             let end = match self.kind {
                 Kind::Up => out_of(&opening),
-                _ => Camera::entering(room),
+                // Straight ahead would be into the foyer's wall.
+                _ => match &room.home {
+                    Some(home) => home.in_foyer(),
+                    None => Camera::entering(room),
+                },
             };
             return Camera::between(&here, &end, walked);
         }
@@ -276,6 +280,7 @@ mod tests {
             path: path.into(),
             entries: (0..dirs).map(entry).collect(),
             crowded_above,
+            home: false,
         })
     }
 

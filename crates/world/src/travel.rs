@@ -13,7 +13,7 @@ pub(crate) const FADE: f32 = 0.16;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Exit {
-    /// For the lift down, the room it is in.
+    /// For the lift down and the front door, the room they are in.
     pub to: PathBuf,
     pub place: Place,
     pub kind: Kind,
@@ -29,6 +29,8 @@ pub enum Kind {
     LiftUp,
     /// The lift with the board in it.
     LiftDown,
+    /// Out of the home room, and so out of this world.
+    FrontDoor,
 }
 
 impl Room {
@@ -53,20 +55,30 @@ impl Room {
             place: lift.place,
             kind: Kind::LiftDown,
         });
-        doors.chain(portals).chain(lift)
+        let front = self.home.iter().map(|home| Exit {
+            to: self.path.clone(),
+            place: home.front_door,
+            kind: Kind::FrontDoor,
+        });
+        doors.chain(portals).chain(lift).chain(front)
     }
 
     /// The way out you are walking into, if any.
     pub fn walked_into(&self, camera: &Camera, ahead: f32, right: f32) -> Option<Exit> {
-        let heading = camera.heading(ahead, right);
-        self.exits().find(|exit| {
-            let normal = exit.place.normal();
-            let offset = camera.at - exit.place.centre;
-            let towards = -heading.dot(vec2(normal.x, normal.z));
-            towards > 0.4
-                && offset.dot(normal) < BODY + 0.08
-                && offset.dot(exit.place.right()).abs() < exit.place.size.x / 2.0
-        })
+        self.exits()
+            .find(|exit| camera.walks_into(&exit.place, ahead, right))
+    }
+}
+
+impl Camera {
+    /// Whether you stand right at a place and walk towards it.
+    pub(crate) fn walks_into(&self, place: &Place, ahead: f32, right: f32) -> bool {
+        let normal = place.normal();
+        let offset = self.at - place.centre;
+        let towards = -self.heading(ahead, right).dot(vec2(normal.x, normal.z));
+        towards > 0.4
+            && (0.0..BODY + 0.08).contains(&offset.dot(normal))
+            && offset.dot(place.right()).abs() < place.size.x / 2.0
     }
 }
 
@@ -118,12 +130,19 @@ pub struct Trip {
     time: f32,
     /// The room ahead, until you are in it.
     to: Option<Room>,
+    /// Where you come out, if not where you usually would.
+    pub landing: Option<Camera>,
 }
 
 impl Trip {
     pub fn new(camera: &Camera, exit: &Place, to: Room) -> Trip {
         let mut door = before(exit);
         door.at.y = camera.at.y;
+        Trip::towards(camera, door, to)
+    }
+
+    /// To where the view is `door`, and then on.
+    pub fn towards(camera: &Camera, door: Camera, to: Room) -> Trip {
         let distance = (door.at - camera.at).length();
         Trip {
             from: *camera,
@@ -131,6 +150,7 @@ impl Trip {
             walk: (distance / (SPEED * 2.5)).min(0.6),
             time: 0.0,
             to: Some(to),
+            landing: None,
         }
     }
 
@@ -221,6 +241,7 @@ mod tests {
                 })
                 .collect(),
             crowded_above: false,
+            home: false,
         })
     }
 

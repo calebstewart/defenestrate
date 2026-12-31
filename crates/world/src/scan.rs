@@ -3,6 +3,7 @@
 
 use crate::room::{MAX_ROOM_DOORS, MAX_ROOM_PORTALS};
 use std::{
+    env,
     ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
@@ -54,12 +55,19 @@ pub struct Listing {
     pub entries: Vec<Entry>,
     /// Whether the directory above has too many ways out for doors.
     pub crowded_above: bool,
+    /// Whether it is your home directory.
+    pub home: bool,
 }
 
 /// Whether this many subdirectories and symlinks to directories are too many
 /// for a room's walls.
 pub fn crowded(dirs: usize, links: usize) -> bool {
     dirs > MAX_ROOM_DOORS || links > MAX_ROOM_PORTALS
+}
+
+/// Your home directory, if there is one.
+pub fn home() -> Option<PathBuf> {
+    env::home_dir()?.canonicalize().ok()
 }
 
 pub fn scan(path: &Path) -> io::Result<Listing> {
@@ -70,6 +78,7 @@ pub fn scan(path: &Path) -> io::Result<Listing> {
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     let crowded_above = path.parent().is_some_and(is_crowded);
     Ok(Listing {
+        home: home().as_ref() == Some(&path),
         path,
         entries,
         crowded_above,

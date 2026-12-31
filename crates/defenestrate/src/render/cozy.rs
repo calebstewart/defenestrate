@@ -1,15 +1,15 @@
 //! The cozy office: warm wood, flat colours, daylight.
 
 use super::{
-    lift,
+    home, lift,
     mesh::{Colour, Mesh, rgb},
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, REACH, TOP_DRAWER},
-    room::{CABINET, HEIGHT, Look, Place, Room},
+    room::{Area, CABINET, HEIGHT, Look, Place, Room},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::FRAC_PI_2;
 
 pub const HIGHLIGHT: Colour = rgb(0xff7a3d);
 pub const FRAME: Colour = rgb(0x8a5636);
@@ -22,13 +22,19 @@ const SKIRTING: Colour = rgb(0x8f5d3e);
 /// Everything in a room that stays put.
 pub fn room(room: &Room) -> Mesh {
     let mut m = Mesh::default();
-    let half = room.size / 2.0;
-
     let up = room.lift_up();
     let down = room.lift.map(|lift| lift.place);
-    walls(&mut m, half, down, up);
-    floor(&mut m, half);
-    ceiling(&mut m, half);
+    let arch = room.home.as_ref().map(|home| home.arch);
+    let [front, left, right, back] = room.walls();
+    wall(&mut m, &front, 0xe6c294, down);
+    wall(&mut m, &left, 0xd8ad80, None);
+    wall(&mut m, &right, 0xefd2a9, None);
+    wall(&mut m, &back, 0xdbb285, arch.or(up));
+    floor(&mut m, &room.floor);
+    ceiling(&mut m, &room.floor);
+    if let Some(home) = &room.home {
+        home::home(&mut m, home, up);
+    }
     rug(&mut m);
     for (place, goes_up) in [(down, false), (up, true)] {
         if let Some(place) = place {
@@ -36,7 +42,7 @@ pub fn room(room: &Room) -> Mesh {
         }
     }
     for door in room.doors.iter().filter(|door| !door.lift) {
-        self::door(&mut m, &door.place);
+        self::door(&mut m, &door.place, rgb(0x4f8576));
     }
     for portal in &room.portals {
         self::portal(&mut m, &portal.place, portal.broken);
@@ -63,89 +69,77 @@ pub fn room(room: &Room) -> Mesh {
     m
 }
 
-/// Four walls, with holes for lifts in the front and the back one.
-fn walls(m: &mut Mesh, half: Vec2, front: Option<Place>, back: Option<Place>) {
-    for (centre, angle, width, colour, hole) in [
-        (vec3(0.0, 0.0, -half.y), 0.0, half.x * 2.0, 0xe6c294, front),
-        (
-            vec3(-half.x, 0.0, 0.0),
-            FRAC_PI_2,
-            half.y * 2.0,
-            0xd8ad80,
-            None,
-        ),
-        (
-            vec3(half.x, 0.0, 0.0),
-            -FRAC_PI_2,
-            half.y * 2.0,
-            0xefd2a9,
-            None,
-        ),
-        (vec3(0.0, 0.0, half.y), PI, half.x * 2.0, 0xdbb285, back),
-    ] {
-        let wall = Place {
-            centre: centre + Vec3::Y * HEIGHT / 2.0,
-            angle,
-            size: vec2(width, HEIGHT),
-        };
-        // Where the hole starts and ends, as shares of the width.
-        let (from, to) = hole.map_or((1.0, 1.0), |hole| {
-            let at = (hole.centre - wall.centre).dot(wall.right()) / width + 0.5;
-            let half = hole.size.x / width / 2.0;
-            (at - half, at + half)
-        });
-        if let Some(hole) = hole {
-            let top = 1.0 - hole.size.y / HEIGHT;
-            m.rect(&wall, vec2(from, 0.0), vec2(to, top), rgb(colour));
-        }
-        for (from, to) in [(0.0, from), (to, 1.0)] {
-            if from < to {
-                let skirting = Place {
-                    centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
-                    angle,
-                    size: vec2((to - from) * width, 0.14),
-                };
-                m.slab(&skirting, 0.02, SKIRTING);
-                m.rect(&wall, vec2(from, 0.0), vec2(to, 1.0), rgb(colour));
-            }
-        }
-        // One big facet of lighter paint.
-        m.on(
-            &wall.raised(0.003),
-            &[
-                vec2(0.58, 0.0),
-                vec2(1.0, 0.0),
-                vec2(1.0, 1.0),
-                vec2(0.74, 1.0),
-            ],
-            Colour(0xffffff, 0.08),
-        );
+/// A wall, which may have a hole for a lift or an arch.
+pub fn wall(m: &mut Mesh, wall: &Place, colour: u32, hole: Option<Place>) {
+    let width = wall.size.x;
+    // Where the hole starts and ends, as shares of the width.
+    let (from, to) = hole.map_or((1.0, 1.0), |hole| {
+        let at = (hole.centre - wall.centre).dot(wall.right()) / width + 0.5;
+        let half = hole.size.x / width / 2.0;
+        (at - half, at + half)
+    });
+    if let Some(hole) = hole {
+        let top = 1.0 - hole.size.y / HEIGHT;
+        m.rect(wall, vec2(from, 0.0), vec2(to, top), rgb(colour));
     }
+    for (from, to) in [(0.0, from), (to, 1.0)] {
+        if from < to {
+            let skirting = Place {
+                centre: wall.point(vec2((from + to) / 2.0, 1.0)) + Vec3::Y * 0.07,
+                size: vec2((to - from) * width, 0.14),
+                ..*wall
+            };
+            m.slab(&skirting, 0.02, SKIRTING);
+            m.rect(wall, vec2(from, 0.0), vec2(to, 1.0), rgb(colour));
+        }
+    }
+    if hole.is_some_and(|hole| hole.size.x > width / 4.0) {
+        // It would show in the arch.
+        return;
+    }
+    // One big facet of lighter paint.
+    m.on(
+        &wall.raised(0.003),
+        &[
+            vec2(0.58, 0.0),
+            vec2(1.0, 0.0),
+            vec2(1.0, 1.0),
+            vec2(0.74, 1.0),
+        ],
+        Colour(0xffffff, 0.08),
+    );
 }
 
-fn floor(m: &mut Mesh, half: Vec2) {
+pub fn floor(m: &mut Mesh, floor: &Area) {
     const BOARDS: [u32; 5] = [0xb67b51, 0xa96f47, 0xbd845a, 0xb0754c, 0xa56b44];
     const WIDTH: f32 = 0.44;
-    let mut x = -half.x;
-    let mut i = 0;
-    while x < half.x {
-        let end = (x + WIDTH).min(half.x);
-        let colour = rgb(BOARDS[i * 7 % 5]);
-        m.flat(vec2(x, -half.y), vec2(end, half.y), 0.0, true, colour);
-        x = end;
-        i += 1;
+    // Laid from the left wall of the room, wherever this part of it starts.
+    for i in 0..23 {
+        let x = -5.0 + i as f32 * WIDTH;
+        let (from, to) = (x.max(floor.from.x), (x + WIDTH).min(floor.to.x));
+        if from < to {
+            let colour = rgb(BOARDS[i * 7 % 5]);
+            m.flat(
+                vec2(from, floor.from.y),
+                vec2(to, floor.to.y),
+                0.0,
+                true,
+                colour,
+            );
+        }
     }
 }
 
-fn ceiling(m: &mut Mesh, half: Vec2) {
-    m.flat(-half, half, HEIGHT, false, rgb(0xfff3df));
-    let beams = (half.y * 2.0 / 2.0) as i32;
+pub fn ceiling(m: &mut Mesh, over: &Area) {
+    m.flat(over.from, over.to, HEIGHT, false, rgb(0xfff3df));
+    let size = over.size();
+    let beams = (size.y / 2.0) as i32;
     for i in 0..beams {
-        let z = -half.y + (i as f32 + 0.5) * half.y * 2.0 / beams as f32;
+        let z = over.from.y + (i as f32 + 0.5) * size.y / beams as f32;
         let beam = Place {
-            centre: vec3(0.0, HEIGHT - 0.07, z),
+            centre: vec3(over.middle().x, HEIGHT - 0.07, z),
             angle: 0.0,
-            size: vec2(half.x * 2.0, 0.14),
+            size: vec2(size.x, 0.14),
         };
         m.cuboid(&beam, 0.18, rgb(0xd8bb93));
     }
@@ -166,10 +160,10 @@ fn rug(m: &mut Mesh) {
     }
 }
 
-fn door(m: &mut Mesh, place: &Place) {
+pub fn door(m: &mut Mesh, place: &Place, colour: Colour) {
     // Clear of the skirting board, which runs on behind it.
     let leaf = place.raised(0.035);
-    m.fill(&leaf, rgb(0x4f8576));
+    m.fill(&leaf, colour);
     m.on(
         &leaf.raised(0.004),
         &[Vec2::ZERO, vec2(0.9, 0.0), vec2(0.15, 1.0), vec2(0.0, 1.0)],

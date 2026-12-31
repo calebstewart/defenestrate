@@ -1,4 +1,5 @@
-//! The windows you have with you: one in your hands, the rest in your bag. New
+//! The windows and files you have with you: one in your hands, the rest in your
+//! bag. What the files are for is in `parcels.rs`. New
 //! ones drop into it, where you see them in the corner of the picture.
 //!
 //! Hands know the window they hold by its number. Every other one whose spot is
@@ -9,10 +10,11 @@ use crate::{
     files::{pretty, start_of},
     launcher::descends,
     render::{Contents, Leaf, backing, hands as draw, leaf_edge, surface::Flat},
-    windows::Spot,
+    windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
     bag::{ARRIVAL, Corner, RAISED, REST, STICKING_OUT, TIPS, WIDE},
+    cabinet::FOLDER,
     hands::Item,
     room::Quad,
 };
@@ -40,12 +42,14 @@ const HIDDEN: f32 = -TIPS - 6.0;
 
 pub struct Luggage {
     /// In the order they became yours.
-    order: Vec<Id>,
-    /// The one you had to do with last.
+    order: Vec<Item>,
+    /// The window you had to do with last.
     latest: Option<Id>,
+    /// The same, if it may be a file.
+    newest: Option<Item>,
     /// Those that fall into the bag, and for how many seconds. Less than
     /// nothing if they have yet to start.
-    falling: Vec<(Id, f32)>,
+    falling: Vec<(Item, f32)>,
     /// How far up the corner of the bag is.
     level: f32,
     /// How many windows the last news was about, and until when it stands.
@@ -60,6 +64,7 @@ impl Default for Luggage {
         Luggage {
             order: Vec::new(),
             latest: None,
+            newest: None,
             falling: Vec::new(),
             level: HIDDEN,
             news: None,
@@ -123,9 +128,61 @@ impl App {
         let windows =
             windows.filter(|w| w.spot == Spot::Carried && (w.seen || self.has_card(w.id)));
         let mut all: Vec<Id> = windows.map(|w| w.id).chain(self.carried_cards()).collect();
-        let order = &self.luggage.order;
-        all.sort_by_key(|id| order.iter().position(|o| o == id).unwrap_or(usize::MAX));
+        all.sort_by_key(|id| self.since(Item::Window(*id)));
         all
+    }
+
+    /// Which one of all it was to become yours.
+    fn since(&self, item: Item) -> usize {
+        let mut order = self.luggage.order.iter();
+        order.position(|o| *o == item).unwrap_or(usize::MAX)
+    }
+
+    /// The windows and files you have with you, in the order of the wheel.
+    pub fn belongings(&self) -> Vec<Item> {
+        let windows = self.luggage().into_iter().map(Item::Window);
+        let files = self.parcels.ids().map(Item::File);
+        let mut all: Vec<Item> = windows.chain(files).collect();
+        all.sort_by_key(|item| self.since(*item));
+        all
+    }
+
+    /// Those that are in your bag.
+    fn packed(&self) -> Vec<Item> {
+        let held = self.hands.held();
+        let mut all = self.belongings();
+        all.retain(|item| *item != held);
+        all
+    }
+
+    /// Of those, the one you had to do with last.
+    pub fn newest(&self) -> Option<Item> {
+        let packed = self.packed();
+        let newest = self.luggage.newest.filter(|item| packed.contains(item));
+        newest.or(packed.last().copied())
+    }
+
+    /// The shape of something you carry.
+    pub fn shape(&self, item: Item) -> Vec2 {
+        match item {
+            Item::Window(id) => self.shape_of(id),
+            Item::File(_) => FOLDER,
+            _ => Vec2::ONE,
+        }
+    }
+
+    /// A file is yours from now on, and falls into your bag.
+    pub fn pack(&mut self, item: Item) {
+        self.luggage.order.push(item);
+        self.luggage.newest = Some(item);
+        self.fall_in(item);
+    }
+
+    /// See it fall, after what falls already.
+    fn fall_in(&mut self, item: Item) {
+        let last = self.luggage.falling.iter().map(|(_, time)| *time);
+        let start = last.fold(APART, f32::min) - APART;
+        self.luggage.falling.push((item, start.min(0.0)));
     }
 
     /// What you hold, be it a window or a card that is to become one.
@@ -158,12 +215,14 @@ impl App {
 
     pub fn touched(&mut self, id: Id) {
         self.luggage.latest = Some(id);
+        self.luggage.newest = Some(Item::Window(id));
     }
 
     /// You have this window with you from now on.
     pub fn carry(&mut self, id: Id) {
-        self.luggage.order.retain(|other| *other != id);
-        self.luggage.order.push(id);
+        let item = Item::Window(id);
+        self.luggage.order.retain(|other| *other != item);
+        self.luggage.order.push(item);
         self.touched(id);
         if let Some(window) = self.window_mut(id) {
             window.spot = Spot::Carried;
@@ -179,7 +238,12 @@ impl App {
     /// You do not carry this window any more. If you held it, the next thing
     /// comes up from below.
     pub fn lose_window(&mut self, id: Id) {
-        if self.hands.lose_window(id) {
+        self.lose(Item::Window(id));
+    }
+
+    /// The same for a file.
+    pub fn lose(&mut self, item: Item) {
+        if self.hands.lose(item) {
             self.arms.lower(true, f32::INFINITY);
         }
     }
@@ -187,19 +251,18 @@ impl App {
     /// A window can stop being yours without closing, as when its app makes it
     /// another's dialog.
     pub fn check_luggage(&mut self) {
-        let have = self.luggage();
+        let have = self.belongings();
         for item in [self.hands.held(), self.hands.shown()] {
-            if let Item::Window(id) = item
-                && !have.contains(&id)
-            {
-                self.lose_window(id);
+            if matches!(item, Item::Window(_) | Item::File(_)) && !have.contains(&item) {
+                self.lose(item);
             }
         }
-        self.luggage.falling.retain(|(id, _)| have.contains(id));
+        self.luggage.falling.retain(|(item, _)| have.contains(item));
         self.empty_bag(&have);
-        let carried = |id: &Id| {
-            let window = self.windows.iter().find(|w| w.id == *id);
-            have.contains(id) || window.is_some_and(|w| w.spot == Spot::Carried)
+        let carried = |item: &Item| {
+            let own = |w: &&AppWindow| Item::Window(w.id) == *item;
+            let window = self.windows.iter().find(own);
+            have.contains(item) || window.is_some_and(|w| w.spot == Spot::Carried)
         };
         self.luggage.order.retain(carried);
     }
@@ -208,14 +271,18 @@ impl App {
     pub fn renumber(&mut self, from: Id, to: Id) {
         self.hands.renumber(from, to);
         let luggage = &mut self.luggage;
-        luggage.order.retain(|id| *id != to);
-        luggage.falling.retain(|(id, _)| *id != to);
-        let falling = luggage.falling.iter_mut().map(|(id, _)| id);
+        let (old, new) = (Item::Window(from), Item::Window(to));
+        luggage.order.retain(|item| *item != new);
+        luggage.falling.retain(|(item, _)| *item != new);
+        let falling = luggage.falling.iter_mut().map(|(item, _)| item);
         let all = luggage.order.iter_mut().chain(falling);
-        for id in all.chain(luggage.latest.as_mut()) {
-            if *id == from {
-                *id = to;
+        for item in all.chain(luggage.newest.as_mut()) {
+            if *item == old {
+                *item = new;
             }
+        }
+        if luggage.latest == Some(from) {
+            luggage.latest = Some(to);
         }
         self.renumber_in_bag(from, to);
     }
@@ -299,7 +366,9 @@ impl App {
     }
 
     fn hand_over(&mut self, id: Id) {
-        self.luggage.falling.retain(|(falling, _)| *falling != id);
+        self.luggage
+            .falling
+            .retain(|(falling, _)| *falling != Item::Window(id));
         self.carry(id);
         self.take(Item::Window(id));
     }
@@ -316,11 +385,9 @@ impl App {
             return;
         }
         if self.focus.on() == Some(&Subject::Bag) {
-            return self.drop_in(id);
+            return self.drop_in(Item::Window(id));
         }
-        let last = self.luggage.falling.iter().map(|(_, time)| *time);
-        let start = last.fold(APART, f32::min) - APART;
-        self.luggage.falling.push((id, start.min(0.0)));
+        self.fall_in(Item::Window(id));
 
         let now = Instant::now();
         let before = self.luggage.news.filter(|(_, until)| *until > now);
@@ -359,7 +426,7 @@ impl App {
         if self.luggage.falling.iter().any(|(_, time)| *time < SINKS) {
             return RAISED;
         }
-        if self.bagged().is_empty() || self.ending() {
+        if self.packed().is_empty() || self.ending() {
             return HIDDEN;
         }
         match self.focus.on() {
@@ -408,12 +475,12 @@ impl App {
     }
 
     /// Those that stick out of the bag, the newest last.
-    fn sticking_out(&self) -> Vec<Id> {
-        let mut all = self.bagged();
+    fn sticking_out(&self) -> Vec<Item> {
+        let mut all = self.packed();
         let falling = &self.luggage.falling;
         // Until it is in there.
-        all.retain(|id| {
-            let time = falling.iter().find(|(falling, _)| falling == id);
+        all.retain(|item| {
+            let time = falling.iter().find(|(falling, _)| falling == item);
             time.is_none_or(|(_, time)| self.corner().falling(*time, Vec2::ONE).is_none())
         });
         all.split_off(all.len().saturating_sub(STICKING_OUT))
@@ -424,12 +491,16 @@ impl App {
         if self.bag.is_some() {
             return self.lying_quad(id);
         }
-        let falling = self.luggage.falling.iter().find(|(f, _)| *f == id);
+        let falling = self
+            .luggage
+            .falling
+            .iter()
+            .find(|(f, _)| *f == Item::Window(id));
         if let Some(quad) = falling.and_then(|(_, time)| self.corner().falling(*time, shape)) {
             return Some(quad);
         }
         let out = self.sticking_out();
-        let index = out.iter().position(|other| *other == id);
+        let index = out.iter().position(|other| *other == Item::Window(id));
         // It hops out of the bag even if that is out of sight.
         Some(
             self.corner()
@@ -444,19 +515,27 @@ impl App {
         let corner = self.corner();
         draw::corner(&mut contents.props, &corner);
         let out = self.sticking_out();
-        for (index, id) in out.iter().enumerate() {
-            let quad = corner.sticking(index, out.len(), self.shape_of(*id));
-            self.show_carried(contents, *id, quad);
+        for (index, item) in out.iter().enumerate() {
+            let quad = corner.sticking(index, out.len(), self.shape(*item));
+            self.show_carried(contents, *item, quad);
         }
-        for (id, time) in &self.luggage.falling {
-            if let Some(quad) = corner.falling(*time, self.shape_of(*id)) {
-                self.show_carried(contents, *id, quad);
+        for (item, time) in &self.luggage.falling {
+            if let Some(quad) = corner.falling(*time, self.shape(*item)) {
+                self.show_carried(contents, *item, quad);
             }
         }
     }
 
-    /// Draw a window you carry, or the card in its place.
-    pub fn show_carried(&self, contents: &mut Contents, id: Id, quad: Quad) {
+    /// Draw a window you carry, or the card in its place, or a file.
+    pub fn show_carried(&self, contents: &mut Contents, item: Item, quad: Quad) {
+        let id = match item {
+            Item::Window(id) => id,
+            Item::File(id) => {
+                let face = self.file_face(id);
+                return contents.faces.extend(face.map(|face| (quad, face)));
+            }
+            _ => return,
+        };
         if let Some(face) = self.face_of(id) {
             backing(&mut contents.props, &quad, leaf_edge(&quad));
             contents.faces.push((quad, face));

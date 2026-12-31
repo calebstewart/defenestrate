@@ -1,0 +1,662 @@
+//! The files you have with you: out of a cabinet, into your bag, and on to
+//! another cabinet, the copier or the trash can. What that does on disk is in
+//! `disk.rs`; until you drop a file nothing happens there.
+
+use crate::{
+    app::{Aimed, App, Subject},
+    disk::{Control, Job, Original, Trouble, Worker},
+    files::pretty,
+    properties::{Properties, properties},
+    render::{Contents, folder, rolodex::Face},
+};
+use defenestrate_world::{
+    aim::onto,
+    cabinet::{FOLDER, REACH, TOP_DRAWER, spread},
+    hands::{Item, between},
+    machines::{Goal, READY, SWEEP, Toss, drawer},
+    room::{File, Look, Quad},
+};
+use glam::{Vec3, vec2};
+use rustix::fs::{Access, access};
+use smithay::reexports::calloop::{LoopHandle, channel};
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// Seconds for a folder to come out of the drawer and open.
+const OPENING: f32 = 0.22;
+/// After this long, something under way makes room in your hands for the next.
+const SLOW: Duration = Duration::from_millis(300);
+
+/// A file you have with you, or are to have a copy of.
+struct Parcel {
+    id: u32,
+    original: Original,
+    name: String,
+    look: Look,
+    copy: bool,
+    work: Option<Work>,
+}
+
+/// It is being moved, copied or trashed.
+struct Work {
+    job: Job,
+    control: Arc<Control>,
+    since: Instant,
+}
+
+impl Parcel {
+    /// The directory it is from.
+    fn from(&self) -> &Path {
+        self.original.path.parent().unwrap_or(Path::new("/"))
+    }
+
+    fn face(&self) -> Face {
+        let share = self.work.as_ref().map(|work| work.control.share());
+        Face::Folder {
+            name: self.name.clone(),
+            from: pretty(self.from()),
+            look: self.look,
+            copy: self.copy,
+            percent: share.map(|share| (share * 100.0) as u8),
+        }
+    }
+}
+
+/// The folder that lies open in front of you, while you are at the drawer.
+struct Open {
+    file: File,
+    original: Original,
+    properties: Properties,
+    /// Where it stood in the drawer.
+    card: Quad,
+    time: f32,
+}
+
+pub struct Parcels {
+    all: Vec<Parcel>,
+    next: u32,
+    open: Option<Open>,
+    worker: Worker,
+    /// Folders on their way out of your hands.
+    tosses: Vec<(Toss, Face)>,
+    /// Seconds since something was dropped in the cabinet, while its drawer
+    /// moves, and since the copier's light set off.
+    dropped: Option<f32>,
+    sweep: Option<f32>,
+    /// What there is to tell once you are back in, and how much that is.
+    untold: Option<(String, usize)>,
+}
+
+type Outcome = Result<PathBuf, Trouble>;
+
+impl Parcels {
+    pub fn new(events: LoopHandle<'static, App>) -> anyhow::Result<Parcels> {
+        let (sender, results) = channel::channel::<(u32, Outcome)>();
+        events
+            .insert_source(results, |event, _, app| {
+                if let channel::Event::Msg((id, result)) = event {
+                    app.carried_out(id, result);
+                }
+            })
+            .map_err(|e| anyhow::anyhow!("event loop: {e}"))?;
+        let worker = Worker::new(move |id, result| {
+            // Nobody listens any more once we quit.
+            let _ = sender.send((id, result));
+        })?;
+        Ok(Parcels {
+            all: Vec::new(),
+            next: 0,
+            open: None,
+            worker,
+            tosses: Vec::new(),
+            dropped: None,
+            sweep: None,
+            untold: None,
+        })
+    }
+
+    fn get(&self, id: u32) -> Option<&Parcel> {
+        self.all.iter().find(|parcel| parcel.id == id)
+    }
+
+    fn get_mut(&mut self, id: u32) -> Option<&mut Parcel> {
+        self.all.iter_mut().find(|parcel| parcel.id == id)
+    }
+
+    pub fn has(&self, id: u32) -> bool {
+        self.get(id).is_some()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = u32> {
+        self.all.iter().map(|parcel| parcel.id)
+    }
+
+    /// The one that was taken from here, if you have it. A copy was not.
+    fn out(&self, path: &Path) -> Option<&Parcel> {
+        let mut all = self.all.iter();
+        all.find(|parcel| !parcel.copy && parcel.original.path == path)
+    }
+
+    pub fn is_out(&self, path: &Path) -> bool {
+        self.out(path).is_some()
+    }
+
+    /// Something is on its way, on disk.
+    fn busy(&self) -> Option<&Parcel> {
+        self.all.iter().find(|parcel| parcel.work.is_some())
+    }
+}
+
+/// An error in as few words as there are.
+pub fn plain(error: &io::Error) -> String {
+    let all = error.to_string();
+    let end = all.find(" (os error").unwrap_or(all.len());
+    all[..end].to_owned()
+}
+
+/// Why it did not happen, in words.
+fn explain(parcel: &Parcel, job: &Job, trouble: &Trouble) -> String {
+    let (name, from) = (&parcel.name, pretty(parcel.from()));
+    let to = match job {
+        Job::Move(dir) | Job::Copy(dir) => Some(dir),
+        Job::Trash => None,
+    };
+    let there = to.map_or("the trash".into(), |dir| pretty(dir));
+    match trouble {
+        Trouble::Taken => format!("There is a {name} in {there} already"),
+        Trouble::Gone => format!("{name} is no longer in {from}"),
+        Trouble::Replaced => {
+            format!("{name} is a different file now. Return it and take it out again")
+        }
+        Trouble::Changed => format!("{name} changed on the way. Try again"),
+        Trouble::NotCopyable => format!("{name} has nothing in it to copy"),
+        Trouble::Unsafe => format!("The disk of {there} cannot promise not to overwrite files"),
+        Trouble::NoTrash => format!("The disk {name} is on has no trash"),
+        Trouble::Stopped => format!("Stopped. {name} is still in {from}"),
+        Trouble::Kept => format!("{name} is in {there} now, but also still in {from}"),
+        Trouble::Io(error) => match (error.kind(), to) {
+            (io::ErrorKind::PermissionDenied, Some(dir))
+                if access(dir, Access::WRITE_OK).is_err() =>
+            {
+                format!("You may not put files in {there}")
+            }
+            (io::ErrorKind::PermissionDenied, _) if matches!(job, Job::Copy(_)) => {
+                format!("You may not read {name}")
+            }
+            (io::ErrorKind::PermissionDenied, _) => {
+                format!("You may not take {name} out of {from}")
+            }
+            (io::ErrorKind::ReadOnlyFilesystem, _) => {
+                format!("Nothing can be written there: {name} stays with you")
+            }
+            (io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded, _) => {
+                format!("There is no room left for {name} in {there}")
+            }
+            (io::ErrorKind::NotFound, Some(dir)) if !dir.exists() => format!("{there} is gone"),
+            _ => format!("{name} stays with you: {}", plain(error)),
+        },
+    }
+}
+
+/// At the drawer.
+impl App {
+    /// Take a folder out and open it. If you have its file already, that goes
+    /// back in instead.
+    pub fn open_folder(&mut self, index: usize) {
+        let Some(file) = self.room.files.get(index).cloned() else {
+            return;
+        };
+        if let Some(id) = self.parcels.out(&file.path).map(|parcel| parcel.id) {
+            return self.return_file(id);
+        }
+        let folders = self.room.folders(self.drawer);
+        let Some(folder) = folders.iter().find(|folder| folder.file == index) else {
+            return;
+        };
+        let original = match Original::look(&file.path) {
+            Ok(original) => original,
+            Err(error) => {
+                return self.notice(format!("{}: {}", file.name.display(), plain(&error)));
+            }
+        };
+        self.notice = None;
+        self.parcels.open = Some(Open {
+            properties: properties(&file),
+            card: folder.card.quad(),
+            file,
+            original,
+            time: 0.0,
+        });
+        self.stale = true;
+    }
+
+    pub fn close_folder(&mut self) {
+        self.parcels.open = None;
+        self.stale = true;
+    }
+
+    /// Whether a folder lies open in front of you.
+    pub fn reading(&self) -> bool {
+        self.parcels.open.is_some()
+    }
+
+    /// The file it is of, as long as that is in this room.
+    pub fn check_folder(&mut self) {
+        let here = |open: &Open| self.room.files.contains(&open.file);
+        let at_drawer = self.focus.on() == Some(&Subject::Cabinet);
+        if self
+            .parcels
+            .open
+            .as_ref()
+            .is_some_and(|open| !at_drawer || !here(open))
+        {
+            self.close_folder();
+        }
+    }
+
+    /// A click opens the file, or puts the folder back if it is beside that.
+    pub fn click_folder(&mut self) {
+        let way = self.camera.through(self.cursor, self.view_size());
+        let quad = spread(&self.camera, self.view_size());
+        let Some(open) = &self.parcels.open else {
+            return;
+        };
+        if onto(self.camera.at, way, &quad).is_some() {
+            let file = open.file.clone();
+            self.open_file(&file);
+        } else {
+            self.close_folder();
+        }
+    }
+
+    /// Put the file of the open folder in your bag.
+    pub fn pocket(&mut self) {
+        let Some(open) = self.parcels.open.take() else {
+            return;
+        };
+        self.stale = true;
+        let id = self.parcels.next;
+        self.parcels.next += 1;
+        let parcel = Parcel {
+            id,
+            original: open.original,
+            name: open.file.name.display().to_string(),
+            look: open.file.look,
+            copy: false,
+            work: None,
+        };
+        if let Err(trouble) = parcel.original.check() {
+            let text = match trouble {
+                Trouble::Replaced => format!("{} is a different file now", parcel.name),
+                _ => explain(&parcel, &Job::Trash, &trouble),
+            };
+            return self.notice(text);
+        }
+        self.notice(format!("{} is in your bag", parcel.name));
+        self.parcels.all.push(parcel);
+        self.pack(Item::File(id));
+    }
+}
+
+/// In your hands.
+impl App {
+    /// The file you hold.
+    pub fn file_in_hand(&self) -> Option<u32> {
+        match self.hands.held() {
+            Item::File(id) if self.parcels.has(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    pub fn file_name(&self, id: u32) -> Option<String> {
+        let parcel = self.parcels.get(id)?;
+        Some(if parcel.copy {
+            format!("Copy of {}", parcel.name)
+        } else {
+            parcel.name.clone()
+        })
+    }
+
+    pub fn file_face(&self, id: u32) -> Option<Face> {
+        self.parcels.get(id).map(Parcel::face)
+    }
+
+    /// Let go of a file: on disk nothing happens. One that is on its way stops
+    /// first, and stays with you.
+    pub fn return_file(&mut self, id: u32) {
+        let Some(parcel) = self.parcels.get(id) else {
+            return;
+        };
+        if let Some(work) = &parcel.work {
+            work.control.stop();
+            return self.notice(format!("Stopping {}", parcel.name));
+        }
+        let (name, from) = (&parcel.name, pretty(parcel.from()));
+        let text = if parcel.copy {
+            format!("Copy of {name} discarded")
+        } else if matches!(parcel.original.check(), Err(Trouble::Gone)) {
+            format!("{name} is no longer in {from}")
+        } else {
+            format!("{name} is back in {from}")
+        };
+        self.toss(id, Goal::Away, 0.0);
+        self.forget_file(id);
+        self.notice(text);
+    }
+
+    /// Something to do with the file you hold, at what you click.
+    pub fn use_file(&mut self, id: u32, at: &Aimed) {
+        let Some(parcel) = self.parcels.get(id) else {
+            return;
+        };
+        if parcel.work.is_some() {
+            return self.notice(format!("{} is still on its way", parcel.name));
+        }
+        let here = self.room.path.clone();
+        match at {
+            Aimed::Cabinet if parcel.copy => self.start(id, Job::Copy(here)),
+            Aimed::Cabinet if parcel.from() == here => self.return_file(id),
+            Aimed::Cabinet => self.start(id, Job::Move(here)),
+            Aimed::Trash if parcel.copy => {
+                let text = format!("Copy of {} discarded", parcel.name);
+                self.toss(id, self.trash_goal(), 0.0);
+                self.forget_file(id);
+                self.take_next_file();
+                self.notice(text);
+            }
+            Aimed::Trash => self.start(id, Job::Trash),
+            Aimed::Copier => self.xerox(id),
+            _ => {}
+        }
+    }
+
+    /// The original goes back, and you hold a copy. There is none on disk until
+    /// you drop it.
+    fn xerox(&mut self, id: u32) {
+        let Some(parcel) = self.parcels.get(id) else {
+            return;
+        };
+        let name = &parcel.name;
+        if parcel.copy {
+            return self.notice(format!("This is a copy of {name} already"));
+        }
+        if parcel.look == Look::Broken {
+            return self.notice(format!("{name} leads nowhere, so there is nothing to copy"));
+        }
+        if let Err(trouble) = parcel.original.check() {
+            let text = explain(parcel, &Job::Trash, &trouble);
+            return self.notice(text);
+        }
+        let text = format!(
+            "You have a copy. {name} is back in {}",
+            pretty(parcel.from())
+        );
+        self.toss(id, Goal::Away, SWEEP / 2.0);
+        self.parcels.sweep = Some(0.0);
+        if let Some(parcel) = self.parcels.get_mut(id) {
+            parcel.copy = true;
+        }
+        self.notice(text);
+    }
+
+    fn start(&mut self, id: u32, job: Job) {
+        let parcels = &mut self.parcels;
+        let Some(parcel) = parcels.all.iter_mut().find(|parcel| parcel.id == id) else {
+            return;
+        };
+        let control = (parcels.worker).start(id, parcel.original.clone(), job.clone());
+        parcel.work = Some(Work {
+            job,
+            control,
+            since: Instant::now(),
+        });
+        self.stale = true;
+    }
+
+    /// The worker is done with one, one way or the other.
+    fn carried_out(&mut self, id: u32, result: Outcome) {
+        self.stale = true;
+        let Some(parcel) = self.parcels.get_mut(id) else {
+            return;
+        };
+        let Some(Work { job, .. }) = parcel.work.take() else {
+            return;
+        };
+        let done = matches!(result, Ok(_) | Err(Trouble::Kept));
+        let text = match (&result, &job) {
+            (Err(trouble), _) => explain(parcel, &job, trouble),
+            (Ok(_), Job::Trash) => format!("{} is in the trash", parcel.name),
+            (Ok(to), Job::Move(dir) | Job::Copy(dir)) => {
+                let name: OsString = to.file_name().unwrap_or_default().into();
+                format!("{} is in {} now", name.display(), pretty(dir))
+            }
+        };
+        if done {
+            let held = self.file_in_hand() == Some(id);
+            match job {
+                Job::Trash => {
+                    self.toss(id, self.trash_goal(), 0.0);
+                }
+                Job::Move(dir) | Job::Copy(dir) if dir == self.room.path => {
+                    let front = self.room.cabinet_front();
+                    let mut into = front.centre + front.normal() * REACH * 0.55;
+                    into.y = TOP_DRAWER;
+                    if self.toss(id, Goal::Into(into), READY) {
+                        self.parcels.dropped = Some(0.0);
+                    }
+                }
+                Job::Move(_) | Job::Copy(_) => {}
+            }
+            self.forget_file(id);
+            if held {
+                self.take_next_file();
+            }
+        }
+        if self.outside() {
+            // It names your files, so not where anybody can see it.
+            let before = self.parcels.untold.take().map_or(0, |(_, count)| count);
+            self.parcels.untold = Some((text, before + 1));
+        } else {
+            self.notice(text);
+        }
+    }
+
+    /// What happened to your files while you were on the porch.
+    pub fn tell_files(&mut self) {
+        match self.parcels.untold.take() {
+            Some((text, 1)) => self.notice(text),
+            Some((text, count)) => {
+                self.notice(format!("{text}, and {} more were dealt with", count - 1));
+            }
+            None => {}
+        }
+    }
+
+    /// What keeps you from logging out, if a file does.
+    pub fn unfinished(&self) -> Option<String> {
+        let parcel = self.parcels.busy()?;
+        let to = match &parcel.work.as_ref()?.job {
+            Job::Move(dir) | Job::Copy(dir) => pretty(dir),
+            Job::Trash => "the trash".into(),
+        };
+        Some(format!("{} is still on its way to {to}", parcel.name))
+    }
+
+    /// You do not have this file with you any more.
+    fn forget_file(&mut self, id: u32) {
+        self.parcels.all.retain(|parcel| parcel.id != id);
+        self.lose(Item::File(id));
+        self.stale = true;
+    }
+
+    /// After one drop, the next file comes to your hands.
+    fn take_next_file(&mut self) {
+        if self.outside() || self.hands_full() {
+            return;
+        }
+        let idle = |item: &Item| match item {
+            Item::File(id) => self.parcels.get(*id).is_some_and(|p| p.work.is_none()),
+            _ => false,
+        };
+        if let Some(next) = self.belongings().into_iter().find(idle) {
+            self.take(next);
+        }
+    }
+
+    fn trash_goal(&self) -> Goal {
+        Goal::Into(self.room.trash().top() - Vec3::Y * 0.27)
+    }
+
+    /// See it go, if it was in your hands. The file itself is dealt with
+    /// elsewhere.
+    fn toss(&mut self, id: u32, goal: Goal, wait: f32) -> bool {
+        let seen = self.hands.shown() == Item::File(id) && !self.outside();
+        let Some(face) = self.file_face(id).filter(|_| seen) else {
+            return false;
+        };
+        let from = self.arms.hold(&self.camera, FOLDER);
+        let toss = Toss::new(from, goal, &self.camera, wait);
+        self.parcels.tosses.push((toss, face));
+        true
+    }
+
+    /// Another room has another cabinet.
+    pub fn leave_files(&mut self) {
+        self.parcels.open = None;
+        self.parcels.tosses.clear();
+        self.parcels.dropped = None;
+        self.parcels.sweep = None;
+    }
+
+    /// Move all of that on by `dt` seconds.
+    pub fn work_parcels(&mut self, dt: f32) {
+        self.check_folder();
+        let slow = |id| {
+            let work = self.parcels.get(id).and_then(|p| p.work.as_ref());
+            work.is_some_and(|work| work.since.elapsed() > SLOW)
+        };
+        if self.walking() && self.file_in_hand().is_some_and(slow) {
+            self.take_next_file();
+        }
+        let parcels = &mut self.parcels;
+        if let Some(open) = &mut parcels.open {
+            open.time += dt;
+        }
+        parcels.tosses.retain_mut(|(toss, _)| toss.advance(dt));
+        if let Some(time) = &mut parcels.dropped {
+            *time += dt;
+        }
+        parcels.dropped.take_if(|time| drawer(*time).is_none());
+        if let Some(time) = &mut parcels.sweep {
+            *time += dt;
+        }
+        parcels.sweep.take_if(|time| *time > SWEEP);
+    }
+
+    /// Whether any of it moves, or fills up.
+    pub fn handling_files(&self) -> bool {
+        let parcels = &self.parcels;
+        parcels
+            .open
+            .as_ref()
+            .is_some_and(|open| open.time < OPENING)
+            || !parcels.tosses.is_empty()
+            || parcels.dropped.is_some()
+            || parcels.sweep.is_some()
+            || parcels.busy().is_some()
+    }
+
+    /// What a click would do with the file you hold.
+    pub fn file_hint(&self, aimed: &Option<Aimed>) -> Option<String> {
+        let here = &self.room.path;
+        let Some(parcel) = self.file_in_hand().and_then(|id| self.parcels.get(id)) else {
+            return match aimed {
+                Some(Aimed::Trash) => Some("Trash can: bring a file to throw it away".into()),
+                Some(Aimed::Copier) => Some("Copier: bring a file to copy it".into()),
+                _ => None,
+            };
+        };
+        let name = &parcel.name;
+        if let Some(work) = &parcel.work {
+            let doing = match &work.job {
+                Job::Move(dir) => format!("Moving {name} to {}", pretty(dir)),
+                Job::Copy(dir) => format!("Copying {name} to {}", pretty(dir)),
+                Job::Trash => return None,
+            };
+            // What is over at once needs no words.
+            return (work.since.elapsed() > SLOW).then(|| format!("{doing}. Right-click to stop"));
+        }
+        Some(match aimed {
+            Some(Aimed::Cabinet) if parcel.copy => format!("Click to copy {name} here"),
+            Some(Aimed::Cabinet) if parcel.from() == here => format!("Click to return {name}"),
+            Some(Aimed::Cabinet) => format!("Click to move {name} here"),
+            Some(Aimed::Trash) if parcel.copy => format!("Click to discard the copy of {name}"),
+            Some(Aimed::Trash) => format!("Click to put {name} in the trash"),
+            Some(Aimed::Copier) if !parcel.copy => format!("Click to copy {name}"),
+            _ => return None,
+        })
+    }
+
+    /// What you can do with the open folder.
+    pub fn folder_hint(&self) -> Option<String> {
+        let file = &self.parcels.open.as_ref()?.file;
+        let name = file.name.display();
+        Some(if file.look == Look::Broken {
+            format!("{name} leads nowhere. Right-click to put it in your bag")
+        } else {
+            format!("Click to open {name}, right-click to put it in your bag")
+        })
+    }
+
+    /// How far out the drawer is, for something to be dropped in.
+    pub fn drawer_out(&self) -> Option<f32> {
+        self.parcels.dropped.and_then(drawer)
+    }
+
+    pub fn parcel_contents(&self, contents: &mut Contents) {
+        if let Item::File(id) = self.hands.shown()
+            && !self.arms.away()
+            && let Some(face) = self.file_face(id)
+        {
+            let quad = self.arms.hold(&self.camera, FOLDER);
+            contents.faces.push((quad, face));
+        }
+        for (toss, face) in &self.parcels.tosses {
+            if toss.flying() {
+                contents.faces.push((toss.quad(), face.clone()));
+            }
+        }
+        if let Some(time) = self.parcels.sweep {
+            folder::copier_light(&mut contents.props, &self.room.copier(), time / SWEEP);
+        }
+        if let Some(open) = &self.parcels.open {
+            let quad = spread(&self.camera, self.view_size());
+            let quad = between(&open.card, &quad, (open.time / OPENING).min(1.0));
+            let face = Face::Spread {
+                name: open.file.name.display().to_string(),
+                look: open.file.look,
+                properties: open.properties.clone(),
+            };
+            contents.faces.push((quad, face));
+        }
+    }
+
+    /// The outline around the trash can or the copier.
+    pub fn machine_mark(&self, aimed: &Option<Aimed>) -> Option<defenestrate_world::room::Place> {
+        let machine = match aimed {
+            Some(Aimed::Trash) => self.room.trash(),
+            Some(Aimed::Copier) => self.room.copier(),
+            _ => return None,
+        };
+        // Close to it, so that it fits from the side too, and clear of the floor.
+        let mut place = machine.front().raised(-0.03);
+        place.size -= vec2(0.02, 0.1);
+        place.centre.y += 0.04;
+        Some(place)
+    }
+}

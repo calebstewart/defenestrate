@@ -189,6 +189,7 @@ impl App {
             keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
             self.point();
         }
+        self.tell_files();
         if let Some(saying) = saying {
             self.notice(saying);
         }
@@ -279,6 +280,7 @@ impl App {
 
     /// Move the porch, or the light it leaves in your eyes, on by `dt` seconds.
     pub fn wait_outside(&mut self, dt: f32) {
+        let unfinished = self.unfinished();
         let porch = &mut self.porch;
         porch.dark = (porch.dark - dt / FADE).max(0.0);
         porch.dazzle = (porch.dazzle - dt / DAZZLE).max(0.0);
@@ -330,6 +332,16 @@ impl App {
             Some(Stage::Packing { asked }) => {
                 let late = asked.elapsed() > PATIENCE;
                 match self.windows.first().map(|w| w.id) {
+                    None if let Some(saying) = &unfinished => {
+                        // A file is no different from unsaved work.
+                        if late {
+                            self.porch.stage = Some(Stage::Returning {
+                                time: 0.0,
+                                key: None,
+                                saying: Some(saying.clone()),
+                            });
+                        }
+                    }
                     None => porch.stage = Some(Stage::Gone { time: 0.0 }),
                     Some(id) if late => self.stay_for(id),
                     Some(_) => {}

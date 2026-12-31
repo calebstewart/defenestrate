@@ -18,8 +18,9 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, what you hold and the bag it comes from, the Rolodex and which
-applications are installed, and carrying and throwing windows. It knows nothing about Wayland or the GPU, and has no code that changes
-files.
+applications are installed, carrying and throwing windows, and where the trash can
+and the copier stand. It knows nothing about Wayland or the GPU, and has no code
+that changes files.
 
 `crates/defenestrate` is the program:
 
@@ -28,6 +29,10 @@ files.
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `hands.rs`: switching what you hold, using it, and looking into the bag
 - `luggage.rs`: the windows you have with you, and new ones dropping into the bag
+- `parcels.rs`: the files you have with you, the open folder, the trash can and
+  the copier
+- `disk.rs`: moving, copying and trashing, the only code that changes files
+- `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `gun.rs`: the portal gun, and its portal
@@ -133,6 +138,29 @@ the car in the old one, and the door out in the new one (`world/src/lift.rs`).
 
 Apps in other rooms keep running but are not asked to draw.
 
+## Changing files
+
+`disk.rs` knows nothing of the world, so that its tests can go through everything
+that may go wrong. It checks nothing first that could change afterwards:
+
+- **The right file.** A file you took is known by its device, inode and time of
+  birth. After a rename we look at what arrived, and put it back if it is another
+  file.
+- **Not overwriting** is up to the kernel: `renameat2` with `RENAME_NOREPLACE`,
+  or else a hard link, which also fails if the name is taken. A disk that can do
+  neither is refused.
+- **Copies** are written to a file without a name (`O_TMPFILE`), which gets one
+  when it is complete. If we stop or crash before that, nothing is left. Disks
+  without such files get a hidden `.part` file, which a crash can leave behind.
+- **A move to another disk** is a copy with everything that belongs to it, synced.
+  The original goes only after that, and only if it did not change meanwhile.
+- **The trash** follows the freedesktop.org specification, also on other disks.
+  A disk that cannot have one is refused.
+
+One thread does all this in turn, and reports to the event loop. Quitting stops
+it between two chunks and waits for that. Nothing new starts while you are locked
+out. What was under way finishes, and you hear of it once you are back in.
+
 ## New windows
 
 A new window gets the spot `Carried`, which means that you have it with you. The
@@ -187,7 +215,8 @@ moves the camera (`world/src/jump.rs`).
 2. A room to walk in: done
 3. A terminal to type in: done
 4. Files: done. Doors and portals that lead somewhere, signs, an openable
-   cabinet, and rooms that follow changes on disk.
+   cabinet, rooms that follow changes on disk, and moving, copying and trashing
+   by hand.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
    shutting down and locking, of which the last three only pretend. A bag with

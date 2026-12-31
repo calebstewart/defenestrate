@@ -10,6 +10,7 @@ use crate::{
     lift::Holding,
     lock::Porch,
     luggage::Luggage,
+    parcels::Parcels,
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
         gun::End,
@@ -28,7 +29,7 @@ use anyhow::Result;
 use defenestrate_world::{
     aim::{Hit, aim, along, onto},
     board::Board,
-    cabinet::Folder,
+    cabinet::{Folder, REACH},
     camera::{Camera, RUN},
     carry::{Arms, Flight},
     focus::Focus,
@@ -91,6 +92,9 @@ pub enum Aimed {
     /// The portal you opened yourself.
     Gate,
     Bed,
+    /// The two beside the cabinet that do something with a file.
+    Trash,
+    Copier,
 }
 
 /// Signs farther off than this are left out: too small to read anyway.
@@ -147,6 +151,7 @@ pub struct App {
     pub tablet: Tablet,
     pub launcher: Launcher,
     pub luggage: Luggage,
+    pub parcels: Parcels,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -265,6 +270,13 @@ impl App {
             found.extend(hit.map(|hit| (hit.distance, Aimed::Button)));
             let hit = aim(&self.camera, [self.room.cabinet_front()]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Cabinet)));
+            for (machine, aimed) in [
+                (self.room.trash(), Aimed::Trash),
+                (self.room.copier(), Aimed::Copier),
+            ] {
+                let hit = machine.hit(at, way);
+                found.extend(hit.map(|distance| (distance, aimed)));
+            }
             let window = self.aimed_window();
             found.extend(window.map(|(id, hit)| (hit.distance, Aimed::Window(id, hit))));
             let bed = self.room.home.as_ref().map(|home| home.bed());
@@ -337,6 +349,7 @@ impl App {
             || self.raising()
             || self.launching()
             || self.unpacking()
+            || self.handling_files()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -390,6 +403,7 @@ impl App {
         self.work_tablet(dt);
         self.work_launcher(dt);
         self.work_luggage(dt);
+        self.work_parcels(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -509,7 +523,13 @@ impl App {
         self.tablet_contents(&mut contents);
         self.launcher_contents(&mut contents, &aimed);
         self.luggage_contents(&mut contents);
+        self.parcel_contents(&mut contents);
         self.bag_contents(&mut contents);
+        if let Some(open) = self.drawer_out()
+            && self.focus.on() != Some(&Subject::Cabinet)
+        {
+            self.fill_drawer(&mut contents, open);
+        }
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -556,6 +576,8 @@ impl App {
             }
             _ => {}
         }
+        let machine = self.machine_mark(&aimed);
+        contents.marks.extend(machine.map(|m| (m, Mark::Aimed)));
 
         let leaving = match &aimed {
             Some(Aimed::Key) => Some("Click to lock"),
@@ -576,6 +598,7 @@ impl App {
             caption = caption.or(hint.map(str::to_owned));
         } else {
             caption = self.shutdown_hint(&aimed, caption);
+            caption = caption.or_else(|| self.file_hint(&aimed));
         }
         caption = caption.or(leaving.map(str::to_owned));
         if let Some(window) = self.focused() {
@@ -584,9 +607,17 @@ impl App {
             contents.pointer = Some(vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * size);
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             contents.pointer = Some(self.cursor * size);
-            let picked = self.fill_drawer(&mut contents);
+            let picked = self.fill_drawer(&mut contents, 1.0);
             let count = self.room.files.len();
+            let hint = self.folder_hint();
             caption = Some(match picked {
+                _ if hint.is_some() => hint.unwrap_or_default(),
+                // It says what became of the last one.
+                None if caption.is_some() => caption.unwrap_or_default(),
+                Some(file) if self.parcels.is_out(&self.room.files[file].path) => {
+                    let name = self.room.files[file].name.display();
+                    format!("You have {name}. Click to return it")
+                }
                 Some(file) => self.room.files[file].name.display().to_string(),
                 None if count == 1 => "1 file".into(),
                 None => format!("{count} files"),
@@ -705,25 +736,46 @@ impl App {
         ways.chain(front).chain(gate).chain(down).collect()
     }
 
-    /// Put the open drawer in the picture. Returns the folder pointed at.
-    fn fill_drawer(&self, contents: &mut Contents) -> Option<usize> {
-        let folders = self.room.folders(self.drawer);
-        let picked = self.picked(&folders);
-        cozy::open_drawer(&mut contents.props, &self.room, &folders, picked);
+    /// Put the top drawer in the picture, `open` from 0 to 1. Returns the folder
+    /// pointed at.
+    fn fill_drawer(&self, contents: &mut Contents, open: f32) -> Option<usize> {
+        let mut folders = self.room.folders(self.drawer);
+        let browsing = self.focus.on() == Some(&Subject::Cabinet) && !self.reading();
+        let picked = self.picked(&folders).filter(|_| browsing);
+        let front = self.room.cabinet_front();
+        folders.retain_mut(|folder| {
+            for place in [&mut folder.card, &mut folder.tab] {
+                *place = place.raised(REACH * (open - 1.0));
+            }
+            // The rest is still in the cabinet.
+            (folder.card.centre - front.centre).dot(front.normal()) > 0.035
+        });
+        let is_out = |file: usize| self.parcels.is_out(&self.room.files[file].path);
+        let (props, reach) = (&mut contents.props, REACH * open);
+        cozy::open_drawer(props, &self.room, &folders, picked, reach, is_out);
         for folder in &folders {
             let file = &self.room.files[folder.file];
             let (_, paper) = cozy::folder_colours(file.look);
             let mut tab = folder.tab.raised(0.003);
             tab.centre.y += cozy::lifted(picked == Some(folder.file));
             let width = (tab.size.x * TAB_DENSITY) as u16;
-            let text = Text::line(file.name.display().to_string(), 30, width);
-            let mut sign = Sign::hung(text, &tab, TAB_DENSITY);
-            sign.paper = if picked == Some(folder.file) {
+            let mut name = file.name.display().to_string();
+            let mut high = 30;
+            if is_out(folder.file) {
+                name = format!("OUT {name}");
+                high = 21;
+            }
+            let mut sign = Sign::hung(Text::line(name, high, width), &tab, TAB_DENSITY);
+            sign.paper = if is_out(folder.file) {
+                sign.ink = cozy::CREAM;
+                let picked = picked == Some(folder.file);
+                cozy::OUT.lit(if picked { 1.25 } else { 1.0 })
+            } else if picked == Some(folder.file) {
                 cozy::WHITE
             } else {
                 paper
             };
-            if file.look == Look::Broken {
+            if file.look == Look::Broken && !is_out(folder.file) {
                 sign.ink = cozy::FADED;
                 // Struck through.
                 let line = tab.raised(0.002);

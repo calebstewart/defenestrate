@@ -141,7 +141,11 @@ fn blocked(room: &Room, at: Vec2) -> bool {
     let cabinet = vec2(CABINET.x, CABINET.z) / 2.0 + BODY;
     let home = room.home.as_ref();
     let open = room.floor.holds(at, Vec2::splat(BODY)) || home.is_some_and(|h| h.open(at));
-    !open || from_cabinet.cmplt(cabinet).all() || home.is_some_and(|h| h.furnished(at))
+    let mut machines = room.machines().into_iter();
+    !open
+        || from_cabinet.cmplt(cabinet).all()
+        || machines.any(|machine| machine.blocks(at))
+        || home.is_some_and(|h| h.furnished(at))
 }
 
 #[cfg(test)]

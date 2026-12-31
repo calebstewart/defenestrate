@@ -189,7 +189,7 @@ pub struct Stop {
     pub look: Look,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Look {
     Plain,
     Link,

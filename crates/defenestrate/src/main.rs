@@ -2,6 +2,7 @@
 
 mod app;
 mod backend;
+mod disk;
 mod files;
 mod gun;
 mod hands;
@@ -11,6 +12,8 @@ mod launcher;
 mod lift;
 mod lock;
 mod luggage;
+mod parcels;
+mod properties;
 mod render;
 mod shutdown;
 mod tablet;
@@ -47,6 +50,10 @@ use std::{
 ///
 /// Walk with WASD, run with Shift, and look with the mouse. Walk into a door
 /// or portal, or click it, to go through. Click the cabinet for the files.
+///
+/// Right-click an open folder to take its file with you. Click another room's
+/// cabinet to move it there, the trash can to throw it away, or the copier to
+/// hold a copy instead. Right-click returns it.
 ///
 /// Click a window to type in it, or Shift+click to type from where you stand.
 /// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
@@ -238,6 +245,7 @@ fn start(
     let gl = renderer.with_context(Arc::clone)?;
     let scene = render::Scene::new(&gl)?;
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
+    let parcels = parcels::Parcels::new(events.handle())?;
     let room = setup.room;
 
     let mut app = App {
@@ -273,6 +281,7 @@ fn start(
         tablet: tablet::Tablet::default(),
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
+        parcels,
         flights: Vec::new(),
         gate: None,
         bolt: None,

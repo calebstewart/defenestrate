@@ -3,13 +3,14 @@
 
 use super::{
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
+    folder,
     mesh::{Colour, Mesh, rgb},
     text::{Bitmap, Text, Writer},
 };
 use defenestrate_world::{
     apps,
     rolodex::{CARD, FOOT, Pose, Rolodex, front},
-    room::Quad,
+    room::{Look, Quad},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
 use resvg::{
@@ -75,6 +76,21 @@ pub enum Face {
         right: String,
         typed: bool,
     },
+    /// A folder that is out of its drawer.
+    Folder {
+        name: String,
+        from: String,
+        look: Look,
+        copy: bool,
+        /// How far it is on its way, if it is.
+        percent: Option<u8>,
+    },
+    /// An open one.
+    Spread {
+        name: String,
+        look: Look,
+        properties: Vec<(String, String)>,
+    },
 }
 
 impl Face {
@@ -92,8 +108,8 @@ pub struct Painter {
     icons: HashMap<String, Option<Pixmap>>,
 }
 
-struct Canvas {
-    pixels: Pixmap,
+pub(super) struct Canvas {
+    pub pixels: Pixmap,
 }
 
 fn paint(colour: Colour) -> Paint<'static> {
@@ -105,7 +121,9 @@ fn paint(colour: Colour) -> Paint<'static> {
 }
 
 impl Canvas {
-    fn new(size: Vec2) -> Canvas {
+    pub const DENSITY: f32 = DENSITY;
+
+    pub fn new(size: Vec2) -> Canvas {
         let pixels = (size * DENSITY).round().max(Vec2::ONE);
         let pixels = Pixmap::new(pixels.x as u32, pixels.y as u32);
         Canvas {
@@ -117,14 +135,14 @@ impl Canvas {
         Transform::from_scale(DENSITY, DENSITY)
     }
 
-    fn rect(&mut self, at: Vec2, size: Vec2, colour: Colour) {
+    pub fn rect(&mut self, at: Vec2, size: Vec2, colour: Colour) {
         if let Some(rect) = Rect::from_xywh(at.x, at.y, size.x, size.y) {
             self.pixels
                 .fill_rect(rect, &paint(colour), Canvas::scale(), None);
         }
     }
 
-    fn round(&mut self, at: Vec2, size: Vec2, radius: f32, colour: Colour) {
+    pub fn round(&mut self, at: Vec2, size: Vec2, radius: f32, colour: Colour) {
         let (to, r) = (at + size, radius);
         let mut path = PathBuilder::new();
         path.move_to(at.x + r, at.y);
@@ -146,7 +164,7 @@ impl Canvas {
 
     /// Lettering that is `before` its own width to the left of `at`, and
     /// centred on it vertically. Returns how wide it is.
-    fn write(&mut self, bitmap: &Bitmap, at: Vec2, before: f32, ink: Colour, marker: Colour) {
+    pub fn write(&mut self, bitmap: &Bitmap, at: Vec2, before: f32, ink: Colour, marker: Colour) {
         let size = vec2(bitmap.width as f32, bitmap.height as f32);
         let from = at * DENSITY - size * vec2(before, 0.5);
         let (left, top) = (from.x.round() as i32, from.y.round() as i32);
@@ -177,7 +195,13 @@ impl Canvas {
 }
 
 /// One line as large as it can be, up to `high`, without getting too wide.
-fn letters(writer: &mut Writer, line: &str, high: f32, width: f32, mark: Mark) -> Bitmap {
+pub(super) fn letters(
+    writer: &mut Writer,
+    line: &str,
+    high: f32,
+    width: f32,
+    mark: Mark,
+) -> Bitmap {
     let max = (width * DENSITY).max(1.0) as u16;
     let mut write = |size: f32, max| {
         writer.write(&Text {
@@ -194,7 +218,7 @@ fn letters(writer: &mut Writer, line: &str, high: f32, width: f32, mark: Mark) -
     write(high * (fits * 0.98).max(0.5), max)
 }
 
-type Mark = Option<(usize, usize)>;
+pub(super) type Mark = Option<(usize, usize)>;
 
 /// Paper left at the start of a line this high.
 fn indent(high: f32) -> f32 {
@@ -244,6 +268,18 @@ impl Painter {
                 label.write(&line, vec2(size.x - 4.0, 32.0), 1.0, DIM, INK);
                 label.pixels
             }
+            Face::Folder {
+                name,
+                from,
+                look,
+                copy,
+                percent,
+            } => folder::shut(writer, (name, from), *look, *copy, *percent),
+            Face::Spread {
+                name,
+                look,
+                properties,
+            } => folder::spread(writer, name, *look, properties),
         }
     }
 

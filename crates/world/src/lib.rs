@@ -18,6 +18,7 @@ pub mod hands;
 pub mod home;
 pub mod jump;
 pub mod lift;
+pub mod machines;
 pub mod porch;
 pub mod rolodex;
 pub mod room;

@@ -1,0 +1,1165 @@
+//! Moving, copying and trashing files. **Nothing else in this repo changes the
+//! user's files**, and this only does when they drop one somewhere.
+//!
+//! - It never overwrites: the kernel is asked to put a file under a name only if
+//!   that is free, instead of looking first and writing then.
+//! - A half-done copy never has a name, so nobody can take it for a whole one.
+//! - It never acts on a file other than the one that was picked.
+//! - It deletes nothing for good but the original of a move to another disk, once
+//!   its copy is complete and written out.
+
+use rustix::{
+    fs::{
+        Access, AtFlags, CWD, Mode, OFlags, RenameFlags, Statx, StatxFlags, Timespec, Timestamps,
+        XattrFlags, access, copy_file_range, fchmod, fgetxattr, flistxattr, fsetxattr, futimens,
+        linkat, open, renameat_with, statx,
+    },
+    io::Errno,
+    process::getuid,
+};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, Read, Write},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::{
+            ffi::{OsStrExt, OsStringExt},
+            fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, symlink},
+        },
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc,
+    },
+    thread::{self, JoinHandle},
+};
+
+/// How much is copied between looks at whether to stop.
+const CHUNK: usize = 8 << 20;
+/// Names tried before giving up.
+const NAMES: usize = 10_000;
+
+/// Why it did not happen. The file is where it was, unless this says otherwise.
+#[derive(Debug)]
+pub enum Trouble {
+    /// There is something by that name already.
+    Taken,
+    /// The file is no longer there.
+    Gone,
+    /// Another file goes by its name now.
+    Replaced,
+    /// Someone wrote to it in the meantime.
+    Changed,
+    /// It has no contents to copy: a socket, say, or a broken symlink.
+    NotCopyable,
+    /// The disk cannot promise not to overwrite anything.
+    Unsafe,
+    /// Its disk has no trash, and none can be made there.
+    NoTrash,
+    /// You stopped it.
+    Stopped,
+    /// It was copied to the other disk, but the original is still there too.
+    Kept,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Trouble {
+        match error.kind() {
+            io::ErrorKind::AlreadyExists => Trouble::Taken,
+            _ => Trouble::Io(error),
+        }
+    }
+}
+
+impl From<Errno> for Trouble {
+    fn from(error: Errno) -> Trouble {
+        io::Error::from(error).into()
+    }
+}
+
+type Outcome<T> = Result<T, Trouble>;
+
+/// What makes a file that file, whatever it is called and holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Identity {
+    disk: (u32, u32),
+    number: u64,
+    /// Numbers are used again. Not every disk knows this.
+    born: Option<(i64, u32)>,
+}
+
+/// What changes when someone writes to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    written: (i64, u32),
+    touched: (i64, u32),
+}
+
+fn identity(stat: &Statx) -> Identity {
+    let knows = StatxFlags::from_bits_retain(stat.stx_mask).contains(StatxFlags::BTIME);
+    let born = (stat.stx_btime.tv_sec, stat.stx_btime.tv_nsec);
+    Identity {
+        disk: (stat.stx_dev_major, stat.stx_dev_minor),
+        number: stat.stx_ino,
+        born: knows.then_some(born),
+    }
+}
+
+fn stamp(stat: &Statx) -> Stamp {
+    let time = |t: rustix::fs::StatxTimestamp| (t.tv_sec, t.tv_nsec);
+    Stamp {
+        size: stat.stx_size,
+        written: time(stat.stx_mtime),
+        touched: time(stat.stx_ctime),
+    }
+}
+
+const WANTED: StatxFlags = StatxFlags::BASIC_STATS
+    .union(StatxFlags::BTIME)
+    .union(StatxFlags::MNT_ID);
+
+/// Of the thing itself, even if that is a symlink.
+fn stat(path: &Path) -> Result<Statx, Errno> {
+    statx(CWD, path, AtFlags::SYMLINK_NOFOLLOW, WANTED)
+}
+
+fn stat_open(file: &File) -> Result<Statx, Errno> {
+    statx(file.as_fd(), c"", AtFlags::EMPTY_PATH, WANTED)
+}
+
+fn is(stat: &Statx, kind: u32) -> bool {
+    u32::from(stat.stx_mode) & 0o170_000 == kind
+}
+
+const REGULAR: u32 = 0o100_000;
+const SYMLINK: u32 = 0o120_000;
+const DIRECTORY: u32 = 0o040_000;
+
+/// A file that was picked, so that it can be told from another later.
+#[derive(Debug, Clone)]
+pub struct Original {
+    pub path: PathBuf,
+    identity: Identity,
+}
+
+impl Original {
+    pub fn look(path: &Path) -> io::Result<Original> {
+        let stat = stat(path)?;
+        if is(&stat, DIRECTORY) {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        Ok(Original {
+            path: path.to_owned(),
+            identity: identity(&stat),
+        })
+    }
+
+    /// Whether it is still there, and still itself.
+    pub fn check(&self) -> Outcome<()> {
+        self.stat().map(|_| ())
+    }
+
+    fn stat(&self) -> Outcome<Statx> {
+        match stat(&self.path) {
+            Ok(stat) if identity(&stat) == self.identity => Ok(stat),
+            Ok(_) => Err(Trouble::Replaced),
+            Err(Errno::NOENT | Errno::NOTDIR) => Err(Trouble::Gone),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn name(&self) -> &OsStr {
+        self.path.file_name().unwrap_or_default()
+    }
+
+    fn dir(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("/"))
+    }
+}
+
+/// What to do with a file. The directories are those it goes to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    Move(PathBuf),
+    Copy(PathBuf),
+    Trash,
+}
+
+/// How far a job is, and a way to stop it.
+#[derive(Debug, Default)]
+pub struct Control {
+    stop: AtomicBool,
+    done: AtomicU64,
+    all: AtomicU64,
+}
+
+impl Control {
+    pub fn stop(&self) {
+        self.stop.store(true, Relaxed);
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.stop.load(Relaxed)
+    }
+
+    /// From 0 to 1.
+    pub fn share(&self) -> f32 {
+        let (done, all) = (self.done.load(Relaxed), self.all.load(Relaxed));
+        (done as f32 / all.max(1) as f32).min(1.0)
+    }
+
+    fn go_on(&self) -> Outcome<()> {
+        if self.stopping() {
+            Err(Trouble::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Do it. Says where the file or its copy is now.
+fn carry_out(file: &Original, job: &Job, control: &Control) -> Outcome<PathBuf> {
+    control.go_on()?;
+    file.check()?;
+    match job {
+        Job::Move(dir) => move_into(file, dir, control),
+        Job::Copy(dir) => copy_into(file, dir, control),
+        Job::Trash => trash(file, home_trash().as_deref()),
+    }
+}
+
+/// Give a file another name on the same disk, if that name is free.
+fn rename_new(from: &Path, to: &Path) -> Outcome<()> {
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Some network and FUSE disks do not know that flag. A second name for
+        // the file cannot replace anything either.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
+            let before = identity(&stat(from)?);
+            match linkat(CWD, from, CWD, to, AtFlags::empty()) {
+                Err(Errno::PERM | Errno::OPNOTSUPP | Errno::NOSYS | Errno::INVAL) => {
+                    return Err(Trouble::Unsafe);
+                }
+                result => result?,
+            }
+            let which = |path| stat(path).map(|stat| identity(&stat));
+            let (old, new) = (which(from), which(to));
+            let both = old.is_ok() && old == new;
+            if new != Ok(before) {
+                if both {
+                    let _ = fs::remove_file(to);
+                }
+                return Err(Trouble::Replaced);
+            }
+            // Else someone took the old name away for us.
+            if both && let Err(error) = fs::remove_file(from) {
+                // Both names are the same file, so this loses nothing.
+                let _ = fs::remove_file(to);
+                return Err(error.into());
+            }
+            Ok(())
+        }
+        result => Ok(result?),
+    }
+}
+
+/// The same for a picked file. If another took its place at the last moment, that
+/// goes back to where it was.
+fn shift(file: &Original, to: &Path) -> Outcome<()> {
+    rename_new(&file.path, to)?;
+    if stat(to).is_ok_and(|stat| identity(&stat) == file.identity) {
+        return Ok(());
+    }
+    if let Err(error) = rename_new(to, &file.path) {
+        tracing::error!(
+            "{} should be {}, and could not be put back: {error:?}",
+            to.display(),
+            file.path.display()
+        );
+    }
+    Err(Trouble::Replaced)
+}
+
+fn crosses(trouble: &Trouble) -> bool {
+    matches!(trouble, Trouble::Io(e) if e.kind() == io::ErrorKind::CrossesDevices)
+}
+
+fn move_into(file: &Original, dir: &Path, control: &Control) -> Outcome<PathBuf> {
+    let to = dir.join(file.name());
+    match shift(file, &to) {
+        Err(trouble) if crosses(&trouble) => move_across(file, dir, &to, control)?,
+        result => result?,
+    }
+    Ok(to)
+}
+
+/// To another disk: a complete copy first, and only then does the original go.
+fn move_across(file: &Original, dir: &Path, to: &Path, control: &Control) -> Outcome<()> {
+    // Better known before copying it all.
+    if stat(to).is_ok() {
+        return Err(Trouble::Taken);
+    }
+    access(file.dir(), Access::WRITE_OK | Access::EXEC_OK)?;
+    let before = file.stat()?;
+    if is(&before, SYMLINK) {
+        symlink(fs::read_link(&file.path)?, to)?;
+    } else {
+        let source = open_source(&file.path, OFlags::NOFOLLOW)?;
+        let opened = stat_open(&source)?;
+        if identity(&opened) != file.identity {
+            return Err(Trouble::Replaced);
+        }
+        let draft = Draft::new(dir, 0o600)?;
+        pour(&source, draft.file(), control)?;
+        dress(&source, draft.file(), &opened)?;
+        draft.file().sync_all()?;
+        if stamp(&stat_open(&source)?) != stamp(&opened) {
+            return Err(Trouble::Changed);
+        }
+        control.go_on()?;
+        draft.publish(to)?;
+    }
+    // From here on it is on both disks, and the worst that can happen is that it
+    // stays so.
+    let written = match File::open(dir).and_then(|dir| dir.sync_all()) {
+        // Not every disk can say that about a directory.
+        Err(error) if error.kind() == io::ErrorKind::InvalidInput => Ok(()),
+        result => result,
+    };
+    let same = file.stat().is_ok_and(|now| stamp(&now) == stamp(&before));
+    if written.is_err() || !same || fs::remove_file(&file.path).is_err() {
+        return Err(Trouble::Kept);
+    }
+    Ok(())
+}
+
+fn copy_into(file: &Original, dir: &Path, control: &Control) -> Outcome<PathBuf> {
+    let link = is(&file.stat()?, SYMLINK);
+    let source = match open_source(&file.path, OFlags::empty()) {
+        Err(Trouble::Io(e)) if link && e.kind() == io::ErrorKind::NotFound => {
+            return Err(Trouble::NotCopyable);
+        }
+        result => result?,
+    };
+    let before = stat_open(&source)?;
+    if !link && identity(&before) != file.identity {
+        return Err(Trouble::Replaced);
+    }
+    // The disk leaves out what the umask says, as for any new file.
+    let draft = Draft::new(dir, u32::from(before.stx_mode) & 0o777)?;
+    pour(&source, draft.file(), control)?;
+    draft.file().sync_all()?;
+    if stamp(&stat_open(&source)?) != stamp(&before) {
+        return Err(Trouble::Changed);
+    }
+    control.go_on()?;
+    for n in 0..NAMES {
+        let to = dir.join(copy_name(file.name(), n));
+        match draft.publish(&to) {
+            Err(Trouble::Taken) => {}
+            result => return result.map(|()| to),
+        }
+    }
+    Err(Trouble::Taken)
+}
+
+/// A regular file, open for reading. Waits for nobody at the other end of a pipe.
+fn open_source(path: &Path, flags: OFlags) -> Outcome<File> {
+    let flags = flags | OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    let file: File = match open(path, flags, Mode::empty()) {
+        // A socket.
+        Err(Errno::NXIO) => return Err(Trouble::NotCopyable),
+        result => result?.into(),
+    };
+    if !is(&stat_open(&file)?, REGULAR) {
+        return Err(Trouble::NotCopyable);
+    }
+    Ok(file)
+}
+
+/// The name of a file's copy, if `n` others have been tried.
+pub fn copy_name(name: &OsStr, n: usize) -> OsString {
+    let mark = match n {
+        0 => return name.to_owned(),
+        1 => " (copy)".into(),
+        n => format!(" (copy {n})"),
+    };
+    let path = Path::new(name);
+    let mut new = path.file_stem().unwrap_or(name).to_owned();
+    new.push(mark);
+    if let Some(extension) = path.extension() {
+        new.push(".");
+        new.push(extension);
+    }
+    new
+}
+
+/// All that is in one file into another, which is empty.
+fn pour(mut from: &File, mut to: &File, control: &Control) -> Outcome<()> {
+    control.all.store(from.metadata()?.len(), Relaxed);
+    // The kernel does it best, on some disks without copying anything at all.
+    loop {
+        control.go_on()?;
+        match copy_file_range(from, None, to, None, CHUNK) {
+            // Or it cannot tell how much there is, so look below.
+            Ok(0) => break,
+            Ok(some) => {
+                control.done.fetch_add(some as u64, Relaxed);
+            }
+            // Both files are where they were before this piece.
+            Err(
+                Errno::XDEV
+                | Errno::INVAL
+                | Errno::OPNOTSUPP
+                | Errno::NOSYS
+                | Errno::PERM
+                | Errno::BADF,
+            ) => break,
+            Err(Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        control.go_on()?;
+        match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(some) => {
+                to.write_all(&buffer[..some])?;
+                control.done.fetch_add(some as u64, Relaxed);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Give a file that moved the attributes, permissions and times it had.
+fn dress(from: &File, to: &File, stat: &Statx) -> Outcome<()> {
+    let mut names = vec![0u8; 1 << 16];
+    let size = flistxattr(from, &mut names[..]).unwrap_or(0);
+    for name in names[..size].split(|b| *b == 0).filter(|n| !n.is_empty()) {
+        let name = OsStr::from_bytes(name);
+        let mut value = vec![0u8; 1 << 16];
+        let kept = fgetxattr(from, name, &mut value[..])
+            .and_then(|size| fsetxattr(to, name, &value[..size], XattrFlags::empty()));
+        if let Err(error) = kept {
+            // Some are for the system alone, and some disks have none.
+            tracing::debug!("{} was not kept: {error}", name.display());
+        }
+    }
+    let own = to.metadata()?;
+    // If it is yours now and was not before, it must not run as you.
+    let same = own.uid() == stat.stx_uid && own.gid() == stat.stx_gid;
+    let mode = u32::from(stat.stx_mode) & if same { 0o7777 } else { 0o777 };
+    fchmod(to, Mode::from_raw_mode(mode))?;
+    let time = |t: rustix::fs::StatxTimestamp| Timespec {
+        tv_sec: t.tv_sec,
+        tv_nsec: t.tv_nsec.into(),
+    };
+    let times = Timestamps {
+        last_access: time(stat.stx_atime),
+        last_modification: time(stat.stx_mtime),
+    };
+    Ok(futimens(to, &times)?)
+}
+
+/// A file being written, that is not in its directory yet.
+enum Draft {
+    /// It has no name at all. If we stop, however suddenly, so does it.
+    Nameless(File),
+    /// For disks that cannot do that: a hidden one, which goes when this does.
+    Hidden { file: File, path: PathBuf },
+}
+
+impl Draft {
+    fn new(dir: &Path, mode: u32) -> Outcome<Draft> {
+        let flags = OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC;
+        match open(dir, flags, Mode::from_raw_mode(mode)) {
+            Err(Errno::OPNOTSUPP | Errno::ISDIR | Errno::INVAL | Errno::NOSYS) => {
+                Draft::hidden(dir, mode)
+            }
+            result => Ok(Draft::Nameless(result?.into())),
+        }
+    }
+
+    fn hidden(dir: &Path, mode: u32) -> Outcome<Draft> {
+        for n in 0..NAMES {
+            let path = dir.join(format!(".defenestrate-{}-{n}.part", std::process::id()));
+            let mut options = OpenOptions::new();
+            match options.write(true).create_new(true).mode(mode).open(&path) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                result => {
+                    let file = result?;
+                    return Ok(Draft::Hidden { file, path });
+                }
+            }
+        }
+        Err(Trouble::Unsafe)
+    }
+
+    fn file(&self) -> &File {
+        match self {
+            Draft::Nameless(file) | Draft::Hidden { file, .. } => file,
+        }
+    }
+
+    /// Put it in its directory, if the name is free. It can be tried again with
+    /// another.
+    fn publish(&self, to: &Path) -> Outcome<()> {
+        match self {
+            Draft::Nameless(file) => {
+                let from = format!("/proc/self/fd/{}", file.as_raw_fd());
+                Ok(linkat(CWD, from, CWD, to, AtFlags::SYMLINK_FOLLOW)?)
+            }
+            Draft::Hidden { path, .. } => rename_new(path, to),
+        }
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        if let Draft::Hidden { file, path } = self {
+            // Under its new name it is the same file, so mind the name.
+            let own = stat_open(file).map(|stat| identity(&stat));
+            let there = stat(path).map(|stat| identity(&stat));
+            if own.is_ok() && own == there {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// Move a file to the trash that file managers show, as
+/// <https://specifications.freedesktop.org/trash-spec/> says.
+fn trash(file: &Original, home: Option<&Path>) -> Outcome<PathBuf> {
+    let there = file.stat()?;
+    let disk = |stat: &Statx| (stat.stx_dev_major, stat.stx_dev_minor);
+    if let Some(home) = home {
+        // It need not exist yet.
+        let mut above = home
+            .ancestors()
+            .filter_map(|dir| fs::canonicalize(dir).ok());
+        let near = above.next().and_then(|dir| stat(&dir).ok());
+        if near.is_some_and(|near| disk(&near) == disk(&there)) {
+            match trash_in(file, home, None) {
+                // The same disk, mounted twice.
+                Err(trouble) if crosses(&trouble) => {}
+                result => return result,
+            }
+        }
+    }
+    let top = top_of(file.dir())?;
+    let dir = disk_trash(&top).ok_or(Trouble::NoTrash)?;
+    match trash_in(file, &dir, Some(&top)) {
+        Err(trouble) if crosses(&trouble) => Err(Trouble::NoTrash),
+        result => result,
+    }
+}
+
+fn home_trash() -> Option<PathBuf> {
+    let set = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+    let data = set.filter(|dir| dir.is_absolute());
+    let data = data.or_else(|| Some(env::home_dir()?.join(".local/share")))?;
+    Some(data.join("Trash"))
+}
+
+/// The topmost directory on the same disk.
+fn top_of(dir: &Path) -> Outcome<PathBuf> {
+    let place = |stat: Statx| (stat.stx_dev_major, stat.stx_dev_minor, stat.stx_mnt_id);
+    let dir = fs::canonicalize(dir)?;
+    let here = place(stat(&dir)?);
+    let same = |dir: &&Path| stat(dir).is_ok_and(|stat| place(stat) == here);
+    let top = dir.ancestors().take_while(same).last();
+    Ok(top.unwrap_or(&dir).to_owned())
+}
+
+/// A directory only you can look into, made if need be.
+fn private(dir: &Path) -> bool {
+    let _ = DirBuilder::new().mode(0o700).create(dir);
+    // Not one that somebody put there for you.
+    stat(dir).is_ok_and(|stat| is(&stat, DIRECTORY) && stat.stx_uid == getuid().as_raw())
+}
+
+/// The trash on a disk other than your home's.
+fn disk_trash(top: &Path) -> Option<PathBuf> {
+    let user = getuid().as_raw();
+    // One for everybody, if whoever runs the machine made it, and safely.
+    let shared = top.join(".Trash");
+    let safe = stat(&shared).is_ok_and(|stat| is(&stat, DIRECTORY) && stat.stx_mode & 0o1000 != 0);
+    let shared = shared.join(user.to_string());
+    if safe && private(&shared) {
+        return Some(shared);
+    }
+    let own = top.join(format!(".Trash-{user}"));
+    private(&own).then_some(own)
+}
+
+/// Move it to this trash. Paths there are relative to `top`, if there is one.
+fn trash_in(file: &Original, trash: &Path, top: Option<&Path>) -> Outcome<PathBuf> {
+    if let Some(above) = trash.parent().filter(|_| top.is_none()) {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(above)?;
+    }
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    if ![trash, &files, &info].into_iter().all(private) {
+        return Err(Trouble::NoTrash);
+    }
+    let path = fs::canonicalize(file.dir())?.join(file.name());
+    let path = top
+        .and_then(|top| path.strip_prefix(top).ok())
+        .unwrap_or(&path);
+    let note = format!(
+        "[Trash Info]\nPath={}\nDeletionDate={}\n",
+        escaped(path),
+        jiff::ZonedDateTime::now().strftime("%Y-%m-%dT%H:%M:%S")
+    );
+    for n in 0..NAMES {
+        let name = trash_name(file.name(), n);
+        let mut noted = name.clone();
+        noted.push(".trashinfo");
+        let noted = info.join(noted);
+        // Whoever makes this first has the name.
+        let made = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&noted);
+        let mut made = match made {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            result => result?,
+        };
+        let to = files.join(name);
+        let moved = (made.write_all(note.as_bytes()).map_err(Trouble::from))
+            .and_then(|()| shift(file, &to));
+        match moved {
+            Ok(()) => return Ok(to),
+            Err(trouble) => {
+                // Our own note, about a file that is not there.
+                let _ = fs::remove_file(&noted);
+                if !matches!(trouble, Trouble::Taken) {
+                    return Err(trouble);
+                }
+            }
+        }
+    }
+    Err(Trouble::NoTrash)
+}
+
+/// A name in the trash, short enough to put `.trashinfo` after it.
+fn trash_name(name: &OsStr, n: usize) -> OsString {
+    const LONGEST: usize = 225;
+    let path = Path::new(name);
+    let extension = path.extension().map(OsStr::as_bytes).unwrap_or_default();
+    let mut end = Vec::new();
+    if n > 0 {
+        end.extend(format!(".{}", n + 1).bytes());
+    }
+    let mut start = name.as_bytes();
+    if !extension.is_empty() && extension.len() < 32 {
+        start = path.file_stem().unwrap_or(name).as_bytes();
+        end.push(b'.');
+        end.extend(extension);
+    }
+    let mut new = start[..start.len().min(LONGEST)].to_vec();
+    new.extend(end);
+    OsString::from_vec(new)
+}
+
+/// As in a URL.
+fn escaped(path: &Path) -> String {
+    let bytes = path.as_os_str().as_bytes().iter();
+    bytes
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(*b).to_string()
+            }
+            b => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+struct Task {
+    id: u32,
+    file: Original,
+    job: Job,
+    control: Arc<Control>,
+}
+
+/// Does one job after another, so that none holds up the picture.
+pub struct Worker {
+    tasks: Option<mpsc::Sender<Task>>,
+    thread: Option<JoinHandle<()>>,
+    controls: Vec<Weak<Control>>,
+}
+
+impl Worker {
+    /// `tell` hears how each job went, on another thread.
+    pub fn new(tell: impl Fn(u32, Outcome<PathBuf>) + Send + 'static) -> io::Result<Worker> {
+        let (tasks, todo) = mpsc::channel::<Task>();
+        let thread = thread::Builder::new().name("files".into()).spawn(move || {
+            for task in todo {
+                let result = carry_out(&task.file, &task.job, &task.control);
+                match &result {
+                    Ok(to) => tracing::info!(
+                        "{:?} of {}: now {}",
+                        task.job,
+                        task.file.path.display(),
+                        to.display()
+                    ),
+                    Err(why) => {
+                        tracing::info!("{:?} of {}: {why:?}", task.job, task.file.path.display());
+                    }
+                }
+                tell(task.id, result);
+            }
+        })?;
+        Ok(Worker {
+            tasks: Some(tasks),
+            thread: Some(thread),
+            controls: Vec::new(),
+        })
+    }
+
+    pub fn start(&mut self, id: u32, file: Original, job: Job) -> Arc<Control> {
+        let control = Arc::new(Control::default());
+        self.controls.retain(|control| control.strong_count() > 0);
+        self.controls.push(Arc::downgrade(&control));
+        let task = Task {
+            id,
+            file,
+            job,
+            control: control.clone(),
+        };
+        if let Some(tasks) = &self.tasks {
+            let _ = tasks.send(task);
+        }
+        control
+    }
+}
+
+/// Stops what is going on, and waits until it has cleared up after itself.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        for control in self.controls.iter().filter_map(Weak::upgrade) {
+            control.stop();
+        }
+        self.tasks = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::net::UnixListener, process::Command, sync::mpsc::channel};
+
+    /// Two directories, and in the first a file.
+    struct Desk {
+        dir: tempfile::TempDir,
+        a: PathBuf,
+        b: PathBuf,
+        file: PathBuf,
+    }
+
+    fn desk(name: &str) -> Desk {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let file = a.join(name);
+        fs::write(&file, "mine").unwrap();
+        Desk { dir, a, b, file }
+    }
+
+    /// Never the trash, which would be your own.
+    fn act(file: &Original, job: Job) -> Outcome<PathBuf> {
+        assert_ne!(job, Job::Trash);
+        carry_out(file, &job, &Control::default())
+    }
+
+    fn look(path: &Path) -> Original {
+        Original::look(path).unwrap()
+    }
+
+    /// Everything in there, also what is hidden.
+    fn names(dir: &Path) -> Vec<String> {
+        let entries = fs::read_dir(dir).unwrap();
+        let mut names: Vec<_> = entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Whoever runs as root may write anywhere.
+    fn root() -> bool {
+        getuid().is_root()
+    }
+
+    #[test]
+    fn moves_a_file_and_copies_it() {
+        let d = desk("r.pdf");
+        let to = act(&look(&d.file), Job::Move(d.b.clone())).unwrap();
+        assert_eq!(to, d.b.join("r.pdf"));
+        assert_eq!((names(&d.a), names(&d.b)), (vec![], vec!["r.pdf".into()]));
+
+        let copy = act(&look(&to), Job::Copy(d.a.clone())).unwrap();
+        assert_eq!(fs::read_to_string(copy).unwrap(), "mine");
+        assert_eq!(names(&d.b), ["r.pdf"]);
+    }
+
+    #[test]
+    fn never_overwrites() {
+        let d = desk("r.pdf");
+        let theirs = d.b.join("r.pdf");
+        fs::write(&theirs, "theirs").unwrap();
+        let file = look(&d.file);
+        assert!(matches!(
+            act(&file, Job::Move(d.b.clone())),
+            Err(Trouble::Taken)
+        ));
+        for name in ["r (copy).pdf", "r (copy 2).pdf"] {
+            let copy = act(&file, Job::Copy(d.b.clone())).unwrap();
+            assert_eq!(copy, d.b.join(name));
+        }
+        // Not even a symlink that leads nowhere.
+        fs::remove_file(&theirs).unwrap();
+        symlink("nowhere", &theirs).unwrap();
+        assert!(matches!(
+            act(&file, Job::Move(d.b.clone())),
+            Err(Trouble::Taken)
+        ));
+        assert!(
+            act(&file, Job::Copy(d.b.clone()))
+                .unwrap()
+                .ends_with("r (copy 3).pdf")
+        );
+        assert_eq!(fs::read_link(&theirs).unwrap(), Path::new("nowhere"));
+        assert_eq!(fs::read_to_string(&d.file).unwrap(), "mine");
+        assert_eq!(names(&d.b).len(), 4);
+    }
+
+    #[test]
+    fn a_name_taken_at_the_last_moment_is_safe_too() {
+        let d = desk("r");
+        for start in [Draft::new, Draft::hidden] {
+            let draft = start(&d.b, 0o600).unwrap();
+            draft.file().write_all(b"mine").unwrap();
+            let to = d.b.join("r");
+            fs::write(&to, "theirs").unwrap();
+            assert!(matches!(draft.publish(&to), Err(Trouble::Taken)));
+            assert_eq!(fs::read_to_string(&to).unwrap(), "theirs");
+            fs::remove_file(&to).unwrap();
+            // The name is free again.
+            draft.publish(&to).unwrap();
+            drop(draft);
+            assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
+            assert_eq!(names(&d.b), ["r"]);
+            fs::remove_file(&to).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_draft_leaves_nothing_behind() {
+        let d = desk("r");
+        for start in [Draft::new, Draft::hidden] {
+            let draft = start(&d.b, 0o600).unwrap();
+            draft.file().write_all(b"half").unwrap();
+            drop(draft);
+            assert!(names(&d.b).is_empty());
+        }
+    }
+
+    #[test]
+    fn names_copies() {
+        for (name, once, twice) in [
+            ("r.pdf", "r (copy).pdf", "r (copy 2).pdf"),
+            ("notes", "notes (copy)", "notes (copy 2)"),
+            ("a.tar.gz", "a.tar (copy).gz", "a.tar (copy 2).gz"),
+        ] {
+            assert_eq!(copy_name(name.as_ref(), 0), name);
+            assert_eq!(copy_name(name.as_ref(), 1), once);
+            assert_eq!(copy_name(name.as_ref(), 2), twice);
+        }
+        let odd = OsStr::from_bytes(b"\xff\xfe.txt");
+        assert_eq!(copy_name(odd, 1).as_bytes(), b"\xff\xfe (copy).txt");
+    }
+
+    #[test]
+    fn keeps_its_hands_off_another_file() {
+        let d = desk("r");
+        let file = look(&d.file);
+        // Editors save like this.
+        fs::write(d.a.join("new"), "other").unwrap();
+        fs::rename(d.a.join("new"), &d.file).unwrap();
+        for job in [Job::Move(d.b.clone()), Job::Copy(d.b.clone())] {
+            assert!(matches!(act(&file, job), Err(Trouble::Replaced)));
+        }
+        // It happened only after we looked.
+        assert!(matches!(
+            shift(&file, &d.b.join("r")),
+            Err(Trouble::Replaced)
+        ));
+        assert_eq!(fs::read_to_string(&d.file).unwrap(), "other");
+        fs::remove_file(&d.file).unwrap();
+        for job in [Job::Move(d.b.clone()), Job::Copy(d.b.clone())] {
+            assert!(matches!(act(&file, job), Err(Trouble::Gone)));
+        }
+        fs::remove_dir(&d.a).unwrap();
+        assert!(matches!(file.check(), Err(Trouble::Gone)));
+        assert!(names(&d.b).is_empty());
+    }
+
+    #[test]
+    fn an_edited_file_is_still_that_file() {
+        let d = desk("r");
+        let file = look(&d.file);
+        fs::write(&d.file, "mine, and more").unwrap();
+        let to = act(&file, Job::Move(d.b.clone())).unwrap();
+        assert_eq!(fs::read_to_string(to).unwrap(), "mine, and more");
+    }
+
+    #[test]
+    fn moves_symlinks_and_copies_what_they_lead_to() {
+        let d = desk("r");
+        let link = d.a.join("link");
+        symlink("r", &link).unwrap();
+        let copy = act(&look(&link), Job::Copy(d.b.clone())).unwrap();
+        assert!(copy.ends_with("link") && !copy.is_symlink());
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "mine");
+        fs::remove_file(&copy).unwrap();
+
+        let to = act(&look(&link), Job::Move(d.b.clone())).unwrap();
+        assert_eq!(fs::read_link(&to).unwrap(), Path::new("r"));
+        assert_eq!(names(&d.a), ["r"]);
+        // From there it leads nowhere. It can go back, but not be copied.
+        let broken = look(&to);
+        assert!(matches!(
+            act(&broken, Job::Copy(d.a.clone())),
+            Err(Trouble::NotCopyable)
+        ));
+        act(&broken, Job::Move(d.a.clone())).unwrap();
+        assert_eq!(fs::read_to_string(&link).unwrap(), "mine");
+    }
+
+    #[test]
+    fn waits_for_no_pipe_and_copies_no_socket() {
+        let d = desk("r");
+        let (pipe, socket) = (d.a.join("pipe"), d.a.join("socket"));
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let _listener = UnixListener::bind(&socket).unwrap();
+        for path in [&pipe, &socket] {
+            let copied = act(&look(path), Job::Copy(d.b.clone()));
+            assert!(matches!(copied, Err(Trouble::NotCopyable)), "{copied:?}");
+        }
+        act(&look(&pipe), Job::Move(d.b.clone())).unwrap();
+        assert_eq!(names(&d.b), ["pipe"]);
+    }
+
+    #[test]
+    fn says_so_where_it_may_not_write() {
+        if root() {
+            return;
+        }
+        let d = desk("r");
+        let lock = |dir: &Path, mode| {
+            fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(mode)).unwrap();
+        };
+        let denied = |result: Outcome<PathBuf>| matches!(result, Err(Trouble::Io(e)) if e.kind() == io::ErrorKind::PermissionDenied);
+        let file = look(&d.file);
+        lock(&d.b, 0o500);
+        assert!(denied(act(&file, Job::Move(d.b.clone()))));
+        assert!(denied(act(&file, Job::Copy(d.b.clone()))));
+        lock(&d.b, 0o700);
+        lock(&d.a, 0o500);
+        assert!(denied(act(&file, Job::Move(d.b.clone()))));
+        act(&file, Job::Copy(d.b.clone())).unwrap();
+        assert!(denied(trash(&file, Some(&d.dir.path().join("Trash")))));
+        lock(&d.a, 0o700);
+        assert!(names(&d.dir.path().join("Trash/info")).is_empty());
+        assert_eq!(fs::read_to_string(&d.file).unwrap(), "mine");
+    }
+
+    #[test]
+    fn stops_without_a_trace() {
+        let d = desk("r");
+        let control = Control::default();
+        control.stop();
+        let file = look(&d.file);
+        for job in [Job::Move(d.b.clone()), Job::Copy(d.b.clone())] {
+            let result = carry_out(&file, &job, &control);
+            assert!(matches!(result, Err(Trouble::Stopped)));
+        }
+        // Or in the middle.
+        let source = File::open(&d.file).unwrap();
+        let draft = Draft::new(&d.b, 0o600).unwrap();
+        assert!(matches!(
+            pour(&source, draft.file(), &control),
+            Err(Trouble::Stopped)
+        ));
+        drop(draft);
+        assert!(names(&d.b).is_empty());
+        assert_eq!(fs::read_to_string(&d.file).unwrap(), "mine");
+    }
+
+    #[test]
+    fn a_copy_may_do_no_more_than_the_original() {
+        let d = desk("r");
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o7777;
+        fs::set_permissions(&d.file, std::os::unix::fs::PermissionsExt::from_mode(0o500)).unwrap();
+        let copy = act(&look(&d.file), Job::Copy(d.b.clone())).unwrap();
+        assert_eq!(mode(&copy), 0o500);
+    }
+
+    /// As between two disks, but on one, so that it can be tested anywhere.
+    #[test]
+    fn moves_across_disks_with_all_that_belongs_to_it() {
+        let d = desk("r");
+        let old = Timespec {
+            tv_sec: 1_000_000,
+            tv_nsec: 5,
+        };
+        let file = File::options().write(true).open(&d.file).unwrap();
+        let times = Timestamps {
+            last_access: old,
+            last_modification: old,
+        };
+        futimens(&file, &times).unwrap();
+        fchmod(&file, Mode::from_raw_mode(0o640)).unwrap();
+        let to = d.b.join("r");
+        let across = |file: &Original, to: &Path| move_across(file, &d.b, to, &Control::default());
+        across(&look(&d.file), &to).unwrap();
+        let there = fs::metadata(&to).unwrap();
+        assert_eq!((there.mode() & 0o7777, there.mtime()), (0o640, 1_000_000));
+        assert_eq!((names(&d.a), names(&d.b)), (vec![], vec!["r".into()]));
+
+        // Taken.
+        fs::write(&d.file, "second").unwrap();
+        assert!(matches!(across(&look(&d.file), &to), Err(Trouble::Taken)));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(&d.file).unwrap(), "second");
+
+        // A symlink, even a broken one.
+        let link = d.a.join("link");
+        symlink("nowhere", &link).unwrap();
+        across(&look(&link), &d.b.join("link")).unwrap();
+        assert_eq!(
+            fs::read_link(d.b.join("link")).unwrap(),
+            Path::new("nowhere")
+        );
+        assert_eq!(names(&d.a), ["r"]);
+    }
+
+    #[test]
+    fn moves_to_a_disk_that_really_is_another() {
+        let d = desk("r");
+        let Ok(there) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let disk = |path: &Path| fs::metadata(path).unwrap().dev();
+        if disk(there.path()) == disk(&d.a) {
+            return;
+        }
+        fs::write(&d.file, vec![7; 3 << 20]).unwrap();
+        let to = act(&look(&d.file), Job::Move(there.path().into())).unwrap();
+        assert_eq!(fs::read(to).unwrap(), vec![7; 3 << 20]);
+        assert!(names(&d.a).is_empty());
+        assert_eq!(names(there.path()), ["r"]);
+    }
+
+    #[test]
+    fn puts_it_in_the_trash_so_that_it_can_be_restored() {
+        let d = desk("50% off, naïve.pdf");
+        let home = d.dir.path().join("data/Trash");
+        let to = trash(&look(&d.file), Some(&home)).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
+        assert!(names(&d.a).is_empty());
+        let note = home.join("info/50% off, naïve.pdf.trashinfo");
+        let note = fs::read_to_string(note).unwrap();
+        let lines: Vec<_> = note.lines().collect();
+        assert_eq!(lines[0], "[Trash Info]");
+        let end = "/a/50%25%20off%2C%20na%C3%AFve.pdf";
+        assert!(
+            lines[1].starts_with("Path=/") && lines[1].ends_with(end),
+            "{note}"
+        );
+        assert_eq!(lines[2].len(), "DeletionDate=2026-12-31T23:59:59".len());
+        assert_eq!(fs::metadata(&home).unwrap().mode() & 0o777, 0o700);
+
+        // Another by that name.
+        fs::write(&d.file, "second").unwrap();
+        let second = trash(&look(&d.file), Some(&home)).unwrap();
+        assert!(second.ends_with("50% off, naïve.2.pdf"));
+        assert_eq!(fs::read_to_string(&to).unwrap(), "mine");
+        assert_eq!(names(&home.join("info")).len(), 2);
+    }
+
+    #[test]
+    fn a_disk_has_a_trash_of_its_own() {
+        let d = desk("r");
+        let user = getuid().as_raw();
+        let top = d.dir.path();
+        let own = disk_trash(top).unwrap();
+        assert_eq!(own, top.join(format!(".Trash-{user}")));
+        trash_in(&look(&d.file), &own, Some(top)).unwrap();
+        let note = fs::read_to_string(own.join("info/r.trashinfo")).unwrap();
+        assert!(note.contains("\nPath=a/r\n"), "{note}");
+
+        // One for everybody counts only with the sticky bit.
+        let shared = top.join(".Trash");
+        fs::create_dir(&shared).unwrap();
+        assert_eq!(disk_trash(top), Some(own.clone()));
+        let sticky = std::os::unix::fs::PermissionsExt::from_mode(0o1777);
+        fs::set_permissions(&shared, sticky).unwrap();
+        assert_eq!(disk_trash(top), Some(shared.join(user.to_string())));
+        // And no symlink that leads who knows where.
+        fs::remove_dir_all(&own).unwrap();
+        fs::remove_dir_all(&shared).unwrap();
+        symlink(&d.b, &own).unwrap();
+        assert_eq!(disk_trash(top), None);
+    }
+
+    #[test]
+    fn long_names_fit_in_the_trash() {
+        let long = format!("{}.pdf", "x".repeat(251));
+        let d = desk(&long);
+        let to = trash(&look(&d.file), Some(&d.dir.path().join("Trash"))).unwrap();
+        assert!(to.to_str().unwrap().ends_with("xx.pdf"));
+        assert_eq!(trash_name("r.pdf".as_ref(), 0), "r.pdf");
+        assert_eq!(trash_name(".pdf".as_ref(), 1), ".pdf.2");
+    }
+
+    #[test]
+    fn works_through_its_jobs_and_stops_when_dropped() {
+        let d = desk("r");
+        let (tell, told) = channel();
+        let tell = move |id, result: Outcome<PathBuf>| tell.send((id, result.is_ok())).unwrap();
+        let mut worker = Worker::new(tell).unwrap();
+        let file = look(&d.file);
+        for id in 0..3 {
+            worker.start(id, file.clone(), Job::Copy(d.b.clone()));
+        }
+        for id in 0..3 {
+            assert_eq!(told.recv().unwrap(), (id, true));
+        }
+        drop(worker);
+        assert!(told.recv().is_err());
+        assert_eq!(names(&d.b), ["r", "r (copy 2)", "r (copy)"]);
+    }
+}

@@ -1,6 +1,7 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod cozy;
+pub mod folder;
 pub mod gun;
 pub mod hands;
 pub mod home;
@@ -65,7 +66,11 @@ precision mediump float;
 uniform sampler2D image;
 in highp vec2 uv;
 out vec4 colour;
-void main() { colour = texture(image, uv, -0.35); }";
+void main() {
+    colour = texture(image, uv, -0.35);
+    // Or what is behind the corners of a folder would not show there.
+    if (colour.a < 0.01) discard;
+}";
 
 const LABEL_FRAGMENT: &str = "#version 300 es
 precision mediump float;

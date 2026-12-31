@@ -44,6 +44,7 @@ impl App {
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
             Item::Window(_) => {}
+            Item::File(id) => self.return_file(id),
         }
     }
 
@@ -65,12 +66,19 @@ impl App {
                 self.notice("Rolodex: right-click to open an app");
             }
             Item::Window(id) => self.touched(id),
+            Item::File(id) => {
+                if let Some(name) = self.file_name(id) {
+                    let text =
+                        format!("{name}: click a cabinet to drop it, right-click to return it");
+                    self.notice(text);
+                }
+            }
         }
         self.stale = true;
     }
 
     fn with_you(&self) -> Vec<Item> {
-        items(&self.luggage())
+        items(&self.belongings())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -98,12 +106,9 @@ impl App {
         self.find_rolodex();
         self.tosses += 1;
         let things: Vec<_> = (self.with_you().into_iter())
-            .map(|item| match item {
-                Item::Window(id) => (item, self.shape_of(id)),
-                _ => (item, Vec2::ONE),
-            })
+            .map(|item| (item, self.shape(item)))
             .collect();
-        let newest = self.latest().map(Item::Window);
+        let newest = self.newest();
         let mut bag = Bag::open(&self.camera, things, newest, self.tosses);
         bag.behind = 1.0;
         self.focus.snap(Subject::Bag, &self.camera, bag.view());
@@ -160,22 +165,22 @@ impl App {
         off.cmple(size / 2.0).all()
     }
 
-    /// A window falls into the bag while you look.
-    pub fn drop_in(&mut self, id: Id) {
-        let shape = self.shape_of(id);
+    /// Something falls into the bag while you look.
+    pub fn drop_in(&mut self, item: Item) {
+        let shape = self.shape(item);
         if let Some(open) = &mut self.bag {
-            open.bag.add(Item::Window(id), shape);
+            open.bag.add(item, shape);
         }
     }
 
-    /// Only these windows are still in it.
-    pub fn empty_bag(&mut self, have: &[Id]) {
+    /// Only these windows and files are still in it.
+    pub fn empty_bag(&mut self, have: &[Item]) {
         let Some(open) = &mut self.bag else {
             return;
         };
         let count = open.bag.things.len();
         open.bag.things.retain(|thing| match thing.item {
-            Item::Window(id) => have.contains(&id),
+            Item::Window(_) | Item::File(_) => have.contains(&thing.item),
             _ => true,
         });
         if open.bag.things.len() != count {
@@ -232,6 +237,16 @@ impl App {
         self.take_out(under);
     }
 
+    /// Let go of the file under the mouse. You go on looking.
+    pub fn return_from_bag(&mut self) {
+        let under = self.under_mouse();
+        let open = self.bag.as_ref();
+        let thing = open.zip(under).and_then(|(b, i)| b.bag.things.get(i));
+        if let Some(Item::File(id)) = thing.map(|thing| thing.item) {
+            self.return_file(id);
+        }
+    }
+
     /// Look up again, with this in your hands if it is anything.
     fn take_out(&mut self, index: Option<usize>) {
         let open = self.bag.as_ref();
@@ -274,7 +289,11 @@ impl App {
 
     pub fn bag_caption(&self) -> Option<String> {
         let open = self.bag.as_ref()?;
+        let news = self.notice.as_ref().map(|(text, _)| text.clone());
         let Some(index) = open.picked else {
+            if news.is_some() {
+                return news;
+            }
             return Some("Pick something, or Space to jiggle".into());
         };
         let name = match open.bag.things.get(index)?.item {
@@ -283,6 +302,10 @@ impl App {
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
             Item::Window(id) => self.name_of(id)?,
+            Item::File(id) => {
+                let name = self.file_name(id)?;
+                return Some(format!("{}. {name}. Right-click to return it", index + 1));
+            }
         };
         Some(format!("{}. {name}", index + 1))
     }
@@ -339,7 +362,7 @@ impl App {
                     });
                 }
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
-                Item::Window(id) => self.show_carried(contents, id, quad),
+                Item::Window(_) | Item::File(_) => self.show_carried(contents, thing.item, quad),
             }
             if *picked == Some(index) && looking {
                 draw::outline(&mut contents.props, &quad);

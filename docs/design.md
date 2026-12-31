@@ -83,7 +83,7 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30.
 
 You have four things with you from the start: the portal gun, a key, a tablet
-and a Rolodex. Any number of windows can join them.
+and a Rolodex. Any number of windows and files can join them.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
@@ -92,6 +92,7 @@ and a Rolodex. Any number of windows can join them.
 | Tablet | Touches the room | Raises it to type |
 | Rolodex | Touches the room | Opens it to find an app |
 | Window | Hangs it up, or throws it out of the real window | Nothing |
+| File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it.
@@ -105,7 +106,8 @@ and a Rolodex. Any number of windows can join them.
   enough. Numbers and the wheel also reach what you cannot see.
 - Both only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
-  and the rest. Only a window in your hands changes that.
+  and the rest. Only a window in your hands changes that, and a file at the
+  three places that take one.
 - **The key** leaves you two seconds to think again, like the one on the hook at
   home. That one is a spare and always hangs there.
 - **A window you hold** goes into the bag when you switch. You hold one at a
@@ -307,8 +309,49 @@ where you throw things out; and a sign over the bed, seen only by lying down.
 ### The filing cabinet
 
 Click it and the drawer slides open, about 15 folders at a time. The full name
-of the folder you point at shows at the bottom of the screen. Clicking one opens
-the file in its usual application and closes the drawer.
+of the folder you point at shows at the bottom of the screen.
+
+Clicking one takes the folder out and opens it in front of you, with the file's
+kind, size, age, owner and what you may do with it. Then:
+
+- **Left click** opens the file in its usual application and closes the drawer.
+- **Right-click** puts the file in your bag. A red OUT card stands in its place.
+  Click that to return it.
+- **Esc**, or a click beside the folder, puts it back.
+
+### Moving, copying and trashing files
+
+Chosen from a mock-up on 2026-12-31. You do it by hand, and nothing changes on
+disk until you let go of the file.
+
+| With a file in your hands, click | Result |
+| --- | --- |
+| Another room's cabinet | The file moves there |
+| Its own cabinet | It goes back, and nothing happened |
+| The trash can | It goes to the trash that your file manager also shows |
+| The copier | The original goes back, and you hold a copy |
+| Any cabinet, with a copy | A copy appears there |
+| The trash can, with a copy | You no longer have the copy. The original stays |
+
+- The trash can and the copier stand under the far end of the window, in the same
+  place in every room.
+- A folder in your hands says where it is from. A copy is white, with a blue tab.
+- Right-click or G returns the file you hold. Right-click does the same in the
+  open bag. A copy is discarded.
+- After a drop, the next file from your bag comes to your hands.
+- Nothing is ever overwritten. Where the name is taken, a move is refused and the
+  file stays with you. A copy becomes `name (copy).ext`.
+- Whatever goes wrong is said in words, and the file stays with you. That
+  includes a file that another program replaced since you took it.
+- A big file takes a while, and its folder fills up as it goes. You can walk on
+  meanwhile, and right-click stops it. Logging out waits for it.
+- A symlink moves or goes to the trash itself. A copy is of what it leads to, so
+  a broken one cannot be copied.
+- Quitting forgets the files in your bag, which are then where they always were.
+
+Not chosen: asking before every drop, since a move can be moved back and the
+trash can be emptied or restored elsewhere; a move that replaces what is there;
+deleting for good; and directories, which are rooms.
 
 ## Visual style: cozy low-poly office
 

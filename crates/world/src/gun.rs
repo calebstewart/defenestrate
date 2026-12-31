@@ -122,7 +122,14 @@ fn obstacles(room: &Room) -> Vec<Place> {
         size: vec2(CABINET.z, CABINET.y),
         ..glass
     };
-    exits.chain([glass, behind, beside]).collect()
+    let machines = room.machines().map(|machine| {
+        let front = machine.front();
+        front.raised(front.centre.x - room.floor.to.x)
+    });
+    exits
+        .chain([glass, behind, beside])
+        .chain(machines)
+        .collect()
 }
 
 /// What a shot from here meets first, and the portal that opens there if there
@@ -179,6 +186,13 @@ fn on_floor(room: &Room, at: Vec3) -> Spot {
     let clear = room.cabinet.z + CABINET.z / 2.0 + ACROSS / 2.0 + 0.1;
     if on.x > room.cabinet.x - CABINET.x / 2.0 - ACROSS / 2.0 && on.y < clear {
         on.y = clear;
+    }
+    // And beside the trash can and the copier.
+    for machine in room.machines() {
+        let near = Vec2::splat(-ACROSS / 2.0 - 0.05);
+        if machine.floor.holds(on, near) {
+            on.x = machine.floor.from.x + near.x;
+        }
     }
     Spot::Floor(vec3(on.x, OFF_FLOOR, on.y))
 }
@@ -341,6 +355,14 @@ mod tests {
                     cabinet.x > 0.7 || cabinet.z > 0.7,
                     "{at} is under the cabinet"
                 );
+                for machine in room.machines() {
+                    let from = machine.floor.from - vec2(at.x, at.z);
+                    let to = vec2(at.x, at.z) - machine.floor.to;
+                    assert!(
+                        from.max(to).max_element() > 0.7,
+                        "{at} is under {machine:?}"
+                    );
+                }
             }
             camera.pitch = 1.2;
             assert_eq!(shoot(&camera, &room, &hung).1, None, "in the ceiling");

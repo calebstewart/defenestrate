@@ -1,14 +1,14 @@
 //! Rooms as you move between them and as the disk changes under them.
 
 use crate::{
-    app::{App, Subject},
+    app::{Aimed, App, Subject},
     lift::look_in,
     windows::Spot,
 };
 use defenestrate_world::{
     board::Board,
     camera::Camera,
-    room::{Look, Room},
+    room::{File, Look, Room},
     scan::scan,
     travel::{self, Exit, Journey, Kind, Trip},
 };
@@ -155,6 +155,7 @@ impl App {
         self.bring_along(&room.path);
         self.bring_cards(&room.path);
         self.flights.clear();
+        self.leave_files();
         self.camera = travel::arrive(&room, from);
         self.notice(pretty(&room.path));
         self.watch.follow(&room.path);
@@ -238,8 +239,12 @@ impl App {
         Ok(())
     }
 
-    /// Slide the top drawer open and look in.
+    /// Slide the top drawer open and look in. With a file in your hands, drop
+    /// that in instead.
     pub fn open_cabinet(&mut self) {
+        if let Some(id) = self.file_in_hand() {
+            return self.use_file(id, &Aimed::Cabinet);
+        }
         if self.room.files.is_empty() {
             self.notice("No files here");
             return;
@@ -250,10 +255,7 @@ impl App {
     }
 
     /// Open a file from the cabinet with whatever the system uses for it.
-    pub fn open_file(&mut self, index: usize) {
-        let Some(file) = self.room.files.get(index).cloned() else {
-            return;
-        };
+    pub fn open_file(&mut self, file: &File) {
         if file.look == Look::Broken {
             self.notice(format!("{} leads nowhere", file.name.display()));
             return;

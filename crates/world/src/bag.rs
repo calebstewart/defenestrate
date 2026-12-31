@@ -2,6 +2,7 @@
 
 use crate::{
     aim::onto,
+    cabinet::FOLDER,
     camera::{Camera, HALF_WIDTH},
     hands::{Item, basis},
     room::Quad,
@@ -85,6 +86,7 @@ impl Dice {
 fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
     match item {
         Item::Window(_) => (window * (0.42 / window.x).min(0.28 / window.y), None),
+        Item::File(_) => (FOLDER * 0.264, None),
         Item::Tablet => (vec2(0.37, 0.2355), None),
         Item::Gun => (vec2(0.36, 0.2455), Some(0.14)),
         Item::Rolodex => (vec2(0.25, 0.21), Some(0.18)),
@@ -311,7 +313,7 @@ fn corners(quad: &Quad) -> impl Iterator<Item = Vec3> {
 }
 
 /// The bag as you see it when you do not look down: its top, in the bottom left
-/// corner of the picture, with windows sticking out.
+/// corner of the picture, with windows and files sticking out.
 ///
 /// It is laid out as if the picture were 1280 wide: to the right of its left
 /// edge, and up from its bottom.
@@ -323,7 +325,7 @@ pub struct Corner {
     pub level: f32,
 }
 
-/// How many windows stick out at most.
+/// How many windows and files stick out at most.
 pub const STICKING_OUT: usize = 5;
 /// How wide it is, how far up its top edge is at rest, and while something
 /// falls in.
@@ -423,7 +425,8 @@ mod tests {
             Item::Window(id) => shapes[id as usize % 3],
             _ => Vec2::ONE,
         };
-        let items = items(&ids).into_iter().map(|item| (item, shape(item)));
+        let windows: Vec<_> = ids.iter().map(|id| Item::Window(*id)).collect();
+        let items = items(&windows).into_iter().map(|item| (item, shape(item)));
         Bag::open(
             &camera(),
             items,

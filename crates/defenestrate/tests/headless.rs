@@ -35,9 +35,10 @@ fn run_with(
     steps: &str,
 ) -> bool {
     let mut command = Command::new(env!("CARGO_BIN_EXE_defenestrate"));
-    if let Some(home) = home {
-        command.env("HOME", home);
-    }
+    // Never your real home, nor your real trash.
+    let nobody = tempfile::tempdir().unwrap();
+    command.env("HOME", home.unwrap_or(nobody.path()));
+    command.env("XDG_DATA_HOME", nobody.path().join("share"));
     command.envs(set.iter().map(|(name, value)| (name, value)));
     // There are only so many names for sockets in one directory.
     let sockets = tempfile::tempdir().unwrap();
@@ -348,7 +349,8 @@ fn a_lift_appears_when_the_doors_run_out() {
     run(tmp.path(), &["--terminal", FOOT], &steps);
 }
 
-/// Clicking a folder in the cabinet hands that file to the opener.
+/// Clicking a folder in the cabinet opens that, and another click hands its file
+/// to the opener.
 #[test]
 fn opens_a_file_from_the_cabinet() {
     let tmp = tempfile::tempdir().unwrap();
@@ -361,7 +363,7 @@ fn opens_a_file_from_the_cabinet() {
     let opener = tmp.path().join("opener");
     let script = format!("#!/bin/sh\necho \"$1\" > '{}'\n", proof.display());
     fs::write(&opener, script).unwrap();
-    let steps = "wait 200; look 219 43; click; wait 600; click; wait 500";
+    let steps = "wait 200; look 219 43; click; wait 600; click; wait 400; click; wait 500";
     let opener = format!("sh {}", opener.display());
     if !run(&room, &["--no-terminal", "--opener", &opener], steps) {
         return;
@@ -1853,7 +1855,7 @@ fn logging_out_asks_what_is_in_the_bag() {
 /// say that its window is the one, that drops into your bag.
 #[test]
 fn a_file_opens_in_your_hands() {
-    const OPEN: &str = "wait 200; look 219 43; click; wait 600; click";
+    const OPEN: &str = "wait 200; look 219 43; click; wait 600; click; wait 400; click";
     let desk = Desk::new();
     desk.install_little_app("0");
     for n in 10..25 {
@@ -1879,4 +1881,170 @@ fn a_file_opens_in_your_hands() {
     assert!(desk.run(&["--terminal", &little, "--opener", &ask], &steps));
     let bag = desk.picture("bag.png");
     assert!(bag.corner(is_green) > 0.01 && bag.held(is_green) == 0.0);
+}
+
+/// From the entrance, put the only file in the cabinet in your bag, take it in
+/// your hands and stand back, still looking at the cabinet.
+const TAKE: &str = "wait 200; look 219 43; click; wait 600; look 0 178; click; wait 400;
+    right-click; wait 1200; key esc; wait 700; scroll -1; wait 500";
+/// From there: through the first door, to the cabinet in the next room.
+const TO_A: &str = "look -410 -20; click";
+const COPY: &str = "look 113 27; click; wait 1000; look -113 -27";
+const DROP: &str = "wait 200; look 219 43; click; wait 1000";
+
+impl Desk {
+    /// One with a file in the room, and none in the room behind its door.
+    fn with_file() -> Desk {
+        let desk = Desk::new();
+        fs::write(desk.path("room/a.md"), "words").unwrap();
+        desk
+    }
+
+    /// Take the file, do this, and say what files there are then and what is
+    /// in them.
+    fn files_after(&self, steps: &str) -> Option<Vec<(String, String)>> {
+        let steps = format!("{TAKE}; {steps}");
+        self.run(NO_TERMINAL, &steps).then(|| self.files())
+    }
+
+    fn files(&self) -> Vec<(String, String)> {
+        let mut files = Vec::new();
+        for dir in ["room", "room/a", "share/Trash/files"] {
+            let Ok(entries) = fs::read_dir(self.path(dir)) else {
+                continue;
+            };
+            for entry in entries.map(Result::unwrap) {
+                if entry.file_type().unwrap().is_file() {
+                    let name = entry.file_name().into_string().unwrap();
+                    let words = fs::read_to_string(entry.path()).unwrap();
+                    files.push((format!("{dir}/{name}"), words));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    fn room_a(&self) -> String {
+        self.path("room/a").display().to_string()
+    }
+}
+
+/// Check what files there are, given as `path: words`.
+fn assert_files(files: Option<Vec<(String, String)>>, wanted: &[&str]) {
+    let Some(files) = files else {
+        return;
+    };
+    let files: Vec<_> = files.iter().map(|(p, w)| format!("{p}: {w}")).collect();
+    assert_eq!(files, wanted);
+}
+
+/// Into an empty cabinet, too.
+#[test]
+fn a_file_moves_to_another_room() {
+    let desk = Desk::with_file();
+    let files = desk.files_after(&format!("{TO_A}; room {}; {DROP}", desk.room_a()));
+    assert_files(files, &["room/a/a.md: words"]);
+}
+
+/// A copy goes where you drop it, and the original never leaves. In the same
+/// room it gets another name.
+#[test]
+fn a_copy_leaves_the_original_alone() {
+    let desk = Desk::with_file();
+    let files = desk.files_after(&format!("{COPY}; {TO_A}; room {}; {DROP}", desk.room_a()));
+    assert_files(files, &["room/a.md: words", "room/a/a.md: words"]);
+
+    let desk = Desk::with_file();
+    let files = desk.files_after(&format!("{COPY}; click; wait 1000"));
+    assert_files(files, &["room/a (copy).md: words", "room/a.md: words"]);
+}
+
+#[test]
+fn a_file_goes_to_the_trash() {
+    let desk = Desk::with_file();
+    let files = desk.files_after("look 86 36; click; wait 1000");
+    let ran = files.is_some();
+    assert_files(files, &["share/Trash/files/a.md: words"]);
+    if ran {
+        let info = fs::read_to_string(desk.path("share/Trash/info/a.md.trashinfo")).unwrap();
+        let from = desk.path("room/a.md").canonicalize();
+        assert!(from.is_err() && info.contains("/room/a.md\n"), "{info}");
+    }
+}
+
+/// A name that is taken keeps the file with you: afterwards it can still go in
+/// the trash.
+#[test]
+fn a_move_never_overwrites() {
+    let there = |desk: &Desk| fs::write(desk.path("room/a/a.md"), "others").unwrap();
+    let desk = Desk::with_file();
+    there(&desk);
+    let go = format!("{TO_A}; room {}; {DROP}", desk.room_a());
+    assert_files(
+        desk.files_after(&go),
+        &["room/a.md: words", "room/a/a.md: others"],
+    );
+
+    let desk = Desk::with_file();
+    there(&desk);
+    let go = format!("{TO_A}; room {}; {DROP}", desk.room_a());
+    assert_files(
+        desk.files_after(&format!("{go}; look 86 36; click; wait 1000")),
+        &["room/a/a.md: others", "share/Trash/files/a.md: words"],
+    );
+}
+
+/// Return it, or quit with it in your bag, and nothing has happened. After that
+/// there is nothing to drop either.
+#[test]
+fn nothing_happens_to_a_file_before_you_drop_it() {
+    let same = &["room/a.md: words"];
+    let desk = Desk::with_file();
+    assert_files(desk.files_after("wait 100"), same);
+    let go = format!("{COPY}; {TO_A}; room {}; wait 500", desk.room_a());
+    assert_files(desk.files_after(&go), same);
+    // With the right button, or at its own cabinet.
+    for back in ["right-click", "click"] {
+        let go = format!("{back}; wait 700; look 86 36; click; wait 700");
+        assert_files(desk.files_after(&go), same);
+    }
+    assert!(!desk.path("share/Trash").exists());
+}
+
+/// Clicks on the porch do nothing to the file you hold. It is still in your
+/// hands when you come back in.
+#[test]
+fn a_file_is_safe_while_you_are_locked_out() {
+    let desk = Desk::with_file();
+    let locked = format!("look 86 36; {LOCK}; wait 1200; click; wait 300; right-click; wait 700");
+    assert_files(desk.files_after(&locked), &["room/a.md: words"]);
+    assert_files(
+        desk.files_after(&format!("{locked}; key esc; {UNLOCK}; click; wait 1000")),
+        &["share/Trash/files/a.md: words"],
+    );
+}
+
+/// What another program does to the file while you have it counts: another file
+/// under its name is left alone.
+#[test]
+fn a_file_that_was_replaced_is_left_alone() {
+    // The same steps with nothing replaced do reach the trash can.
+    for (replaced, wanted) in [
+        (true, "room/a.md: others"),
+        (false, "share/Trash/files/a.md: words"),
+    ] {
+        let desk = Desk::with_file();
+        let (new, old) = (desk.path("new"), desk.path("room/a.md"));
+        // Made while the first is there, so it is sure to be another file.
+        fs::write(&new, "others").unwrap();
+        let swap = desk.path("swap");
+        let script = format!("mv '{}' '{}'", new.display(), old.display());
+        fs::write(&swap, if replaced { &script } else { "" }).unwrap();
+        let steps = format!("{TAKE}; key t; wait 1000; look 86 36; click; wait 1000");
+        let terminal = format!("sh {}", swap.display());
+        if desk.run(&["--no-terminal", "--terminal", &terminal], &steps) {
+            assert_files(Some(desk.files()), &[wanted]);
+        }
+    }
 }

@@ -25,15 +25,24 @@ pub enum Item {
     Rolodex,
     /// A window you carry, by its number.
     Window(u32),
+    /// A file out of a cabinet, or a copy of one, by a number of its own.
+    File(u32),
+}
+
+impl Item {
+    /// Whether it is yours only for a while, and you go back to what you held
+    /// before.
+    fn passing(self) -> bool {
+        matches!(self, Item::Window(_) | Item::File(_))
+    }
 }
 
 /// What you always have, in the order the wheel goes through it.
 const ITEMS: [Item; 4] = [Item::Gun, Item::Key, Item::Tablet, Item::Rolodex];
 
-/// What you have with you: that, and then these windows.
-pub fn items(windows: &[u32]) -> Vec<Item> {
-    let windows = windows.iter().map(|id| Item::Window(*id));
-    ITEMS.into_iter().chain(windows).collect()
+/// What you have with you: that, and then these windows and files.
+pub fn items(more: &[Item]) -> Vec<Item> {
+    ITEMS.iter().chain(more).copied().collect()
 }
 
 /// The one `by` places further on, and round again.
@@ -47,7 +56,7 @@ pub struct Hands {
     held: Item,
     /// What you still see in them, on its way down, while they change.
     shown: Item,
-    /// What they held before the window.
+    /// What they held before the window or the file.
     before: Item,
     /// How far the wheel has turned towards the next notch.
     turned: f64,
@@ -81,8 +90,7 @@ impl Hands {
 
     /// Switch to something else.
     pub fn take(&mut self, item: Item) {
-        let window = |item| matches!(item, Item::Window(_));
-        if window(item) && !window(self.held) {
+        if item.passing() && !self.held.passing() {
             self.before = self.held;
         }
         self.held = item;
@@ -94,14 +102,14 @@ impl Hands {
         self.shown = Item::Window(id);
     }
 
-    /// You do not carry this window any more. True if it was in your hands,
-    /// which then hold what they did before.
-    pub fn lose_window(&mut self, id: u32) -> bool {
-        let held = self.held == Item::Window(id);
+    /// You do not carry this window or file any more. True if it was in your
+    /// hands, which then hold what they did before.
+    pub fn lose(&mut self, item: Item) -> bool {
+        let held = self.held == item;
         if held {
             self.held = self.before;
         }
-        if self.shown == Item::Window(id) {
+        if self.shown == item {
             self.shown = self.held;
         }
         held
@@ -214,7 +222,10 @@ mod tests {
 
     #[test]
     fn goes_round_all_the_windows_you_carry() {
-        let go = |windows: &[u32], from, by| along(&items(windows), from, by);
+        let go = |windows: &[u32], from, by| {
+            let windows: Vec<_> = windows.iter().map(|id| Item::Window(*id)).collect();
+            along(&items(&windows), from, by)
+        };
         assert_eq!(go(&[], Item::Gun, 1), Item::Key);
         assert_eq!(go(&[], Item::Rolodex, 1), Item::Gun);
         assert_eq!(go(&[], Item::Gun, -1), Item::Rolodex);
@@ -246,16 +257,23 @@ mod tests {
         hands.take(Item::Window(2));
         hands.swap();
         hands.renumber(2, 5);
-        assert!(!hands.lose_window(1));
+        assert!(!hands.lose(Item::Window(1)));
         assert_eq!(hands.held(), Item::Window(5));
-        assert!(hands.lose_window(5));
+        assert!(hands.lose(Item::Window(5)));
         assert_eq!((hands.held(), hands.shown()), (Item::Tablet, Item::Tablet));
 
         // Tucked away, it goes without a trace.
         hands.grab_window(1);
         hands.take(Item::Key);
         hands.swap();
-        assert!(!hands.lose_window(1));
+        assert!(!hands.lose(Item::Window(1)));
+        assert_eq!(hands.held(), Item::Key);
+
+        // Files are no different, also mixed with windows.
+        hands.take(Item::File(1));
+        hands.take(Item::Window(1));
+        assert!(!hands.lose(Item::File(1)));
+        assert!(hands.lose(Item::Window(1)));
         assert_eq!(hands.held(), Item::Key);
     }
 

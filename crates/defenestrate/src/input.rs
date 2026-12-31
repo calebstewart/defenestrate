@@ -228,6 +228,7 @@ impl App {
             }
         } else if pressed && browsing {
             match code {
+                KEY_ESC if self.reading() => self.close_folder(),
                 KEY_ESC => self.release(),
                 KEY_UP => self.flick(1),
                 KEY_DOWN => self.flick(-1),
@@ -291,6 +292,9 @@ impl App {
 
     /// Leaf through the open drawer, towards its back.
     fn flick(&mut self, by: i32) {
+        if self.reading() {
+            return;
+        }
         self.drawer = flick(self.drawer, by, self.room.files.len());
     }
 
@@ -376,13 +380,19 @@ impl App {
             // A right click opened it, so that picks a card too.
             self.click_rolodex();
         } else if pressed && code == RIGHT_BUTTON {
-            self.use_item();
+            match self.focus.on() {
+                Some(Subject::Cabinet) => self.pocket(),
+                Some(Subject::Bag) => self.return_from_bag(),
+                _ => self.use_item(),
+            }
         } else if !pressed || code != LEFT_BUTTON {
             // Out here only those two do anything.
+        } else if self.reading() {
+            self.click_folder();
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             let folders = self.room.folders(self.drawer);
             match self.picked(&folders) {
-                Some(file) => self.open_file(file),
+                Some(file) => self.open_folder(file),
                 None => self.release(),
             }
         } else if self.focus.on() == Some(&Subject::Board) {
@@ -411,6 +421,11 @@ impl App {
                 },
                 Some(Aimed::Button) => self.press_button(),
                 Some(Aimed::Key) => self.take_key(),
+                Some(at @ (Aimed::Trash | Aimed::Copier)) => {
+                    if let Some(id) = self.file_in_hand() {
+                        self.use_file(id, &at);
+                    }
+                }
                 None if self.in_hand().is_some() => self.put_down(),
                 None => {}
             }
@@ -497,6 +512,7 @@ impl App {
         self.dismiss_menus();
         self.leave();
         self.focus.release(&self.camera);
+        self.close_folder();
         self.silence();
         self.stale = true;
     }

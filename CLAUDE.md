@@ -31,5 +31,9 @@ tests that need one.
 ## Rules
 
 - `crates/world` stays free of Wayland and GPU dependencies.
-- Nothing in this repo writes to, renames or deletes the user's files.
+- The user's files change only when they drop one into a filing cabinet (move or
+  copy) or into the trash can. Only `crates/defenestrate/src/disk.rs` does that.
+  It never overwrites and never deletes for good, except the original of a move
+  to another disk, once its copy is complete. Tests that reach it use temporary
+  directories and their own `XDG_DATA_HOME`.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

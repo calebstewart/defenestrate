@@ -1,12 +1,12 @@
 //! The cozy office: warm wood, flat colours, daylight.
 
 use super::{
-    home, lift,
+    folder, home, lift,
     mesh::{Colour, Mesh, rgb},
     outdoors::outdoors,
 };
 use defenestrate_world::{
-    cabinet::{DRAWER, Folder, REACH, TOP_DRAWER},
+    cabinet::{DRAWER, Folder, TOP_DRAWER},
     room::{Area, CABINET, HEIGHT, Look, Place, Room},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -59,6 +59,8 @@ pub fn room(room: &Room) -> Mesh {
         outside(&mut m, &room.outside);
     }
     cabinet(&mut m, room);
+    folder::trash(&mut m, &room.trash());
+    folder::copier(&mut m, &room.copier());
 
     // Sunlight last: it is see-through, and lies over the floorboards.
     let sun = room.outside;
@@ -292,17 +294,29 @@ pub fn folder_colours(look: Look) -> (Colour, Colour) {
     }
 }
 
-/// The top drawer, open and full of folders.
-pub fn open_drawer(m: &mut Mesh, room: &Room, folders: &[Folder], picked: Option<usize>) {
+/// A file that you have with you has a card in its place.
+pub const OUT: Colour = rgb(0xc4523a);
+const OUT_CARD: Colour = rgb(0xe58a72);
+
+/// The top drawer, `out` metres open and full of folders. Of some there `is_out`
+/// the file.
+pub fn open_drawer(
+    m: &mut Mesh,
+    room: &Room,
+    folders: &[Folder],
+    picked: Option<usize>,
+    out: f32,
+    is_out: impl Fn(usize) -> bool,
+) {
     let front = room.cabinet_front();
-    let middle = front.centre + front.normal() * REACH / 2.0;
+    let middle = front.centre + front.normal() * out / 2.0;
     let mid = vec3(middle.x, TOP_DRAWER, middle.z);
     let width = CABINET.x - 0.1;
     for side in [-1.0, 1.0] {
         let wall = Place {
             centre: mid + front.right() * side * (width / 2.0 - 0.01),
             angle: front.angle + FRAC_PI_2,
-            size: vec2(REACH, DRAWER - 0.05),
+            size: vec2(out, DRAWER - 0.05),
         };
         m.cuboid(&wall, 0.02, rgb(0xa8432f));
     }
@@ -313,23 +327,27 @@ pub fn open_drawer(m: &mut Mesh, room: &Room, folders: &[Folder], picked: Option
     };
     // The dark hole it came out of, and its own front.
     m.fill(&face.raised(0.03), rgb(0x3b1a13));
-    m.slab(&face.raised(REACH), 0.025, rgb(0xd9694f));
+    m.slab(&face.raised(out), 0.025, rgb(0xd9694f));
     let handle = Place {
         size: vec2(0.34, 0.07),
         ..face
     };
-    m.slab(&handle.raised(REACH + 0.025), 0.04, rgb(0xf8dfae));
+    m.slab(&handle.raised(out + 0.025), 0.04, rgb(0xf8dfae));
 
     for folder in folders {
         let look = room.files[folder.file].look;
-        let (card, tab) = folder_colours(look);
+        let (card, tab) = if is_out(folder.file) {
+            (OUT_CARD, OUT)
+        } else {
+            folder_colours(look)
+        };
         let lift = |place: &Place| Place {
             centre: place.centre + Vec3::Y * lifted(picked == Some(folder.file)),
             ..*place
         };
         m.fill(&lift(&folder.card), card);
         m.fill(&lift(&folder.tab), tab);
-        if look == Look::Link {
+        if look == Look::Link && !is_out(folder.file) {
             // The dashed edge that says it leads elsewhere.
             for i in 0..8 {
                 let x = i as f32 / 8.0;

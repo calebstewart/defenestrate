@@ -333,13 +333,8 @@ pub fn open_drawer(
         ..front
     };
     // The dark hole it came out of, and its own front.
-    m.fill(&face.raised(0.03), rgb(0x3b1a13));
-    m.slab(&face.raised(out), 0.025, rgb(0xd9694f));
-    let handle = Place {
-        size: vec2(0.34, 0.07),
-        ..face
-    };
-    m.slab(&handle.raised(out + 0.025), 0.04, rgb(0xf8dfae));
+    m.fill(&face.raised(0.005), rgb(0x3b1a13));
+    drawer_front(m, &face.raised(out));
 
     for folder in folders {
         let look = room.files[folder.file].look;
@@ -365,11 +360,34 @@ pub fn open_drawer(
     }
 }
 
+/// The top drawer while it is shut. It is not part of the room, since that stays
+/// put.
+pub fn shut_drawer(m: &mut Mesh, room: &Room) {
+    let front = room.cabinet_front();
+    let face = Place {
+        centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
+        size: vec2(CABINET.x - 0.1, DRAWER),
+        ..front
+    };
+    drawer_front(m, &face);
+}
+
+/// A drawer's front, standing out from `face`, and its handle.
+fn drawer_front(m: &mut Mesh, face: &Place) {
+    m.slab(face, 0.025, rgb(0xd9694f));
+    let handle = Place {
+        size: vec2(0.34, 0.07),
+        ..face.raised(0.025)
+    };
+    m.slab(&handle, 0.04, rgb(0xf8dfae));
+}
+
 /// How far a folder rises when you point at it.
 pub fn lifted(picked: bool) -> f32 {
     if picked { 0.035 } else { 0.0 }
 }
 
+/// The cabinet without its top drawer, which moves.
 fn cabinet(m: &mut Mesh, room: &Room) {
     let body = Place {
         centre: room.cabinet + Vec3::Y * CABINET.y / 2.0,
@@ -377,7 +395,7 @@ fn cabinet(m: &mut Mesh, room: &Room) {
         size: vec2(CABINET.x, CABINET.y),
     };
     m.cuboid(&body, CABINET.z, rgb(0xc4523a));
-    for i in 0..3 {
+    for i in 1..3 {
         let drawer = Place {
             centre: body.centre
                 + body.normal() * CABINET.z / 2.0
@@ -385,13 +403,7 @@ fn cabinet(m: &mut Mesh, room: &Room) {
             size: vec2(CABINET.x - 0.1, 0.43),
             ..body
         };
-        m.slab(&drawer, 0.025, rgb(0xd9694f));
-        let handle = Place {
-            centre: drawer.centre + drawer.normal() * 0.025,
-            size: vec2(0.34, 0.07),
-            ..drawer
-        };
-        m.slab(&handle, 0.04, rgb(0xf8dfae));
+        drawer_front(m, &drawer);
     }
 
     // A plant on top.

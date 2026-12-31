@@ -598,10 +598,14 @@ impl App {
         self.trash_contents(&mut contents);
         self.bag_contents(&mut contents);
         self.beeper_contents(&mut contents);
-        if let Some(open) = self.drawer_out()
-            && self.focus.on() != Some(&Subject::Cabinet)
-        {
-            self.fill_drawer(&mut contents, open);
+        // While you are at the cabinet, its drawer comes with the caption below.
+        if self.focus.on() != Some(&Subject::Cabinet) {
+            match self.drawer_out() {
+                Some(open) => {
+                    self.fill_drawer(&mut contents, open);
+                }
+                None => cozy::shut_drawer(&mut contents.props, &self.room),
+            }
         }
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);

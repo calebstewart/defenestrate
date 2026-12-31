@@ -69,6 +69,7 @@ that changes files.
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
+- `buds.rs`: the ear buds, and what plays in the background
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in here
@@ -258,13 +259,27 @@ seconds, or the server stops asking for more, what was to play is dropped, one
 warning is logged, and the next noise after ten seconds tries again. After two
 silent seconds the stream is paused, and nothing wakes up until the next noise.
 
+**The background** is five recordings that loop (`LOOPS`). They are not equally long, so they
+meet differently each time. `App::listen` says after every turn of the event loop which of
+them there should be, if any, and `Sounds::surround` passes on what changed.
+
+- Those three minutes take a moment to read. A thread of its own does so once they are first
+  wanted, and never if your ear buds are in. They stay in memory as whole numbers, 17 MB.
+- What there should be is kept in the mixer, not in the queue. So it goes on once a server that
+  went away is back, which is at the next noise.
+- With a background the stream never pauses. That takes about 1% of a core, and our threads wake
+  up some 200 times a second between them. Without one the stream rests after two seconds as
+  before, and nothing wakes up. `a_background_costs_little_and_none_nothing`
+  measures both, if you ask for it, with a server of your own in `PULSE_SERVER`.
+- A new tape is told what there is, and starts it from the beginning.
+
 `crates/world` has no sounds in it. `Arms::walk` says when a foot lands, and
 `Ride::runs` whether the car moves.
 
 `--sound-log FILE` writes down what a headless run would have played, which the
 tests read. Each line has the seconds since the start, the name and how loud it
-is. The motor has a second line, at 0, when it stops, and `hush` is where you go
-out on the porch:
+is. The motor and each part of the background have a second line, at 0, when they stop, and
+`hush` is where you go out on the porch:
 
     0.412 step         1.00
     1.204 door-open    1.00

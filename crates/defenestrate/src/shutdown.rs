@@ -90,6 +90,14 @@ impl App {
         self.shutdown.ending.is_some()
     }
 
+    /// Whether the background goes too: as you jump, or with the last light.
+    pub fn fading(&self) -> bool {
+        self.shutdown.ending.as_ref().is_some_and(|ending| {
+            let last = LIGHTS * DARK.len() as f32;
+            matches!(ending.way, Way::Window(_)) || ending.time >= last
+        })
+    }
+
     fn end(&mut self, way: Way) {
         self.notice = None;
         self.shutdown.ending = Some(Ending { way, time: 0.0 });

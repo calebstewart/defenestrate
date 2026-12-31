@@ -294,6 +294,11 @@ impl Slumber {
         false
     }
 
+    /// Whether you are getting up.
+    pub fn rising(&self) -> bool {
+        matches!(self.part, Part::Rising(_))
+    }
+
     /// How far you are up, if you see the bedroom again.
     fn up(&self) -> Option<f32> {
         match self.part {
@@ -353,9 +358,19 @@ impl App {
         self.doze.present = present;
     }
 
-    /// See whether it is time to nod off, or to sleep. This goes by the clock and
-    /// not by pictures, as nobody may be asking for any.
+    /// Whether you are at this desktop, and not at the one around it.
+    pub fn attended(&self) -> bool {
+        self.doze.present
+    }
+
+    /// See whether it is time to nod off, or to sleep, and what there is to hear.
+    /// This goes by the clock and not by pictures, as nobody may be asking for any.
     pub fn doze(&mut self) {
+        self.watch_eyes();
+        self.listen();
+    }
+
+    fn watch_eyes(&mut self) {
         let now = Instant::now();
         self.doze.awake.retain(Resource::is_alive);
         if self.outside() {

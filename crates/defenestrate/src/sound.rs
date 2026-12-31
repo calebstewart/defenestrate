@@ -14,7 +14,7 @@ use std::{
     os::unix::net::UnixStream,
     path::Path,
     pin::pin,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     task::{Context, Waker},
     thread,
     time::{Duration, Instant},
@@ -146,6 +146,65 @@ noises! {
     TapeStop "tape-stop" ["tape-stop"],
 }
 
+/// What goes on behind all that, wherever you are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Background {
+    /// A slow piano.
+    Indoors,
+    /// Leaves and birds. They say nothing of the room.
+    Porch,
+}
+
+/// A recording that ends where it begins.
+struct Loop {
+    name: &'static str,
+    ogg: &'static [u8],
+    /// The recordings are much louder than they are to be, or they would hiss.
+    loud: f32,
+    part_of: Background,
+}
+
+macro_rules! part {
+    ($name:literal, $loud:literal, $part_of:ident) => {
+        Loop {
+            name: $name,
+            ogg: include_bytes!(concat!("../assets/sounds/", $name, ".ogg")),
+            loud: $loud,
+            part_of: Background::$part_of,
+        }
+    };
+}
+
+/// Those that play together are not equally long, so that they meet differently
+/// each time.
+const LOOPS: [Loop; 5] = [
+    part!("chords", 0.048, Indoors),
+    part!("notes", 0.052, Indoors),
+    part!("leaves", 0.136, Porch),
+    part!("chirps", 0.109, Porch),
+    part!("songs", 0.072, Porch),
+];
+
+/// Their samples, once somebody wanted to hear them. They are long, so as small
+/// as they come.
+static UNROLLED: [OnceLock<Vec<i16>>; LOOPS.len()] = [const { OnceLock::new() }; LOOPS.len()];
+
+/// Read the recordings for this, unless that is done. It takes a moment.
+fn unroll(background: Background) {
+    for (part, samples) in LOOPS.iter().zip(&UNROLLED) {
+        if part.part_of == background {
+            samples.get_or_init(|| {
+                let all = decode(part.ogg).unwrap_or_else(|error| {
+                    tracing::warn!("no sound {}: {error:#}", part.name);
+                    Vec::new()
+                });
+                let whole = |s: f32| (s * f32::from(i16::MAX)) as i16;
+                all.into_iter().map(whole).collect()
+            });
+        }
+    }
+}
+
 impl Noise {
     /// Whether it may be heard on the porch or in your sleep. All else is about
     /// the room.
@@ -188,6 +247,8 @@ enum Order {
     Start(Noise),
     Stop(Noise),
     Hush,
+    /// Have this in the background, or nothing, within so many seconds.
+    Surround(Option<Background>, f32),
 }
 
 enum Message {
@@ -206,6 +267,7 @@ pub struct Sounds {
     /// Whether you are on the porch or asleep, where you hear nothing of the room.
     outside: Cell<bool>,
     motor: Cell<bool>,
+    background: Cell<Option<Background>>,
     /// The tape that runs hears all of it too, unless there is to be no sound.
     tape: RefCell<Option<mpsc::Sender<(Order, Instant)>>>,
     pub silent: bool,
@@ -223,6 +285,7 @@ impl Sounds {
             beeps,
             outside: Cell::new(false),
             motor: Cell::new(false),
+            background: Cell::new(None),
             tape: RefCell::new(None),
             silent: false,
         })
@@ -280,6 +343,25 @@ impl Sounds {
         self.outside.set(false);
     }
 
+    /// Have this in the background from now on, or nothing. It takes so many seconds to
+    /// come and go. Asking for what there is already does nothing.
+    pub fn surround(&self, background: Option<Background>, within: f32) {
+        let before = self.background.get();
+        if self.silent || before == background {
+            return;
+        }
+        // Nobody asks again for what was lost, so this one waits for its turn.
+        if !self.send(Order::Surround(background, within)) {
+            return;
+        }
+        self.background.set(background);
+        for (parts, loud) in [(before, 0.0), (background, 1.0)] {
+            for part in LOOPS.iter().filter(|part| Some(part.part_of) == parts) {
+                self.write(part.name, loud);
+            }
+        }
+    }
+
     /// Have a tape hear everything from now on, until `stop_recording`.
     pub fn record(&self) -> Recorded {
         let (tape, notes) = mpsc::channel();
@@ -287,6 +369,8 @@ impl Sounds {
             if self.motor.get() {
                 let _ = tape.send((Order::Start(Noise::LiftMotor), Instant::now()));
             }
+            let around = Order::Surround(self.background.get(), FADE);
+            let _ = tape.send((around, Instant::now()));
             *self.tape.borrow_mut() = Some(tape);
         }
         Recorded(notes)
@@ -296,14 +380,20 @@ impl Sounds {
         *self.tape.borrow_mut() = None;
     }
 
-    /// Never waits. If the queue is full, nobody hears this one.
-    fn send(&self, order: Order) {
-        if let Some(tape) = &*self.tape.borrow() {
-            let _ = tape.send((order, Instant::now()));
+    /// Never waits. If the queue is full, nobody hears this one, and it is false.
+    fn send(&self, order: Order) -> bool {
+        let now = Instant::now();
+        let queued = match &self.queue {
+            Some(queue) => queue.try_send(Message::Order(order, now)).is_ok(),
+            None => true,
+        };
+        // The background comes again if it was lost, and a tape needs it only once.
+        if (queued || !matches!(order, Order::Surround(..)))
+            && let Some(tape) = &*self.tape.borrow()
+        {
+            let _ = tape.send((order, now));
         }
-        if let Some(queue) = &self.queue {
-            let _ = queue.try_send(Message::Order(order, Instant::now()));
-        }
+        queued
     }
 
     fn write(&self, name: &str, loud: f32) {
@@ -381,10 +471,28 @@ struct Voice {
     going: Option<(f32, f32)>,
 }
 
+/// How one of `LOOPS` is getting on.
+#[derive(Clone, Copy, Default)]
+struct Drone {
+    at: usize,
+    /// How far it has come up, from 0 to 1, and how much that changes with every
+    /// sample until it is up or gone.
+    risen: f32,
+    by: f32,
+}
+
+impl Drone {
+    /// Whether it plays, or is about to.
+    fn runs(&self) -> bool {
+        self.risen > 0.0 || self.by > 0.0
+    }
+}
+
 /// Adds up all that plays at once.
 struct Mixer {
     library: Library,
     voices: Vec<Voice>,
+    drones: [Drone; LOOPS.len()],
     /// The recording of each noise that played last.
     last: Vec<usize>,
     chance: u32,
@@ -402,6 +510,7 @@ impl Mixer {
             last: vec![usize::MAX; library.len()],
             library,
             voices: Vec::with_capacity(VOICES),
+            drones: Default::default(),
             chance: 0x2545_f491,
             gain: 1.0,
             asked: now,
@@ -489,12 +598,52 @@ impl Mixer {
             Order::Start(noise) => self.start(noise),
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
+            Order::Surround(background, within) => self.surround(background, within),
         }
+    }
+
+    fn surround(&mut self, background: Option<Background>, within: f32) {
+        let by = 1.0 / (within * RATE as f32);
+        for (part, drone) in LOOPS.iter().zip(&mut self.drones) {
+            let wanted = Some(part.part_of) == background;
+            drone.by = if wanted { by } else { -by };
+        }
+    }
+
+    /// Whether there is anything to hear, now or soon.
+    fn busy(&self) -> bool {
+        !self.voices.is_empty() || self.drones.iter().any(Drone::runs)
+    }
+
+    /// The next moment of the background.
+    fn drone(&mut self) -> f32 {
+        let mut sum = 0.0;
+        for ((part, samples), drone) in LOOPS.iter().zip(&UNROLLED).zip(&mut self.drones) {
+            if !drone.runs() {
+                continue;
+            }
+            // Until it has been read there is nothing to come up.
+            let Some(samples) = samples.get() else {
+                continue;
+            };
+            let Some(sample) = samples.get(drone.at) else {
+                *drone = Drone::default();
+                continue;
+            };
+            sum += f32::from(*sample) / f32::from(i16::MAX) * part.loud * drone.risen;
+            drone.at = (drone.at + 1) % samples.len();
+            drone.risen = (drone.risen + drone.by).min(1.0);
+            if drone.risen <= 0.0 {
+                // From the start, the next time.
+                *drone = Drone::default();
+            }
+        }
+        sum
     }
 
     /// The next moment of all of it.
     fn next(&mut self) -> f32 {
-        let mut sum = 0.0;
+        let mut sum = self.drone();
         let library = &self.library;
         self.voices.retain_mut(|voice| {
             let samples = &library[voice.noise as usize][voice.which];
@@ -529,7 +678,7 @@ impl Mixer {
     /// stopping short would end the stream.
     fn fill(&mut self, out: &mut [u8]) -> usize {
         self.asked = Instant::now();
-        if !self.voices.is_empty() {
+        if self.busy() {
             self.heard = self.asked;
         }
         let (samples, rest) = out.as_chunks_mut::<2>();
@@ -570,6 +719,9 @@ impl Soundtrack {
             if at > now {
                 self.next = Some((order, at));
                 break;
+            }
+            if let Order::Surround(Some(background), _) = order {
+                unroll(background);
             }
             self.mixer.take(order);
         }
@@ -674,6 +826,14 @@ impl Player {
     }
 
     fn take(&mut self, order: Order, since: Instant) {
+        if let Order::Surround(background, _) = order {
+            // Also if nobody listens now, so that it is there for whoever does next.
+            lock(&self.mixer).take(order);
+            if let Some(background) = background {
+                let read = thread::Builder::new().name("background".into());
+                let _ = read.spawn(move || unroll(background));
+            }
+        }
         if matches!(self.line, Line::Closed(from) if Instant::now() >= from) {
             self.dial();
         }
@@ -681,17 +841,21 @@ impl Player {
             Line::Open { stream, paused } => {
                 let mut mixer = lock(&self.mixer);
                 let late = since.elapsed() > LATE;
-                if !(late && matches!(order, Order::Play(..))) {
+                let done = matches!(order, Order::Surround(..));
+                if !(done || late && matches!(order, Order::Play(..))) {
                     mixer.take(order);
                 }
-                if *paused && !mixer.voices.is_empty() {
+                if *paused && mixer.busy() {
                     (mixer.asked, mixer.heard) = (Instant::now(), Instant::now());
                     drop(mixer);
                     ask(stream.uncork());
                     *paused = false;
                 }
             }
-            Line::Dialling(_) => self.early.push((order, since)),
+            Line::Dialling(_) if !matches!(order, Order::Surround(..)) => {
+                self.early.push((order, since));
+            }
+            Line::Dialling(_) => {}
             Line::Closed(_) | Line::Forgotten => {}
         }
     }
@@ -843,7 +1007,141 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds");
         let there = std::fs::read_dir(dir).unwrap().count();
         let used: usize = RECORDINGS.iter().map(|files| files.len()).sum();
-        assert_eq!(there, used + 1, "a file nothing plays");
+        assert_eq!(there, used + LOOPS.len() + 1, "a file nothing plays");
+    }
+
+    #[test]
+    fn the_background_has_no_seam() {
+        for background in [Background::Indoors, Background::Porch] {
+            unroll(background);
+        }
+        let sources = include_str!("../assets/sounds/SOURCES.md");
+        for (part, samples) in LOOPS.iter().zip(&UNROLLED) {
+            let (name, all) = (part.name, samples.get().unwrap());
+            assert!(sources.contains(&format!("`{name}.ogg`")), "{name}");
+            let steps = |from: &[i16]| -> Vec<u32> {
+                let pairs = from.windows(2);
+                pairs
+                    .map(|w| i32::from(w[1]).abs_diff(w[0].into()))
+                    .collect()
+            };
+            let mut usual = steps(all);
+            usual.sort_unstable();
+            let seam = steps(&[all[all.len() - 1], all[0]])[0];
+            let most = usual[usual.len() * 99 / 100];
+            assert!(seam <= most, "{name} jumps by {seam}, and else by {most}");
+            // Far below what you do yourself.
+            let peak = all.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            let peak = f32::from(peak) / f32::from(i16::MAX) * part.loud;
+            assert!((0.005..0.06).contains(&peak), "{name} peaks at {peak}");
+        }
+    }
+
+    #[test]
+    fn the_background_comes_and_goes_softly() {
+        unroll(Background::Indoors);
+        unroll(Background::Porch);
+        let mut mixer = flat(0.1);
+        let running = |mixer: &Mixer| mixer.drones.map(|drone| drone.runs());
+        assert!(!mixer.busy());
+        mixer.take(Order::Surround(Some(Background::Indoors), 1.0));
+        assert!(mixer.busy());
+        assert_eq!(mixer.next(), 0.0);
+        take(&mut mixer, second() + 100);
+        assert_eq!(running(&mixer), [true, true, false, false, false]);
+        assert_eq!(mixer.drones[0].risen, 1.0);
+
+        // Out on the porch the rest is hushed, but this only changes.
+        mixer.play(Noise::Hop, 1.0);
+        mixer.take(Order::Hush);
+        mixer.take(Order::Surround(Some(Background::Porch), 1.0));
+        take(&mut mixer, second() / 2);
+        assert_eq!(running(&mixer), [true; 5]);
+        let half = mixer.drones.map(|drone| (drone.risen * 10.0).round());
+        assert_eq!(half, [5.0; 5]);
+        take(&mut mixer, second() / 2 + 100);
+        assert_eq!(running(&mixer), [false, false, true, true, true]);
+
+        mixer.take(Order::Surround(None, 1.0));
+        take(&mut mixer, second() + 100);
+        assert!(!mixer.busy());
+        assert!(mixer.drones.iter().all(|drone| drone.at == 0));
+    }
+
+    /// Or the stream would never rest.
+    #[test]
+    fn it_rests_without_a_background() {
+        let mut mixer = flat(0.1);
+        let mut out = [0; 200];
+        mixer.take(Order::Surround(Some(Background::Indoors), 0.001));
+        mixer.heard = mixer.asked - REST;
+        mixer.fill(&mut out);
+        assert_eq!(mixer.heard, mixer.asked);
+        unroll(Background::Indoors);
+        mixer.take(Order::Surround(None, 0.001));
+        mixer.fill(&mut out);
+        let heard = mixer.heard;
+        mixer.fill(&mut out);
+        assert!(!mixer.busy() && mixer.heard == heard);
+    }
+
+    #[test]
+    fn the_background_outlives_the_server() {
+        let (own, _notes) = mpsc::sync_channel(QUEUE);
+        let mut player = Player {
+            mixer: Arc::new(Mutex::new(flat(0.1))),
+            line: Line::Closed(Instant::now() + RETRY),
+            early: Vec::new(),
+            own,
+            said: true,
+        };
+        player.take(
+            Order::Surround(Some(Background::Porch), 1.0),
+            Instant::now(),
+        );
+        player.give_up("a test");
+        assert!(lock(&player.mixer).busy());
+    }
+
+    #[test]
+    fn a_lost_change_of_background_comes_again() {
+        let (queue, notes) = mpsc::sync_channel(1);
+        let sounds = Sounds {
+            queue: Some(queue),
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        sounds.play(Noise::Step);
+        sounds.surround(Some(Background::Indoors), 1.0);
+        assert_eq!(sounds.background.get(), None);
+        notes.recv().unwrap();
+        sounds.surround(Some(Background::Indoors), 1.0);
+        assert_eq!(sounds.background.get(), Some(Background::Indoors));
+        // It is there already.
+        notes.recv().unwrap();
+        sounds.surround(Some(Background::Indoors), 1.0);
+        assert!(notes.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_tape_has_the_background_from_its_start() {
+        let sounds = Sounds::new(false, true, None).unwrap();
+        sounds.surround(Some(Background::Indoors), 1.0);
+        let mut tape = Soundtrack::new(sounds.record());
+        let mut heard = |seconds| {
+            let bytes = tape.play(Instant::now(), second() * seconds);
+            bytes.iter().any(|b| *b != 0)
+        };
+        assert!(heard(1));
+        sounds.surround(None, 0.5);
+        heard(1);
+        assert!(!heard(1));
+
+        let sounds = Sounds {
+            silent: true,
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        sounds.surround(Some(Background::Indoors), 1.0);
+        assert_eq!(sounds.background.get(), None);
     }
 
     #[test]
@@ -1034,6 +1332,47 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// Needs a sound server, so only when asked for. Better one of your own whose
+    /// output goes nowhere, as you would hear this. It says what that costs.
+    #[test]
+    #[ignore]
+    fn a_background_costs_little_and_none_nothing() {
+        // In hundredths of a second.
+        let used = || -> u64 {
+            let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+            let fields: Vec<_> = stat.rsplit(')').next().unwrap().split(' ').collect();
+            fields[12].parse::<u64>().unwrap() + fields[13].parse::<u64>().unwrap()
+        };
+        let slept = || -> u64 {
+            let tasks = std::fs::read_dir("/proc/self/task").unwrap();
+            let all = tasks.filter_map(|task| {
+                let status = std::fs::read_to_string(task.ok()?.path().join("status")).ok()?;
+                let line = status.lines().find(|l| l.starts_with("voluntary"))?;
+                line.split_whitespace().last()?.parse::<u64>().ok()
+            });
+            all.sum()
+        };
+        let sounds = Sounds::new(true, true, None).unwrap();
+        let mut woken = Vec::new();
+        for background in [
+            Some(Background::Indoors),
+            None,
+            Some(Background::Porch),
+            None,
+        ] {
+            sounds.surround(background, 0.5);
+            // Read, and quiet long enough to rest.
+            thread::sleep(REST + Duration::from_secs(3));
+            let (cpu, wakes) = (used(), slept());
+            thread::sleep(Duration::from_secs(8));
+            let (cpu, wakes) = ((used() - cpu) as f32 / 8.0, (slept() - wakes) / 8);
+            println!("{background:?}: {cpu:.2} % of a core, woken {wakes} times a second");
+            woken.push(wakes);
+        }
+        assert!(woken[0] > 5 && woken[2] > 5, "it does not play");
+        assert!(woken[1] <= 1 && woken[3] <= 1, "it does not rest");
     }
 
     /// Needs a sound server, so only when asked for. You hear nothing.

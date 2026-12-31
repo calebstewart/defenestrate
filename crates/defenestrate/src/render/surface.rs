@@ -82,6 +82,18 @@ pub fn flatten(
     let id = flat.id();
     renderer.with_context(|gl| unsafe {
         gl.bind_texture(glow::TEXTURE_2D, id);
+        smooth(gl);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    })?;
+    Ok(Some(flat))
+}
+
+/// Give the bound texture mipmaps, and the best filtering there is.
+///
+/// # Safety
+/// The context must be current, with a finished texture bound.
+pub unsafe fn smooth(gl: &glow::Context) {
+    unsafe {
         gl.generate_mipmap(glow::TEXTURE_2D);
         for (name, value) in [
             (glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR),
@@ -97,7 +109,5 @@ pub fn flatten(
         {
             gl.tex_parameter_f32(glow::TEXTURE_2D, glow::TEXTURE_MAX_ANISOTROPY_EXT, 8.0);
         }
-        gl.bind_texture(glow::TEXTURE_2D, None);
-    })?;
-    Ok(Some(flat))
+    }
 }

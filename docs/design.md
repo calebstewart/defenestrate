@@ -23,6 +23,22 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 The mock-up turns a room into a hallway above six subdirectories. The exact
 number can change.
 
+### Getting around
+
+- Walk into a door or portal, or click it from anywhere in the room. The
+  picture fades briefly between rooms.
+- Going down, or through a portal, you come in at the entrance with `../`
+  behind you. Going up, you come out of the door you went down by.
+- The way back through a portal is not `../`, which leads to the parent of
+  where you are now.
+- A door you may not open, or a boarded portal, says so and stays shut.
+
+### The filing cabinet
+
+Click it and the drawer slides open, about 15 folders at a time. The full name
+of the folder you point at shows at the bottom of the screen. Clicking one opens
+the file in its usual application and closes the drawer.
+
 ## Visual style: cozy low-poly office
 
 Warm wood, flat-shaded shapes and daylight. It was chosen because:

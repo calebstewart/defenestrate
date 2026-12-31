@@ -34,10 +34,14 @@ pub enum Step {
     Wait(Duration),
     /// Wait until this many windows have drawn something.
     Windows(usize),
+    /// Wait until you are in this directory.
+    Room(PathBuf),
     /// Hold a key down for this long.
     Key(u32, Duration),
     Type(String),
     Look(f64, f64),
+    /// Wheel notches, down.
+    Scroll(f64),
     Click {
         shift: bool,
     },
@@ -95,6 +99,8 @@ impl FromStr for Step {
         Ok(match (verb, &words[..]) {
             ("wait", [time]) => Step::Wait(ms(time)?),
             ("windows", [count]) => Step::Windows(count.parse()?),
+            ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
+            ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
             ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
             ("type", [_, ..]) => Step::Type(rest.to_owned()),
@@ -193,6 +199,17 @@ impl Stage<'_> {
                     self.shifted(shift, |stage| stage.press(code, Duration::ZERO))?;
                 }
             }
+            Step::Room(path) => {
+                let path = path.canonicalize()?;
+                let end = Instant::now() + Duration::from_secs(5);
+                while self.app.room.path != path || self.app.trip.is_some() {
+                    if Instant::now() > end {
+                        bail!("still in {}", self.app.room.path.display());
+                    }
+                    self.frame()?;
+                }
+            }
+            Step::Scroll(y) => self.app.input(Event::Scroll { x: 0.0, y: *y }),
             Step::Look(x, y) => self.app.input(Event::Motion { x: *x, y: *y }),
             Step::Click { shift } => self.shifted(*shift, |stage| {
                 for pressed in [true, false] {

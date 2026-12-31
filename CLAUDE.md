@@ -20,7 +20,8 @@ Look at a picture rather than guessing:
 
     cargo run -- PATH --headless --do "windows 1; look -90 0; click; wait 600" --screenshot /tmp/shot.png
 
-The steps are listed in `crates/defenestrate/src/backend/headless.rs`. While
+`key t`, `room PATH` (wait until you are there) and `look X Y` cover most of
+getting around. The steps are listed in `crates/defenestrate/src/backend/headless.rs`. While
 walking, a typed T opens another terminal, so check that a click hit its window
 before typing.
 

@@ -1,0 +1,145 @@
+//! The open filing cabinet: a drawer of folders, one per file.
+
+use crate::{
+    camera::Camera,
+    room::{CABINET, Place, Room},
+};
+use glam::{Vec3, vec2, vec3};
+use std::f32::consts::FRAC_PI_2;
+
+/// How many folders show at once.
+pub const SHOWN: usize = 15;
+/// How far the open drawer comes out.
+pub const REACH: f32 = 0.95;
+/// The drawer's height, and that of its middle above the floor.
+pub const DRAWER: f32 = 0.43;
+pub const TOP_DRAWER: f32 = 1.24;
+/// Tabs are staggered across this many columns.
+const COLUMNS: usize = 3;
+
+/// One visible folder.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Folder {
+    /// Which of the room's files.
+    pub file: usize,
+    pub card: Place,
+    pub tab: Place,
+}
+
+impl Room {
+    /// The cabinet's front face.
+    pub fn cabinet_front(&self) -> Place {
+        let angle = if self.hallway { FRAC_PI_2 } else { 0.0 };
+        let body = Place {
+            centre: self.cabinet + Vec3::Y * CABINET.y / 2.0,
+            angle,
+            size: vec2(CABINET.x, CABINET.y),
+        };
+        body.raised(CABINET.z / 2.0)
+    }
+
+    /// The folders showing when `first` files have been flicked past. The
+    /// first is nearest to you.
+    pub fn folders(&self, first: usize) -> Vec<Folder> {
+        let front = self.cabinet_front();
+        let base = Place {
+            centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
+            ..front
+        };
+        let width = CABINET.x - 0.16;
+        let column = width / COLUMNS as f32;
+        (first..self.files.len().min(first + SHOWN))
+            .map(|file| {
+                let i = file - first;
+                let back = REACH - 0.07 - i as f32 * (REACH - 0.12) / SHOWN as f32;
+                let card = Place {
+                    size: vec2(width, DRAWER - 0.04),
+                    ..base.raised(back)
+                };
+                let aside = ((file % COLUMNS) as f32 - (COLUMNS - 1) as f32 / 2.0) * column;
+                let tab = Place {
+                    centre: card.centre
+                        + card.right() * aside
+                        + Vec3::Y * (card.size.y / 2.0 + 0.027),
+                    size: vec2(column - 0.012, 0.054),
+                    ..card
+                };
+                Folder { file, card, tab }
+            })
+            .collect()
+    }
+
+    /// Standing at the open drawer, looking down into it.
+    pub fn at_cabinet(&self) -> Camera {
+        let front = self.cabinet_front();
+        let mut at = front.centre + front.normal() * (REACH + 0.12);
+        at.y = 2.18;
+        Camera {
+            at,
+            yaw: (-front.angle).rem_euclid(std::f32::consts::TAU),
+            pitch: -0.98,
+        }
+    }
+}
+
+/// How far flicking by `by` folders from `first` gets among `files`.
+pub fn flick(first: usize, by: i32, files: usize) -> usize {
+    let last = files.saturating_sub(SHOWN);
+    first.saturating_add_signed(by as isize).min(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        aim::along,
+        scan::{Entry, Kind, Listing},
+    };
+    use glam::Vec2;
+
+    fn room(files: usize, dirs: usize) -> Room {
+        let entry = |name: String, kind| Entry {
+            name: name.into(),
+            kind,
+        };
+        let mut entries: Vec<_> = (0..files)
+            .map(|i| entry(format!("f{i}"), Kind::File))
+            .collect();
+        entries.extend((0..dirs).map(|i| entry(format!("d{i}"), Kind::Dir)));
+        Room::new(&Listing {
+            path: "/x".into(),
+            entries,
+        })
+    }
+
+    #[test]
+    fn every_tab_can_be_seen_and_picked() {
+        let view = vec2(1280.0, 800.0);
+        for dirs in [0, 20] {
+            for first in [0, 7] {
+                let room = room(40, dirs);
+                let camera = room.at_cabinet();
+                let folders = room.folders(first);
+                assert_eq!(folders.len(), SHOWN);
+                let places = || folders.iter().flat_map(|f| [f.card, f.tab]);
+                for folder in &folders {
+                    for uv in [vec2(0.1, 0.2), vec2(0.5, 0.5), vec2(0.9, 0.8)] {
+                        let to = folder.tab.point(uv);
+                        let ndc = camera.view_projection(view).project_point3(to);
+                        let screen = vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0;
+                        assert!(screen.cmpgt(Vec2::ZERO).all() && screen.cmplt(Vec2::ONE).all());
+                        let hit = along(camera.at, (to - camera.at).normalize(), places()).unwrap();
+                        assert_eq!(folders[hit.index / 2].file, folder.file, "{dirs} {uv}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flicking_stops_at_both_ends() {
+        assert_eq!(flick(0, -3, 40), 0);
+        assert_eq!(flick(20, 9, 40), 40 - SHOWN);
+        assert_eq!(flick(0, 5, 3), 0);
+    }
+}

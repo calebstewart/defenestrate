@@ -1,9 +1,10 @@
 //! Who gets the input: you, walking, or the focused window.
 
 use crate::{
-    app::{App, Id},
+    app::{Aimed, App, Id, Subject},
     backend::Event,
 };
+use defenestrate_world::cabinet::flick;
 use glam::{Vec2, vec2};
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState, Keycode},
@@ -21,6 +22,9 @@ const TURN: f64 = 0.0022;
 
 const LEFT_BUTTON: u32 = 0x110;
 const KEY_T: u32 = 20;
+const KEY_ESC: u32 = 1;
+const KEY_UP: u32 = 103;
+const KEY_DOWN: u32 = 108;
 
 /// The key that, tapped alone, gives the keyboard back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -49,6 +53,8 @@ impl ReleaseKey {
 #[derive(Debug)]
 pub struct Held {
     keys: HashSet<u32>,
+    /// Mouse buttons an app has seen go down.
+    sent: HashSet<u32>,
     release_key: ReleaseKey,
     /// The release key went down, and nothing else has been touched since.
     tapping: bool,
@@ -58,6 +64,7 @@ impl Held {
     pub fn new(release_key: ReleaseKey) -> Held {
         Held {
             keys: HashSet::new(),
+            sent: HashSet::new(),
             release_key,
             tapping: false,
         }
@@ -111,6 +118,7 @@ impl App {
                     self.key(key.raw() - 8, false);
                 }
                 self.held.keys.clear();
+                self.refused = None;
                 self.held.tapping = false;
             }
         }
@@ -118,12 +126,16 @@ impl App {
 
     fn key(&mut self, code: u32, pressed: bool) {
         let tapped = self.held.key(code, pressed);
+        if !self.held.walking() {
+            self.refused = None;
+        }
         let state = if pressed {
             KeyState::Pressed
         } else {
             KeyState::Released
         };
-        let forward = self.focus.window().is_some();
+        let forward = self.focused().is_some();
+        let browsing = self.focus.on() == Some(&Subject::Cabinet);
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
         let serial = SERIAL_COUNTER.next_serial();
         // Everything passes through here, so that the modifiers are right
@@ -143,12 +155,19 @@ impl App {
             },
         );
         if tapped {
-            if forward {
+            if forward || browsing {
                 self.release();
             } else {
                 self.free_mouse = true;
             }
-        } else if pressed && !forward && code == KEY_T {
+        } else if pressed && browsing {
+            match code {
+                KEY_ESC => self.release(),
+                KEY_UP => self.flick(1),
+                KEY_DOWN => self.flick(-1),
+                _ => {}
+            }
+        } else if pressed && code == KEY_T && self.walking() {
             self.open_terminal();
         }
     }
@@ -160,9 +179,18 @@ impl App {
             let moved = self.cursor + vec2(x as f32, y as f32) / pixels;
             self.cursor = moved.clamp(Vec2::ZERO, Vec2::splat(0.9999));
             self.point();
-        } else if self.focus.walking() {
+        } else if self.focus.on() == Some(&Subject::Cabinet) {
+            let view = vec2(self.view.0 as f32, self.view.1 as f32);
+            let moved = self.cursor + vec2(x as f32, y as f32) / view;
+            self.cursor = moved.clamp(Vec2::ZERO, Vec2::ONE);
+        } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
+    }
+
+    /// Leaf through the open drawer, towards its back.
+    fn flick(&mut self, by: i32) {
+        self.drawer = flick(self.drawer, by, self.room.files.len());
     }
 
     /// Tell the focused window where the mouse is.
@@ -192,7 +220,13 @@ impl App {
 
     fn button(&mut self, code: u32, pressed: bool) {
         self.held.tapping = false;
-        if self.focus.window().is_some() {
+        // An app that saw a button go down must see it come up, and no other.
+        let theirs = if pressed {
+            self.focused().is_some() && self.held.sent.insert(code)
+        } else {
+            self.held.sent.remove(&code)
+        };
+        if theirs {
             let event = ButtonEvent {
                 serial: SERIAL_COUNTER.next_serial(),
                 time: self.millis(),
@@ -206,17 +240,32 @@ impl App {
             let pointer = self.pointer.clone();
             pointer.button(self, &event);
             pointer.frame(self);
-        } else if self.focus.walking()
-            && pressed
-            && code == LEFT_BUTTON
-            && let Some((id, hit)) = self.aimed()
-        {
-            self.select(id, hit.uv, self.keyboard.modifier_state().shift);
+        } else if !pressed || code != LEFT_BUTTON {
+            // Out here only a left click does anything.
+        } else if self.focus.on() == Some(&Subject::Cabinet) {
+            let folders = self.room.folders(self.drawer);
+            match self.picked(&folders) {
+                Some(file) => self.open_file(file),
+                None => self.release(),
+            }
+        } else if self.walking() {
+            match self.aimed() {
+                Some(Aimed::Window(id, hit)) => {
+                    self.select(id, hit.uv, self.keyboard.modifier_state().shift);
+                }
+                Some(Aimed::Exit(exit)) => self.leave_by(&exit),
+                Some(Aimed::Cabinet) => self.open_cabinet(),
+                None => {}
+            }
         }
     }
 
     fn scroll(&mut self, x: f64, y: f64) {
-        if self.focus.window().is_none() {
+        if self.focus.on() == Some(&Subject::Cabinet) {
+            self.flick((-y * 3.0).round() as i32);
+            return;
+        }
+        if self.focused().is_none() {
             return;
         }
         let mut frame = AxisFrame::new(self.millis()).source(AxisSource::Wheel);
@@ -244,9 +293,9 @@ impl App {
         }
         let view = self.facing(window);
         if standing {
-            self.focus.stand(id);
+            self.focus.stand(Subject::Window(id));
         } else {
-            self.focus.snap(id, &self.camera, view);
+            self.focus.snap(Subject::Window(id), &self.camera, view);
         }
         self.cursor = uv.min(Vec2::splat(0.9999));
         let keyboard = self.keyboard.clone();
@@ -254,7 +303,7 @@ impl App {
         self.point();
     }
 
-    /// Take the keyboard back from the focused window, if there is one.
+    /// Go back to walking, from a window or the cabinet.
     pub fn release(&mut self) {
         if let Some(window) = self.focused() {
             window.window.set_activated(false);

@@ -6,8 +6,10 @@ use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 pub const EYE: f32 = 1.65;
 /// Walking speed, metres per second.
 pub const SPEED: f32 = 3.8;
+/// How much faster running is.
+pub const RUN: f32 = 2.5;
 /// How close your middle gets to a wall.
-const BODY: f32 = 0.35;
+pub(crate) const BODY: f32 = 0.35;
 const MAX_PITCH: f32 = 1.45;
 /// Half the picture's width at a distance of one metre: about 85 degrees.
 const HALF_WIDTH: f32 = 1.0 / 1.1;
@@ -45,17 +47,47 @@ impl Camera {
         self.pitch = (self.pitch + up).clamp(-MAX_PITCH, MAX_PITCH);
     }
 
+    /// Which way on the floor `ahead` and `right` point.
+    pub(crate) fn heading(&self, ahead: f32, right: f32) -> Vec2 {
+        let (sin, cos) = self.yaw.sin_cos();
+        vec2(sin * ahead + cos * right, -cos * ahead + sin * right).normalize_or_zero()
+    }
+
+    /// The room changed around you: get out of its walls and furniture.
+    pub fn settle(&mut self, room: &Room) {
+        if !blocked(room, vec2(self.at.x, self.at.z)) {
+            return;
+        }
+        let half = room.size / 2.0 - BODY - 0.01;
+        self.at.x = self.at.x.clamp(-half.x, half.x);
+        self.at.z = self.at.z.clamp(-half.y, half.y);
+        if blocked(room, vec2(self.at.x, self.at.z)) {
+            *self = Camera::entering(room);
+        }
+    }
+
+    /// The direction through a point of the screen, (0, 0) being its top left
+    /// and (1, 1) its bottom right.
+    pub fn through(&self, screen: Vec2, view: Vec2) -> Vec3 {
+        let ndc = vec3(screen.x * 2.0 - 1.0, 1.0 - screen.y * 2.0, 0.5);
+        let far = self.view_projection(view).inverse().project_point3(ndc);
+        (far - self.at).normalize()
+    }
+
     /// Walk for `dt` seconds. `ahead` and `right` are -1, 0 or 1.
     pub fn walk(&mut self, room: &Room, ahead: f32, right: f32, dt: f32) {
-        let (sin, cos) = self.yaw.sin_cos();
-        let step = vec2(sin * ahead + cos * right, -cos * ahead + sin * right);
-        let step = step.normalize_or_zero() * SPEED * dt;
-        // One axis at a time, so that you slide along what you walk into.
-        for step in [vec2(step.x, 0.0), vec2(0.0, step.y)] {
-            let to = vec2(self.at.x, self.at.z) + step;
-            if !blocked(room, to) {
-                self.at.x = to.x;
-                self.at.z = to.y;
+        let way = self.heading(ahead, right) * SPEED * dt;
+        // In short steps, or a slow frame would leave you well short of a wall
+        // and out of reach of its doors.
+        let steps = (way.length() / 0.03).ceil().max(1.0);
+        for _ in 0..steps as u32 {
+            // One axis at a time, so that you slide along what you walk into.
+            for step in [vec2(way.x, 0.0), vec2(0.0, way.y)] {
+                let to = vec2(self.at.x, self.at.z) + step / steps;
+                if !blocked(room, to) {
+                    self.at.x = to.x;
+                    self.at.z = to.y;
+                }
             }
         }
     }
@@ -195,6 +227,28 @@ mod tests {
                 assert!((b - a - window).length() < 0.05, "{a} {b}, want {window}");
                 assert!((a - a.round()).length() < 0.05, "corner off the grid: {a}");
             }
+        }
+    }
+
+    #[test]
+    fn looks_through_the_screen() {
+        let view = vec2(1280.0, 800.0);
+        let mut camera = Camera::entering(&room());
+        camera.look(0.7, -0.5);
+        let middle = camera.through(vec2(0.5, 0.5), view);
+        assert!((middle - camera.forward()).length() < 1e-3);
+        let point = camera.at + camera.through(vec2(0.2, 0.9), view) * 3.0;
+        let back = on_screen(&camera, view, point) / view;
+        assert!((back - vec2(0.2, 0.9)).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_changed_room_does_not_leave_you_in_a_wall() {
+        let mut camera = Camera::entering(&room());
+        for at in [vec3(80.0, EYE, -80.0), vec3(4.4, EYE, -4.4)] {
+            camera.at = at;
+            camera.settle(&room());
+            assert!(!blocked(&room(), vec2(camera.at.x, camera.at.z)));
         }
     }
 

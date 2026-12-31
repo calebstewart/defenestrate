@@ -17,6 +17,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 glow = "0.16"
 wayland-egl = "0.32"
 winit = { version = "0.30", default-features = false, features = ["wayland", "wayland-dlopen", "rwh_06"] }
+cosmic-text = "0.19.0"
+rustix = { version = "1", features = ["event", "fs"] }
 
 [dependencies.smithay]
 version = "0.7.1"

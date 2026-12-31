@@ -2,7 +2,10 @@
 
 use crate::scan::{Kind, Listing};
 use glam::{Vec2, Vec3, vec2, vec3};
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 /// More subdirectories than this and the room becomes a hallway.
 pub const MAX_ROOM_DOORS: usize = 6;
@@ -16,6 +19,9 @@ pub const CABINET: Vec3 = vec3(0.84, 1.5, 0.88);
 
 const ROOM: Vec2 = vec2(10.0, 10.0);
 const HALL_WIDTH: f32 = 4.4;
+/// The widest a sign over a door or portal may be, so as not to run into what
+/// hangs beside it.
+pub const SIGN_WIDTH: f32 = 1.3;
 /// The stretch of hallway before the first door, where the windows hang.
 const LOBBY: f32 = 5.6;
 const DOOR_SPACING: f32 = 1.7;
@@ -72,6 +78,21 @@ pub struct Portal {
     pub place: Place,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileLook {
+    Plain,
+    Link,
+    Broken,
+}
+
+/// A folder in the filing cabinet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct File {
+    pub name: OsString,
+    pub path: PathBuf,
+    pub look: FileLook,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
     pub path: PathBuf,
@@ -80,6 +101,7 @@ pub struct Room {
     pub hallway: bool,
     pub doors: Vec<Door>,
     pub portals: Vec<Portal>,
+    pub files: Vec<File>,
     /// The middle of the cabinet's base.
     pub cabinet: Vec3,
     /// The real window, to the outside.
@@ -128,14 +150,23 @@ impl Room {
     pub fn new(listing: &Listing) -> Room {
         let mut doors = Vec::new();
         let mut portals = Vec::new();
+        let mut files = Vec::new();
         for entry in &listing.entries {
             match &entry.kind {
                 Kind::Dir => doors.push((entry.name.clone(), listing.path.join(&entry.name))),
                 Kind::DirLink(to) => portals.push((entry.name.clone(), to.clone(), false)),
-                // Nothing says what a missing target was. A portal is the more
-                // visible of the two warnings.
-                Kind::BrokenLink(to) => portals.push((entry.name.clone(), to.clone(), true)),
-                Kind::File | Kind::FileLink(_) => {}
+                Kind::BrokenLink(to) if !names_a_file(to) => {
+                    portals.push((entry.name.clone(), to.clone(), true));
+                }
+                other => files.push(File {
+                    name: entry.name.clone(),
+                    path: listing.path.join(&entry.name),
+                    look: match other {
+                        Kind::FileLink(_) => FileLook::Link,
+                        Kind::BrokenLink(_) => FileLook::Broken,
+                        _ => FileLook::Plain,
+                    },
+                }),
             }
         }
 
@@ -221,11 +252,18 @@ impl Room {
             hallway,
             doors,
             portals,
+            files,
             cabinet,
             outside,
             slots,
         }
     }
+}
+
+/// Nothing says what a missing target was, so guess: files tend to have an
+/// extension and directories do not.
+fn names_a_file(target: &Path) -> bool {
+    target.extension().is_some()
 }
 
 #[cfg(test)]
@@ -246,13 +284,19 @@ mod tests {
         }
     }
 
+    /// As wide as its sign can be.
+    fn signed(place: Place) -> Place {
+        let size = vec2(place.size.x.max(SIGN_WIDTH), place.size.y);
+        Place { size, ..place }
+    }
+
     /// Everything on a wall, as (wall angle, centre along the wall, width).
     fn on_walls(room: &Room) -> Vec<(i32, f32, f32)> {
         let places = room
             .doors
             .iter()
-            .map(|d| d.place)
-            .chain(room.portals.iter().map(|p| p.place))
+            .map(|d| signed(d.place))
+            .chain(room.portals.iter().map(|p| signed(p.place)))
             .chain(room.slots.iter().copied())
             .chain([room.outside]);
         places
@@ -310,13 +354,20 @@ mod tests {
     }
 
     #[test]
-    fn broken_links_become_broken_portals() {
+    fn broken_links_become_portals_or_folders() {
         let mut l = listing(0, 0);
         l.entries.push(Entry {
             name: "gone".into(),
             kind: Kind::BrokenLink("/nowhere".into()),
         });
-        assert!(Room::new(&l).portals[0].broken);
+        l.entries.push(Entry {
+            name: "lost".into(),
+            kind: Kind::BrokenLink("old/notes.txt".into()),
+        });
+        let room = Room::new(&l);
+        assert_eq!(room.portals.len(), 1);
+        assert!(room.portals[0].broken);
+        assert_eq!(room.files[0].look, FileLook::Broken);
     }
 
     #[test]

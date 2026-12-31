@@ -1,7 +1,7 @@
 //! What is under the crosshair, and where on it.
 
 use crate::{camera::Camera, room::Place};
-use glam::{Vec2, vec2};
+use glam::{Vec2, Vec3, vec2};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit {
@@ -14,7 +14,11 @@ pub struct Hit {
 
 /// The nearest place the camera looks straight at, seen from its front.
 pub fn aim(camera: &Camera, places: impl IntoIterator<Item = Place>) -> Option<Hit> {
-    let forward = camera.forward();
+    along(camera.at, camera.forward(), places)
+}
+
+/// The nearest place a ray meets, seen from its front.
+pub fn along(from: Vec3, forward: Vec3, places: impl IntoIterator<Item = Place>) -> Option<Hit> {
     places
         .into_iter()
         .enumerate()
@@ -23,8 +27,8 @@ pub fn aim(camera: &Camera, places: impl IntoIterator<Item = Place>) -> Option<H
             if towards > -1e-4 {
                 return None;
             }
-            let distance = (place.centre - camera.at).dot(place.normal()) / towards;
-            let offset = camera.at + forward * distance - place.centre;
+            let distance = (place.centre - from).dot(place.normal()) / towards;
+            let offset = from + forward * distance - place.centre;
             let uv = vec2(
                 offset.dot(place.right()) / place.size.x + 0.5,
                 0.5 - offset.y / place.size.y,
@@ -43,7 +47,7 @@ pub fn aim(camera: &Camera, places: impl IntoIterator<Item = Place>) -> Option<H
 mod tests {
     use super::*;
     use crate::camera::EYE;
-    use glam::{Vec3, vec3};
+    use glam::vec3;
 
     fn wall(z: f32) -> Place {
         Place {

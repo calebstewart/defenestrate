@@ -6,12 +6,16 @@ It runs as a window on a Wayland desktop:
     nix run . -- ~/some/directory
 
   WASD, mouse      walk and look (click first, to capture the mouse)
+  Shift            run
+  Doors, portals   walk into one, or click it, to go through
+  Cabinet          click it to look in, then a file to open it;
+                   the wheel leafs through, Esc closes it
   Click            type in the window you are aiming at
   Shift+click      the same, from where you stand
   Tap Right Ctrl   stop typing; tap again to get the mouse back
   T                open a terminal
 
-Doors, portals and the filing cabinet are only scenery so far.
+Nothing you do in here changes your files, though the apps you open can.
 
 Design:        docs/design.md
 Architecture:  docs/architecture.md

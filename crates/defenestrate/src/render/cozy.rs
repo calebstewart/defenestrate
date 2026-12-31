@@ -1,13 +1,19 @@
 //! The cozy office: warm wood, flat colours, daylight.
 
 use super::mesh::{Colour, Mesh, rgb};
-use defenestrate_world::room::{CABINET, HEIGHT, Place, Room};
+use defenestrate_world::{
+    cabinet::{DRAWER, Folder, REACH, TOP_DRAWER},
+    room::{CABINET, FileLook, HEIGHT, Place, Room},
+};
 use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 pub const HIGHLIGHT: Colour = rgb(0xff7a3d);
 pub const FRAME: Colour = rgb(0x8a5636);
-const CREAM: Colour = rgb(0xfbf0dc);
+pub const CREAM: Colour = rgb(0xfbf0dc);
+pub const INK: Colour = rgb(0x4a3324);
+pub const FADED: Colour = rgb(0x5d5d60);
+pub const WHITE: Colour = rgb(0xffffff);
 const SKIRTING: Colour = rgb(0x8f5d3e);
 
 /// Everything in a room that stays put.
@@ -221,6 +227,68 @@ fn outside(m: &mut Mesh, place: &Place) {
     let bar = |size| Place { size, ..*place };
     m.slab(&bar(vec2(0.06, place.size.y)), 0.05, CREAM);
     m.slab(&bar(vec2(place.size.x, 0.06)), 0.05, CREAM);
+}
+
+/// A folder's colour: card, then tab.
+pub fn folder_colours(look: FileLook) -> (Colour, Colour) {
+    match look {
+        FileLook::Plain => (rgb(0xe2c583), rgb(0xf6e6bd)),
+        FileLook::Link => (rgb(0x7ccfc0), rgb(0xc4fff4)),
+        FileLook::Broken => (rgb(0x8e8e90), rgb(0xc3c3c5)),
+    }
+}
+
+/// The top drawer, open and full of folders.
+pub fn open_drawer(m: &mut Mesh, room: &Room, folders: &[Folder], picked: Option<usize>) {
+    let front = room.cabinet_front();
+    let middle = front.centre + front.normal() * REACH / 2.0;
+    let mid = vec3(middle.x, TOP_DRAWER, middle.z);
+    let width = CABINET.x - 0.1;
+    for side in [-1.0, 1.0] {
+        let wall = Place {
+            centre: mid + front.right() * side * (width / 2.0 - 0.01),
+            angle: front.angle + FRAC_PI_2,
+            size: vec2(REACH, DRAWER - 0.05),
+        };
+        m.cuboid(&wall, 0.02, rgb(0xa8432f));
+    }
+    let face = Place {
+        centre: vec3(front.centre.x, TOP_DRAWER, front.centre.z),
+        size: vec2(width, DRAWER),
+        ..front
+    };
+    // The dark hole it came out of, and its own front.
+    m.fill(&face.raised(0.03), rgb(0x3b1a13));
+    m.slab(&face.raised(REACH), 0.025, rgb(0xd9694f));
+    let handle = Place {
+        size: vec2(0.34, 0.07),
+        ..face
+    };
+    m.slab(&handle.raised(REACH + 0.025), 0.04, rgb(0xf8dfae));
+
+    for folder in folders {
+        let look = room.files[folder.file].look;
+        let (card, tab) = folder_colours(look);
+        let lift = |place: &Place| Place {
+            centre: place.centre + Vec3::Y * lifted(picked == Some(folder.file)),
+            ..*place
+        };
+        m.fill(&lift(&folder.card), card);
+        m.fill(&lift(&folder.tab), tab);
+        if look == FileLook::Link {
+            // The dashed edge that says it leads elsewhere.
+            for i in 0..8 {
+                let x = i as f32 / 8.0;
+                let edge = lift(&folder.tab).raised(0.002);
+                m.rect(&edge, vec2(x, 0.0), vec2(x + 0.07, 0.09), rgb(0x0a8f80));
+            }
+        }
+    }
+}
+
+/// How far a folder rises when you point at it.
+pub fn lifted(picked: bool) -> f32 {
+    if picked { 0.035 } else { 0.0 }
 }
 
 fn cabinet(m: &mut Mesh, room: &Room) {

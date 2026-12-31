@@ -21,7 +21,7 @@ use smithay::{
         },
         wayland_server::{
             Client, DisplayHandle, Resource,
-            backend::ClientData,
+            backend::{ClientData, InvalidId},
             protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
         },
     },
@@ -163,9 +163,16 @@ impl XdgShellHandler for App {
     }
 
     fn new_toplevel(&mut self, toplevel: ToplevelSurface) {
-        let slot = (0..)
-            .find(|slot| self.windows.iter().all(|w| w.slot != *slot))
-            .expect("there are more numbers than windows");
+        let client = self.display.get_client(toplevel.wl_surface().id());
+        let owner = client.and_then(|c| {
+            let credentials = c.get_credentials(&self.display);
+            credentials.map_err(|_| InvalidId)
+        });
+        let room = match owner {
+            Ok(credentials) => self.room_of(credentials.pid),
+            Err(_) => self.room.path.clone(),
+        };
+        let slot = self.free_slot(&room);
         let slots = &self.room.slots;
         let size = slots[slot.min(slots.len() - 1)].size * PIXELS_PER_METRE;
         toplevel.with_pending_state(|state| {
@@ -183,6 +190,7 @@ impl XdgShellHandler for App {
         });
         self.windows.push(AppWindow {
             id: self.next_id,
+            room,
             window: Window::new_wayland_window(toplevel),
             slot,
             picture: None,

@@ -107,6 +107,8 @@ fn draws_a_room() {
     let door = picture.share(|r, g, b| g > r.saturating_add(30) && g > b);
     assert!(wood > 0.4, "only {wood} of it is wood");
     assert!(door > 0.005, "only {door} of it is door");
+    let opaque = picture.0.chunks(4).all(|p| p[3] == 255);
+    assert!(opaque, "the desktop outside would show through");
 }
 
 /// Typing reaches the terminal, and what the terminal shows reaches the
@@ -147,4 +149,100 @@ fn types_into_a_terminal_on_the_wall() {
     assert!(released > 0.01, "released, only {released} is terminal");
     assert!(released < snapped / 3.0, "releasing did not step back");
     assert!((standing - released).abs() < 0.02, "standing moved you");
+}
+
+const FOOT: &str = "foot --config=/dev/null";
+
+/// Through a door by clicking, then out and in again by walking backwards.
+/// Holding the key down does not take you through twice. Windows stay in the
+/// room they were opened in, and programs start in the room you are in.
+#[test]
+fn goes_through_doors_and_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = tmp.path().join("a");
+    fs::create_dir(&a).unwrap();
+    let steps = format!(
+        "wait 200; look -191 23; click; room {a}; windows 0;
+         key t; windows 1; wait 300; look -90 0; click; wait 500;
+         type pwd > proof; key enter; wait 300; key right-ctrl; wait 500;
+         look 90 0; key s 3000; room {top}; windows 0;
+         key s 300; room {a}; windows 1",
+        a = a.display(),
+        top = tmp.path().display(),
+    );
+    if !run(tmp.path(), &["--terminal", FOOT, "--no-terminal"], &steps) {
+        return;
+    }
+    let proof = fs::read_to_string(a.join("proof")).unwrap();
+    assert_eq!(Path::new(proof.trim()), a.canonicalize().unwrap());
+}
+
+/// A directory made while you stand in the room gets a door that works, and
+/// one that is deleted under you puts you in the room above.
+#[test]
+fn keeps_up_with_the_disk() {
+    let tmp = tempfile::tempdir().unwrap();
+    let new = tmp.path().join("new");
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 500;
+         type mkdir new; key enter; wait 600; key right-ctrl; wait 500;
+         look 90 0; look -191 23; click; room {new};
+         key t; windows 1; wait 300; look -90 0; click; wait 500;
+         type rmdir ../new; key enter; room {top}; windows 2",
+        new = new.display(),
+        top = tmp.path().display(),
+    );
+    if run(tmp.path(), &["--terminal", FOOT], &steps) {
+        assert!(!new.exists());
+    }
+}
+
+/// A portal leads to its target, whose way out is its own parent and not the
+/// room you came from. A broken one leads nowhere.
+#[test]
+fn portals_lead_to_their_targets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let start = tmp.path().join("start");
+    let far = tmp.path().join("over/there");
+    fs::create_dir(&start).unwrap();
+    fs::create_dir_all(&far).unwrap();
+    std::os::unix::fs::symlink(&far, start.join("jump")).unwrap();
+    let steps = format!(
+        "wait 200; look 151 23; click; room {}; wait 200; key s 3000; room {}",
+        far.display(),
+        tmp.path().join("over").display(),
+    );
+    run(&start, &["--no-terminal"], &steps);
+
+    fs::remove_file(start.join("jump")).unwrap();
+    std::os::unix::fs::symlink("/nowhere/at/all", start.join("jump")).unwrap();
+    let steps = format!(
+        "wait 200; look 151 23; click; wait 900; room {}",
+        start.display()
+    );
+    run(&start, &["--no-terminal"], &steps);
+}
+
+/// Clicking a folder in the cabinet hands that file to the opener.
+#[test]
+fn opens_a_file_from_the_cabinet() {
+    let tmp = tempfile::tempdir().unwrap();
+    let room = tmp.path().join("room");
+    fs::create_dir(&room).unwrap();
+    for n in 10..25 {
+        fs::write(room.join(format!("{n}.txt")), "").unwrap();
+    }
+    let proof = tmp.path().join("proof");
+    let opener = tmp.path().join("opener");
+    let script = format!("#!/bin/sh\necho \"$1\" > '{}'\n", proof.display());
+    fs::write(&opener, script).unwrap();
+    let steps = "wait 200; look 219 43; click; wait 600; click; wait 500";
+    let opener = format!("sh {}", opener.display());
+    if !run(&room, &["--no-terminal", "--opener", &opener], steps) {
+        return;
+    }
+    let opened = fs::read_to_string(proof).unwrap();
+    let opened = Path::new(opened.trim());
+    assert_eq!(opened.parent(), Some(&*room.canonicalize().unwrap()));
+    assert!(opened.exists(), "{} is not a file", opened.display());
 }

@@ -1,4 +1,4 @@
-//! Who has the keyboard: you, walking, or a window.
+//! What has your attention: walking, a window, or the filing cabinet.
 
 use crate::camera::Camera;
 
@@ -12,10 +12,10 @@ struct Glide {
     done: f32,
 }
 
-/// `W` names a window.
+/// `W` names what can be focused.
 #[derive(Debug, Clone)]
 pub struct Focus<W> {
-    window: Option<W>,
+    subject: Option<W>,
     /// Where you stood before snapping.
     back: Option<Camera>,
     glide: Option<Glide>,
@@ -24,7 +24,7 @@ pub struct Focus<W> {
 impl<W> Default for Focus<W> {
     fn default() -> Self {
         Focus {
-            window: None,
+            subject: None,
             back: None,
             glide: None,
         }
@@ -32,17 +32,17 @@ impl<W> Default for Focus<W> {
 }
 
 impl<W: PartialEq> Focus<W> {
-    pub fn window(&self) -> Option<&W> {
-        self.window.as_ref()
+    pub fn on(&self) -> Option<&W> {
+        self.subject.as_ref()
     }
 
     /// Whether the keys walk: nothing is focused and the camera is yours.
     pub fn walking(&self) -> bool {
-        self.window.is_none() && self.glide.is_none()
+        self.subject.is_none() && self.glide.is_none()
     }
 
     pub fn snapped(&self) -> bool {
-        self.window.is_some() && self.back.is_some()
+        self.subject.is_some() && self.back.is_some()
     }
 
     pub fn gliding(&self) -> bool {
@@ -50,13 +50,13 @@ impl<W: PartialEq> Focus<W> {
     }
 
     /// Type from where you stand.
-    pub fn stand(&mut self, window: W) {
-        self.window = Some(window);
+    pub fn stand(&mut self, subject: W) {
+        self.subject = Some(subject);
     }
 
     /// Glide to `view`, square to the window.
-    pub fn snap(&mut self, window: W, camera: &Camera, view: Camera) {
-        self.window = Some(window);
+    pub fn snap(&mut self, subject: W, camera: &Camera, view: Camera) {
+        self.subject = Some(subject);
         self.back.get_or_insert(*camera);
         self.glide_to(camera, view);
     }
@@ -71,7 +71,7 @@ impl<W: PartialEq> Focus<W> {
 
     /// Give the keyboard back, returning to where you stood.
     pub fn release(&mut self, camera: &Camera) {
-        self.window = None;
+        self.subject = None;
         if let Some(back) = self.back.take() {
             self.glide_to(camera, back);
         }
@@ -129,10 +129,10 @@ mod tests {
         assert!(!focus.walking());
         settle(&mut focus, &mut camera);
         assert_eq!(camera, THERE);
-        assert_eq!(focus.window(), Some(&7));
+        assert_eq!(focus.on(), Some(&7));
 
         focus.release(&camera);
-        assert_eq!(focus.window(), None);
+        assert_eq!(focus.on(), None);
         assert!(!focus.walking(), "keys must not walk during the glide");
         settle(&mut focus, &mut camera);
         assert_eq!(camera, HERE);

@@ -2,6 +2,7 @@
 
 mod app;
 mod backend;
+mod files;
 mod input;
 mod render;
 mod wayland;
@@ -31,9 +32,12 @@ use std::{
 /// A toy desktop you walk around in. Directories are rooms, and apps are
 /// windows on the wall.
 ///
-/// Walk with WASD and look with the mouse. Click a window to type in it, or
-/// Shift+click to type from where you stand. Tap Right Ctrl to stop typing,
-/// and again to get the mouse back. T opens a terminal.
+/// Walk with WASD, run with Shift, and look with the mouse. Walk into a door
+/// or portal, or click it, to go through. Click the cabinet for the files.
+///
+/// Click a window to type in it, or Shift+click to type from where you stand.
+/// Tap Right Ctrl to stop typing, and again to get the mouse back. T opens a
+/// terminal.
 #[derive(Parser)]
 #[command(version)]
 struct Args {
@@ -44,9 +48,13 @@ struct Args {
     #[arg(long, value_name = "COMMAND")]
     terminal: Option<String>,
 
-    /// Start with bare walls
+    /// Start without a terminal on the wall
     #[arg(long)]
     no_terminal: bool,
+
+    /// The command that opens a file, given its path
+    #[arg(long, value_name = "COMMAND", default_value = "xdg-open")]
+    opener: String,
 
     /// The key that takes the keyboard back from a window when tapped
     #[arg(long, value_enum, default_value = "right-ctrl")]
@@ -98,21 +106,28 @@ fn main() -> Result<()> {
     };
     let listing = scan(&path).with_context(|| format!("opening {}", path.display()))?;
     let room = Room::new(&listing);
-    let mut terminal = Vec::new();
-    if !args.no_terminal {
-        terminal = find_terminal(args.terminal)?;
-    }
-    let held = Held::new(args.release_key);
+    let terminal = match find_terminal(args.terminal) {
+        Err(_) if args.no_terminal => Vec::new(),
+        found => found?,
+    };
+    let opener = args.opener.split_whitespace().map(str::to_owned).collect();
+    let setup = Setup {
+        room,
+        terminal,
+        bare: args.no_terminal,
+        opener,
+        held: Held::new(args.release_key),
+    };
 
     if args.headless {
         let mut steps = backend::headless::parse(&args.steps)?;
         steps.extend(args.screenshot.map(backend::headless::Step::Screenshot));
         let renderer = backend::headless::open()?;
-        let (events, mut app) = start(renderer, args.size, room, terminal, held)?;
+        let (events, mut app) = start(renderer, args.size, setup)?;
         backend::headless::run(events, &mut app, &steps)
     } else {
         let (host, winit, renderer) = backend::window::open(args.release_key.name())?;
-        let (events, mut app) = start(renderer, host.size(), room, terminal, held)?;
+        let (events, mut app) = start(renderer, host.size(), setup)?;
         backend::window::run(host, winit, events, &mut app)
     }
 }
@@ -141,13 +156,20 @@ fn find_terminal(asked: Option<String>) -> Result<Vec<String>> {
         .context("found no terminal; name one with --terminal, or use --no-terminal")
 }
 
+struct Setup {
+    room: Room,
+    terminal: Vec<String>,
+    /// Leave out the first terminal.
+    bare: bool,
+    opener: Vec<String>,
+    held: Held,
+}
+
 /// Start listening for apps, hang the first terminal, and open the room.
 fn start(
     mut renderer: GlowRenderer,
     view: (i32, i32),
-    room: Room,
-    terminal: Vec<String>,
-    held: Held,
+    setup: Setup,
 ) -> Result<(EventLoop<'static, App>, App)> {
     let events: EventLoop<App> = EventLoop::try_new()?;
     let display: Display<App> = Display::new()?;
@@ -195,8 +217,9 @@ fn start(
     output.create_global::<App>(&handle);
 
     let gl = renderer.with_context(Arc::clone)?;
-    let mut scene = render::Scene::new(&gl)?;
-    scene.enter(&gl, &room);
+    let scene = render::Scene::new(&gl)?;
+    let watch = files::Watch::new(events.handle()).context("watching for changes")?;
+    let room = setup.room;
 
     let mut app = App {
         display: handle,
@@ -209,13 +232,19 @@ fn start(
         view,
         scale: app::scale_for(view, &room),
         camera: Camera::entering(&room),
-        room,
+        room: room.clone(),
+        trip: None,
+        watch,
+        drawer: 0,
+        refused: None,
+        notice: None,
         focus: Focus::default(),
         cursor: Vec2::ZERO,
-        held,
+        held: setup.held,
         windows: Vec::new(),
         next_id: 0,
-        terminal,
+        terminal: setup.terminal,
+        opener: setup.opener,
         socket: socket_name,
         children: Vec::new(),
         started: Instant::now(),
@@ -224,6 +253,10 @@ fn start(
         free_mouse: false,
     };
     app.announce_output();
-    app.open_terminal();
+    let path = room.path.clone();
+    app.enter(room, &path)?;
+    if !setup.bare {
+        app.open_terminal();
+    }
     Ok((events, app))
 }

@@ -11,6 +11,7 @@
   libxkbcommon,
   mesa,
   wayland,
+  xdg-utils,
 }:
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "defenestrate";
@@ -68,8 +69,14 @@ rustPlatform.buildRustPackage (finalAttrs: {
   '';
 
   # foot is the terminal of last resort, after $TERMINAL and Alacritty.
+  # xdg-utils opens files from the cabinet.
   postFixup = ''
-    wrapProgram $out/bin/defenestrate --suffix PATH : ${lib.makeBinPath [ foot ]}
+    wrapProgram $out/bin/defenestrate --suffix PATH : ${
+      lib.makeBinPath [
+        foot
+        xdg-utils
+      ]
+    }
   '';
 
   passthru.rustflags = finalAttrs.env.RUSTFLAGS;

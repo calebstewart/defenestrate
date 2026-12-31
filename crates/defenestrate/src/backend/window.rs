@@ -5,7 +5,7 @@
 //! https://github.com/Smithay/smithay/pull/2354 this can probably go.
 
 use super::Event;
-use crate::app::App;
+use crate::{app::App, files::pretty};
 use anyhow::{Context, Result, bail};
 use smithay::{
     backend::{
@@ -42,6 +42,8 @@ pub struct Host {
     size: (i32, i32),
     captured: bool,
     release_key: &'static str,
+    /// The directory you are in, for the title.
+    room: String,
 }
 
 /// Collects what winit reports during one pump.
@@ -94,6 +96,7 @@ pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRende
         size,
         captured: false,
         release_key,
+        room: String::new(),
     };
     host.set_title();
     Ok((host, event_loop, renderer))
@@ -107,11 +110,11 @@ impl Host {
     fn set_title(&mut self) {
         self.window.set_title(&if self.captured {
             format!(
-                "Defenestrate (tap {} to get the mouse back)",
-                self.release_key
+                "{} - Defenestrate (tap {} to get the mouse back)",
+                self.room, self.release_key
             )
         } else {
-            "Defenestrate (click to look around)".to_owned()
+            format!("{} - Defenestrate (click to look around)", self.room)
         });
     }
 
@@ -256,6 +259,11 @@ pub fn run(
         }
         if redraw {
             app.draw()?;
+            let room = pretty(&app.room.path);
+            if host.room != room {
+                host.room = room;
+                host.set_title();
+            }
             host.present(app)?;
             app.frame_done();
         }

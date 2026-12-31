@@ -3,6 +3,7 @@
 pub mod cozy;
 pub mod mesh;
 pub mod surface;
+pub mod text;
 
 use anyhow::{Context, Result, anyhow};
 use defenestrate_world::{
@@ -12,6 +13,8 @@ use defenestrate_world::{
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
 use mesh::{Colour, Mesh, Vertex, rgb};
+use std::collections::HashMap;
+use text::{Text, Writer};
 
 const SAMPLES: i32 = 4;
 /// How far a hung window stands out from the wall, and its frame from that.
@@ -56,6 +59,15 @@ in highp vec2 uv;
 out vec4 colour;
 void main() { colour = vec4(texture(image, uv, -0.35).rgb, 1.0); }";
 
+const LABEL_FRAGMENT: &str = "#version 300 es
+precision mediump float;
+uniform sampler2D image;
+uniform vec3 paper;
+uniform vec3 ink;
+in highp vec2 uv;
+out vec4 colour;
+void main() { colour = vec4(mix(paper, ink, texture(image, uv, -0.35).r), 1.0); }";
+
 /// How a window stands out from the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
@@ -74,6 +86,56 @@ pub struct Pane {
     pub mark: Mark,
 }
 
+/// A label in the world, or on the screen.
+pub struct Sign {
+    pub text: Text,
+    pub centre: Vec3,
+    /// The way its text runs, as long as one of its pixels.
+    pub right: Vec3,
+    pub down: Vec3,
+    pub paper: Colour,
+    pub ink: Colour,
+}
+
+impl Sign {
+    /// Hung flat on a wall, with `density` pixels to the metre.
+    pub fn hung(text: Text, on: &Place, density: f32) -> Sign {
+        Sign {
+            text,
+            centre: on.centre,
+            right: on.right() / density,
+            down: -Vec3::Y / density,
+            paper: cozy::CREAM,
+            ink: cozy::INK,
+        }
+    }
+}
+
+/// Everything in a picture that is not the room itself.
+#[derive(Default)]
+pub struct Contents {
+    pub panes: Vec<Pane>,
+    pub signs: Vec<Sign>,
+    /// Things that move, lit like the room.
+    pub props: Mesh,
+    /// Outlines other than the panes' own.
+    pub marks: Vec<(Place, Mark)>,
+    /// On the screen, in pixels from its top left.
+    pub captions: Vec<Sign>,
+    pub pointer: Option<Vec2>,
+    /// From 0, clear, to 1, black.
+    pub darkness: f32,
+}
+
+struct Label {
+    texture: glow::Texture,
+    size: Vec2,
+    used: bool,
+}
+
+/// Labels kept for next time, beyond those in use.
+const SPARE_LABELS: usize = 256;
+
 struct Target {
     size: (i32, i32),
     /// Drawn to: multisampled, with depth.
@@ -88,6 +150,9 @@ struct Target {
 pub struct Scene {
     colour: glow::Program,
     window: glow::Program,
+    label: glow::Program,
+    writer: Writer,
+    labels: HashMap<Text, Label>,
     room: Buffer,
     /// Rebuilt every frame: frames, outlines, the crosshair.
     moving: Buffer,
@@ -230,6 +295,9 @@ impl Scene {
             Ok(Scene {
                 colour: program(gl, COLOUR_VERTEX, COLOUR_FRAGMENT).context("colour shader")?,
                 window: program(gl, WINDOW_VERTEX, WINDOW_FRAGMENT).context("window shader")?,
+                label: program(gl, WINDOW_VERTEX, LABEL_FRAGMENT).context("label shader")?,
+                writer: Writer::new(),
+                labels: HashMap::new(),
                 room: Buffer::new(gl)?,
                 moving: Buffer::new(gl)?,
                 empty: gl.create_vertex_array().map_err(gl_err)?,
@@ -242,16 +310,16 @@ impl Scene {
         unsafe { self.room.upload(gl, &cozy::room(room), glow::STATIC_DRAW) };
     }
 
-    /// Draw a frame. `pointer` is where to put the crosshair, in pixels.
     pub fn draw(
         &mut self,
         gl: &glow::Context,
         size: (i32, i32),
         camera: &Camera,
-        panes: &[Pane],
-        pointer: Option<Vec2>,
+        contents: &Contents,
     ) -> Result<()> {
+        let Contents { panes, .. } = contents;
         unsafe {
+            self.write_labels(gl, contents)?;
             if self.target.as_ref().is_none_or(|t| t.size != size) {
                 if let Some(old) = self.target.take() {
                     old.delete(gl);
@@ -269,13 +337,22 @@ impl Scene {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LEQUAL);
             gl.enable(glow::BLEND);
-            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            // The picture's own alpha stays 1, or the desktop outside shows
+            // through anything translucent.
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ZERO,
+                glow::ONE,
+            );
             gl.clear_color(0.95, 0.9, 0.8, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
             self.set_view(gl, &view, true);
             self.room.draw(gl);
 
+            self.moving.upload(gl, &contents.props, glow::STREAM_DRAW);
+            self.moving.draw(gl);
             let mut frames = Mesh::default();
             for pane in panes {
                 let place = pane.place;
@@ -291,16 +368,34 @@ impl Scene {
             for pane in panes {
                 outline(&mut marks, &pane.place, pane.mark);
             }
+            for (place, mark) in &contents.marks {
+                outline(&mut marks, place, *mark);
+            }
             self.set_view(gl, &view, false);
             self.moving.upload(gl, &marks, glow::STREAM_DRAW);
             self.moving.draw(gl);
 
             self.draw_windows(gl, &view, panes);
+            self.draw_labels(gl, &view, &contents.signs);
 
-            if let Some(at) = pointer {
-                gl.disable(glow::DEPTH_TEST);
-                let flat =
-                    Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
+            gl.disable(glow::DEPTH_TEST);
+            let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
+            if contents.darkness > 0.0 {
+                let mut veil = Mesh::default();
+                let (w, h) = (view_size.x, view_size.y);
+                let corners = [
+                    Vec3::ZERO,
+                    vec3(w, 0.0, 0.0),
+                    vec3(w, h, 0.0),
+                    vec3(0.0, h, 0.0),
+                ];
+                veil.polygon(&corners, Vec3::Z, Colour(0x1b120c, contents.darkness));
+                self.set_view(gl, &flat, false);
+                self.moving.upload(gl, &veil, glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
+            self.draw_labels(gl, &flat, &contents.captions);
+            if let Some(at) = contents.pointer {
                 self.set_view(gl, &flat, false);
                 self.moving.upload(gl, &crosshair(at), glow::STREAM_DRAW);
                 self.moving.draw(gl);
@@ -327,6 +422,81 @@ impl Scene {
             gl.uniform_matrix_4_f32_slice(at.as_ref(), false, &view.to_cols_array());
             let at = gl.get_uniform_location(self.colour, "lit");
             gl.uniform_1_i32(at.as_ref(), lit as i32);
+        }
+    }
+
+    /// Make textures for the labels in this picture that have none yet.
+    unsafe fn write_labels(&mut self, gl: &glow::Context, contents: &Contents) -> Result<()> {
+        for label in self.labels.values_mut() {
+            label.used = false;
+        }
+        for sign in contents.signs.iter().chain(&contents.captions) {
+            if let Some(label) = self.labels.get_mut(&sign.text) {
+                label.used = true;
+                continue;
+            }
+            let bitmap = self.writer.write(&sign.text);
+            let texture = unsafe {
+                let texture = gl.create_texture().map_err(gl_err)?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::R8 as i32,
+                    bitmap.width,
+                    bitmap.height,
+                    0,
+                    glow::RED,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(&bitmap.ink)),
+                );
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+                surface::smooth(gl);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                texture
+            };
+            let label = Label {
+                texture,
+                size: vec2(bitmap.width as f32, bitmap.height as f32),
+                used: true,
+            };
+            self.labels.insert(sign.text.clone(), label);
+        }
+        if self.labels.len() > SPARE_LABELS {
+            self.labels.retain(|_, label| {
+                if !label.used {
+                    unsafe { gl.delete_texture(label.texture) };
+                }
+                label.used
+            });
+        }
+        Ok(())
+    }
+
+    unsafe fn draw_labels(&self, gl: &glow::Context, view: &Mat4, signs: &[Sign]) {
+        unsafe {
+            gl.use_program(Some(self.label));
+            gl.bind_vertex_array(Some(self.empty));
+            gl.active_texture(glow::TEXTURE0);
+            let uniform = |name| gl.get_uniform_location(self.label, name);
+            gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
+            gl.uniform_1_i32(uniform("image").as_ref(), 0);
+            let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
+            for sign in signs {
+                let Some(label) = self.labels.get(&sign.text) else {
+                    continue;
+                };
+                gl.bind_texture(glow::TEXTURE_2D, Some(label.texture));
+                let across = sign.right * label.size.x;
+                let down = sign.down * label.size.y;
+                set("corner", sign.centre - (across + down) / 2.0);
+                set("across", across);
+                set("down", down);
+                set("paper", sign.paper.rgb());
+                set("ink", sign.ink.rgb());
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
         }
     }
 

@@ -21,6 +21,11 @@ pub const fn rgb(hex: u32) -> Colour {
 }
 
 impl Colour {
+    pub fn rgb(self) -> Vec3 {
+        let [r, g, b, _] = self.array();
+        vec3(r, g, b)
+    }
+
     fn array(self) -> [f32; 4] {
         let channel = |shift: u32| (self.0 >> shift & 0xff) as f32 / 255.0;
         [channel(16), channel(8), channel(0), self.1]

@@ -18,7 +18,7 @@ use std::{fs, path::Path, thread, time::Duration};
 const SUPPLIES: &str = "/sys/class/power_supply";
 /// How often it looks.
 const OFTEN: Duration = Duration::from_secs(5);
-/// How many times in a row it has to read less than all of them to believe that.
+/// How many times in a row a battery has to be missing or silent to believe that.
 const DOUBTS: u32 = 3;
 
 /// Where to look.
@@ -70,14 +70,28 @@ fn look(supplies: &Path, news: &Sender<Option<Charge>>) {
 #[derive(Default)]
 struct Sight {
     charge: Option<Charge>,
+    /// How many batteries that was.
+    cells: usize,
     doubts: u32,
 }
 
 impl Sight {
     /// What there is to tell after this reading.
-    fn after(&mut self, Reading { charge, whole }: Reading) -> Option<Option<Charge>> {
-        self.doubts = if whole { 0 } else { self.doubts + 1 };
-        if (1..DOUBTS).contains(&self.doubts) || charge == self.charge {
+    fn after(&mut self, reading: Reading) -> Option<Option<Charge>> {
+        let Reading {
+            charge,
+            cells,
+            silent,
+        } = reading;
+        if silent || cells < self.cells {
+            self.doubts += 1;
+            if self.doubts < DOUBTS {
+                return None;
+            }
+        }
+        self.doubts = 0;
+        self.cells = cells;
+        if charge == self.charge {
             return None;
         }
         self.charge = charge;
@@ -88,8 +102,10 @@ impl Sight {
 #[derive(Debug, PartialEq)]
 struct Reading {
     charge: Option<Charge>,
-    /// There is a battery, and each said how full it is.
-    whole: bool,
+    /// How many batteries said how full they are.
+    cells: usize,
+    /// Another did not.
+    silent: bool,
 }
 
 struct Cell {
@@ -102,7 +118,7 @@ struct Cell {
 
 /// All batteries of the computer as one, and whether they run down.
 fn read(supplies: &Path) -> Reading {
-    let (mut cells, mut whole, mut mains) = (Vec::new(), true, false);
+    let (mut cells, mut silent, mut mains) = (Vec::new(), false, false);
     for entry in fs::read_dir(supplies).into_iter().flatten().flatten() {
         let path = entry.path();
         let word = |name: &str| {
@@ -128,7 +144,7 @@ fn read(supplies: &Path) -> Reading {
             .or_else(|| share("energy"))
             .or_else(|| share("charge"));
         let Some(percent) = percent else {
-            whole = false;
+            silent = true;
             continue;
         };
         cells.push(Cell {
@@ -141,7 +157,8 @@ fn read(supplies: &Path) -> Reading {
     if cells.is_empty() {
         return Reading {
             charge: None,
-            whole: false,
+            cells: 0,
+            silent,
         };
     }
     let sizes = |size: fn(&Cell) -> Option<f64>| cells.iter().map(size).collect::<Option<Vec<_>>>();
@@ -161,7 +178,8 @@ fn read(supplies: &Path) -> Reading {
             percent: percent.round().clamp(0.0, 100.0) as u8,
             plugged,
         }),
-        whole,
+        cells: cells.len(),
+        silent,
     }
 }
 
@@ -177,13 +195,17 @@ impl App {
         if advice == Advice::Nothing {
             return;
         }
-        if let Some(id) = self.battery.warned.take() {
-            self.take_back(id);
-        }
-        if let (Advice::Warn(warning), Some(charge)) = (advice, charge) {
+        let old = self.battery.warned.take();
+        if let (Advice::Warn { warning, again }, Some(charge)) = (advice, charge) {
             // It comes from us, so it does whatever bus the apps are on.
-            let message = says(warning, charge.percent);
-            self.battery.warned = Some(self.beep(message, false));
+            let new = self.beep(says(warning, charge.percent), again);
+            self.battery.warned = Some(new);
+            if let Some(old) = old {
+                self.turn_message(old, new);
+            }
+        }
+        if let Some(old) = old {
+            self.take_back(old);
         }
     }
 }
@@ -228,16 +250,18 @@ mod tests {
         read(tmp.path())
     }
 
-    fn whole(percent: u8, plugged: bool) -> Reading {
+    fn one(percent: u8, plugged: bool) -> Reading {
         Reading {
             charge: Some(Charge { percent, plugged }),
-            whole: true,
+            cells: 1,
+            silent: false,
         }
     }
 
     const NONE: Reading = Reading {
         charge: None,
-        whole: false,
+        cells: 0,
+        silent: false,
     };
     const BATTERY: (&str, &str) = ("type", "Battery");
     const MAINS: &[(&str, &str)] = &[("type", "Mains"), ("online", "1")];
@@ -250,7 +274,7 @@ mod tests {
         assert_eq!(reading(&[&mouse, &bay, MAINS]), NONE);
         assert_eq!(read(Path::new("/nowhere/at/all")), NONE);
         let own = [BATTERY, ("capacity", "72"), ("status", "Discharging")];
-        assert_eq!(reading(&[&mouse, &bay, &own]), whole(72, false));
+        assert_eq!(reading(&[&mouse, &bay, &own]), one(72, false));
     }
 
     #[test]
@@ -278,9 +302,10 @@ mod tests {
                 (&full, "50000000"),
                 ("status", "Discharging"),
             ];
-            assert_eq!(reading(&[&own]), whole(42, false));
+            assert_eq!(reading(&[&own]), one(42, false));
         }
-        assert_eq!(reading(&[&[BATTERY, ("status", "Discharging")]]), NONE);
+        let silent = reading(&[&[BATTERY, ("status", "Discharging")]]);
+        assert!(silent.silent && silent.charge.is_none());
     }
 
     #[test]
@@ -297,27 +322,51 @@ mod tests {
             ("energy_full", "60000000"),
             ("status", "Discharging"),
         ];
-        assert_eq!(reading(&[&small, &large]), whole(44, false));
+        let both = |percent| Reading {
+            cells: 2,
+            ..one(percent, false)
+        };
+        assert_eq!(reading(&[&small, &large]), both(44));
         // How large they are is only known of one.
-        assert_eq!(reading(&[&small[..2], &large]), whole(63, false));
+        assert_eq!(reading(&[&small[..2], &large]), both(63));
         let silent = [BATTERY, ("status", "Discharging")];
-        assert!(!reading(&[&small, &silent]).whole);
+        assert!(reading(&[&small, &silent]).silent);
     }
 
     #[test]
     fn tells_what_changed_and_believes_no_single_failure() {
         let mut sight = Sight::default();
-        let full = whole(90, false).charge;
+        let full = one(90, false).charge;
         assert_eq!(sight.after(NONE), None);
-        assert_eq!(sight.after(whole(90, false)), Some(full));
-        assert_eq!(sight.after(whole(90, false)), None);
+        assert_eq!(sight.after(one(90, false)), Some(full));
+        assert_eq!(sight.after(one(90, false)), None);
         assert_eq!(sight.after(NONE), None);
         assert_eq!(sight.after(NONE), None);
-        assert_eq!(sight.after(whole(90, false)), None);
+        assert_eq!(sight.after(one(90, false)), None);
         assert_eq!(
             [(); 4].map(|()| sight.after(NONE)),
             [None, None, Some(None), None]
         );
+    }
+
+    #[test]
+    fn a_second_battery_that_blinks_out_is_no_warning() {
+        let mut sight = Sight::default();
+        let both = Reading {
+            cells: 2,
+            ..one(70, false)
+        };
+        assert_eq!(sight.after(both), Some(one(70, false).charge));
+        assert_eq!(sight.after(one(5, false)), None);
+        let both = Reading {
+            cells: 2,
+            ..one(69, false)
+        };
+        assert_eq!(sight.after(both), Some(one(69, false).charge));
+        // Taken out for good.
+        let left = [(); 3].map(|()| sight.after(one(5, false)));
+        assert_eq!(left, [None, None, Some(one(5, false).charge)]);
+        assert_eq!(sight.after(one(4, false)), Some(one(4, false).charge));
     }
 
     #[test]

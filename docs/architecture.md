@@ -303,8 +303,8 @@ is. The motor and each part of the background have a second line, at 0, when the
 `/sys/class/power_supply` every five seconds, on a thread of its own since some firmware is
 slow, and sends a note only when something changed. So there is no new picture otherwise.
 
-- A battery that does not say how full it is, or none at all, is only believed the third time
-  in a row. Some do that for a moment, just after waking for one.
+- A battery that does not say how full it is, or is gone, is only believed the third time in
+  a row. Some do that for a moment, just after waking for one.
 - Several are weighed by what they hold. Those with the scope `Device` belong to mice and
   such.
 - What counts is whether it runs down (`Discharging`). Only if it says nothing useful does it

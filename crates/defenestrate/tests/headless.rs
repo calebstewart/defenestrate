@@ -3248,11 +3248,18 @@ fn beeps(percent: &str, extra: &[&str], steps: &str) -> Option<usize> {
 fn a_low_battery_warns() {
     let down = "wait 300; messages 0; battery 15; messages 1; battery 14; wait 200; messages 1;
         battery 5; wait 200; messages 1; battery 4; wait 200; messages 1;
-        battery 4 charging; wait 200; messages 0; battery 4; wait 200; messages 0";
+        battery 4 charging; wait 200; messages 0; battery 4; wait 200; messages 1;
+        battery 80; wait 200; messages 0";
     each(&["none", "outside"], |bus| {
         let beeps = beeps("16", &["--bus", bus], down);
         assert!(beeps.is_none_or(|beeps| beeps == 2), "{bus}: {beeps:?}");
     });
+    // While you read, it waits until you put the beeper away.
+    let reading = format!(
+        "wait 300; {NEWS}; key r; wait 600; battery 5; messages 2; wait 600; key esc; wait 600"
+    );
+    let heard = beeps("50", &[], &reading);
+    assert!(heard.is_none_or(|beeps| beeps == 1), "{heard:?}");
     // The first thing it hears may be bad enough.
     let beeps = beeps("3", &[], "messages 1; wait 300");
     assert!(beeps.is_none_or(|beeps| beeps == 1), "{beeps:?}");

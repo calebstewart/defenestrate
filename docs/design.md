@@ -314,7 +314,7 @@ arrows. A small grey display in its top edge has [the time](#telling-the-time), 
 | Message | What it does |
 | --- | --- |
 | Low urgency | Neither shakes nor beeps. Only the light says so |
-| Critical | Shakes longer, and stays up until you read it. While you type, for ten seconds |
+| Critical | Shakes longer, and stays up until you read it. While you type, for ten seconds. One that comes while you read another does so once you put the beeper away |
 | Replaces another | Takes its place. Shakes again only after ten seconds, so a progress bar does not rattle |
 | Has a time limit | Its actions go when that is up. What it said stays, unless it was only passing |
 | Taken back by its app | Disappears |
@@ -377,8 +377,9 @@ nothing of this.
 - Nothing on it blinks or moves.
 - **At 15%** the beeper has a message: "Low: 15% left. Plug it in soon." **At 5%** a
   critical one takes its place: "Nearly empty: 5%. Plug it in now. Save your work."
-- Plugging in takes the warning back, read or not. Each comes once until you charge it
-  for a minute, so that a loose cable does not nag.
+- Plugging in takes the warning back, read or not. Each beeps once until you charge it
+  for a minute. Unplugged sooner it comes back without a beep, so that a loose cable does
+  not nag.
 - They come from Defenestrate and from no app, so they also do with `--bus outside`.
   A desktop around it may well warn you too.
 - **On the porch** and asleep they neither show nor sound, like any message. So a

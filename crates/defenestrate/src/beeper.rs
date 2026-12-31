@@ -217,6 +217,11 @@ impl App {
         id
     }
 
+    /// Read `new` instead, if you are reading `old`.
+    pub fn turn_message(&mut self, old: u32, new: u32) {
+        self.belt.beeper.turn(old, new);
+    }
+
     /// This one no longer matters.
     pub fn take_back(&mut self, id: u32) {
         self.belt.beeper.remove(id);
@@ -303,11 +308,17 @@ impl App {
 
     /// Whatever else you turn to, you no longer read.
     pub fn drop_beeper(&mut self) {
-        if self.belt.beeper.is_open() {
-            // It was about the keys.
-            self.notice = None;
+        if !self.belt.beeper.is_open() {
+            return;
         }
+        // It was about the keys.
+        self.notice = None;
         self.belt.beeper.close();
+        // On the way out that has to wait until you are back.
+        let now = self.time();
+        if !self.outside() && self.belt.beeper.insist(now) {
+            self.sounds.play(Noise::Beep);
+        }
     }
 
     pub fn beeper_key(&mut self, code: u32) {

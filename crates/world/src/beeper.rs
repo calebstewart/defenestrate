@@ -327,6 +327,23 @@ impl Beeper {
         self.reading = None;
     }
 
+    /// Have `new` in front of you if you were reading `old`.
+    pub fn turn(&mut self, old: u32, new: u32) {
+        let open = self.reading.and_then(|reading| reading.id) == Some(old);
+        let index = self.messages.iter().position(|m| m.id == new);
+        if let Some(index) = index.filter(|_| open) {
+            self.show(index);
+        }
+    }
+
+    /// You have put it away. A critical one that came meanwhile comes up now. True if
+    /// there is any.
+    pub fn insist(&mut self, now: Duration) -> bool {
+        let new = |m: &&Message| !m.read && m.shaken.is_none() && m.urgency == Urgency::Critical;
+        let new = self.messages.iter().find(new).map(|m| m.id);
+        new.is_some_and(|id| self.shake(id, Urgency::Critical, now))
+    }
+
     fn show(&mut self, index: usize) {
         let message = self.messages.get_mut(index);
         if let Some(message) = message {
@@ -917,6 +934,30 @@ mod tests {
         // Coming back again brings no news.
         assert!(!beeper.back(secs(60)));
         assert_eq!(beeper.level(secs(60), FULL), TIP);
+    }
+
+    #[test]
+    fn a_critical_one_waits_until_you_have_read_the_others() {
+        let mut beeper = with(2);
+        beeper.open();
+        let urgent = Message {
+            urgency: Urgency::Critical,
+            ..message(3, "")
+        };
+        assert!(!beeper.receive(urgent, secs(20), true).1);
+        beeper.close();
+        assert!(beeper.insist(secs(30)));
+        assert_eq!(beeper.level(secs(90), FULL), ALL_LINES);
+        assert!(!beeper.insist(secs(99)), "only once");
+        // Or it takes the place of what you read.
+        beeper.open();
+        beeper.receive(message(4, ""), secs(99), true);
+        beeper.turn(2, 4);
+        assert_eq!(beeper.open_message().unwrap().id, 3, "not that one");
+        beeper.turn(3, 4);
+        beeper.remove(3);
+        assert_eq!(beeper.open_message().unwrap().id, 4);
+        assert!(beeper.message(4).unwrap().read);
     }
 
     #[test]

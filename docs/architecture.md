@@ -73,6 +73,7 @@ that changes files.
 - `rack.rs`: the rack at home that the workspaces' guns hang on
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
+- `doze.rs`: nodding off, being asleep, and the alarm clock
 - `shutdown.rs`: the way out of the window, and the red button
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
@@ -127,7 +128,7 @@ The tablet's window hangs in no room. While you type on it, the program treats i
 as standing at the origin with an eye of its own in front (`App::eye`), so that
 the mouse, menus and dialogs work as on a wall. `world/src/hands.rs` then moves
 what that eye sees to where you are and shrinks it, so that it looks the same but
-is too near to poke through a wall. The bag and the key are drawn small and near
+is too near to poke through a wall. The bag is drawn small and near
 for the same reason. `the_tablet_is_pixel_for_pixel` measures the result.
 
 The terminal that opens on it is the one whose process descends from the command
@@ -410,10 +411,20 @@ in the room moves on: focus, trips and what you carry stay as they are, which is
 how you find them again. No app gets keys, clicks or requests to draw. Anything
 new that gives an app the keyboard must ask `outside` first.
 
+Being asleep is a stage of the porch (`Stage::Asleep`), so `outside` holds for that
+too, and all of the above. The bedroom you wake up in is the home room of an empty
+directory (`Bedroom`), whose picture says nothing of your own.
+
+Whether it is time to nod off or to sleep goes by the clock, in the event loop
+(`App::doze`), as nobody asks a hidden window for pictures. All input goes through
+`App::stirred` first, which says whether it only woke you. Apps ask to keep the
+screen on with `zwp_idle_inhibit_manager_v1`. A headless run nods off only if
+`--sleep-after` or the step `nod` says so, and its alarm clock stands still.
+
 Logging out sends every window a normal close request and quits once none are
 left. An app that has not closed within a few seconds keeps you in. The bed, the
 window and the red button contain no code that suspends or shuts down anything,
-and do not ask apps to close. The lock checks nothing, and protects nothing while
+and do not ask apps to close. The lock and the alarm clock check nothing, and protects nothing while
 nested in another desktop. All that belongs with a real session.
 
 Other rooms have a view painted on the wall. The home room's window is a hole,
@@ -432,7 +443,7 @@ moves the camera (`world/src/jump.rs`).
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
    shutting down and locking, of which the last three only pretend. A bag with
-   the gun, a key and a tablet, where new windows go
+   the gun and a tablet, where new windows go. Nodding off, which locks
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
 9. Later: a real session: monitors and input devices, a login entry, a NixOS module

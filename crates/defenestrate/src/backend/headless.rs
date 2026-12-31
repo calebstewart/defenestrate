@@ -58,6 +58,8 @@ pub enum Step {
     },
     /// Uses what you hold: fires the portal gun, to begin with.
     RightClick,
+    /// Begin to nod off, as if that was so long ago. After 12 seconds you sleep.
+    Nod(Duration),
     /// Wait until you have logged out.
     LoggedOut,
     /// A message for the beeper, as if from an app.
@@ -159,6 +161,8 @@ impl FromStr for Step {
             ("click", []) => Step::Click { shift: false },
             ("shift-click", []) => Step::Click { shift: true },
             ("right-click", []) => Step::RightClick,
+            ("nod", []) => Step::Nod(Duration::ZERO),
+            ("nod", [time]) => Step::Nod(ms(time)?),
             ("logged-out", []) => Step::LoggedOut,
             ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
             ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
@@ -199,6 +203,7 @@ impl Stage<'_> {
     fn frame(&mut self) -> Result<()> {
         let next = Instant::now() + FRAME;
         self.app.settle_displays();
+        self.app.doze();
         self.app.draw()?;
         self.app.frame_done();
         for id in self.app.displays.ids() {
@@ -340,6 +345,10 @@ impl Stage<'_> {
                         pressed,
                     });
                 }
+            }
+            Step::Nod(ago) => {
+                self.app.nod(*ago);
+                self.app.doze();
             }
             Step::LoggedOut => {
                 let end = Instant::now() + Duration::from_secs(10);

@@ -30,7 +30,7 @@ walls. To close one, you throw it out of the window.
   <tr>
     <td width="33%"><img src="docs/images/throw.png" alt="A terminal tumbling out of the window"></td>
     <td width="33%"><img src="docs/images/portal.png" alt="A swirling magenta portal with a small house in it"></td>
-    <td width="33%"><img src="docs/images/bag.png" alt="Looking down into a bag with a key, a portal gun, a Rolodex, a tablet and a terminal in it"></td>
+    <td width="33%"><img src="docs/images/bag.png" alt="Looking down into a bag with a portal gun, a Rolodex, a tablet and a terminal in it"></td>
   </tr>
   <tr>
     <td align="center">Closing a terminal</td>

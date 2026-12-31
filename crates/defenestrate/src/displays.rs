@@ -6,6 +6,7 @@
 
 use crate::{
     app::{App, Id, Subject},
+    doze::DARK,
     render::{
         display::{Sheet, Show, flat},
         mesh::Colour,
@@ -315,11 +316,14 @@ impl App {
             .is_some_and(|id| self.displays.awake(id))
     }
 
-    /// How dark it is on every display but the first. Out on the porch there is
-    /// nothing to see, whatever may be there.
+    /// How dark it is on every display but the first. Out on the porch or asleep
+    /// there is nothing to see, whatever may be there.
     fn dark(&self) -> Option<Colour> {
         if self.outside() {
-            return Some(Colour(0x1b120c, 1.0));
+            return Some(self.plain_dark());
+        }
+        if let Some(open) = self.doze.lids() {
+            return Some(Colour(DARK, 1.0 - open));
         }
         self.dusk().or_else(|| self.blackness())
     }

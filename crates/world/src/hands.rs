@@ -1,12 +1,10 @@
-//! What you hold: which thing, how you switch to another, and how the key and
-//! a raised thing sit in front of you.
+//! What you hold: which thing, how you switch to another, and how a raised
+//! thing sits in front of you.
 
 use crate::{
     camera::{BODY, Camera},
-    carry::Arms,
     gun::Gun,
     lens::Lens,
-    porch::Key,
     room::Quad,
     workspace::Workspace,
 };
@@ -20,8 +18,6 @@ pub const SCREEN: Vec2 = vec2(3.3, 2.1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Item {
     Gun(Gun),
-    /// It locks.
-    Key,
     /// It has a terminal in it.
     Tablet,
     /// It opens applications.
@@ -44,13 +40,12 @@ impl Item {
     }
 
     /// The number key that takes it: 1 to 5 are always the workspaces, whether
-    /// you have their guns or not. The
-    /// camera and the camcorder have none, nor has what comes and goes.
+    /// you have their guns or not. 7 is nothing's. The camera and the camcorder
+    /// have none, nor has what comes and goes.
     pub fn digit(self) -> Option<u32> {
         match self {
             Item::Gun(Gun::Workspace(workspace)) => Some(workspace.number()).filter(|n| *n <= 5),
             Item::Gun(Gun::Home) => Some(6),
-            Item::Key => Some(7),
             Item::Tablet => Some(8),
             Item::Rolodex => Some(9),
             Item::Lens(_) | Item::Window(_) | Item::File(_) | Item::Keepsake(_) => None,
@@ -64,7 +59,7 @@ impl Item {
 pub fn items(guns: &[Workspace], lenses: &[Lens], more: &[Item]) -> Vec<Item> {
     let guns = guns.iter().map(|w| Item::Gun(Gun::Workspace(*w)));
     let first = [Item::Gun(Gun::Home)].into_iter().chain(guns);
-    let others = [Item::Key, Item::Tablet, Item::Rolodex];
+    let others = [Item::Tablet, Item::Rolodex];
     let lenses = lenses.iter().map(|lens| Item::Lens(*lens));
     let all = first.chain(others).chain(lenses);
     all.chain(more.iter().copied()).collect()
@@ -187,8 +182,8 @@ impl Hands {
     }
 }
 
-/// The key and the Rolodex are this much smaller and nearer than they look, like
-/// the gun.
+/// The Rolodex is this much smaller and nearer than it looks, like the
+/// gun.
 pub(crate) const NEARER: f32 = 0.55;
 /// How far away something raised is.
 const RAISED: f32 = 0.27;
@@ -199,28 +194,6 @@ pub(crate) fn basis(camera: &Camera) -> [Vec3; 3] {
     let right = vec3(cos, 0.0, sin);
     let ahead = camera.forward();
     [right, right.cross(ahead), ahead]
-}
-
-impl Arms {
-    /// Where the key is while you hold it, and at what scale.
-    pub fn hold_key(&self, camera: &Camera) -> (Key, f32) {
-        let sway = self.sway();
-        let [right, up, ahead] = basis(camera);
-        let seen = |v: Vec3| right * v.x + up * v.y + ahead * v.z;
-        let at = vec3(
-            0.16 + 0.012 * sway.side,
-            -0.12 - 0.008 * sway.step - 0.003 * sway.swing - 0.36 * sway.lowered,
-            0.3 + 0.008 * sway.lead,
-        );
-        let tip = vec3(-0.35 - 0.05 * sway.side, 0.62, 0.55 + 0.05 * sway.lead).normalize();
-        let edge = vec3(-0.85, -0.5, 0.0).reject_from(tip).normalize();
-        let key = Key {
-            bow: camera.at + seen(at) * NEARER,
-            tip: seen(tip),
-            up: seen(edge),
-        };
-        (key, 0.17 * NEARER)
-    }
 }
 
 /// Something flat that `eye` looks at squarely, as `camera` would see it held
@@ -270,7 +243,7 @@ mod tests {
             let windows: Vec<_> = windows.iter().map(|id| Item::Window(*id)).collect();
             along(&items(&[], &[], &windows), from, by)
         };
-        assert_eq!(go(&[], GUN, 1), Item::Key);
+        assert_eq!(go(&[], GUN, 1), Item::Tablet);
         assert_eq!(go(&[], Item::Rolodex, 1), GUN);
         assert_eq!(go(&[], GUN, -1), Item::Rolodex);
         assert_eq!(go(&[7, 3], Item::Rolodex, 1), Item::Window(7));
@@ -296,19 +269,19 @@ mod tests {
         let guns: Vec<_> = [2, 4].into_iter().filter_map(Workspace::numbered).collect();
         let all = items(&guns, &Lens::ALL, &[Item::Window(7)]);
         let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
-        let wanted = [Some(6), Some(2), Some(4), Some(7), Some(8), Some(9)];
-        assert_eq!(digits[..6], wanted);
-        assert_eq!(digits[6..], [None; 3]);
+        let wanted = [Some(6), Some(2), Some(4), Some(8), Some(9)];
+        assert_eq!(digits[..5], wanted);
+        assert_eq!(digits[5..], [None; 3]);
         assert_eq!(along(&all, GUN, 1), Item::Gun(Gun::Workspace(guns[0])));
         // One that you put back leaves the wheel where it starts.
-        assert_eq!(along(&items(&[], &[], &[]), all[1], 1), Item::Key);
+        assert_eq!(along(&items(&[], &[], &[]), all[1], 1), Item::Tablet);
     }
 
     #[test]
     fn acts_at_once_but_shows_it_once_it_is_up() {
         let mut hands = Hands::default();
-        hands.take(Item::Key);
-        assert_eq!((hands.held(), hands.shown()), (Item::Key, GUN));
+        hands.take(Item::Rolodex);
+        assert_eq!((hands.held(), hands.shown()), (Item::Rolodex, GUN));
         // Spun past: it never comes up.
         hands.take(Item::Tablet);
         hands.swap();
@@ -333,17 +306,17 @@ mod tests {
 
         // Tucked away, it goes without a trace.
         hands.grab_window(1);
-        hands.take(Item::Key);
+        hands.take(Item::Rolodex);
         hands.swap();
         assert!(!hands.lose(Item::Window(1)));
-        assert_eq!(hands.held(), Item::Key);
+        assert_eq!(hands.held(), Item::Rolodex);
 
         // Files are no different, also mixed with windows.
         hands.take(Item::File(1));
         hands.take(Item::Window(1));
         assert!(!hands.lose(Item::File(1)));
         assert!(hands.lose(Item::Window(1)));
-        assert_eq!(hands.held(), Item::Key);
+        assert_eq!(hands.held(), Item::Rolodex);
     }
 
     #[test]
@@ -362,26 +335,6 @@ mod tests {
             at: vec3(1.0, 1.65, -2.0),
             yaw,
             pitch,
-        }
-    }
-
-    #[test]
-    fn you_hold_the_key_low_on_the_right_and_out_of_the_walls() {
-        let view = vec2(1280.0, 800.0);
-        for camera in [looking(0.0, 0.0), looking(2.0, 1.4), looking(4.0, -1.4)] {
-            let mut arms = Arms::default();
-            let (key, scale) = arms.hold_key(&camera);
-            let seen = |at| camera.view_projection(view).project_point3(at);
-            let bow = seen(key.bow);
-            assert!(bow.x > 0.3 && bow.x < 1.0 && bow.y < -0.3, "{bow}");
-            let tip = key.bow + key.tip * 0.84 * scale;
-            for at in [key.bow, tip] {
-                assert!(at.distance(camera.at) < BODY);
-            }
-            arms.lower(true, 1.0);
-            let (key, scale) = arms.hold_key(&camera);
-            let tip = seen(key.bow + key.tip * 0.84 * scale);
-            assert!(tip.y < -1.0, "still in view: {tip}");
         }
     }
 

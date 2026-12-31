@@ -9,8 +9,9 @@ use smithay::{
         renderer::{ImportDma, glow::GlowRenderer, utils::on_commit_buffer_handler},
     },
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
-    delegate_output, delegate_primary_selection, delegate_seat, delegate_shm, delegate_viewporter,
-    delegate_xdg_activation, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_idle_inhibit, delegate_output, delegate_primary_selection, delegate_seat,
+    delegate_shm, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
+    delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, Window, find_popup_root_surface,
         get_popup_toplevel_coords,
@@ -38,6 +39,7 @@ use smithay::{
         fractional_scale::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
+        idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
         output::{OutputHandler, OutputManagerState},
         selection::{
             SelectionHandler,
@@ -75,6 +77,7 @@ pub struct Protocols {
     _outputs: OutputManagerState,
     _viewporter: ViewporterState,
     _fractional_scale: FractionalScaleManagerState,
+    _idle_inhibit: IdleInhibitManagerState,
 }
 
 impl Protocols {
@@ -92,6 +95,7 @@ impl Protocols {
             _outputs: OutputManagerState::new_with_xdg_output::<App>(display),
             _viewporter: ViewporterState::new::<App>(display),
             _fractional_scale: FractionalScaleManagerState::new::<App>(display),
+            _idle_inhibit: IdleInhibitManagerState::new::<App>(display),
         }
     }
 
@@ -400,6 +404,17 @@ impl FractionalScaleHandler for App {
     }
 }
 
+/// Video players ask for this while they play.
+impl IdleInhibitHandler for App {
+    fn inhibit(&mut self, surface: WlSurface) {
+        self.doze.keep_awake(surface, true);
+    }
+
+    fn uninhibit(&mut self, surface: WlSurface) {
+        self.doze.keep_awake(surface, false);
+    }
+}
+
 impl BufferHandler for App {
     fn buffer_destroyed(&mut self, _: &WlBuffer) {}
 }
@@ -420,3 +435,4 @@ delegate_primary_selection!(App);
 delegate_output!(App);
 delegate_viewporter!(App);
 delegate_fractional_scale!(App);
+delegate_idle_inhibit!(App);

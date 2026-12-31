@@ -31,7 +31,6 @@ const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
 const KEY_S: u32 = 31;
-const KEY_L: u32 = 38;
 const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
 const KEY_SPACE: u32 = 57;
@@ -67,8 +66,8 @@ pub struct Held {
     keys: HashSet<u32>,
     /// Mouse buttons an app has seen go down.
     sent: HashSet<u32>,
-    /// Keys that went down on the porch, or took you there. No app hears of
-    /// them, even when they come up.
+    /// Keys that went down on the porch, or only woke you. No app hears of them,
+    /// even when they come up.
     kept: HashSet<u32>,
     release_key: ReleaseKey,
     /// The release key went down, and nothing else has been touched since.
@@ -100,11 +99,6 @@ impl Held {
             self.keys.remove(&code);
         }
         tapped
-    }
-
-    /// Whether this key locks: L with the release key held down.
-    fn locks(&self, code: u32) -> bool {
-        code == KEY_L && self.keys.iter().any(|held| self.release_key.matches(*held))
     }
 
     /// Forget the keys that walk.
@@ -165,13 +159,11 @@ impl App {
         } else {
             KeyState::Released
         };
-        // Before anything else, whatever you are doing.
-        let locking = pressed && self.held.locks(code);
-        if locking {
-            self.lock();
-        }
+        // Whatever is pressed as you fall asleep does nothing else.
+        let closing = pressed && self.doze.closing();
+        let woken = self.stirred() && pressed;
         let outside = self.outside();
-        let kept = if pressed && outside {
+        let kept = if pressed && (outside || woken || closing) {
             self.held.kept.insert(code);
             true
         } else {
@@ -202,13 +194,21 @@ impl App {
                 }
             },
         );
+        if woken || closing {
+            self.held.keys.remove(&code);
+            self.held.tapping = false;
+            if closing && (code == KEY_ESC || self.held.release_key.matches(code)) {
+                self.stay_up();
+            }
+            return;
+        }
         let resting = self.focus.on() == Some(&Subject::Bed);
         let climbing = self.focus.on() == Some(&Subject::Sill);
         if outside {
             let types = typed.flatten().is_some_and(|c| !c.is_control());
             if tapped {
                 self.porch_release();
-            } else if pressed && !locking {
+            } else if pressed {
                 self.porch_key(code, types);
             }
         } else if self.asleep() {
@@ -318,7 +318,7 @@ impl App {
     }
 
     fn motion(&mut self, x: f64, y: f64) {
-        if self.outside() {
+        if self.nudged() || self.doze.closing() || self.outside() {
             // There is nothing to point at.
         } else if let Some(window) = self.focused() {
             let pixels = self.seen_pixels(window);
@@ -406,7 +406,8 @@ impl App {
 
     fn button(&mut self, code: u32, pressed: bool) {
         self.held.tapping = false;
-        if pressed && self.outside() {
+        let woken = self.nudged() || self.doze.closing();
+        if pressed && (woken || self.outside()) {
             return;
         }
         // Between a window and its dialogs, a click moves the keyboard too.
@@ -517,7 +518,7 @@ impl App {
     }
 
     fn scroll(&mut self, x: f64, y: f64) {
-        if self.outside() {
+        if self.nudged() || self.doze.closing() || self.outside() {
             return;
         }
         if self.focus.on() == Some(&Subject::Cabinet) {
@@ -641,17 +642,6 @@ mod tests {
         held.key(46, true);
         held.key(46, false);
         assert!(!held.key(97, false));
-    }
-
-    #[test]
-    fn the_release_key_and_l_lock() {
-        let mut held = Held::new(ReleaseKey::RightCtrl);
-        assert!(!held.locks(KEY_L));
-        held.key(97, true);
-        assert!(held.locks(KEY_L) && !held.locks(KEY_T));
-        held.key(KEY_L, true);
-        assert!(!held.key(97, false), "that was no tap");
-        assert!(!held.locks(KEY_L));
     }
 
     #[test]

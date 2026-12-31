@@ -1,13 +1,16 @@
-//! Out on the porch: locked out, or on your way to logging out.
+//! Out on the porch: locked out, or on your way to logging out. Being asleep is
+//! no different to the rest of the program: for that see `doze.rs`.
 //!
 //! While you are there the room is not drawn, and stands still. Only your apps
-//! go on. Coming back in, you find it as you left it.
+//! go on. Coming back, you find it as you left it.
 //!
 //! The lock only pretends. It counts what is typed and never keeps it, and
 //! opens for anything. Nothing here protects the computer.
 
 use crate::{
     app::{App, Id},
+    doze::{DARK, Slumber},
+    home::Rest,
     render::{
         Contents,
         mesh::Colour,
@@ -16,8 +19,12 @@ use crate::{
     sound::{Noise, passed},
     windows::Spot,
 };
-use defenestrate_world::porch::{
-    LOCKING, OPENING, PULLING, Pose, RATTLING, TEETH, UNLOCKING, flood, share, swing,
+use defenestrate_world::{
+    camera::{Camera, EYE},
+    hop::Hop,
+    porch::{
+        self, LOCKING, OPENING, PULLING, Pose, RATTLING, TEETH, UNLOCKING, flood, share, swing,
+    },
 };
 use smithay::utils::SERIAL_COUNTER;
 use std::{
@@ -45,14 +52,24 @@ const DAY: f32 = 1.0;
 
 #[derive(Default)]
 pub struct Porch {
-    stage: Option<Stage>,
+    pub stage: Option<Stage>,
     /// How dark it still is, from 1 to 0.
     dark: f32,
     /// How much light there still is in your eyes once inside, from 1 to 0.
     dazzle: f32,
 }
 
-enum Stage {
+/// Where you find yourself once you are back in.
+pub enum Back {
+    /// Where you were.
+    Here,
+    /// Just inside the front door, where you locked it.
+    Foyer,
+    /// Up from the bed.
+    Bedside,
+}
+
+pub enum Stage {
     /// You took the key, and it is locking the door behind you. Until it has,
     /// you can go back in without a password.
     Locking {
@@ -91,7 +108,11 @@ enum Stage {
         /// And how many teeth it has.
         key: Option<(Pose, usize)>,
         saying: Option<String>,
+        /// You unlocked it, rather than turned back.
+        unlocked: bool,
     },
+    /// In bed, in the dark.
+    Asleep(Slumber),
 }
 
 impl Porch {
@@ -102,6 +123,7 @@ impl Porch {
             || match &self.stage {
                 None => false,
                 Some(Stage::Locked { since, .. }) => *since < TWITCH,
+                Some(Stage::Asleep(slumber)) => slumber.moving(),
                 Some(_) => true,
             }
     }
@@ -115,8 +137,8 @@ fn blanking(time: f32) -> usize {
 }
 
 impl App {
-    /// Whether you are out on the porch. Then nothing may show or reach the
-    /// room or its windows.
+    /// Whether you are out on the porch, or asleep. Then nothing may show or
+    /// reach the room or its windows.
     pub fn outside(&self) -> bool {
         self.porch.stage.is_some()
     }
@@ -142,36 +164,8 @@ impl App {
         }
     }
 
-    /// At once, from anywhere, whatever you are doing.
-    pub fn lock(&mut self) {
-        let locked = Stage::Locked {
-            typed: 0,
-            since: TWITCH,
-        };
-        let turned = !matches!(
-            self.porch.stage,
-            Some(Stage::Locked { .. } | Stage::Rattling { .. })
-        );
-        match self.porch.stage {
-            None => self.go_out(locked),
-            // No way back any more, or not back in yet.
-            Some(
-                Stage::Locking { .. }
-                | Stage::Leaving { .. }
-                | Stage::Unlocking { .. }
-                | Stage::Returning { .. },
-            ) => {
-                self.porch.stage = Some(locked);
-                self.stale = true;
-            }
-            Some(_) => return,
-        }
-        if turned {
-            self.sounds.play(Noise::Bolt);
-        }
-    }
-
-    fn go_out(&mut self, stage: Stage) {
+    pub fn go_out(&mut self, stage: Stage) {
+        let asleep = matches!(stage, Stage::Asleep(_));
         // Before anything of the porch is there to be filmed or heard.
         self.stop_tape(true);
         self.lower();
@@ -179,7 +173,8 @@ impl App {
         self.dismiss_menus();
         self.porch = Porch {
             stage: Some(stage),
-            dark: 1.0,
+            // Your eyes are shut already.
+            dark: if asleep { 0.0 } else { 1.0 },
             dazzle: 0.0,
         };
         self.holding = None;
@@ -187,14 +182,31 @@ impl App {
         self.stale = true;
     }
 
-    fn come_in(&mut self, saying: Option<String>) {
+    pub fn come_in(&mut self, saying: Option<String>, back: Back) {
+        let asleep = matches!(self.porch.stage, Some(Stage::Asleep(_)));
         self.porch = Porch {
             stage: None,
             dark: 0.0,
-            dazzle: 1.0,
+            dazzle: if asleep { 0.0 } else { 1.0 },
         };
         self.sounds.back_inside();
-        self.sounds.play(Noise::DoorShut);
+        if !asleep {
+            self.sounds.play(Noise::DoorShut);
+        }
+        if !matches!(back, Back::Here) {
+            self.focus.let_go();
+            self.hop = Hop::default();
+            self.rest = Rest::default();
+            match (&self.room.home, back) {
+                (Some(home), Back::Bedside) => self.camera = home.beside_bed(),
+                (Some(home), _) => self.camera = home.at_front_door(),
+                // It went while you were away.
+                (None, _) => {
+                    self.camera.at.y = EYE;
+                    self.camera.settle(&self.room);
+                }
+            }
+        }
         // Keys from before or from out here do not walk you.
         self.held.let_go();
         if let Some(window) = self.focused() {
@@ -245,6 +257,7 @@ impl App {
                     since: 0.0,
                 });
             }
+            Some(Stage::Asleep(slumber)) => slumber.key(code, types),
             // Back is back, in either sense.
             Some(Stage::Leaving { .. }) if matches!(code, KEY_ESC | KEY_S | KEY_DOWN) => {
                 self.turn_back();
@@ -272,6 +285,7 @@ impl App {
             time: 0.0,
             key: Some((Pose::locking(time), teeth)),
             saying: Some("You stay".into()),
+            unlocked: false,
         });
     }
 
@@ -294,6 +308,7 @@ impl App {
             time: 0.0,
             key: None,
             saying,
+            unlocked: false,
         });
     }
 
@@ -362,6 +377,7 @@ impl App {
                         time: 0.0,
                         key: None,
                         saying: None,
+                        unlocked: true,
                     });
                 }
             }
@@ -389,6 +405,7 @@ impl App {
                                 time: 0.0,
                                 key: None,
                                 saying: Some(saying.clone()),
+                                unlocked: false,
                             });
                         }
                     }
@@ -401,12 +418,27 @@ impl App {
                 *time += dt;
                 self.quit = *time >= DAWN + DAY;
             }
-            Some(Stage::Returning { time, key, saying }) => {
+            Some(Stage::Returning {
+                time,
+                key,
+                saying,
+                unlocked,
+            }) => {
                 *time += dt;
                 let pulling = if key.is_some() { PULLING } else { 0.0 };
                 if *time >= pulling + OPENING {
                     let saying = saying.take();
-                    self.come_in(saying);
+                    let back = if *unlocked { Back::Foyer } else { Back::Here };
+                    self.come_in(saying, back);
+                }
+            }
+            Some(Stage::Asleep(slumber)) => {
+                let sounds = &self.sounds;
+                let up =
+                    slumber.advance(dt, |noise| sounds.play(noise), |noise| sounds.stop(noise));
+                if up {
+                    let in_bed = slumber.in_bed;
+                    self.rise(in_bed);
                 }
             }
         }
@@ -414,6 +446,9 @@ impl App {
 
     /// The whole picture while you are out: nothing of the room is in it.
     pub fn porch_contents(&self) -> Contents {
+        if let Some(Stage::Asleep(slumber)) = &self.porch.stage {
+            return self.slumber_contents(slumber);
+        }
         let mut contents = Contents {
             outside: true,
             ..Contents::default()
@@ -421,7 +456,7 @@ impl App {
         let (mut light, mut opened, mut caption) = (true, 0.0, None);
         let mut key = None;
         match &self.porch.stage {
-            None => {}
+            None | Some(Stage::Asleep(_)) => {}
             Some(Stage::Locking { time }) => {
                 key = Some((Pose::locking(*time).key(), blanking(*time)));
                 caption = Some("Locking. Esc to go back in");
@@ -477,6 +512,23 @@ impl App {
             .captions
             .extend(caption.filter(|_| self.porch.dark < 1.0));
         contents
+    }
+
+    /// Where you see that from.
+    pub fn porch_view(&self) -> Camera {
+        let asleep = match &self.porch.stage {
+            Some(Stage::Asleep(slumber)) => self.slumber_view(slumber),
+            _ => None,
+        };
+        asleep.unwrap_or_else(porch::view)
+    }
+
+    /// The one colour of every other display meanwhile.
+    pub fn plain_dark(&self) -> Colour {
+        match &self.porch.stage {
+            Some(Stage::Asleep(_)) => Colour(DARK, 1.0),
+            _ => Colour(0x1b120c, 1.0),
+        }
     }
 
     /// The light of the hall, just after coming in.

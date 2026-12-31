@@ -106,7 +106,6 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
             let shape = Pose::shape(lens);
             (shape * wide / shape.x, Some(height))
         }
-        Item::Key => (vec2(0.34, 0.103), Some(0.22)),
     }
 }
 
@@ -469,11 +468,11 @@ mod tests {
             let windows = toss as u32 % 13;
             let mut bag = open(windows, toss);
             let order: Vec<_> = bag.things.iter().map(|t| t.item).collect();
-            assert_eq!(order.len(), 4 + windows as usize);
+            assert_eq!(order.len(), 3 + windows as usize);
             nothing_sticks_out(&bag);
-            if let Some(newest) = bag.things[4..].last() {
+            if let Some(newest) = bag.things[3..].last() {
                 let height = |t: &Thing| t.lies.at.y;
-                let mut flat = bag.things[4..].iter().chain([&bag.things[2]]);
+                let mut flat = bag.things[3..].iter().chain([&bag.things[1]]);
                 assert!(flat.all(|t| height(t) <= height(newest)));
             }
 
@@ -503,7 +502,7 @@ mod tests {
                 seen.extend(bag.pointed(way, None));
             }
         }
-        assert_eq!(seen.len(), 12);
+        assert_eq!(seen.len(), 11);
     }
 
     #[test]
@@ -512,16 +511,16 @@ mod tests {
         let before = bag.things.clone();
         bag.add(Item::Window(9), vec2(3.3, 2.1));
         assert!(bag.moving());
-        assert_eq!(bag.things[..7], before);
-        let high = bag.quad(7, None).centre.y;
+        assert_eq!(bag.things[..6], before);
+        let high = bag.quad(6, None).centre.y;
         bag.advance(1.0);
-        assert!(bag.quad(7, None).centre.y < high - 0.1);
-        let top = bag.things[7].lies.at.y;
+        assert!(bag.quad(6, None).centre.y < high - 0.1);
+        let top = bag.things[6].lies.at.y;
         assert!(
             before
                 .iter()
                 .filter(|t| !matches!(t.item, Item::Gun(_)))
-                .all(|t| { matches!(t.item, Item::Key | Item::Rolodex) || t.lies.at.y < top })
+                .all(|t| { t.item == Item::Rolodex || t.lies.at.y < top })
         );
         nothing_sticks_out(&bag);
     }

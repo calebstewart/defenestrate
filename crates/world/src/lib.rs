@@ -13,6 +13,7 @@ pub mod board;
 pub mod cabinet;
 pub mod camera;
 pub mod carry;
+pub mod doze;
 pub mod focus;
 pub mod gun;
 pub mod hands;

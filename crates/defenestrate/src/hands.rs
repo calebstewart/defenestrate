@@ -3,7 +3,7 @@
 
 use crate::{
     app::{App, Id, Subject},
-    render::{Contents, Leaf, Sign, cozy, gun, hands as draw, lens, porch, surface::Flat},
+    render::{Contents, Leaf, Sign, cozy, gun, hands as draw, lens, surface::Flat},
     sound::Noise,
 };
 use defenestrate_world::{
@@ -51,7 +51,6 @@ impl App {
         }
         match self.hands.held() {
             Item::Gun(_) => self.fire(),
-            Item::Key => self.take_key(),
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
             Item::Window(_) => {}
@@ -79,7 +78,6 @@ impl App {
                 let name = workspace_gun(workspace);
                 self.notice(format!("{name}: right-click opens the way there"));
             }
-            Item::Key => self.notice("Key: right-click to lock"),
             Item::Tablet => self.notice("Tablet: right-click to type"),
             Item::Rolodex => {
                 self.find_rolodex();
@@ -368,7 +366,6 @@ impl App {
         let name = match item {
             Item::Gun(Gun::Home) => "Portal gun".into(),
             Item::Gun(Gun::Workspace(workspace)) => workspace_gun(workspace),
-            Item::Key => "Key".into(),
             Item::Tablet => "Tablet".into(),
             Item::Rolodex => "Rolodex".into(),
             Item::Lens(Lens::Camera) => "Camera".into(),
@@ -384,14 +381,6 @@ impl App {
             Some(digit) => format!("{digit}. {name}"),
             None => name,
         })
-    }
-
-    /// The key in your hand. Everything else has a place of its own.
-    pub fn hands_contents(&self, contents: &mut Contents) {
-        if self.hands.shown() == Item::Key && !self.arms.away() {
-            let (key, scale) = self.arms.hold_key(&self.camera);
-            porch::key(&mut contents.props, &key, scale, 0);
-        }
     }
 
     pub fn bag_contents(&self, contents: &mut Contents) {
@@ -416,7 +405,6 @@ impl App {
             let m = &mut contents.props;
             match thing.item {
                 Item::Gun(which) => gun::gun(m, &Grip::lying(&quad), which, false),
-                Item::Key => draw::lying_key(m, &quad),
                 Item::Tablet => {
                     let texture = picture(self.on_tablet().map(|w| w.id));
                     draw::tablet(m, &quad, self.screen_size(), texture.is_none());

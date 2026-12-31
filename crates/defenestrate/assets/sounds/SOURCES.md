@@ -87,9 +87,11 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `land.ogg` | R10-14 at 3.1 s for 0.27 s, slowed to 85 % |
 | `jump.ogg` | Wilhelm scream, all of it, after 0.35 s; WIND at 3 s for 1.85 s, rising; FOLYProp at 0.03 s for 0.6 s, after 2.3 s |
 | `bed.ogg` | R10-13 at 1.48 s for 0.9 s |
+| `into-bed.ogg` | R10-13 at 18.95 s for 1.15 s; R24-18 at 12.6 s for 1.1 s, muffled, after 0.45 s |
 | `snore-1.ogg` | Ronflements at 36.25 s for 1.45 s |
 | `snore-2.ogg` | Ronflements at 40.25 s for 1.5 s |
 | `alarm.ogg` | ALRMClok at 26.5 s for 1.25 s, where it stops by itself |
+| `clunk.ogg` | R18-26 at 21.38 s for 0.28 s, slowed to 80 % |
 | `waking.ogg` | Yawning at 2.85 s for 1.9 s |
 | `door-open.ogg` | DOORWood at 0.23 s for 1 s |
 | `door-shut.ogg` | DOORWood at 2.72 s for 0.68 s |

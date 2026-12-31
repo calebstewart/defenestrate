@@ -540,7 +540,15 @@ fn little_app() {
         let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
         let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
         let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
-        little_app::run(File::create(log).unwrap(), stubborn, asked, frames, sizes);
+        let plays = env::var_os("LITTLE_APP_PLAYS").is_some();
+        little_app::run(
+            File::create(log).unwrap(),
+            stubborn,
+            asked,
+            frames,
+            sizes,
+            plays,
+        );
     }
 }
 
@@ -1010,16 +1018,18 @@ fn logging_out_asks_the_apps_first() {
     });
 }
 
-/// Sleeping only pretends: the lights go out and come back on, and the app is
-/// still there.
+/// From the entrance of the home room: into bed, and to Sleep.
+const TO_SLEEP: &str = "look 475 116; click; wait 900; look 0 -40; click";
+
+/// Choosing Sleep locks. The clock wakes you, and you stand beside the bed.
 #[test]
-fn the_bed_only_pretends() {
+fn choosing_to_sleep_locks() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
-    // Lying down, the mouse starts between the two signs.
     let steps = format!(
         "windows 1; wait 300; look 475 116; click; wait 900; look 0 -40; screenshot {};
-         click; wait 3000; screenshot {}; screenshot 2 {}; wait 4000; screenshot {}; screenshot 2 {}; windows 1",
+         click; wait 3000; key esc; wait 600; key esc; click; screenshot {}; screenshot 2 {};
+         {UNLOCK}; wait 600; screenshot {}; screenshot 2 {}; windows 1",
         shot("lying.png").display(),
         shot("asleep.png").display(),
         shot("dark-2.png").display(),
@@ -1031,13 +1041,36 @@ fn the_bed_only_pretends() {
     };
     let white = Picture::open(&shot("lying.png")).share(|r, g, b| r.min(g).min(b) > 250);
     assert!(white > 0.02, "no sign to click");
-    assert!(black(&shot("asleep.png")) > 0.95, "the lights stayed on");
+    assert!(black(&shot("asleep.png")) > 0.6, "you are up");
     assert!(black(&shot("awake.png")) < 0.1, "you never woke up");
     let there = |name| Picture::sized(&shot(name)).0;
     let black = |r: u8, g: u8, b: u8| r.max(g).max(b) < 40;
     assert_eq!(there("dark-2.png").share(black), 1.0);
     assert!(there("lit-2.png").share(is_grass) > 0.3);
     assert!(!log.iter().any(|line| line.contains("close")), "{log:?}");
+}
+
+/// Until your eyes are shut you can still get up, and a click does not stop
+/// them. Awake again, you do not lie in bed but stand there.
+#[test]
+fn you_can_think_again_before_you_sleep() {
+    let cases = [
+        ("wait 200; key esc; wait 1500", false),
+        ("wait 200; key right-ctrl; wait 1500", false),
+        ("wait 200; click; key a; wait 1500", true),
+        ("wait 1500; key esc; wait 300", true),
+    ];
+    each(&cases, |(then, asleep)| {
+        let desk = Desk::new();
+        let (room, shot) = (desk.path("room"), desk.path("shot.png"));
+        let steps = format!(
+            "wait 300; {TO_SLEEP}; {then}; screenshot {}",
+            shot.display()
+        );
+        if run_from(Some(&room), Some(&room), &["--no-terminal"], &steps) {
+            assert_eq!(black(&shot) > 0.6, *asleep, "{then}");
+        }
+    });
 }
 
 fn black(shot: &Path) -> f32 {
@@ -1143,8 +1176,11 @@ fn throwing_a_window_out_at_home_shuts_nothing_down() {
 
 /// From the entrance of the home room.
 const AT_THE_KEY: &str = "look 1289 28";
-const LOCK: &str = "chord right-ctrl l";
-/// Long enough for the key to turn, the door to open and the light to clear.
+/// Through the front door, as soon as the key has turned.
+const LOCK_UP: &str = "look 1289 28; click; wait 2300";
+/// Asleep at once, as if you had been nodding off for long enough.
+const LOCK: &str = "nod 12000";
+/// Long enough for either lock, and for the light to clear or your eyes to open.
 const UNLOCK: &str = "type x; key enter; wait 2200";
 
 fn same(a: &Path, b: &Path) -> bool {
@@ -1177,15 +1213,7 @@ fn locks_while_you_type_and_gives_it_all_back() {
     assert!(window("before.png") > 0.1, "no window to come back to");
     assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
     let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
-    // The release key goes down before anyone can know what it is for.
-    assert_eq!(
-        keys,
-        [
-            "key 30 on Some(Window)",
-            "key 97 on Some(Window)",
-            "key 48 on Some(Window)",
-        ]
-    );
+    assert_eq!(keys, ["key 30 on Some(Window)", "key 48 on Some(Window)",]);
 }
 
 /// The porch gives nothing away: not what is open, nor where you are, nor what
@@ -1194,14 +1222,14 @@ fn locks_while_you_type_and_gives_it_all_back() {
 fn the_porch_looks_the_same_to_everyone() {
     let shoot = |tmp: &Path, name: &str, app: bool, typed: &str| {
         let steps = format!(
-            "wait 300; {LOCK}; wait 500; type {typed}; wait 300; screenshot {}",
+            "wait 300; {LOCK_UP}; type {typed}; wait 300; screenshot {}",
             tmp.join(name).display()
         );
         if app {
-            let steps = format!("windows 1; look -90 0; click; {steps}");
-            with_little_app(tmp, false, &steps).is_some()
+            let steps = format!("windows 1; {steps}");
+            with_little_app_and_home(tmp, Some("room"), false, &steps).is_some()
         } else {
-            run(tmp, &["--no-terminal"], &steps)
+            run_from(Some(tmp), Some(tmp), &["--no-terminal"], &steps)
         }
     };
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1223,14 +1251,15 @@ fn a_blank_key_opens_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; {LOCK}; wait 500; screenshot {}; key enter; wait 500; screenshot {};
+        "wait 200; {LOCK_UP}; wait 500; screenshot {}; key enter; wait 500; screenshot {};
          wait 1500; screenshot {}; {UNLOCK}; screenshot {}",
         shot("locked.png").display(),
         shot("rattling.png").display(),
         shot("still.png").display(),
         shot("inside.png").display(),
     );
-    if !run(tmp.path(), &["--no-terminal"], &steps) {
+    let home = Some(tmp.path());
+    if !run_from(home, home, &["--no-terminal"], &steps) {
         return;
     }
     assert!(!same(&shot("locked.png"), &shot("rattling.png")));
@@ -1239,7 +1268,7 @@ fn a_blank_key_opens_nothing() {
 }
 
 /// The key beside the door locks, whatever is in your hands, and closes
-/// nothing. Halfway through a door the hotkey does too, and you go on after.
+/// nothing. Halfway through a door you do not nod off, but arrive.
 #[test]
 fn locks_with_your_hands_full_and_on_the_way() {
     std::thread::scope(|scope| {
@@ -1268,7 +1297,7 @@ fn locks_with_your_hands_full_and_on_the_way() {
             let tmp = tempfile::tempdir().unwrap();
             fs::create_dir(tmp.path().join("a")).unwrap();
             let steps = format!(
-                "wait 200; look -191 23; click; wait 100; {LOCK}; wait 1500; {UNLOCK}; room {}",
+                "wait 200; look -191 23; click; wait 100; nod 11000; wait 1500; room {}",
                 tmp.path().join("a").display()
             );
             run(tmp.path(), &["--no-terminal"], &steps);
@@ -1277,7 +1306,7 @@ fn locks_with_your_hands_full_and_on_the_way() {
 }
 
 /// Taking the key hides the room at once, but until it has turned you can go
-/// back in without a password. Not after that, nor after the hotkey.
+/// back in without a password. Not after that.
 #[test]
 fn the_key_leaves_a_moment_to_think_again() {
     let wood = |r: u8, g: u8, b: u8| r > 200 && r > g && g > b;
@@ -1287,8 +1316,6 @@ fn the_key_leaves_a_moment_to_think_again() {
             ("click; wait 1000; key right-ctrl", true),
             ("click; wait 1000; key s", false),
             ("click; wait 2400; key esc", false),
-            ("click; wait 500; chord right-ctrl l; key esc", false),
-            ("chord right-ctrl l; wait 500; key esc", false),
             // The first character is not lost.
             ("click; wait 500; type x; key enter", true),
         ] {
@@ -1317,23 +1344,17 @@ fn the_key_leaves_a_moment_to_think_again() {
     });
 }
 
-/// While the key still turns you can go back in, and no app hears of it. The
-/// hotkey turns leaving into locking.
+/// While the key still turns you can go back in, and no app hears of it.
 #[test]
 fn turning_back_closes_nothing() {
     const LEAVE: &str = "look 1428 0; click";
     let shot = |tmp: &Path| tmp.join("inside.png");
     std::thread::scope(|scope| {
-        for back in ["key esc", "key right-ctrl", "key s", "chord right-ctrl l"] {
+        for back in ["key esc", "key right-ctrl", "key s"] {
             scope.spawn(move || {
                 let tmp = tempfile::tempdir().unwrap();
-                let unlock = if back.starts_with("chord") {
-                    UNLOCK
-                } else {
-                    "wait 1"
-                };
                 let steps = format!(
-                    "windows 1; wait 300; {LEAVE}; wait 1000; {back}; wait 2500; {unlock};
+                    "windows 1; wait 300; {LEAVE}; wait 1000; {back}; wait 2500;
                      screenshot {}; windows 1",
                     shot(tmp.path()).display()
                 );
@@ -1349,8 +1370,151 @@ fn turning_back_closes_nothing() {
     });
 }
 
+/// Unlocked at the porch you are just inside the front door, wherever you stood.
+#[test]
+fn the_front_door_leads_into_the_foyer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let home = Some(tmp.path());
+    let fresh = format!("wait 4000; screenshot {}", shot("fresh.png").display());
+    let back = format!(
+        "wait 4000; {LOCK_UP}; {UNLOCK}; wait 1500; screenshot {}",
+        shot("back.png").display()
+    );
+    // With no room named you start there.
+    if run_from(None, home, &["--no-terminal"], &fresh)
+        && run_from(home, home, &["--no-terminal"], &back)
+    {
+        assert!(same(&shot("fresh.png"), &shot("back.png")));
+    }
+}
+
+/// Your eyes sink, and anything opens them again. That is all it does.
+#[test]
+fn anything_jars_you_awake() {
+    let stirs = ["key b", "click", "scroll 1", "look 1 0", "key right-ctrl"];
+    each(&stirs, |stir| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; click; wait 3000; type a; screenshot {};
+             nod 7100; wait 200; screenshot {}; {stir}; wait 500; screenshot {}; nod 11000; key c;
+             wait 1500; type e; wait 200; menus 0; screenshot {}",
+            shot("before.png").display(),
+            shot("nodding.png").display(),
+            shot("jarred.png").display(),
+            shot("after.png").display(),
+        );
+        let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+            return;
+        };
+        let nodding = black(&shot("nodding.png"));
+        assert!((0.4..0.95).contains(&nodding), "{nodding} of it is dark");
+        assert!(same(&shot("before.png"), &shot("jarred.png")), "{stir}");
+        assert!(same(&shot("before.png"), &shot("after.png")), "{stir}");
+        assert_eq!(
+            log,
+            ["key 30 on Some(Window)", "key 18 on Some(Window)"],
+            "{stir}"
+        );
+    });
+}
+
+/// Left alone you nod off, and then it is locked. Not in a headless run, unless
+/// it is told when.
+#[test]
+fn doing_nothing_locks() {
+    let cases = [
+        (Some("1s"), "wait 14500", true),
+        (Some("1s"), "wait 7000; look 1 0; wait 7500", false),
+        (Some("never"), "wait 14500", false),
+        (None, "wait 14500", false),
+        (None, "nod; wait 12700", true),
+    ];
+    each(&cases, |(after, then, asleep)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("shot.png");
+        let steps = format!("{then}; click; wait 600; screenshot {}", shot.display());
+        let mut extra = vec!["--no-terminal"];
+        extra.extend(after.iter().flat_map(|after| ["--sleep-after", after]));
+        if run(tmp.path(), &extra, &steps) {
+            let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
+            let clock = Picture::open(&shot).share(dial) > 0.02;
+            assert_eq!(clock, *asleep, "{after:?}: {then}");
+        }
+    });
+}
+
+/// The clock looks the same whatever you have open and however much you typed,
+/// and goes away with what you typed. Nothing typed does not ring it.
+#[test]
+fn the_clock_gives_nothing_away() {
+    let shoot = |tmp: &Path, name: &str, app: bool, typed: &str| {
+        let steps = format!(
+            "wait 300; {LOCK}; {typed}; wait 700; screenshot {}; key esc; wait 200; key enter;
+             wait 1600; key enter; wait 2500; screenshot {}",
+            tmp.join(name).display(),
+            tmp.join("still.png").display()
+        );
+        if app {
+            let steps = format!("windows 1; look -90 0; click; {steps}");
+            with_little_app(tmp, false, &steps).is_some()
+        } else {
+            run(tmp, &["--no-terminal"], &steps)
+        }
+    };
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (one, two) = std::thread::scope(|scope| {
+        let one = scope.spawn(|| shoot(a.path(), "one.png", true, "type correct horse battery"));
+        let two = scope.spawn(|| shoot(b.path(), "two.png", false, "type x"));
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    if one && two {
+        let (one, two) = (a.path().join("one.png"), b.path().join("two.png"));
+        assert!(same(&one, &two));
+        let still = [&a, &b].map(|tmp| tmp.path().join("still.png"));
+        assert!(same(&still[0], &still[1]));
+        assert!(!same(&one, &still[0]), "the hammer is still cocked");
+        assert!(black(&still[0]) > 0.6, "you are up");
+    }
+}
+
+/// A video player keeps you awake while you could be watching: not from your
+/// bag.
+#[test]
+fn a_video_keeps_you_awake() {
+    each(
+        &[(true, false), (false, false), (true, true)],
+        |(plays, packed)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = tmp.path().join("shot.png");
+            if *plays {
+                fs::write(tmp.path().join("set"), "export LITTLE_APP_PLAYS=1").unwrap();
+            }
+            // Off the wall, and into the bag.
+            let pack = if *packed {
+                "look -59 0; key e; wait 300; scroll 1; wait 700"
+            } else {
+                "wait 1000"
+            };
+            let steps = format!(
+                "windows 1; wait 300; {pack}; nod 11000; wait 1500; screenshot {}",
+                shot.display()
+            );
+            if with_little_app(tmp.path(), false, &steps).is_some() {
+                let asleep = black(&shot) > 0.99;
+                assert_eq!(
+                    asleep,
+                    !plays || *packed,
+                    "plays: {plays}, packed: {packed}"
+                );
+            }
+        },
+    );
+}
+
 /// From the gun to the tablet, and up with it.
-const TABLET: &str = "scroll 1; scroll 1; right-click";
+const TABLET: &str = "scroll 1; right-click";
 /// At the door to `a`, from the entrance of a room with only that.
 const AT_A: &str = "look -191 23";
 
@@ -1374,39 +1538,11 @@ fn the_tablet_is_pixel_for_pixel() {
     }
 }
 
-/// The key locks wherever you look, and takes you back to just where you were,
-/// still holding it. From any room.
-#[test]
-fn the_key_locks_from_any_room() {
-    let tmp = tempfile::tempdir().unwrap();
-    let a = tmp.path().join("a");
-    fs::create_dir(&a).unwrap();
-    let shot = |name: &str| tmp.path().join(name);
-    let steps = format!(
-        "wait 200; {AT_A}; scroll 1; wait 3200; screenshot {}; right-click; screenshot {}; wait 500;
-         key esc; wait 1200; wait 3000; screenshot {};
-         key g; wait 2500; screenshot {}; {UNLOCK}; scroll -1; click; room {}",
-        shot("before.png").display(),
-        shot("first.png").display(),
-        shot("back.png").display(),
-        shot("locked.png").display(),
-        a.display(),
-    );
-    if !run(tmp.path(), &["--no-terminal"], &steps) {
-        return;
-    }
-    let first = Picture::open(&shot("first.png")).0;
-    let plain = first.chunks(4).all(|p| p == &first[..4]);
-    assert!(plain, "the first picture shows something");
-    assert!(same(&shot("before.png"), &shot("back.png")), "you moved");
-    assert!(!same(&shot("before.png"), &shot("locked.png")));
-}
-
 /// Like the gun, the other things you hold leave the left button to the room.
 #[test]
 fn a_left_click_reaches_the_room_whatever_you_hold() {
     std::thread::scope(|scope| {
-        for wheel in ["scroll 1", "scroll 1; scroll 1", "scroll -1"] {
+        for wheel in ["scroll 1", "scroll -1"] {
             scope.spawn(move || {
                 let tmp = tempfile::tempdir().unwrap();
                 let steps = format!(
@@ -1584,7 +1720,7 @@ fn locks_while_you_type_on_the_tablet() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; scroll 1; scroll 1; key g; windows 1; wait 3200; type a; screenshot {};
+        "wait 200; scroll 1; key g; windows 1; wait 3200; type a; screenshot {};
          {LOCK}; screenshot {}; wait 600; type hunter2; wait 300; screenshot {};
          key esc; {UNLOCK}; screenshot {}; type b; wait 200",
         shot("before.png").display(),
@@ -1602,14 +1738,7 @@ fn locks_while_you_type_on_the_tablet() {
     assert_eq!(Picture::open(&shot("locked.png")).share(is_blue), 0.0);
     assert!(same(&shot("before.png"), &shot("after.png")), "you moved");
     let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
-    assert_eq!(
-        keys,
-        [
-            "key 30 on Some(Window)",
-            "key 97 on Some(Window)",
-            "key 48 on Some(Window)",
-        ]
-    );
+    assert_eq!(keys, ["key 30 on Some(Window)", "key 48 on Some(Window)",]);
 }
 
 /// Menus and dialogs work on it as they do on a wall, and as sharply.
@@ -2010,7 +2139,7 @@ fn locks_with_the_rolodex_open() {
     desk.install("Other", "exit 0");
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
-        "wait 200; {ROLODEX}; type lit; wait 200; screenshot {}; chord right-ctrl l; wait 500;
+        "wait 200; {ROLODEX}; type lit; wait 200; screenshot {}; {LOCK}; wait 500;
          {UNLOCK}; wait 1500; screenshot {}; key enter; windows 1",
         shot("before.png"),
         shot("after.png"),
@@ -2632,7 +2761,9 @@ fn the_porch_says_nothing_of_the_trash() {
                     fs::remove_dir_all(desk.path("share/Trash")).unwrap();
                 }
                 let shot = shot.display();
-                let steps = format!("{CAN}; {before}; {LOCK}; wait 1200; screenshot {shot}");
+                let steps = format!(
+                    "{CAN}; {before}; {LOCK}; wait 1200; click; wait 600; screenshot {shot}"
+                );
                 desk.run_trash(&[], &steps)
             })
         });
@@ -2959,14 +3090,14 @@ fn everything_you_do_sounds() {
             format!("wait 200; {NEWS}; messages 1; wait 500; key r; wait 600; key enter; wait 300"),
             "button",
         ),
-        // Out on the porch, and back in.
+        // Asleep, and up again. For the porch see below.
         (
             format!("{LOCK}; wait 500; {UNLOCK}"),
-            "hush bolt key-in bolt door-open door-shut",
+            "hush into-bed alarm bed",
         ),
         (
-            format!("{LOCK}; wait 500; key enter; wait 1500"),
-            "hush bolt key-in rattle",
+            format!("{LOCK}; wait 100; key esc; key enter; wait 700; key esc; wait 300"),
+            "hush into-bed clunk snore",
         ),
     ];
     each(&cases, |(steps, wanted)| {
@@ -3068,44 +3199,42 @@ fn the_ways_out_can_be_heard() {
     });
 }
 
-/// You snore, the alarm rings in the dark, and you yawn as you get up. Esc and
-/// the release key wake you sooner, and a click does not.
+/// In bed already, you snore until you ring the clock, and yawn as you get up.
+/// The night after shutting down is only its end, and Esc makes it shorter.
 #[test]
 fn a_night_can_be_heard() {
-    let whole = "bed button snore snore alarm waking bed";
+    const PRESS: &str = "look 1571 28; click; wait 700; click";
+    let jumped = "red-cover red-press light light light alarm waking bed";
     let cases = [
-        ("wait 7000", whole),
-        ("wait 100; click; wait 900; click; wait 6000", whole),
         (
-            "wait 1200; key esc; wait 2500",
-            "bed button snore waking bed",
+            format!("{TO_SLEEP}; wait 4600; {UNLOCK}; wait 1000"),
+            "bed button hush snore snore alarm bed waking",
         ),
+        (format!("{PRESS}; wait 7000"), jumped),
         (
-            "wait 4300; key right-ctrl; wait 2500",
-            "bed button snore snore alarm waking bed",
+            format!("{PRESS}; wait 3100; key esc; wait 2500"),
+            "red-cover red-press light light light waking bed",
         ),
-        // Before it is dark, and once you are waking up already.
-        ("wait 100; key esc; wait 1500", "bed button waking bed"),
-        ("wait 5300; key esc; wait 1700", whole),
     ];
     each(&cases, |(steps, wanted)| {
         let desk = Desk::new();
         let log = desk.path("sounds");
         let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
-        let steps = format!("wait 300; look 475 116; click; wait 900; look 0 -40; click; {steps}");
         let room = desk.path("room");
-        if !run_from(Some(&room), Some(&room), &extra, &steps) {
-            return;
-        }
-        let heard = Heard::read(&log);
-        assert_eq!(heard.names().join(" "), *wanted, "{steps}");
-        if !steps.ends_with("wait 7000") {
-            return;
-        }
-        let asleep = heard.1[1];
-        for (at, wanted) in heard.1[2..].iter().zip([0.5, 2.3, 3.9, 5.2, 5.8]) {
-            let late = at - asleep - wanted;
-            assert!((-0.1..0.4).contains(&late), "{late} s late for {wanted}");
+        if run_from(
+            Some(&room),
+            Some(&room),
+            &extra,
+            &format!("wait 300; {steps}"),
+        ) {
+            let heard = Heard::read(&log);
+            assert_eq!(heard.names().join(" "), *wanted, "{steps}");
+            if let Some(hush) = heard.names().iter().position(|name| *name == "hush") {
+                for (at, wanted) in heard.1[hush + 1..].iter().zip([1.5, 3.3]) {
+                    let late = at - heard.1[hush] - wanted;
+                    assert!((-0.1..0.4).contains(&late), "{late} s late for {wanted}");
+                }
+            }
         }
     });
 }
@@ -3121,21 +3250,40 @@ fn the_rack_can_be_heard() {
     }
 }
 
-/// Out there nobody hears how long a password is, nor what goes on inside.
+/// Out through the front door, with the wrong key first.
 #[test]
-fn the_porch_sounds_the_same_to_everyone() {
+fn the_front_door_can_be_heard() {
+    let desk = Desk::new();
+    let (log, home) = (desk.path("sounds"), desk.path("home"));
+    let extra = ["--no-terminal", "--sound-log", &log.display().to_string()];
+    let steps = format!("wait 300; {LOCK_UP}; key enter; wait 1500; {UNLOCK}");
+    if run_from(Some(&home), Some(&home), &extra, &steps) {
+        assert_eq!(
+            Heard::read(&log).names().join(" "),
+            "hush key-in bolt key-in rattle key-in bolt door-open door-shut"
+        );
+    }
+}
+
+/// Asleep nobody hears how long a password is, nor what goes on around you.
+#[test]
+fn sleep_sounds_the_same_to_everyone() {
     let all = [
         "",
         "type a; wait 100",
         "type correct horse; key backspace; wait 100",
     ];
     each(&all, |typed| {
-        let steps = format!("key space 100; {LOCK}; {typed}; {NEWS}; messages 1; wait 900");
+        let steps = format!("key space 100; {LOCK}; {typed}; {NEWS}; messages 1; wait 3800");
         if let Some(heard) = listen(&steps) {
             let names = heard.names();
             // On a busy machine you land first.
             let out = names.iter().position(|name| *name == "hush").unwrap();
-            assert_eq!(names[out..], ["hush", "bolt"], "{typed}");
+            assert_eq!(
+                names[out..],
+                ["hush", "into-bed", "snore", "snore"],
+                "{typed}"
+            );
         }
     });
 }

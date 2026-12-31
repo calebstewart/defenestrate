@@ -4,7 +4,7 @@
 //! happens to it to a log, a line each. Like some browsers it can be asked for
 //! another window while it runs, a green one. And it can be told to draw as
 //! often as it is let, which it notes in a file of its own, as it does every size
-//! its window is asked to be.
+//! its window is asked to be. Or it can keep the screen on, like a video player.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
@@ -23,6 +23,9 @@ use wayland_client::{
         wl_shm_pool::WlShmPool,
         wl_surface::WlSurface,
     },
+};
+use wayland_protocols::wp::idle_inhibit::zv1::client::{
+    zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
 use wayland_protocols::xdg::shell::client::{
     xdg_popup::{self, XdgPopup},
@@ -83,6 +86,7 @@ pub fn run(
     asked: Option<PathBuf>,
     frames: Option<File>,
     sizes: Option<File>,
+    plays: bool,
 ) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
@@ -107,6 +111,10 @@ pub fn run(
         done: false,
     };
     state.open(&handle, Part::Window, (300, 200));
+    if plays {
+        let manager: ZwpIdleInhibitManagerV1 = globals.bind(&handle, 1..=1, ()).unwrap();
+        manager.create_inhibitor(&state.window().surface, &handle, ());
+    }
     while !state.done {
         let Some(asked) = &asked else {
             queue.blocking_dispatch(&mut state).unwrap();
@@ -432,3 +440,5 @@ delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore XdgPositioner);
+delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
+delegate_noop!(State: ignore ZwpIdleInhibitorV1);

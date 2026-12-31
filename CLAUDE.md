@@ -21,9 +21,10 @@ Look at a picture rather than guessing:
     cargo run -- PATH --headless --do "windows 1; look -90 0; click; wait 600" --screenshot /tmp/shot.png
 
 `key t`, `room PATH` and `workspace N` (wait until you are there) and `look X Y` cover most of
-getting around. The steps are listed in `crates/defenestrate/src/backend/headless.rs`. While
-walking, a typed T opens another terminal, so check that a click hit its window
-before typing.
+getting around. `nod MS` nods off as if that began so long ago: `nod 12000` is
+asleep, which is the quickest way to lock. The steps are listed in
+`crates/defenestrate/src/backend/headless.rs`. While walking, a typed
+T opens another terminal, so check that a click hit its window before typing.
 
 A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and

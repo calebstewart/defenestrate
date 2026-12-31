@@ -21,6 +21,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
   - [Leaving: lock or log out](#leaving-lock-or-log-out)
+  - [Falling asleep](#falling-asleep)
   - [Shutting down](#shutting-down)
   - [The camera and the camcorder](#the-camera-and-the-camcorder)
   - [The filing cabinet](#the-filing-cabinet)
@@ -112,17 +113,17 @@ every frame; and a house-shaped hole, more an icon than a portal.
 
 ### What you hold
 
-Chosen from a sixth mock-up, on 2026-12-30.
+Chosen from a sixth mock-up, on 2026-12-30. There was a key to lock with too,
+until 2026-12-31.
 
-You have four things with you from the start: the portal gun, a key, a tablet
-and a Rolodex. Any number of windows, files, photos and tapes can join them, and
+You have three things with you from the start: the portal gun, a tablet and a
+Rolodex. Any number of windows, files, photos and tapes can join them, and
 the guns from the rack at home, and the camera and the camcorder from the dresser
 below it.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
 | Gun | Touches the room: doors, windows, the cabinet | Fires |
-| Key | Touches the room | Locks |
 | Tablet | Touches the room | Raises it to type |
 | Rolodex | Touches the room | Opens it to find an app |
 | Window | Hangs it up, or throws it out of the real window | Nothing |
@@ -132,8 +133,8 @@ below it.
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
-  comes the gun that leads home, then those from the rack, the key, the tablet,
-  the Rolodex, the camera and the camcorder, and the windows, files, photos and
+  comes the gun that leads home, then those from the rack, the tablet, the
+  Rolodex, the camera and the camcorder, and the windows, files, photos and
   tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
@@ -144,15 +145,13 @@ below it.
   somewhere else. Things can be buried, and nothing promises that one jiggle is
   enough. Numbers and the wheel also reach what you cannot see.
 - **Numbers** always mean the same thing: 1 to 5 are the guns from the rack, 6
-  the gun that leads home, 7 the key, 8 the tablet and 9 the Rolodex. Nothing else
-  has one. While you walk, 1 to 5 draw those guns without the bag.
+  the gun that leads home, 8 the tablet and 9 the Rolodex. 7 was the key's, and
+  does nothing. Nothing else has one. While you walk, 1 to 5 draw those guns without the bag.
 - Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
   and the rest. Only a window in your hands changes that, the trash can, whatever
   you hold up to your eye, and a file, a photo or a tape at the places that take
   one.
-- **The key** leaves you two seconds to think again, like the one on the hook at
-  home. That one is a spare and always hangs there.
 - **A window you hold** goes into the bag when you switch. You hold one at a
   time, and the bag takes any number. E hangs what you hold. With no window in
   your hands it picks up the one you aim at, or else takes out the newest. Q does
@@ -168,15 +167,16 @@ below it.
 - When its shell exits the screen goes dark. The next one starts where you are.
 - It stays on the tablet: it cannot be hung up or thrown out. T is for terminals
   to hang on a wall.
-- Locking hides it with everything else, and gives it back as it was. Logging out
+- Locking or falling asleep hides it with everything else, and gives it back as
+  it was. Logging out
   asks it to close.
 
 Not chosen: a tray, or a bag with a pocket for everything, which is tidier but
 less silly; a ring around the crosshair, more a game's menu than a thing in the
 world; a laptop, whose keyboard would take a third of the lines; a left click
-that uses the key, the tablet or the Rolodex too, which was tried but kept you
-from clicking windows; a shell for each room; picking the key and the tablet up
-at home first; and a promise that nothing in the bag is ever quite buried, which
+that uses the tablet or the Rolodex too, which was tried but kept you
+from clicking windows; a shell for each room; picking the tablet up at home
+first; and a promise that nothing in the bag is ever quite buried, which
 it kept until it had to hold more than one window.
 
 ### New windows
@@ -321,10 +321,10 @@ shut down.
 
 - **The bed** has its headboard against the right-hand wall and a nightstand on
   each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
-  the lights go down. Esc or the release key gets you up. For now sleeping only
-  pretends: the lights go out, an alarm clock rings, and after some six seconds
-  you are up again. Esc or the release key wakes you sooner. Clicks do not, so that a double
-  click on Sleep does not cut the night short.
+  the lights go down. Esc or the release key gets you up. Sleep
+  [locks](#falling-asleep). Until your eyes are shut, in under a second, Esc or the
+  release key still gets you up. Clicks do not, so that a double click on Sleep
+  does not keep you awake.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
@@ -373,7 +373,8 @@ display's shape. With only one display the desk is bare.
   are rows of three. The upper row looks at the sky. All are to one scale. Any
   more displays only show the lawn, which a caption says once.
 - **When you lock or log out** every other display goes plain dark at once, the
-  same whatever is on it, until you are back in. What was unplugged meanwhile you
+  same whatever is on it, until you are back in. As you nod off they dim with your
+  eyelids, and are plain dark once you sleep. What was unplugged meanwhile you
   hear then. When you shut down they go with the lights.
 - Nested in another desktop, `--monitors 3` opens two more windows that stand in
   for displays, and `--monitors all` fills each other monitor there. Closing one
@@ -437,13 +438,11 @@ light behind its frosted glass. **Light on means your apps are still running.**
   behind you, which takes two seconds. Until then Esc or the release key takes
   you back in without a password. S does not, since a password may start with it.
   Typing ends the wait and counts. Nothing is closed.
-- **The release key and L** lock from any room, whatever you are doing, at once
-  and with no way back: that is for when you walk away.
 - The key is blank. Each character of your password cuts a tooth. Enter puts it
   in the lock, where it turns, and the door opens. A wrong one rattles and comes
   out blank. Esc starts over.
-- You come back to exactly where you were: the room, the spot, the window you
-  typed in or carried, and halfway through a door if that is where you were.
+- Unlocked, you stand just inside the front door, with whatever you held still in
+  your hands. If you turn back you are where you were.
 - **The door** logs out, clicked or walked into. The key locks it behind you,
   which takes two seconds. S, Esc or the release key stops it, and you go back
   in. After that every app is asked to close, and the light goes off when the
@@ -462,9 +461,54 @@ The porch gives nothing away:
 For now the lock only pretends. Any character opens it, and the screen says so,
 to keep people from typing a real password. What you type is counted, never kept.
 
-Not chosen: signs that hang down when you click the door, which take two clicks
+Not chosen: a shortcut that locks from any room, which there was until
+2026-12-31: the bed and [nodding off](#falling-asleep) do that now;
+signs that hang down when you click the door, which take two clicks
 for either; dots on a card, which is a text box on a door; and a blurred room
 behind the glass, which could show what is on your screen.
+
+### Falling asleep
+
+Chosen from a design with mock-ups on 2026-12-31. Walk away and you nod off, which
+locks. So does choosing Sleep in the bed at home.
+
+- **After five minutes** without touching anything your eyes sink, three times and
+  lower each time, over twelve seconds. In between they jerk up again. From the
+  second time on, words say that you are nodding off. The moment they are shut it
+  is locked. Until then it is not.
+- **Anything jars you awake:** a key, a click, the wheel or the mouse, on any
+  display. That does nothing else, and no app hears of it.
+- **An app that asks to keep the screen on**, as video players do, keeps you awake
+  while its window is in your room, in your hands, on a raised tablet or on a
+  display. One in your bag or in another room does not. When it stops, the five
+  minutes start over.
+- Notifications do not keep you awake, nor do files being copied. On the way
+  through a door, in a lift or on the porch you do not nod off.
+- Nested in another desktop the time only runs while one of Defenestrate's windows
+  has that desktop's keyboard. In the background it never locks.
+- `--sleep-after 10m` changes the time, and `--sleep-after never` turns it off.
+
+**Asleep** it is dark, on every display. Touch anything and a wind-up alarm clock
+comes out of the dark, with the real time. After twenty seconds alone it goes
+again, with what you typed.
+
+- Each character winds its key half a turn, and the hammer is cocked once there is
+  one. Enter rings it. Backspace winds back, and Esc starts over.
+- The first character counts, even in the dark. Only Space and Enter then do no
+  more than bring up the clock, as people press those to wake a screen.
+- A wrong password only clunks, and you snore again.
+- After half a turn the key looks as before, and turns that come too fast run
+  together. So no picture says how much you typed. Winding makes no sound.
+- As on the porch nothing of the room shows, no app gets keys, clicks or leave to
+  draw, there is no way to log out, and for now anything opens it.
+
+**Waking up**, your eyes open in bed. You sit up and blink, and then you are where
+you nodded off, down to the window you typed in or held. If you were lying in the
+bed at home, you stand beside it instead, facing away from it.
+
+Not chosen: counting sheep, one for each character, which counts the password for
+everyone to see; a countdown in words, which is a dialog in disguise; one slow
+fade, which looks like a monitor saving power; and snoring all night.
 
 ### Shutting down
 
@@ -518,10 +562,11 @@ your bag. They are back there each time you start.
 - **A tape goes on** when you lower the camcorder or put it in your bag, and films
   what you see. A red dot and a counter at the top left of the screen remind you,
   and are not in the video. It stops when you click again, put the camcorder back
-  on the dresser, or go out on the porch, and by itself when the disk is almost
-  full. It drops into your bag, wound up.
-- **On the porch** nothing is filmed. The last picture is from before you left. If
-  you turn back it does not go on by itself, and says so.
+  on the dresser, go out on the porch or fall asleep, and by itself when the disk
+  is almost full. It drops into your bag, wound up.
+- **On the porch** and asleep nothing is filmed, and your eyelids never are. The last
+  picture is from before you left. If you turn back it does not go on by itself,
+  and says so.
 - A tape has the sounds of the world, and none of your apps or your microphone.
 
 Photos and tapes are yours only for now:
@@ -783,16 +828,17 @@ recordings, and a few made for this.
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
-| Sleeping | Two snores in the dark |
-| Waking up, also after shutting down | A wind-up alarm clock while it is still dark, then a yawn as the light returns |
+| Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
+| Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |
+| The alarm clock, if that does not wake you | A clunk, and a snore |
 | The red button | Its cover, a heavy click, and a light switch for each light |
 | The key | Into the lock, the bolt, or a rattle if it does not turn |
 | Jumping out of the window | The Wilhelm scream, wind, and a mattress |
 
 - What you hold or do yourself is always as loud. Things in the room are at full
   up to 1.5 m away, half at 4 m and a quarter at 8 m.
-- **On the porch** you hear only the lock and the front door. Whatever sounded in
-  the room stops as you lock. Typing is silent, since the number of keys and
+- **On the porch** you hear only the lock and the front door, and **asleep** only
+  yourself and the clock. Whatever sounded in the room stops as you lock. Typing is silent, since the number of keys and
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
   dialogs. You do those all day.

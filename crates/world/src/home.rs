@@ -355,7 +355,7 @@ impl Home {
         }
     }
 
-    /// Standing beside the bed, looking into the room.
+    /// Standing beside the bed, facing away from it into the room.
     pub fn beside_bed(&self) -> Camera {
         let bed = self.bed().floor;
         Camera {
@@ -374,6 +374,11 @@ impl Home {
             across: vec3(0.0, 0.0, -1.35),
             down: vec3(-0.4, 0.0, 0.0),
         }
+    }
+
+    /// Getting up, from 0 to 1: as far as you see it before you blink.
+    pub fn sitting_up(&self, up: f32) -> Camera {
+        Camera::between(&self.lying(), &self.beside_bed(), up * 0.8)
     }
 
     /// The choice in this direction, for someone lying down.

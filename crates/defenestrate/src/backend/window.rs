@@ -53,6 +53,8 @@ pub struct Host {
     _display: EGLDisplay,
     size: (i32, i32),
     captured: bool,
+    /// Whether the main one has the desktop's keyboard.
+    focused: bool,
     release_key: &'static str,
     /// The directory you are in, for the title.
     room: String,
@@ -88,6 +90,7 @@ struct StandIn {
     size: (i32, i32),
     redraw: bool,
     closed: bool,
+    focused: bool,
 }
 
 /// Collects what winit reports during one pump.
@@ -96,6 +99,8 @@ struct Inbox<'a> {
     events: Vec<Event>,
     redraw: bool,
     close: bool,
+    /// Something was touched that does nothing here.
+    stir: bool,
 }
 
 pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRenderer)> {
@@ -141,6 +146,7 @@ pub fn open(release_key: &'static str) -> Result<(Host, EventLoop<()>, GlowRende
         _display: display,
         size,
         captured: false,
+        focused: false,
         release_key,
         room: String::new(),
     };
@@ -197,6 +203,7 @@ impl Host {
                 events: Vec::new(),
                 redraw: false,
                 close: false,
+                stir: false,
             };
             let status = winit.pump_app_events(Some(Duration::from_millis(10)), &mut inbox);
             if inbox.close || matches!(status, PumpStatus::Exit(_)) {
@@ -237,6 +244,11 @@ impl Host {
         self.window.set_cursor_visible(!on);
         self.captured = on;
         self.set_title();
+    }
+
+    /// Whether you are at any of our windows.
+    fn attended(&self) -> bool {
+        self.focused || self.stand_ins.iter().any(|stand_in| stand_in.focused)
     }
 
     fn present(&mut self, app: &mut App) -> Result<()> {
@@ -292,6 +304,7 @@ impl Host {
                 size,
                 redraw: false,
                 closed: false,
+                focused: false,
             });
         }
         self.name_stand_ins(app);
@@ -388,6 +401,14 @@ impl ApplicationHandler for Inbox<'_> {
                 }
                 WindowEvent::RedrawRequested => stand_in.redraw = true,
                 WindowEvent::CloseRequested => stand_in.closed = true,
+                WindowEvent::Focused(on) => stand_in.focused = on,
+                WindowEvent::KeyboardInput {
+                    is_synthetic: false,
+                    ..
+                }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::CursorMoved { .. } => self.stir = true,
                 _ => {}
             }
             return;
@@ -399,7 +420,9 @@ impl ApplicationHandler for Inbox<'_> {
             }
             WindowEvent::RedrawRequested => self.redraw = true,
             WindowEvent::CloseRequested => self.close = true,
+            WindowEvent::Focused(true) => self.host.focused = true,
             WindowEvent::Focused(false) => {
+                self.host.focused = false;
                 self.host.capture(false);
                 self.events.push(Event::Lost);
             }
@@ -421,6 +444,7 @@ impl ApplicationHandler for Inbox<'_> {
                     if pressed {
                         self.host.capture(true);
                     }
+                    self.stir = true;
                     return;
                 }
                 let code = match button {
@@ -433,7 +457,12 @@ impl ApplicationHandler for Inbox<'_> {
                 };
                 self.events.push(Event::Button { code, pressed });
             }
-            WindowEvent::MouseWheel { delta, .. } if self.host.captured => {
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseWheel { .. }
+                if !self.host.captured =>
+            {
+                self.stir = true;
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
                 let (x, y) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => (x as f64, y as f64),
                     MouseScrollDelta::PixelDelta(by) => (by.x / 15.0, by.y / 15.0),
@@ -474,12 +503,14 @@ pub fn run(
             events: Vec::new(),
             redraw: false,
             close: false,
+            stir: false,
         };
         let status = winit.pump_app_events(Some(Duration::ZERO), &mut inbox);
         let Inbox {
             events: input,
             redraw,
             close,
+            stir,
             ..
         } = inbox;
         if close || matches!(status, PumpStatus::Exit(_)) {
@@ -487,9 +518,14 @@ pub fn run(
         }
         app.resize(host.size());
         app.settle(host.known_monitor());
+        app.attend(host.attended());
+        if stir {
+            app.nudged();
+        }
         for event in input {
             app.input(event);
         }
+        app.doze();
         if std::mem::take(&mut app.free_mouse) {
             host.capture(false);
         }

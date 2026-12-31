@@ -1,6 +1,7 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod beeper;
+pub mod clock;
 pub mod cozy;
 pub mod display;
 mod dots;
@@ -19,7 +20,7 @@ pub mod surface;
 pub mod text;
 pub mod trash;
 
-use crate::displays::DisplayId;
+use crate::{displays::DisplayId, doze::DARK};
 use anyhow::{Context, Result, anyhow};
 use defenestrate_world::{
     camera::Camera,
@@ -223,6 +224,9 @@ pub struct Contents {
     pub veil: Option<Colour>,
     /// Black closes in from all sides: how far it is still open, from 1 to 0.
     pub iris: Option<f32>,
+    /// Your eyelids, over all but the captions: how open they are, from 1 to 0. The
+    /// camcorder has none.
+    pub lids: Option<f32>,
 }
 
 /// What you still see when the lights are low.
@@ -563,6 +567,12 @@ impl Scene {
             if !contents.overlay.vertices.is_empty() {
                 self.set_view(gl, &flat, false);
                 self.moving.upload(gl, &contents.overlay, glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
+            if let Some(open) = contents.lids {
+                self.set_view(gl, &flat, false);
+                self.moving
+                    .upload(gl, &lids(view_size, open), glow::STREAM_DRAW);
                 self.moving.draw(gl);
             }
             self.draw_labels(gl, &flat, &contents.captions);
@@ -1039,6 +1049,41 @@ fn iris(size: Vec2, open: f32) -> Mesh {
             point(i + 1, inner),
         ];
         m.polygon(&ring, Vec3::Z, rgb(0x080614));
+    }
+    m
+}
+
+/// Your eyelids, closing on a line below the middle: the upper one does most of
+/// the way. What is still to see between them goes dim.
+fn lids(size: Vec2, open: f32) -> Mesh {
+    const SIDES: i32 = 40;
+    /// Where they meet, and where each is when open: at the sides, and how much
+    /// farther in the middle. All as shares of the height.
+    const MEET: f32 = 0.58;
+    const UPPER: (f32, f32) = (-0.04, -0.22);
+    const LOWER: (f32, f32) = (1.04, 0.18);
+    let mut m = Mesh::default();
+    let mut part = |edge: &dyn Fn(f32) -> f32, end: f32, alpha: f32| {
+        for i in 0..SIDES {
+            let [a, b] = [i, i + 1].map(|i| i as f32 / SIDES as f32);
+            let at = |x: f32, y: f32| (vec2(x, y) * size).extend(0.0);
+            let corners = [at(a, end), at(b, end), at(b, edge(b)), at(a, edge(a))];
+            m.polygon(&corners, Vec3::Z, Colour(DARK, alpha));
+        }
+    };
+    if open >= 1.0 {
+        return m;
+    }
+    part(&|_| 1.0, 0.0, (1.0 - open) * 0.55);
+    // Lashes: the edge is not sharp.
+    for (soft, alpha) in [(0.035, 0.35), (0.018, 0.5), (0.0, 1.0)] {
+        for ((side, bulge), end, soft) in [(UPPER, -0.01, soft), (LOWER, 1.01, -soft)] {
+            let edge = |x: f32| {
+                let away = side + bulge * (1.0 - (2.0 * x - 1.0).powi(2));
+                MEET + (away - MEET) * open + soft
+            };
+            part(&edge, end, alpha);
+        }
     }
     m
 }

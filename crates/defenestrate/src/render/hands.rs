@@ -3,11 +3,9 @@
 use super::{
     cozy::{CREAM, FRAME, HIGHLIGHT},
     mesh::{Colour, Mesh, rgb},
-    porch,
 };
 use defenestrate_world::{
     bag::{Bag, Corner, SIZE, WIDE},
-    porch::Key,
     room::Quad,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -108,20 +106,6 @@ pub fn typing(m: &mut Mesh, screen: &Quad, pixels: Vec2) {
     // Behind the front of the case, so that only its edge shows.
     let line = slate.round(Vec2::ZERO, half, CASE + LINE, -4.0);
     m.polygon(&line, Vec3::Y, HIGHLIGHT);
-}
-
-/// The key on its side, filling this.
-pub fn lying_key(m: &mut Mesh, on: &Quad) {
-    /// From the end of its bow to its tip, and to the middle of the bow.
-    const LONG: f32 = 0.99;
-    const BOW: f32 = 0.15;
-    let scale = on.across.length() / LONG;
-    let key = Key {
-        bow: on.centre - on.across * (0.5 - BOW / LONG),
-        tip: on.across.normalize_or(Vec3::X),
-        up: -on.down.normalize_or(Vec3::Y),
-    };
-    porch::key(m, &key, scale, 0);
 }
 
 /// Around what you point at.

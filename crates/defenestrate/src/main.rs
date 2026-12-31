@@ -7,6 +7,7 @@ mod bus;
 mod desk;
 mod disk;
 mod displays;
+mod doze;
 mod files;
 mod film;
 mod gun;
@@ -41,6 +42,7 @@ use defenestrate_world::{
     monitor::Monitor, room::Room, scan::scan,
 };
 use disk::trash::Mounts;
+use doze::{After, Doze};
 use glam::Vec2;
 use input::{Held, ReleaseKey};
 use smithay::{
@@ -58,8 +60,11 @@ use std::{
     env,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
+
+/// How long you can do nothing before you nod off.
+const SLEEP_AFTER: Duration = Duration::from_secs(5 * 60);
 
 /// A toy desktop you walk around in. Directories are rooms, and apps are
 /// windows on the wall.
@@ -111,6 +116,11 @@ struct Args {
     /// come to the beeper [default: own, or none if headless]
     #[arg(long, value_enum, value_name = "WHICH")]
     bus: Option<Which>,
+
+    /// How long you can do nothing before you nod off, which locks: 90s, 5m, 1h or
+    /// never [default: 5m, or never if headless]
+    #[arg(long, value_name = "TIME")]
+    sleep_after: Option<After>,
 
     /// Keep the beeper from making a sound
     #[arg(long)]
@@ -232,11 +242,16 @@ fn main() -> Result<()> {
     let heard = !args.no_sound && !args.headless;
     let mut sounds = Sounds::new(heard, !args.no_beep, args.sound_log.as_deref())?;
     sounds.silent = args.no_sound;
+    let after = match args.sleep_after {
+        Some(After(after)) => after,
+        None => (!args.headless).then_some(SLEEP_AFTER),
+    };
     let setup = Setup {
         mounts,
         may_erase,
         bus: args.bus.unwrap_or(usual),
         sounds,
+        doze: Doze::new(after, args.headless),
         room,
         terminal,
         bare: args.no_terminal,
@@ -303,6 +318,7 @@ struct Setup {
     walk_in: bool,
     bus: Which,
     sounds: Sounds,
+    doze: Doze,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -419,6 +435,8 @@ fn start(
         bolt: None,
         kick: 0.0,
         rest: home::Rest::default(),
+        doze: setup.doze,
+        bedroom: doze::Bedroom::new(),
         porch: lock::Porch::default(),
         shutdown: shutdown::Shutdown::default(),
         quit: false,

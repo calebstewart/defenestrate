@@ -3,6 +3,7 @@
 use crate::{
     beeper::Belt,
     displays::{DisplayId, Displays},
+    doze::{Bedroom, Doze},
     files::Watch,
     gun::{Bolt, Gate, Left},
     hands::OpenBag,
@@ -201,6 +202,9 @@ pub struct App {
     /// How far the gun has jumped back: 1 just after a shot, 0 at rest.
     pub kick: f32,
     pub rest: Rest,
+    pub doze: Doze,
+    /// Where you wake up.
+    pub bedroom: Bedroom,
     pub porch: Porch,
     pub shutdown: Shutdown,
     /// You have logged out. It is time to stop.
@@ -463,6 +467,7 @@ impl App {
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
+            || self.doze.lids().is_some()
             || self.focus.gliding()
             || self.trip.is_some()
             || self.hop.in_air()
@@ -496,7 +501,7 @@ impl App {
             self.picture_windows()?;
             let contents = self.porch_contents();
             let gl = self.renderer.with_context(Arc::clone)?;
-            let view = defenestrate_world::porch::view();
+            let view = self.porch_view();
             self.scene.draw(&gl, self.view, &view, &contents, None)?;
             // Only now, so that the first picture is plain dark.
             self.wait_outside(dt);
@@ -706,7 +711,6 @@ impl App {
         self.lift_contents(&mut contents);
         self.gun_contents(&mut contents);
         self.rack_contents(&mut contents);
-        self.hands_contents(&mut contents);
         self.tablet_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
@@ -879,6 +883,15 @@ impl App {
         }
         if let Some(light) = self.dazzled() {
             contents.veil = Some(light);
+        }
+        if let Some(open) = self.doze.lids() {
+            contents.lids = Some(open);
+            contents.pointer = None;
+        }
+        if let Some(warning) = self.doze.warning() {
+            // Nothing else is written on your eyelids.
+            contents.captions.clear();
+            caption = warning.map(str::to_owned);
         }
         if let Some(caption) = caption {
             let mut caption = self.caption(caption);

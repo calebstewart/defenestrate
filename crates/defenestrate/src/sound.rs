@@ -96,8 +96,10 @@ noises! {
     Land "land" ["land"],
     Jump "jump" ["jump"],
     Bed "bed" ["bed"],
+    IntoBed "into-bed" ["into-bed"],
     Snore "snore" ["snore-1", "snore-2"],
     Alarm "alarm" ["alarm"],
+    Clunk "clunk" ["clunk"],
     Waking "waking" ["waking"],
     DoorOpen "door-open" ["door-open"],
     DoorShut "door-shut" ["door-shut"],
@@ -143,11 +145,21 @@ noises! {
 }
 
 impl Noise {
-    /// Whether it may be heard on the porch. All else is about the room.
+    /// Whether it may be heard on the porch or in your sleep. All else is about
+    /// the room.
     fn outside(self) -> bool {
         matches!(
             self,
-            Noise::KeyIn | Noise::Bolt | Noise::Rattle | Noise::DoorOpen
+            Noise::KeyIn
+                | Noise::Bolt
+                | Noise::Rattle
+                | Noise::DoorOpen
+                | Noise::Bed
+                | Noise::IntoBed
+                | Noise::Snore
+                | Noise::Clunk
+                | Noise::Alarm
+                | Noise::Waking
         )
     }
 }
@@ -189,7 +201,7 @@ pub struct Sounds {
     /// Where to write down what plays, and since when.
     log: Option<(File, Instant)>,
     beeps: bool,
-    /// Whether you are on the porch, where you hear nothing of the room.
+    /// Whether you are on the porch or asleep, where you hear nothing of the room.
     outside: Cell<bool>,
     motor: Cell<bool>,
     /// The tape that runs hears all of it too, unless there is to be no sound.
@@ -253,7 +265,7 @@ impl Sounds {
         self.send(Order::Stop(noise));
     }
 
-    /// You are out on the porch: everything in the room falls silent, and stays
+    /// You are out on the porch, or asleep: everything in the room falls silent, and stays
     /// so until you are back.
     pub fn hush(&self) {
         self.outside.set(true);

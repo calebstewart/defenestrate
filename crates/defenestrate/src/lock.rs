@@ -514,11 +514,7 @@ impl App {
         };
         draw::porch(&mut contents.props, &mut contents.signs, &view);
         self.walkman_contents(&mut contents, &self.porch_view());
-        let caption = caption.map(|text| {
-            let mut caption = self.caption(text.into());
-            caption.centre.y = (caption.centre.y - self.over_belt()).round();
-            caption
-        });
+        let caption = caption.map(|text| self.caption_over_belt(text.into()));
         // Even the words wait for the first plain picture.
         contents
             .captions

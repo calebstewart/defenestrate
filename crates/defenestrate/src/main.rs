@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod beeper;
 mod bus;
+mod clock;
 mod desk;
 mod disk;
 mod displays;
@@ -43,6 +44,7 @@ use backend::{
 };
 use bus::Which;
 use clap::Parser;
+use clock::Clock;
 use defenestrate_world::{
     board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
     monitor::Monitor, room::Room, scan::scan, walkman::Level,
@@ -183,6 +185,11 @@ struct Args {
         conflicts_with = "headless"
     )]
     monitors: Monitors,
+
+    /// What time it is in a headless run, all the while: 2026-12-31 17:20
+    /// [default: 2026-12-31 10:10]
+    #[arg(long, value_parser = clock::moment, value_name = "DATE TIME", requires = "headless")]
+    time: Option<jiff::civil::DateTime>,
 
     /// The display a headless run pretends to be on, which windows get their size
     /// from: its pixels, and how many of them an app counts as one. Any more have
@@ -380,7 +387,12 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         bus,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
-        doze: Doze::new(after, args.headless),
+        doze: Doze::new(after),
+        clock: if args.headless {
+            Clock::standing(args.time)
+        } else {
+            Clock::real()
+        },
         room,
         terminal,
         bare: args.no_terminal,
@@ -460,6 +472,7 @@ struct Setup {
     /// None for the computer's own.
     volume: Option<Volume>,
     doze: Doze,
+    clock: Clock,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -579,6 +592,7 @@ fn start(
         kick: 0.0,
         rest: home::Rest::default(),
         doze: setup.doze,
+        clock: setup.clock,
         bedroom: doze::Bedroom::new(),
         porch: lock::Porch::default(),
         shutdown: shutdown::Shutdown::default(),

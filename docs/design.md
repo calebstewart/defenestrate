@@ -18,6 +18,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [New windows](#new-windows)
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
+  - [Telling the time](#telling-the-time)
   - [The Walkman](#the-walkman)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
@@ -62,6 +63,8 @@ Chosen from a design with walls to scale, on 2026-12-31.
 
 - **At least 30 cm of bare wall** is between any two things: windows, doors,
   portals, the lift, the arch at home and the cabinet, with their frames and signs.
+  Only [the clock](#telling-the-time) hangs closer, 5 cm above the main window, as
+  there is no more room below the ceiling.
 - **The front wall** has the first door or the lift, the main window, a second
   window and the cabinet, but no portal. Those are on the side walls, near the
   entrance.
@@ -285,14 +288,18 @@ Chosen from an interactive mock-up, on 2026-12-31.
 
 Notifications come in on a pager on your belt: a dark, bevelled thing of the
 nineties with a green screen of four lines, a green and a red button, and four
-arrows.
+arrows. A small grey display in its top edge has [the time](#telling-the-time).
 
 - When a message comes, the beeper shakes, beeps and rises beside the corner of
   your bag with the first lines of it. After six seconds only its tip is left,
   with a light that blinks until you have read everything.
+- **Its tip is always out**, for the time. Only the light says that something is
+  unread.
 - **It never takes the keyboard.** While you type it only rises as high as fits
-  below your window. Where there is no room, it covers the edge of the window
-  with two lines for four seconds and is gone.
+  below your window. Usually that is just the tip. Then a message shows two lines
+  for four seconds. Where there is no room even for the tip, those cover the edge
+  of the window and the beeper is gone after them. A menu that hangs lower than the
+  window counts as part of it.
 - **R**, while you walk, lifts it in front of you. The arrows go through the text
   and from message to message, Enter reads on and Delete deletes. The wheel and
   clicks on its buttons work too. Esc, R or a click beside it puts it away.
@@ -329,6 +336,28 @@ nightstand, where you would seldom be; a wider screen with smaller letters;
 covering what you type in with all four lines, or never with anything but the
 light; passing on everything but notifications to the desktop's bus, listening in
 on that, or taking over only while nothing else shows notifications.
+
+### Telling the time
+
+Chosen from a design with mock-ups on 2026-12-31. The time is always in 24 hours.
+
+- **On the beeper**, the display in its top edge has the date and the time. You see
+  it while you walk, while you type if there is room for the tip below the window,
+  and over every message when you hold the beeper up. It has no light of its own,
+  so that it does not draw your eye from what you type.
+- **On the wall**, a wooden clock hangs straight ahead as you come in, high on the
+  front wall. It is in the same place in every room, at home and in workspaces. You
+  also see it while you type in the main window. From far away you only see roughly
+  what time it is. It has no numbers and you cannot click it.
+- **On the porch** there is no clock. Asleep, the alarm clock has the time.
+- Photos and tapes show the clock on the wall. The beeper is only on a tape that you
+  film with the camcorder lowered, like your hands.
+
+Not chosen: a wristwatch, which needs another key; the time in the top line of the
+beeper's screen, where it looks like when the message came; raising the beeper
+until its screen shows, which is in the way; a larger clock further to the right,
+out of view while you type; and a second hand, which always moves while you read
+and needs a new picture every second.
 
 ### The Walkman
 
@@ -617,8 +646,8 @@ your bag. They are back there each time you start.
   the time and the date. That is in the video too. Before the tape runs it says
   STBY. The battery loses a bar every half hour and never runs out.
 - **What they see** is the world: with the camera or the camcorder at your eye not
-  your hands, your bag, the beeper or the Walkman, and never the crosshair or the words at the
-  bottom.
+  your hands, your bag, the beeper or the Walkman, and never the crosshair or the
+  words at the bottom.
 - **A tape goes on** when you lower the camcorder or put it in your bag, and films
   what you see. A red dot and a counter at the top left of the screen remind you,
   and are not in the video. It stops when you click again, put the camcorder back
@@ -936,8 +965,8 @@ turned up.
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a
-  window in another room, to go to a directory by name, a clock
-  and other status, and a lock that checks passwords.
+  window in another room, to go to a directory by name, status such as the battery
+  and the network, and a lock that checks passwords.
 - Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

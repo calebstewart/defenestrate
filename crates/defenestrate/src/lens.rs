@@ -289,9 +289,8 @@ impl App {
 
     /// What the camcorder writes over its picture right now.
     fn lettering(&self) -> Lettering {
-        let now = ZonedDateTime::now();
         let tape = self.optics.tape.as_ref();
-        let written = |format| now.strftime(format).to_string().to_uppercase();
+        let written = |format| self.clock.written(format).to_uppercase();
         Lettering {
             runs: tape.map(Tape::seconds),
             lit: tape.is_some_and(Tape::lit),

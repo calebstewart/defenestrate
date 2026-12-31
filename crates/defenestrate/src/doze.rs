@@ -8,7 +8,7 @@ use crate::{
     app::{App, Subject},
     lock::{Back, Stage},
     render::{
-        Contents, clock as draw,
+        Contents, clock as draw, cozy,
         mesh::{Colour, Mesh},
     },
     sound::{Noise, passed},
@@ -23,7 +23,6 @@ use defenestrate_world::{
     room::Room,
     scan::Listing,
 };
-use jiff::ZonedDateTime;
 use smithay::{
     reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
     wayland::compositor::get_parent,
@@ -81,8 +80,6 @@ pub struct Doze {
     present: bool,
     /// What asks to keep the screen on.
     awake: Vec<WlSurface>,
-    /// The clock stands still, so that pictures of it can be compared.
-    stopped: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -97,14 +94,13 @@ enum Eyes {
 }
 
 impl Doze {
-    pub fn new(after: Option<Duration>, stopped: bool) -> Doze {
+    pub fn new(after: Option<Duration>) -> Doze {
         Doze {
             after,
             rested: Instant::now(),
             eyes: Eyes::Open,
             present: true,
             awake: Vec::new(),
-            stopped,
         }
     }
 
@@ -461,6 +457,11 @@ impl App {
         self.bedroom.view(slumber.up()?)
     }
 
+    /// Whether you are asleep, with the alarm clock out of the dark.
+    pub fn alarm_clock_shows(&self) -> bool {
+        matches!(&self.porch.stage, Some(Stage::Asleep(slumber)) if slumber.clock.is_some())
+    }
+
     /// The whole picture while you are asleep: nothing of the room is in it.
     pub fn slumber_contents(&self, slumber: &Slumber) -> Contents {
         let mut contents = Contents {
@@ -470,25 +471,21 @@ impl App {
         };
         if let Part::Rising(time) = slumber.part {
             contents.veil = None;
-            contents.props = crate::render::cozy::room(&self.bedroom.0);
+            contents.props = cozy::room(&self.bedroom.0);
+            cozy::hands(&mut contents.props, &self.bedroom.0, self.clock.hour());
             contents.lids = Some(rising(time).0);
             return contents;
         }
         let Some((shown, _)) = slumber.clock else {
             return contents;
         };
-        let now = ZonedDateTime::now();
         let mut clock = draw::Clock {
-            hour: now.hour() as f32 + now.minute() as f32 / 60.0,
+            hour: self.clock.hour(),
             turned: slumber.key.turned(),
             hammer: -slumber.key.cocked,
             shaken: 0.0,
             glow: (shown / GLOWING).min(1.0),
         };
-        if self.doze.stopped {
-            // As in every shop.
-            clock.hour = 10.0 + 10.0 / 60.0;
-        }
         let mut caption = Some("Type a password. Only pretending: anything rings it");
         match slumber.part {
             Part::Clunking(time) => {

@@ -2,6 +2,7 @@
 
 use crate::{
     beeper::Belt,
+    clock::Clock,
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
@@ -208,6 +209,7 @@ pub struct App {
     pub kick: f32,
     pub rest: Rest,
     pub doze: Doze,
+    pub clock: Clock,
     /// Where you wake up.
     pub bedroom: Bedroom,
     pub porch: Porch,
@@ -467,11 +469,13 @@ impl App {
 
     pub fn wants_redraw(&self) -> bool {
         if self.outside() {
-            // The room stands still.
-            return self.stale || self.porch.moving() || self.walkman_moving();
+            // The room stands still, and the porch has no clock.
+            let turned = self.alarm_clock_shows() && self.clock.turned();
+            return self.stale || self.porch.moving() || self.walkman_moving() || turned;
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
+            || self.clock.turned()
             || self.doze.lids().is_some()
             || self.focus.gliding()
             || self.trip.is_some()
@@ -501,6 +505,7 @@ impl App {
         let dt = self.last_frame.elapsed().min(LONGEST_FRAME).as_secs_f32();
         self.last_frame = Instant::now();
         self.stale = false;
+        self.clock.shown();
         self.fit_windows();
         if self.outside() {
             // Apps may come and go, but nothing else happens in there.
@@ -748,6 +753,7 @@ impl App {
                 None => cozy::shut_drawer(&mut contents.props, &self.room),
             }
         }
+        cozy::hands(&mut contents.props, &self.room, self.clock.hour());
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -906,9 +912,7 @@ impl App {
             caption = warning.map(str::to_owned);
         }
         if let Some(caption) = caption {
-            let mut caption = self.caption(caption);
-            caption.centre.y = (caption.centre.y - self.over_belt()).round();
-            contents.captions.push(caption);
+            contents.captions.push(self.caption_over_belt(caption));
         }
         contents
     }
@@ -938,6 +942,15 @@ impl App {
             ink: cozy::CREAM,
             marker: cozy::INK,
         }
+    }
+
+    /// The same, clear of what is on your belt.
+    pub fn caption_over_belt(&self, text: String) -> Sign {
+        let mut caption = self.caption(text);
+        let foot = caption.centre.y + f32::from(caption.text.lines[0].1) * 0.625;
+        let over = (foot - (self.view_size().y - self.above_belt())).max(0.0);
+        caption.centre.y = (caption.centre.y - over).round();
+        caption
     }
 
     /// Names over the doors and portals near enough to read.

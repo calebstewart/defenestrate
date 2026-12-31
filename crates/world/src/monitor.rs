@@ -20,6 +20,28 @@ const STEP: f32 = 8.0;
 /// How much of the picture a window may fill once you have snapped to it.
 const ROOM: Vec2 = vec2(0.95, 0.94);
 
+/// App pixels to an inch, on a screen of its own and on that of a laptop, which is
+/// nearer to your eyes.
+const DENSITY: f32 = 110.0;
+const NEAR_DENSITY: f32 = 135.0;
+/// Scales come in steps of this. It has to be a multiple of an eighth.
+const SCALES: f32 = 0.25;
+
+/// The scale for a display of this many pixels on this many millimetres, where no
+/// desktop says. 1 if it does not know its size.
+pub fn likely_scale(pixels: (i32, i32), millimetres: (u32, u32), laptop: bool) -> f32 {
+    // Some give the shape of their picture for a size.
+    let shape = matches!(millimetres, (160, 90) | (160, 100) | (16, 9) | (16, 10));
+    if shape || millimetres.0 == 0 || millimetres.1 == 0 {
+        return 1.0;
+    }
+    let pixels = vec2(pixels.0 as f32, pixels.1 as f32).length();
+    let inches = vec2(millimetres.0 as f32, millimetres.1 as f32).length() / 25.4;
+    let density = if laptop { NEAR_DENSITY } else { DENSITY };
+    let scale = pixels / inches / density;
+    ((scale / SCALES).round() * SCALES).clamp(1.0, 4.0)
+}
+
 /// The real display, not the desktop window we may be in.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Monitor {
@@ -120,6 +142,27 @@ pub(crate) mod tests {
             (place, camera)
         };
         pictures.map(snap).to_vec()
+    }
+
+    #[test]
+    fn dense_displays_get_a_scale() {
+        for (pixels, millimetres, laptop, scale) in [
+            // Framework 13.
+            ((2256, 1504), (285, 190), true, 1.5),
+            ((2880, 1920), (285, 190), true, 2.0),
+            ((1920, 1080), (309, 174), true, 1.25),
+            // On a desk: 24, 27, 27 and 32 inches.
+            ((1920, 1080), (531, 299), false, 1.0),
+            ((2560, 1440), (597, 336), false, 1.0),
+            ((3840, 2160), (597, 336), false, 1.5),
+            ((3840, 2160), (708, 398), false, 1.25),
+            // A projector, and one that means 16:9.
+            ((1920, 1080), (0, 0), false, 1.0),
+            ((1920, 1080), (160, 90), false, 1.0),
+        ] {
+            let likely = likely_scale(pixels, millimetres, laptop);
+            assert_eq!(likely, scale, "{pixels:?} on {millimetres:?}");
+        }
     }
 
     #[test]

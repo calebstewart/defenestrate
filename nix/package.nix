@@ -9,9 +9,13 @@
   dejavu_fonts,
   makeFontsConf,
   util-linux,
+  libgbm,
   libglvnd,
+  libinput,
   libxkbcommon,
   mesa,
+  seatd,
+  udev,
   wayland,
   xdg-utils,
 }:
@@ -35,8 +39,12 @@ let
       pkg-config
     ];
     buildInputs = [
+      libgbm
       libglvnd
+      libinput
       libxkbcommon
+      seatd
+      udev
       wayland
     ];
 

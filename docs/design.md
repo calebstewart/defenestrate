@@ -24,6 +24,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [Falling asleep](#falling-asleep)
   - [Shutting down](#shutting-down)
   - [The camera and the camcorder](#the-camera-and-the-camcorder)
+  - [A session of its own](#a-session-of-its-own)
   - [The filing cabinet](#the-filing-cabinet)
   - [Moving, copying and trashing files](#moving-copying-and-trashing-files)
   - [Emptying and exploring the trash](#emptying-and-exploring-the-trash)
@@ -589,6 +590,20 @@ number keys, which mean the same thing for everyone; a video that looks worn,
 which nobody can undo; stopping the tape as you lower the camcorder, when you need
 your hands to show something; and asking before you throw one out, or before
 logging out.
+
+### A session of its own
+
+`defenestrate --session` runs without a desktop around it, from a virtual terminal.
+Everything looks and works the same, except:
+
+- The mouse is always yours to look around with, as there is nothing to give it back to.
+- Super is the release key.
+- Ctrl+Alt+F1 to F12 show another terminal. The world stands still until you are back,
+  and you do not nod off meanwhile.
+- Ctrl+Alt+Backspace quits at once, wherever you are, without asking your apps. It is
+  for when something is wrong. The way to leave is still the front door.
+- The lock still only pretends, and so do shutting down and the bed. Whoever sits down at
+  the computer can get in, or quit to the terminal you started it from.
 
 ### The filing cabinet
 

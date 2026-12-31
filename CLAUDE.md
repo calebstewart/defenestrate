@@ -35,12 +35,27 @@ A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way.
 
+`--volume 40` gives a headless run something to turn up, which only pretends: it never
+touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `volume 70` or
+`volume muted` is another program, `output Headphones 30` plugs those in, and
+`volume-is 45` waits for a level.
+
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.
 
 `--power-log FILE` gives a headless run something that stands in for the computer: it
 writes down `off` and `sleep`. The step `power` says what it is like, such as
 `power refuses A cake is in the oven`, `power battery` or `power lid`.
+
+## The website
+
+`site/` is https://calebstew.art/defenestrate/ as it is, with nothing to build.
+`.github/workflows/pages.yml` puts it there from `main`. When something it shows or
+says changes, change it too, and take its pictures again:
+
+    nix develop -c nix/site-pictures.sh [NAME...]
+
+Look at them before you commit. `nix/site-card.html` says how to make `site/card.png`.
 
 ## Rules
 
@@ -61,4 +76,6 @@ writes down `off` and `sleep`. The step `power` says what it is like, such as
 - Only a session turns off or suspends the computer. The code for it is in
   `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
   way to make one. Never try it on a real computer yourself, only in `session-test`.
+- Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
+  server of its own.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

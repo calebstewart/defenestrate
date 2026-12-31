@@ -3,6 +3,7 @@
 //! The world only drops a note in a queue. A thread of our own mixes, and
 //! another talks to the sound server, which may be slow or not there at all.
 
+use crate::volume::cookie;
 use anyhow::{Context as _, Result};
 use lewton::inside_ogg::OggStreamReader;
 use pulseaudio::{AsPlaybackSource, Client, PlaybackStream, protocol};
@@ -10,6 +11,7 @@ use std::{
     cell::{Cell, RefCell},
     fs::File,
     io::{Cursor, Write},
+    os::unix::net::UnixStream,
     path::Path,
     pin::pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
@@ -593,7 +595,13 @@ fn lock(mixer: &Mutex<Mixer>) -> MutexGuard<'_, Mixer> {
 
 /// Ask the sound server for a stream. This can take forever.
 fn connect(mixer: Arc<Mutex<Mixer>>, volume: protocol::ChannelVolume) -> Result<PlaybackStream> {
-    let client = Client::from_env(c"Defenestrate")?;
+    let socket = pulseaudio::socket_path_from_env().context("there is no sound server")?;
+    // `Client::from_env` sends none if there is no file, which PipeWire refuses.
+    let client = Client::new_unix(
+        c"Defenestrate",
+        UnixStream::connect(socket)?,
+        Some(cookie()),
+    )?;
     let params = protocol::PlaybackStreamParams {
         sample_spec: protocol::SampleSpec {
             format: protocol::SampleFormat::S16Le,

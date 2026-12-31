@@ -161,6 +161,11 @@ impl App {
         self.porch.stage.is_some()
     }
 
+    /// Whether you are out like a light, rather than on the porch.
+    pub fn sleeping(&self) -> bool {
+        matches!(self.porch.stage, Some(Stage::Asleep(_)))
+    }
+
     /// Whether the apps have been asked to close, so that you must wait.
     pub fn packing(&self) -> bool {
         matches!(
@@ -394,6 +399,8 @@ impl App {
     pub fn wait_outside(&mut self, dt: f32) {
         let unfinished = self.unfinished();
         self.hear_lock(dt);
+        // Also out here you may want it quieter.
+        self.work_walkman(dt);
         let porch = &mut self.porch;
         porch.dark = (porch.dark - dt / FADE).max(0.0);
         porch.dazzle = (porch.dazzle - dt / DAZZLE).max(0.0);
@@ -548,7 +555,12 @@ impl App {
             key,
         };
         draw::porch(&mut contents.props, &mut contents.signs, &view);
-        let caption = caption.map(|text| self.caption(text.into()));
+        self.walkman_contents(&mut contents, &self.porch_view());
+        let caption = caption.map(|text| {
+            let mut caption = self.caption(text.into());
+            caption.centre.y = (caption.centre.y - self.over_belt()).round();
+            caption
+        });
         // Even the words wait for the first plain picture.
         contents
             .captions

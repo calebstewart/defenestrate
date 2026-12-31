@@ -31,6 +31,8 @@ mod shutdown;
 mod sound;
 mod tablet;
 mod trash;
+mod volume;
+mod walkman;
 mod wayland;
 mod windows;
 
@@ -44,7 +46,7 @@ use bus::Which;
 use clap::Parser;
 use defenestrate_world::{
     board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands, hop::Hop,
-    monitor::Monitor, room::Room, scan::scan,
+    monitor::Monitor, room::Room, scan::scan, walkman::Level,
 };
 use disk::trash::Mounts;
 use doze::{After, Doze};
@@ -67,6 +69,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use volume::Volume;
 
 const NESTED: &str =
     "there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3";
@@ -95,7 +98,8 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// terminal. Right-click uses what you hold: the portal gun opens a way home.
 /// Tab looks in your bag, where new windows go and the Rolodex opens every other
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
-/// beeper on your belt, where notifications come in.
+/// beeper on your belt, where notifications come in. V lifts the Walkman beside it,
+/// which is how loud the computer is. The keyboard's volume keys work too.
 ///
 /// A camera and a camcorder stand on the dresser at home. Click one to take it.
 /// Right-click raises and lowers it, and a click takes a picture, or starts and
@@ -143,7 +147,7 @@ struct Args {
     #[arg(long)]
     no_beep: bool,
 
-    /// Make no sound at all
+    /// Make no sound at all. The volume keys still work, for your apps
     #[arg(long)]
     no_sound: bool,
 
@@ -225,9 +229,25 @@ struct Args {
     #[arg(long, value_name = "FILE", requires = "headless")]
     power_log: Option<PathBuf>,
 
+    /// Give a headless run something to turn up, this loud in percent. It never
+    /// touches the computer's own volume
+    #[arg(long, value_name = "PERCENT", requires = "headless")]
+    volume: Option<u32>,
+
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
     screenshot: Option<PathBuf>,
+}
+
+/// What a headless run has to turn up.
+fn pretend(percent: Option<u32>) -> Volume {
+    Volume::Pretend(percent.map(|percent| volume::Output {
+        name: "Speakers".into(),
+        level: Level {
+            percent,
+            muted: false,
+        },
+    }))
 }
 
 fn size(text: &str) -> Result<(i32, i32)> {
@@ -377,6 +397,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         may_erase,
         bus,
         sounds,
+        volume: args.headless.then(|| pretend(args.volume)),
         doze: Doze::new(after, suspend_after, args.headless),
         room,
         terminal,
@@ -460,6 +481,8 @@ struct Setup {
     walk_in: bool,
     bus: Which,
     sounds: Sounds,
+    /// None for the computer's own.
+    volume: Option<Volume>,
     doze: Doze,
 }
 
@@ -523,6 +546,7 @@ fn start(
     let optics = lens::Optics::new(events.handle())?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
     let belt = beeper::Belt::new(line, events.handle());
+    let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
     let room = setup.room;
 
     let mut app = App {
@@ -572,6 +596,7 @@ fn start(
         optics,
         trash,
         belt,
+        walkman,
         flights: Vec::new(),
         gate: None,
         bolt: None,

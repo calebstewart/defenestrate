@@ -5,7 +5,10 @@ use super::{
     mesh::{Colour, Mesh, rgb},
     text::Writer,
 };
-use defenestrate_world::beeper::{Button, GREEN, KEY, PAD, RED, ROWS, SCREEN, SIZE, Sight};
+use defenestrate_world::{
+    beeper::{Button, GREEN, KEY, PAD, RED, ROWS, SCREEN, SIZE},
+    belt::Sight,
+};
 use glam::{Vec2, vec2};
 use resvg::tiny_skia::{Color, Pixmap};
 
@@ -61,25 +64,26 @@ pub fn screen(writer: &mut Writer, Lines { lines, dot }: &Lines) -> Pixmap {
     picture
 }
 
+/// A rectangle without its corners.
+pub fn cut(at: Vec2, size: Vec2, by: f32) -> [Vec2; 8] {
+    let (a, b) = (at, at + size);
+    [
+        vec2(a.x + by, a.y),
+        vec2(b.x - by, a.y),
+        vec2(b.x, a.y + by),
+        vec2(b.x, b.y - by),
+        vec2(b.x - by, b.y),
+        vec2(a.x + by, b.y),
+        vec2(a.x, b.y - by),
+        vec2(a.x, a.y + by),
+    ]
+}
+
 /// All but the screen, with its light on or off and perhaps a button pushed.
 pub fn body(m: &mut Mesh, sight: &Sight, light: bool, pushed: Option<Button>) {
     let mut face = |corners: &[Vec2], layer: f32, colour: Colour| {
         let corners: Vec<_> = corners.iter().map(|at| sight.point(*at, layer)).collect();
         m.polygon(&corners, glam::Vec3::Y, colour);
-    };
-    // A rectangle without its corners.
-    let cut = |at: Vec2, size: Vec2, by: f32| {
-        let (a, b) = (at, at + size);
-        [
-            vec2(a.x + by, a.y),
-            vec2(b.x - by, a.y),
-            vec2(b.x, a.y + by),
-            vec2(b.x, b.y - by),
-            vec2(b.x - by, b.y),
-            vec2(a.x + by, b.y),
-            vec2(a.x, b.y - by),
-            vec2(a.x, a.y + by),
-        ]
     };
     let (w, h) = (SIZE.x, SIZE.y);
     if light {

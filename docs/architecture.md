@@ -14,6 +14,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [The Rolodex](#the-rolodex)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
+- [The volume](#the-volume)
 - [Photos and tapes](#photos-and-tapes)
 - [Our own nested backend](#our-own-nested-backend)
 - [A session of its own](#a-session-of-its-own)
@@ -40,6 +41,7 @@ travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, workspaces and the rack with their guns, what you hold and the bag
 it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says,
+what turning the Walkman does and what its lights show, where both are on your belt,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
@@ -67,6 +69,8 @@ that changes files.
 - `desk.rs`: their monitors on the desk at home
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
+- `walkman.rs`: the Walkman, and the keyboard's volume keys
+- `volume.rs`: asking the sound server how loud it is, and changing that
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in here
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
@@ -268,6 +272,35 @@ out on the porch:
     0.412 step         1.00
     1.204 door-open    1.00
     1.790 door-shut    1.00
+
+## The volume
+
+`world/src/walkman.rs` has the steps, what the lights show and how long it peeks up.
+`volume.rs` asks the sound server. The `Client` of the `pulseaudio` crate can neither set
+a volume nor say when one changes, so this is a second connection, which uses the protocol
+layer of the crate directly. PipeWire speaks it too, with its PulseAudio server.
+
+- **Nothing waits.** A key leaves a note in a queue of 32 for a thread of its own. That one
+  waits for the server, for three seconds at most, and sends back what it says over a
+  channel. Notes older than a second are dropped, so the volume does not jump once a slow
+  server is back. A connection that broke is tried once more at once, and after that at
+  every press, and every second while you hold the Walkman up. A press that is tried again
+  goes for the same level, so that it counts once.
+- **It shows what the server says.** We subscribe to outputs and to the server itself, which
+  has the name of the default one, and look again at every change.
+- **It starts at the first key or lift,** not before.
+- The left and right keep their balance, also through 0%, as we remember that for each
+  output.
+- Without a cookie file we send 256 zeros. PipeWire wants no particular ones, but refuses
+  any other length.
+
+`App::input` takes the volume keys out before anything else sees a key, and repeats them
+with a timer, since neither backend repeats keys.
+
+A headless run has no volume, or one in memory with `--volume 40`. `volume/tests.rs` has a
+small sound server in a temporary directory. `agrees_with_a_real_server` there runs only if
+you ask for it, against the socket in `DEFENESTRATE_TEST_SERVER`: start a server of your
+own with an output that goes nowhere.
 
 ## Photos and tapes
 

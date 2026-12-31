@@ -3,7 +3,8 @@
 # 🪟 Defenestrate
 
 **A desktop you walk around in.**<br>
-It's obnoxious and dumb, but it's funny and entertaining.
+It's obnoxious and dumb, but it's funny and entertaining.<br>
+[Fall past its website](https://calebstew.art/defenestrate/)
 
 ![Runs on Linux](https://img.shields.io/badge/runs_on-Linux-3f7d6e?style=flat-square)
 ![Speaks Wayland](https://img.shields.io/badge/speaks-Wayland-c9553a?style=flat-square)
@@ -113,6 +114,8 @@ Click first, to capture the mouse.
 | <kbd>E</kbd> | Pick up a window, or hang it up |
 | <kbd>Q</kbd> | Throw a window out |
 | <kbd>Tab</kbd> | Look in your bag |
+| <kbd>R</kbd> | Read your notifications on the beeper |
+| <kbd>V</kbd> | Lift the Walkman, to change the volume. The keyboard's volume keys work too |
 | Wheel | Switch what you hold |
 | Right-click | Use what you hold, such as the portal gun |
 

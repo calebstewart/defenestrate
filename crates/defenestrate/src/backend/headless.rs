@@ -9,10 +9,12 @@ use crate::{
     files::called,
     power::{Deed, Leave, Machine, News},
     render::png,
+    volume::Output,
 };
 use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     beeper::{Message, Urgency},
+    walkman::Level,
     workspace::{RoomId, Workspace},
 };
 use smithay::{
@@ -75,6 +77,13 @@ pub enum Step {
     LoggedOut,
     /// A message for the beeper, as if from an app.
     Notify(Box<Message>),
+    /// Another program makes it this loud, or mutes it or not.
+    Volume(Option<u32>, Option<bool>),
+    /// The sound comes out somewhere else, which is this loud. Or there is nothing
+    /// left for it to come out of.
+    Output(Option<(String, u32)>),
+    /// Wait until it is this loud, and muted or not.
+    VolumeIs(Level),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -207,6 +216,9 @@ fn named_key(name: &str) -> Result<u32> {
         "space" => 57,
         "right-ctrl" => 97,
         "super" => 125,
+        "mute" => 113,
+        "volume-down" => 114,
+        "volume-up" => 115,
         "up" => 103,
         "down" => 108,
         "left" => 105,
@@ -267,6 +279,19 @@ impl FromStr for Step {
             ("nod", [time]) => Step::Nod(ms(time)?),
             ("logged-out", []) => Step::LoggedOut,
             ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
+            ("volume", ["muted"]) => Step::Volume(None, Some(true)),
+            ("volume", ["unmuted"]) => Step::Volume(None, Some(false)),
+            ("volume", [percent]) => Step::Volume(Some(percent.parse()?), None),
+            ("output", ["none"]) => Step::Output(None),
+            ("output", [name @ .., percent]) if !name.is_empty() => {
+                Step::Output(Some((name.join(" "), percent.parse()?)))
+            }
+            ("volume-is", [percent, muted @ ..]) if matches!(muted, [] | ["muted"]) => {
+                Step::VolumeIs(Level {
+                    percent: percent.parse()?,
+                    muted: !muted.is_empty(),
+                })
+            }
             ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
                 let (_, path) = rest.trim().split_once(' ').context("no file")?;
                 Step::Shot(number, path.trim().into())
@@ -477,6 +502,36 @@ impl Stage<'_> {
                 }
             }
             Step::Notify(message) => self.app.pretend(message.as_ref().clone()),
+            Step::Volume(percent, muted) => self.app.pretend_volume(|output| {
+                if let Some(output) = output {
+                    let level = &mut output.level;
+                    level.percent = percent.unwrap_or(level.percent);
+                    level.muted = muted.unwrap_or(level.muted);
+                }
+            }),
+            Step::Output(new) => {
+                let new = new.clone().map(|(name, percent)| Output {
+                    name,
+                    level: Level {
+                        percent,
+                        muted: false,
+                    },
+                });
+                self.app.pretend_volume(|output| *output = new);
+            }
+            Step::VolumeIs(level) => {
+                let end = Instant::now() + Duration::from_secs(5);
+                loop {
+                    let is = self.app.walkman.output().map(|output| output.level);
+                    if is == Some(*level) {
+                        break;
+                    }
+                    if Instant::now() > end {
+                        bail!("it is {is:?}");
+                    }
+                    self.frame()?;
+                }
+            }
             Step::Screenshot(path) => {
                 self.app.draw()?;
                 let gl = self.app.renderer.with_context(Arc::clone)?;
@@ -568,6 +623,28 @@ mod tests {
             ]
         );
         assert!(parse("power refuses").is_err());
+        let level = |percent, muted| Level { percent, muted };
+        assert_eq!(
+            parse("key volume-up; volume 70; volume muted; output Head phones 30; output none")
+                .unwrap(),
+            [
+                Step::Key(115, TAP),
+                Step::Volume(Some(70), None),
+                Step::Volume(None, Some(true)),
+                Step::Output(Some(("Head phones".into(), 30))),
+                Step::Output(None),
+            ]
+        );
+        assert_eq!(
+            parse("volume-is 45; volume-is 5 muted").unwrap(),
+            [
+                Step::VolumeIs(level(45, false)),
+                Step::VolumeIs(level(5, true)),
+            ]
+        );
+        for wrong in ["volume loud", "volume-is 5 silent", "output 30"] {
+            assert!(parse(wrong).is_err(), "{wrong}");
+        }
         assert!(parse("dance").is_err());
         assert!(parse("key nope").is_err());
     }

@@ -11,11 +11,15 @@ use std::{ffi::OsString, path::PathBuf};
 /// More subdirectories than this, or more symlinks to directories than that,
 /// and the room gets a lift for them instead.
 pub const MAX_ROOM_DOORS: usize = 6;
-pub const MAX_ROOM_PORTALS: usize = 3;
+pub const MAX_ROOM_PORTALS: usize = 2;
 
 pub const HEIGHT: f32 = 3.2;
 pub const DOOR: Vec2 = vec2(1.1, 2.26);
-pub const PORTAL: Vec2 = vec2(1.24, 2.1);
+pub const PORTAL: Vec2 = vec2(1.24, 2.0);
+/// How high the middle of one is: clear of the skirting, also with a glow.
+pub(crate) const PORTAL_MIDDLE: f32 = PORTAL.y / 2.0 + 0.3;
+/// The least bare wall between any two things on it, frames and signs included.
+pub(crate) const CLEAR: f32 = 0.3;
 /// The opening of a lift. Behind it is a car `LIFT_DEPTH` deep.
 pub const LIFT: Vec2 = vec2(1.3, 2.26);
 pub const LIFT_DEPTH: f32 = 1.5;
@@ -269,14 +273,13 @@ fn outside(floor: &Area) -> Place {
 const LIFT_SPOT: f32 = -4.2;
 const DOOR_SPOTS: [(Wall, f32); MAX_ROOM_DOORS] = [
     (Wall::Front, LIFT_SPOT),
-    (Wall::Left, -3.7),
-    (Wall::Right, 0.3),
+    (Wall::Left, -3.98),
+    (Wall::Right, 0.6),
     (Wall::Left, 0.85),
-    (Wall::Right, 1.9),
-    (Wall::Left, 2.4),
+    (Wall::Right, 2.2),
+    (Wall::Left, 2.45),
 ];
-const PORTAL_SPOTS: [(Wall, f32); MAX_ROOM_PORTALS] =
-    [(Wall::Front, 3.25), (Wall::Right, 3.4), (Wall::Left, 3.85)];
+const PORTAL_SPOTS: [(Wall, f32); MAX_ROOM_PORTALS] = [(Wall::Right, 3.8), (Wall::Left, 4.06)];
 
 impl Room {
     pub fn new(listing: &Listing) -> Room {
@@ -353,25 +356,25 @@ impl Room {
                 name: stop.name.clone(),
                 to: stop.to.clone(),
                 broken: stop.look == Look::Broken,
-                place: on_wall(wall, along, PORTAL.y / 2.0 + 0.11, PORTAL),
+                place: on_wall(wall, along, PORTAL_MIDDLE, PORTAL),
             }));
         }
 
         let window = |wall, along, w, h| on_wall(wall, along, 1.7, vec2(w, h));
         let mut slots = vec![
-            window(Wall::Front, -1.72, 3.4, 2.1),
-            window(Wall::Front, 1.33, 2.35, 1.93),
-            window(Wall::Left, -1.45, 2.8, 1.9),
+            window(Wall::Front, -1.35, 3.4, 2.1),
+            window(Wall::Front, 2.2, 2.8, 1.9),
+            window(Wall::Left, -1.57, 2.8, 1.9),
             // Either side of the way out, behind you as you come in. At home the
             // arch and the desk leave no room for more.
-            window(Wall::Back, 2.9, 3.0, 1.9),
-            window(Wall::Back, -2.9, 3.0, 1.9),
+            window(Wall::Back, 3.2, 2.88, 1.9),
+            window(Wall::Back, -3.2, 2.88, 1.9),
         ];
         if dirs > MAX_ROOM_DOORS {
             // Where the side doors would be. Last, so that no window moves
             // when the doors go.
-            slots.push(window(Wall::Left, 1.55, 2.8, 1.9));
-            slots.push(window(Wall::Right, 1.15, 2.8, 1.9));
+            slots.push(window(Wall::Left, 1.65, 2.8, 1.9));
+            slots.push(window(Wall::Right, 1.38, 2.8, 1.9));
         }
 
         Room {
@@ -410,20 +413,20 @@ impl Room {
             cabinet: None,
             way_out: Some(WayOut {
                 to: back,
-                place: on_wall(&floor, Wall::Back, 0.0, PORTAL.y / 2.0 + 0.11, PORTAL),
+                place: on_wall(&floor, Wall::Back, 0.0, PORTAL_MIDDLE, PORTAL),
             }),
             outside: outside(&floor),
             slots: vec![
                 window(Wall::Front, 0.0, 3.4, 2.1),
-                window(Wall::Front, -3.35, 2.8, 1.9),
-                window(Wall::Front, 3.35, 2.8, 1.9),
-                window(Wall::Left, -3.2, 2.8, 1.9),
+                window(Wall::Front, -3.43, 2.62, 1.9),
+                window(Wall::Front, 3.43, 2.62, 1.9),
+                window(Wall::Left, -3.22, 2.8, 1.9),
                 window(Wall::Left, 0.0, 2.8, 1.9),
-                window(Wall::Left, 3.2, 2.8, 1.9),
-                window(Wall::Right, 0.6, 2.7, 1.9),
-                window(Wall::Right, 3.5, 2.7, 1.9),
-                window(Wall::Back, 2.9, 3.0, 1.9),
-                window(Wall::Back, -2.9, 3.0, 1.9),
+                window(Wall::Left, 3.22, 2.8, 1.9),
+                window(Wall::Right, 0.665, 2.43, 1.9),
+                window(Wall::Right, 3.515, 2.43, 1.9),
+                window(Wall::Back, 3.2, 2.88, 1.9),
+                window(Wall::Back, -3.2, 2.88, 1.9),
             ],
         }
     }
@@ -489,7 +492,7 @@ pub(crate) mod tests {
     #[test]
     fn nothing_overlaps_or_leaves_its_wall() {
         for dirs in [0, 1, 6, 7, 8, 40] {
-            for links in [0, 1, 3, 4, 9] {
+            for links in [0, 1, 2, 3, 9] {
                 let mut listing = listing(dirs, links);
                 listing.crowded_above = dirs % 2 == 0;
                 let room = Room::new(&listing);
@@ -497,6 +500,78 @@ pub(crate) mod tests {
             }
         }
         all_apart(&workspace(), "workspace");
+    }
+
+    /// Everything that hangs or stands against a wall, as wide as it looks with its
+    /// frame and sign.
+    fn framed(room: &Room) -> Vec<Place> {
+        let wider = |place: Place, by: f32| Place {
+            size: place.size + 2.0 * by,
+            ..place
+        };
+        // The cabinet stands in a corner, with its back to the front wall.
+        let cabinet = room.cabinet_front().map(|front| front.raised(-CABINET.z));
+        let hung = room.slots.iter().map(|slot| wider(*slot, 0.06));
+        hung.chain(room.doors.iter().map(|d| signed(wider(d.place, 0.1))))
+            .chain(room.lift.map(|lift| wider(lift.place, 0.1)))
+            .chain(room.portals.iter().map(|p| signed(p.place)))
+            .chain(room.way_out.iter().map(|w| signed(w.place)))
+            .chain([wider(room.outside, 0.09)])
+            .chain(room.home.iter().map(|home| wider(home.arch, 0.1)))
+            .chain(cabinet)
+            .collect()
+    }
+
+    /// Every kind of room, as full as it gets and less so.
+    fn all_kinds() -> Vec<Room> {
+        let mut rooms = vec![workspace()];
+        for home in [false, true] {
+            for dirs in [0, 6, 9] {
+                for links in [0, 2, 3, 9] {
+                    for crowded_above in [false, true] {
+                        rooms.push(Room::new(&Listing {
+                            home,
+                            crowded_above,
+                            ..listing(dirs, links)
+                        }));
+                    }
+                }
+            }
+        }
+        rooms
+    }
+
+    #[test]
+    fn everything_has_clear_wall_around_it() {
+        for room in all_kinds() {
+            let all = framed(&room);
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    let off = b.centre - a.centre;
+                    // The foyer's walls face the same ways as the room's.
+                    let same = a.normal().dot(b.normal()) > 0.9 && off.dot(a.normal()).abs() < 0.5;
+                    let clear = off.dot(a.right()).abs() - (a.size.x + b.size.x) / 2.0;
+                    assert!(!same || clear > CLEAR - 1e-3, "{clear} from {a:?} to {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn portals_are_clear_of_the_skirting() {
+        // A workspace's is the highest. The glow of a gun's portal is the largest.
+        const SKIRTING: f32 = 0.148;
+        const GLOW: f32 = 1.09 * 1.05;
+        const { assert!(PORTAL_MIDDLE - PORTAL.y / 2.0 * GLOW > SKIRTING) };
+        for room in all_kinds() {
+            let ways = room.portals.iter().map(|p| p.place);
+            let ways = ways
+                .chain(room.way_out.iter().map(|w| w.place))
+                .chain(room.home.iter().map(|home| home.way_back));
+            for place in ways {
+                assert_eq!((place.centre.y, place.size), (PORTAL_MIDDLE, PORTAL));
+            }
+        }
     }
 
     fn all_apart(room: &Room, what: &str) {
@@ -529,23 +604,23 @@ pub(crate) mod tests {
     fn what_does_not_fit_on_the_walls_goes_in_the_lift() {
         // Doors include `../`.
         for (dirs, links, doors, portals) in
-            [(6, 3, 7, 3), (7, 3, 1, 3), (6, 4, 7, 0), (90, 9, 1, 0)]
+            [(6, 2, 7, 2), (7, 2, 1, 2), (6, 3, 7, 0), (90, 9, 1, 0)]
         {
             let room = Room::new(&listing(dirs, links));
             assert_eq!((room.doors.len(), room.portals.len()), (doors, portals));
-            assert_eq!(room.lift.is_some(), dirs > 6 || links > 3);
+            assert_eq!(room.lift.is_some(), dirs > 6 || links > 2);
             if let Some(lift) = room.lift {
                 assert_eq!(room.stops.len(), dirs + links, "the board lists everything");
                 assert_eq!(lift.dirs, if dirs > 6 { dirs } else { 0 });
-                assert_eq!(lift.links, if links > 3 { links } else { 0 });
+                assert_eq!(lift.links, if links > 2 { links } else { 0 });
             }
         }
     }
 
     #[test]
     fn a_lift_moves_no_window() {
-        let small = Room::new(&listing(6, 3));
-        let large = Room::new(&listing(7, 3));
+        let small = Room::new(&listing(6, 2));
+        let large = Room::new(&listing(7, 2));
         assert_eq!(large.slots[..small.slots.len()], small.slots);
         assert_eq!(large.slots.len(), small.slots.len() + 2);
         assert_eq!(

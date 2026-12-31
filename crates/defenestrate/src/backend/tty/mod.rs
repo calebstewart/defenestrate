@@ -31,7 +31,7 @@ use smithay::{
         udev::{UdevBackend, UdevEvent},
     },
     reexports::{
-        calloop::{EventLoop, RegistrationToken},
+        calloop::{Dispatcher, EventLoop, RegistrationToken},
         drm::control::crtc,
         input::{Device, Libinput},
     },
@@ -44,6 +44,9 @@ use std::{
 
 /// A clock that jumps by more than this against another has seen a suspend.
 const SLEPT: Duration = Duration::from_secs(1);
+/// How long our terminal may take to come to the screen. A login screen may only
+/// just be making room for us.
+const ARRIVAL: Duration = Duration::from_secs(5);
 
 pub struct Host {
     // Fields drop in order: the devices have to go before the session.
@@ -77,9 +80,7 @@ pub fn open(
         .context("taking the seat; run this from a virtual terminal you logged in on")?;
     let seat = session.seat();
     tracing::info!("seat {seat}");
-    if !session.is_active() {
-        bail!("this terminal is not the one on the screen");
-    }
+    let switches = arrive(&session, switches)?;
     let (card, flips, renderer) = Card::open(&mut session, wishes)?;
     let mut libinput = Libinput::new_with_udev(LibinputSessionInterface::from(session.clone()));
     if libinput.udev_assign_seat(&seat).is_err() {
@@ -95,6 +96,31 @@ pub fn open(
         until: quit_after.map(|after| Instant::now() + after),
     };
     Ok((host, renderer))
+}
+
+/// Wait until our terminal is the one on the screen.
+fn arrive(
+    session: &LibSeatSession,
+    switches: LibSeatSessionNotifier,
+) -> Result<LibSeatSessionNotifier> {
+    if session.is_active() {
+        return Ok(switches);
+    }
+    tracing::info!("waiting for the screens");
+    // The session only hears of it through an event loop. The world has none yet.
+    let mut events: EventLoop<()> = EventLoop::try_new()?;
+    let switches = Dispatcher::new(switches, |_, _, _: &mut ()| {});
+    let token = events.handle().register_dispatcher(switches.clone())?;
+    let until = Instant::now() + ARRIVAL;
+    while !session.is_active() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            bail!("this terminal is not the one on the screen");
+        }
+        events.dispatch(left, &mut ())?;
+    }
+    events.handle().remove(token);
+    Ok(Dispatcher::into_source_inner(switches))
 }
 
 /// How long the computer has been suspended since it started.

@@ -47,14 +47,25 @@
         packages
         // {
           default = packages.defenestrate;
-          # Not a check: it needs a virtual machine, so KVM, and some minutes.
+          # Not checks: they need a virtual machine, so KVM, and some minutes.
           session-test = pkgs.callPackage ./nix/session-test.nix {
             inherit (packages) defenestrate;
+          };
+          login-test = pkgs.callPackage ./nix/login-test.nix {
+            inherit (packages) defenestrate;
+            module = self.nixosModules.default;
           };
         }
       );
 
       overlays.default = final: _prev: mkPackages final;
+
+      nixosModules.default = {
+        # So that importing it twice is no mistake.
+        key = "defenestrate";
+        _file = ./nix/module.nix;
+        imports = [ (import ./nix/module.nix mkPackages) ];
+      };
 
       formatter = forAllSystems formatter;
 
@@ -66,6 +77,10 @@
         packages
         // packages.defenestrate.checks
         // {
+          module = pkgs.callPackage ./nix/module-test.nix {
+            inherit (packages) defenestrate;
+            module = self.nixosModules.default;
+          };
           # The tree root is explicit: the sandbox has no git checkout to find
           # it from.
           formatting =

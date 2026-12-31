@@ -2,6 +2,7 @@
 
 use crate::{
     beeper::Belt,
+    desk::Desk,
     files::Watch,
     gun::{Bolt, Gate, Left},
     hands::OpenBag,
@@ -106,6 +107,8 @@ pub enum Aimed {
     /// The portal you opened yourself.
     Gate,
     Bed,
+    /// The one on the desk: with a window in your hands, or no window on it.
+    Computer,
     /// The two beside the cabinet that do something with a file.
     Trash,
     Copier,
@@ -177,6 +180,7 @@ pub struct App {
     /// How often you have looked in the bag.
     pub tosses: u64,
     pub tablet: Tablet,
+    pub desk: Desk,
     pub launcher: Launcher,
     pub luggage: Luggage,
     pub parcels: Parcels,
@@ -338,6 +342,7 @@ impl App {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
+        found.extend(self.aimed_computer());
         let key = self.room.home.as_ref().map(|home| home.key);
         let hit = aim(&self.camera, key);
         found.extend(hit.map(|hit| (hit.distance, Aimed::Key)));
@@ -393,7 +398,8 @@ impl App {
 
     /// The view square in front of a window.
     pub fn facing(&self, window: &AppWindow) -> Camera {
-        self.facing_place(self.face(window), window.pixels())
+        let faced = self.faced(window);
+        self.facing_place(self.face(faced), faced.pixels())
     }
 
     /// The same, for something this many app pixels large.
@@ -442,6 +448,7 @@ impl App {
             || self.living()
             || self.rummaging()
             || self.raising()
+            || self.desk_fades()
             || self.launching()
             || self.unpacking()
             || self.handling_files()
@@ -533,6 +540,7 @@ impl App {
         }
         self.rummage(dt);
         self.work_tablet(dt);
+        self.work_desk(dt);
         self.work_launcher(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
@@ -653,7 +661,7 @@ impl App {
         };
         contents.panes = self
             .hung()
-            .filter(|window| !self.has_card(window.id))
+            .filter(|window| !self.has_card(window.id) && !self.is_on_desk(window))
             .map(|window| Pane {
                 place: self.place(window),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
@@ -667,6 +675,7 @@ impl App {
         self.rack_contents(&mut contents);
         self.hands_contents(&mut contents);
         self.tablet_contents(&mut contents);
+        self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
         self.luggage_contents(&mut contents);
         self.parcel_contents(&mut contents);
@@ -751,7 +760,7 @@ impl App {
             caption = self.stake(aimed.is_some());
         } else if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
-                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key) => None,
+                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key | Aimed::Computer) => None,
                 Some(Aimed::Outside) => Some("Click to throw it out"),
                 _ => {
                     let (_, mut place) = self.hanging_spot();
@@ -768,6 +777,7 @@ impl App {
             caption = caption.or_else(|| self.rack_hint(&aimed));
             caption = caption.or_else(|| self.file_hint(&aimed));
         }
+        caption = caption.or_else(|| self.desk_hint(&aimed));
         caption = caption.or(leaving.map(str::to_owned));
         if let Some(window) = self.focused() {
             let at = self.face(window).point(self.cursor);

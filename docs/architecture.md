@@ -37,6 +37,7 @@ that changes files.
   trash, restores from it and deletes for good, the only code that changes files
 - `properties.rs`: what the open folder says about its file
 - `tablet.rs`: the tablet and the terminal on it
+- `desk.rs`: the computer at home and the window on it
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `notify.rs`: the notification service that apps talk to
@@ -111,6 +112,22 @@ the first new window, within five seconds, of a process older than the command.
 `Subject::Raised` stands for the raised tablet while it has no window. Something
 else to raise needs a `Subject` of its own, as the Rolodex has. Another thing to
 hold is one more `Item`, with a size in `world/src/bag.rs` and a drawing.
+
+## The desk computer
+
+`Spot::Desk` is a spot like those on the walls, with its place in
+`world/src/home.rs` (`Computer`), so sitting down is the usual snapping. There are
+two differences:
+
+- You sit about half a metre from it. A dialog stands out only a little, and is
+  made smaller to match, as on the tablet (`App::faced`, `App::face`). The camera
+  always faces the screen, never a dialog.
+- Its window has no wooden frame. It is drawn in a pass of its own, with the glass
+  around it (`SCREEN_FRAGMENT` in `render/mod.rs`). `old` says how much of the old
+  screen there is to see. At 0, which is whenever the window has the keyboard,
+  the app's pixels come through untouched. `the_computer_is_pixel_for_pixel`
+  measures that. Lines finer than the picture's pixels only dim it, or they would
+  shimmer.
 
 ## The Rolodex
 

@@ -120,10 +120,63 @@ impl Piece {
     pub fn hit(&self, from: Vec3, way: Vec3) -> Option<f32> {
         let low = vec3(self.floor.from.x, 0.0, self.floor.from.y);
         let high = vec3(self.floor.to.x, self.height, self.floor.to.y);
-        let (a, b) = ((low - from) / way, (high - from) / way);
-        let enter = a.min(b).max_element();
-        let leave = a.max(b).min_element();
-        (enter > 0.0 && enter < leave).then_some(enter)
+        meets(low, high, from, way)
+    }
+}
+
+/// How far along a ray a box from `low` to `high` is, if the ray meets it.
+fn meets(low: Vec3, high: Vec3, from: Vec3, way: Vec3) -> Option<f32> {
+    let (a, b) = ((low - from) / way, (high - from) / way);
+    let enter = a.min(b).max_element();
+    let leave = a.max(b).min_element();
+    (enter > 0.0 && enter < leave).then_some(enter)
+}
+
+/// How high the desk's top is.
+pub const DESKTOP: f32 = 0.78;
+
+/// The one on the desk. A window can go on its screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Computer {
+    /// Opposite corners of all of it, but for the keyboard and the mouse.
+    pub from: Vec3,
+    pub to: Vec3,
+    /// The front of the monitor's case.
+    pub front: Place,
+    pub glass: Place,
+    /// The most a window may take up: less than the glass, whose corners are
+    /// round.
+    pub spot: Place,
+}
+
+impl Computer {
+    fn on(desk: &Area) -> Computer {
+        let at = |x: f32, y: f32, z: f32| vec3(desk.from.x + x, y, desk.from.y + z);
+        let front = Place {
+            centre: at(0.54, 1.18, 0.72),
+            angle: FRAC_PI_2,
+            size: vec2(0.7, 0.56),
+        };
+        let glass = Place {
+            centre: at(0.54, 1.2, 0.72),
+            size: vec2(0.6, 0.39),
+            ..front
+        };
+        Computer {
+            from: at(0.02, DESKTOP, 0.37),
+            to: at(0.56, 1.46, 1.07),
+            front,
+            glass,
+            spot: Place {
+                size: vec2(0.56, 0.355),
+                ..glass.raised(0.012)
+            },
+        }
+    }
+
+    /// How far along a ray it is, if the ray meets it.
+    pub fn hit(&self, from: Vec3, way: Vec3) -> Option<f32> {
+        meets(self.from, self.to, from, way)
     }
 }
 
@@ -171,7 +224,7 @@ impl Home {
                 piece(Kind::Nightstand, (4.5, 4.81), (4.98, 5.29), 1.03),
                 piece(Kind::Nightstand, (4.5, 7.11), (4.98, 7.59), 1.03),
                 piece(Kind::Dresser, (-4.98, 4.9), (-4.48, 6.5), 1.25),
-                piece(Kind::Desk, (-4.98, 6.95), (-4.24, 8.45), 1.33),
+                piece(Kind::Desk, (-4.98, 6.95), (-4.24, 8.45), 1.46),
                 piece(Kind::Chair, (-4.0, 7.46), (-3.51, 7.92), 0.95),
                 piece(Kind::Steps, (4.1, -2.75), (4.98, -1.75), 0.44),
             ],
@@ -188,11 +241,31 @@ impl Home {
         }
     }
 
-    pub fn bed(&self) -> &Piece {
+    fn the(&self, kind: Kind) -> &Piece {
         let mut pieces = self.furniture.iter();
         pieces
-            .find(|piece| piece.kind == Kind::Bed)
-            .expect("a home has a bed")
+            .find(|piece| piece.kind == kind)
+            .expect("a home has all of its furniture")
+    }
+
+    pub fn bed(&self) -> &Piece {
+        self.the(Kind::Bed)
+    }
+
+    pub fn computer(&self) -> Computer {
+        Computer::on(&self.the(Kind::Desk).floor)
+    }
+
+    /// Standing behind the chair, looking down at the computer.
+    pub fn behind_chair(&self) -> Camera {
+        let glass = self.computer().glass;
+        let x = self.the(Kind::Chair).floor.to.x + BODY + 0.1;
+        let at = vec3(x, EYE, glass.centre.z);
+        Camera {
+            at,
+            yaw: TAU - glass.angle,
+            pitch: ((glass.centre.y - EYE) / (x - glass.centre.x)).atan(),
+        }
     }
 
     /// Whether you can stand here, as far as the foyer is concerned.
@@ -491,6 +564,64 @@ mod tests {
             let others = room.exits().map(|e| e.place).chain([back, home.button]);
             let hit = aim(&camera, others.chain([key])).unwrap();
             assert_eq!(hit.index, room.exits().count() + 2);
+        }
+    }
+
+    /// Sitting down brings your eye over the chair, clear of its back.
+    #[test]
+    fn there_is_room_to_sit_at_the_computer() {
+        let room = home(3, 0, false);
+        let home = room.home.as_ref().unwrap();
+        let computer = home.computer();
+        let chair = home.the(Kind::Chair).floor;
+        for (window, camera) in snaps(&room, &computer.spot) {
+            let (view, eye) = (window.size, camera.at);
+            // Even what stands out from the window is not too near to see.
+            assert!(eye.x - computer.to.x > 0.25, "{view}: {eye}");
+            assert!(eye.x < chair.to.x - 0.2, "{view}: {eye}");
+            assert!(chair.from.y < eye.z && eye.z < chair.to.y, "{view}: {eye}");
+        }
+    }
+
+    #[test]
+    fn the_computer_stands_on_its_desk() {
+        let room = home(3, 0, false);
+        let home = room.home.as_ref().unwrap();
+        let (computer, desk) = (home.computer(), home.the(Kind::Desk));
+        for corner in [computer.from, computer.to] {
+            assert!(desk.floor.holds(vec2(corner.x, corner.z), Vec2::ZERO));
+        }
+        assert_eq!(computer.to.y, desk.height);
+        // One in the other, all within the case.
+        for (inner, outer) in [
+            (computer.spot, computer.glass),
+            (computer.glass, computer.front),
+        ] {
+            for uv in [Vec2::ZERO, Vec2::ONE] {
+                let off = (inner.point(uv) - outer.centre).abs();
+                assert!(off.dot(outer.right().abs()) < outer.size.x / 2.0);
+                assert!(off.y < outer.size.y / 2.0);
+            }
+        }
+        let rack = home.rack.board;
+        assert!(rack.point(Vec2::ZERO).z.max(rack.point(Vec2::ONE).z) < computer.from.z);
+    }
+
+    #[test]
+    fn you_can_stand_behind_the_chair() {
+        for room in kinds() {
+            let home = room.home.as_ref().unwrap();
+            let there = home.behind_chair();
+            let mut camera = there;
+            camera.settle(&room);
+            assert_eq!(camera, there);
+            // Over the chair's back, straight at the screen.
+            let (at, way) = (camera.at, camera.forward());
+            let far = home.computer().hit(at, way).unwrap();
+            let chair = home.the(Kind::Chair).hit(at, way);
+            assert!(chair.is_none_or(|chair| chair > far));
+            let hit = aim(&camera, [home.computer().glass]).unwrap();
+            assert!((hit.uv - 0.5).length() < 0.01, "{}", hit.uv);
         }
     }
 

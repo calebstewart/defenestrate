@@ -20,6 +20,7 @@ use defenestrate_world::{
     },
     camera::{Camera, EYE},
     hands::Item,
+    home::Home,
     room::{Place, Quad, Room},
     travel::{Journey, Trip},
 };
@@ -356,7 +357,7 @@ impl App {
         }
         let window = self.sender_windows(message).first().copied();
         match window.and_then(|id| self.window(id)) {
-            Some(window) if matches!(window.spot, Spot::Wall(_)) => {
+            Some(window) if matches!(window.spot, Spot::Wall(_) | Spot::Desk) => {
                 all.extend([Choice::Go, Choice::Fetch]);
             }
             Some(window) => {
@@ -487,7 +488,18 @@ impl App {
         match window.spot {
             Spot::Tablet => self.take(Item::Tablet),
             Spot::Wall(slot) if choice == Choice::Go => match self.look_into(&room) {
-                Ok(there) => self.stand_before(there, slot),
+                Ok(there) => {
+                    let landing = before_spot(&there, slot);
+                    self.land(there, landing);
+                }
+                Err(why) => self.notice(why),
+            },
+            Spot::Desk if choice == Choice::Go => match self.look_into(&room) {
+                Ok(there) => {
+                    if let Some(landing) = there.home.as_ref().map(Home::behind_chair) {
+                        self.land(there, landing);
+                    }
+                }
                 Err(why) => self.notice(why),
             },
             _ => {
@@ -509,17 +521,8 @@ impl App {
         }
     }
 
-    /// Be in `room`, in front of one of its spots.
-    fn stand_before(&mut self, room: Room, slot: usize) {
-        let place: Place = room.slots[slot % room.slots.len()];
-        let mut at = place.centre + place.normal() * LOOK;
-        at.y = EYE;
-        let mut landing = Camera {
-            at,
-            yaw: (-place.angle).rem_euclid(std::f32::consts::TAU),
-            pitch: 0.0,
-        };
-        landing.settle(&room);
+    /// Be in `room`, with this view.
+    fn land(&mut self, room: Room, landing: Camera) {
         // On the spot, but not in mid-air.
         let here = if self.hop.in_air() {
             self.camera.landed()
@@ -534,6 +537,20 @@ impl App {
         self.trip = Some(Journey::Walk(trip));
         self.stale = true;
     }
+}
+
+/// The view of one of a room's spots, from close by.
+fn before_spot(room: &Room, slot: usize) -> Camera {
+    let place: Place = room.slots[slot % room.slots.len()];
+    let mut at = place.centre + place.normal() * LOOK;
+    at.y = EYE;
+    let mut landing = Camera {
+        at,
+        yaw: (-place.angle).rem_euclid(std::f32::consts::TAU),
+        pitch: 0.0,
+    };
+    landing.settle(room);
+    landing
 }
 
 /// How it looks.

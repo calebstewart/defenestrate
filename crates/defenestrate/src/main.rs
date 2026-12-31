@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod beeper;
 mod bus;
+mod desk;
 mod disk;
 mod files;
 mod gun;
@@ -377,6 +378,7 @@ fn start(
         bag: None,
         tosses: 0,
         tablet: tablet::Tablet::default(),
+        desk: desk::Desk::default(),
         launcher: launcher::Launcher::default(),
         luggage: luggage::Luggage::default(),
         parcels,

@@ -488,7 +488,10 @@ impl App {
                         self.tip_out();
                     }
                 }
-                None if self.in_hand().is_some() => self.put_down(),
+                Some(Aimed::Computer) | None if self.in_hand().is_some() => self.put_down(),
+                Some(Aimed::Computer) => {
+                    self.notice("Hold a window and click to put it here");
+                }
                 None => {}
             }
         }

@@ -295,14 +295,46 @@ shut down.
 - **The window** stands open, with curtains, two steps up to it and a sign.
 - **The red button** is in the foyer, beside the front door. **The key** hangs on
   the door's other side.
-- **The dresser and the desk**, with a CRT computer and a chair, stand opposite.
-  They do nothing yet.
+- **The desk** stands opposite, with a chair and
+  [a computer that takes a window](#the-desk-computer). The dresser beside it does
+  nothing yet.
 - **The rack** over the dresser holds the guns that lead to
   [workspaces](#workspaces).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
   door at its end logs you out, and `../` is on its side wall. If that is a
   lift, coming down in it brings you out here.
 - With no directory named, you start just inside the front door.
+
+### The desk computer
+
+Chosen from a mock-up on 2026-12-31. The old computer on the desk at home is one
+more place for a window, and a silly one.
+
+- With a window in your hands, aim at the computer and press E or click. The
+  window goes on its screen. All of the computer counts, not only the glass. A
+  card from the Rolodex can go there too, before its app is ready.
+- **Click it to sit down.** You glide to the chair, and the window has the
+  keyboard. The release key gets you up again. Shift+click types from where you
+  stand.
+- E takes the window off, and Q throws it out. If the app has a question, that
+  comes up on the screen.
+- **From across the room it looks its age:** the picture bulges and has lines,
+  dark corners and a reflection. That fades as you sit down. What you type in is
+  as sharp as on a wall, and so are its menus and dialogs.
+- Empty, it says NO WINDOW.
+- **It holds one window.** Another swaps places with it, and the first comes to
+  your hands.
+- The window stays there while you are elsewhere. Go to window takes you behind
+  the chair.
+
+The monitor is wide, since windows are. On a nearly square one they would have
+thick black bars and be too small to recognise from across the room.
+
+Not chosen: a green screen, which spoils photos and coloured text; a flat
+picture without any of that; a window bouncing about on the empty screen, which
+would have to be drawn all the time; refusing a second window, or dropping the
+first in your bag; and asking the app for a window as square as an old screen,
+when every window has one size.
 
 ### Workspaces
 
@@ -644,7 +676,7 @@ recordings, and a few made for this.
 | The portal gun | A ray gun of the fifties, or a sputter if there is no room |
 | The rack at home | Wood as you take a gun, and its hook as you put it back |
 | The Rolodex | Cards flicking past, and one pulled out |
-| Buttons, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| Buttons, a window going on the desk computer, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
 | Sleeping | Two snores in the dark |
 | Waking up, also after shutting down | A wind-up alarm clock while it is still dark, then a yawn as the light returns |

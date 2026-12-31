@@ -3,6 +3,7 @@
 use super::{
     Sign,
     cozy::{self, CREAM, FRAME, HIGHLIGHT, INK, WHITE},
+    dots,
     gun::{Palette, gun, number},
     mesh::{Colour, Mesh, rgb},
     porch::key as draw_key,
@@ -10,7 +11,7 @@ use super::{
 };
 use defenestrate_world::{
     gun::{Grip, Gun},
-    home::{Choice, Home, Kind, Piece, Rack},
+    home::{Choice, Computer, DESKTOP, Home, Kind, Piece, Rack},
     porch::Key,
     room::{Area, Place, Quad},
     workspace::Workspace,
@@ -35,7 +36,7 @@ pub fn home(m: &mut Mesh, home: &Home, way_up: Option<Place>) {
             Kind::Bed => bed(m, piece),
             Kind::Nightstand => nightstand(m, piece),
             Kind::Dresser => dresser(m, piece),
-            Kind::Desk => desk(m, piece),
+            Kind::Desk => desk(m, piece, &home.computer()),
             Kind::Chair => chair(m, piece),
             Kind::Steps => steps(m, piece),
         }
@@ -370,10 +371,10 @@ fn dresser(m: &mut Mesh, piece: &Piece) {
 }
 
 /// With a computer that does nothing yet.
-fn desk(m: &mut Mesh, piece: &Piece) {
+fn desk(m: &mut Mesh, piece: &Piece, computer: &Computer) {
     const PLASTIC: Colour = rgb(0xe3dac4);
     let Area { from, to } = piece.floor;
-    let (back, top) = (from.x, 0.78);
+    let (back, top) = (from.x, DESKTOP);
     let at = |x: f32, y: f32, z: f32| vec3(back + x, y, from.y + z);
     for z in [0.05, 1.45] {
         m.block(at(0.02, 0.0, z - 0.03), at(0.68, 0.72, z + 0.03), WOOD);
@@ -384,38 +385,29 @@ fn desk(m: &mut Mesh, piece: &Piece) {
 
     // The box, the back of the tube, and its front.
     m.block(at(0.08, top, 0.47), at(0.56, 0.9, 0.97), rgb(0xd8cfb8));
-    m.block(at(0.02, 0.96, 0.55), at(0.26, 1.24, 0.89), rgb(0xc4baa1));
-    m.block(at(0.26, 0.9, 0.49), at(0.54, piece.height, 0.95), PLASTIC);
-    let screen = Place {
-        centre: at(0.54, 1.115, 0.72),
-        angle: FRAC_PI_2,
-        size: vec2(0.46, 0.43),
-    };
-    let layer = |i: i32| screen.raised(0.004 * i as f32);
-    m.rect(&layer(1), vec2(0.09, 0.08), vec2(0.91, 0.83), rgb(0xb9af96));
-    let glass = [
-        vec2(0.13, 0.14),
-        vec2(0.5, 0.11),
-        vec2(0.87, 0.14),
-        vec2(0.89, 0.46),
-        vec2(0.87, 0.78),
-        vec2(0.5, 0.8),
-        vec2(0.13, 0.78),
-        vec2(0.11, 0.46),
+    let front = computer.front;
+    let (low, high) = (front.point(vec2(0.0, 1.0)), front.point(vec2(1.0, 0.0)));
+    // Its right is towards -z.
+    let (left, right, foot, head) = (low.z, high.z, low.y, high.y);
+    let tube = [
+        vec3(back + 0.02, foot + 0.06, right + 0.09),
+        vec3(back + 0.26, head - 0.09, left - 0.09),
     ];
-    m.on(&layer(2), &glass, rgb(0x26332f));
-    let gleam = [
-        vec2(0.18, 0.18),
-        vec2(0.42, 0.16),
-        vec2(0.26, 0.5),
-        vec2(0.17, 0.52),
-    ];
-    m.on(&layer(3), &gleam, Colour(0xd6f0e2, 0.28));
-    m.rect(&layer(2), vec2(0.8, 0.88), vec2(0.86, 0.94), rgb(0x7bd88f));
+    m.block(tube[0], tube[1], rgb(0xc4baa1));
+    m.block(
+        vec3(back + 0.26, foot, right),
+        vec3(front.centre.x, head, left),
+        PLASTIC,
+    );
+    let screen = computer.glass;
+    let edge = 0.018 / screen.size;
+    m.rect(&screen.raised(0.004), -edge, 1.0 + edge, rgb(0xb9af96));
+    let light = front.raised(0.008);
+    m.rect(&light, vec2(0.89, 0.92), vec2(0.93, 0.965), rgb(0x7bd88f));
     let slot = Place {
         centre: at(0.56, 0.84, 0.72),
         size: vec2(0.5, 0.12),
-        ..screen
+        ..front
     };
     m.rect(
         &slot.raised(0.006),
@@ -429,6 +421,19 @@ fn desk(m: &mut Mesh, piece: &Piece) {
     m.block(at(0.62, top, 1.0), at(0.7, top + 0.03, 1.06), PLASTIC);
     m.block(at(0.12, top, 0.1), at(0.18, 1.1, 0.16), rgb(0xc4523a));
     m.block(at(0.08, 1.1, 0.04), at(0.32, 1.2, 0.22), rgb(0xd9694f));
+}
+
+/// What the computer's screen says while there is nothing on it, in the
+/// beeper's letters.
+pub fn no_window(m: &mut Mesh, glass: &Place) {
+    const TEXT: &str = "NO WINDOW";
+    const DOT: f32 = 0.0085;
+    let size = vec2((TEXT.len() * dots::ACROSS - 1) as f32, 7.0) * DOT;
+    let words = Place { size, ..*glass };
+    for (x, y) in dots::plain(TEXT) {
+        let at = vec2(x as f32, y as f32) * DOT / size;
+        m.rect(&words, at, at + DOT / size, rgb(0x7bd88f));
+    }
 }
 
 /// Facing the desk, which is to its left as you come in.

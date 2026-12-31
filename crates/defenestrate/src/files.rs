@@ -271,7 +271,7 @@ impl App {
                 let slot = self.free_slot(&new);
                 let window = &mut self.windows[index];
                 window.room = new.clone();
-                if matches!(window.spot, Spot::Wall(_)) {
+                if matches!(window.spot, Spot::Wall(_) | Spot::Desk) {
                     window.spot = Spot::Wall(slot);
                 }
             }

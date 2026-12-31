@@ -155,7 +155,7 @@ impl App {
         let item = match root.spot {
             Spot::Carried => Item::Window(root.id),
             Spot::Tablet => Item::Tablet,
-            Spot::Wall(_) | Spot::Over(_) => return false,
+            Spot::Wall(_) | Spot::Desk | Spot::Over(_) => return false,
         };
         self.hands.shown() != item && self.bag.is_none()
     }

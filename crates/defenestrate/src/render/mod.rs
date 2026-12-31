@@ -75,6 +75,47 @@ void main() {
     if (colour.a < 0.01) discard;
 }";
 
+// The computer's screen, on a quad as large as its glass. `old` runs from 0,
+// where the window's pixels are just as the app drew them, to 1.
+const SCREEN_FRAGMENT: &str = "#version 300 es
+precision highp float;
+uniform sampler2D image;
+uniform bool on;
+uniform vec2 share; // of the glass that the window takes up
+uniform float old;
+in highp vec2 uv;
+out vec4 colour;
+const float LINES = 130.0;
+// How much of a pixel is inside, from how far inside its middle is.
+float inside(vec2 by) {
+    vec2 part = clamp(by / fwidth(by) + 0.5, 0.0, 1.0);
+    return part.x * part.y;
+}
+void main() {
+    vec2 at = uv * 2.0 - 1.0;
+    vec2 off = at.yx * at.yx;
+    float glass = inside(1.0 - 0.05 * off - abs(at));
+    if (glass < 0.01) discard;
+
+    // The picture bulges.
+    vec2 on_window = at * (1.0 + 0.07 * old * off) / max(share, 0.001);
+    vec3 picture = texture(image, on_window * 0.5 + 0.5, -0.35).rgb;
+    float shown = on ? inside(1.0 - abs(on_window)) : 0.0;
+    vec3 light = mix(vec3(0.05, 0.08, 0.07), picture, shown);
+
+    // Lines finer than the pixels would shimmer, so those only dim it.
+    float line = uv.y * LINES;
+    float seen = 1.0 - smoothstep(0.25, 0.5, fwidth(line));
+    light *= 1.0 - old * (0.11 + 0.11 * seen * cos(line * 6.2832));
+    light *= 1.0 - old * 0.45 * smoothstep(0.5, 1.9, dot(at, at));
+
+    // A reflection of the room's window.
+    vec2 gleam = vec2(uv.x - 0.045, min(0.52 - uv.y, 1.02 - 2.4 * uv.x - uv.y));
+    float bright = inside(gleam) * inside(vec2(1.0, uv.y - 0.06 + 0.04 * uv.x) );
+    light = mix(light, vec3(0.84, 0.94, 0.89), old * bright * (on ? 0.1 : 0.2));
+    colour = vec4(light * glass, glass);
+}";
+
 const LABEL_FRAGMENT: &str = "#version 300 es
 precision mediump float;
 uniform sampler2D image;
@@ -104,6 +145,16 @@ pub struct Pane {
     /// Missing until the app has drawn something.
     pub texture: Option<glow::Texture>,
     pub mark: Mark,
+}
+
+/// The computer's screen.
+pub struct Screen {
+    pub glass: Place,
+    /// How large the window on it is, in metres. Nothing if there is none.
+    pub window: Vec2,
+    pub texture: Option<glow::Texture>,
+    /// How much it looks its age, from 0 to 1.
+    pub old: f32,
 }
 
 /// An app's picture that hangs on no wall, and may be partly see-through.
@@ -165,6 +216,9 @@ pub struct Contents {
     pub props: Mesh,
     /// Outlines other than the panes' own.
     pub marks: Vec<(Place, Mark)>,
+    /// The same for what is on the computer: small, and seen from up close.
+    pub rims: Vec<(Place, Mark)>,
+    pub screen: Option<Screen>,
     /// On the screen, in pixels from its top left.
     pub captions: Vec<Sign>,
     pub pointer: Option<Vec2>,
@@ -210,6 +264,7 @@ pub struct Scene {
     colour: glow::Program,
     window: glow::Program,
     label: glow::Program,
+    screen: glow::Program,
     writer: Writer,
     labels: HashMap<Text, Label>,
     painter: Painter,
@@ -357,6 +412,7 @@ impl Scene {
                 colour: program(gl, COLOUR_VERTEX, COLOUR_FRAGMENT).context("colour shader")?,
                 window: program(gl, WINDOW_VERTEX, WINDOW_FRAGMENT).context("window shader")?,
                 label: program(gl, WINDOW_VERTEX, LABEL_FRAGMENT).context("label shader")?,
+                screen: program(gl, WINDOW_VERTEX, SCREEN_FRAGMENT).context("screen shader")?,
                 writer: Writer::new(),
                 labels: HashMap::new(),
                 painter: Painter::new(),
@@ -436,10 +492,17 @@ impl Scene {
 
             let mut marks = Mesh::default();
             for pane in panes {
-                outline(&mut marks, &pane.place, pane.mark);
+                outline(&mut marks, &pane.place, pane.mark, HUNG);
             }
             for (place, mark) in &contents.marks {
-                outline(&mut marks, place, *mark);
+                outline(&mut marks, place, *mark, HUNG);
+            }
+            for (place, mark) in &contents.rims {
+                let edge = match mark {
+                    Mark::Focused => SAT_AT,
+                    _ => ON_DESK,
+                };
+                outline(&mut marks, place, *mark, edge);
             }
             self.set_view(gl, &view, false);
             self.moving.upload(gl, &marks, glow::STREAM_DRAW);
@@ -449,6 +512,9 @@ impl Scene {
                 .iter()
                 .map(|pane| (pane.place.raised(HANG).quad(), pane.texture));
             self.draw_windows(gl, &view, hung);
+            if let Some(screen) = &contents.screen {
+                self.draw_screen(gl, &view, screen);
+            }
             self.draw_labels(gl, &view, &contents.signs);
             let faces = contents.faces.iter().map(|(quad, face)| {
                 let label = self.faces.get(face);
@@ -644,6 +710,35 @@ impl Scene {
         }
     }
 
+    unsafe fn draw_screen(&self, gl: &glow::Context, view: &Mat4, screen: &Screen) {
+        let quad = screen.glass.quad();
+        let share = screen.window / screen.glass.size;
+        unsafe {
+            gl.use_program(Some(self.screen));
+            gl.bind_vertex_array(Some(self.empty));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, screen.texture);
+            let uniform = |name| gl.get_uniform_location(self.screen, name);
+            gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view.to_cols_array());
+            gl.uniform_1_i32(uniform("image").as_ref(), 0);
+            gl.uniform_1_i32(uniform("on").as_ref(), screen.texture.is_some() as i32);
+            gl.uniform_1_f32(uniform("old").as_ref(), screen.old);
+            gl.uniform_2_f32(uniform("share").as_ref(), share.x, share.y);
+            let set = |name, v: Vec3| gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
+            set("corner", quad.centre - (quad.across + quad.down) / 2.0);
+            set("across", quad.across);
+            set("down", quad.down);
+            gl.blend_func_separate(glow::ONE, glow::ONE_MINUS_SRC_ALPHA, glow::ZERO, glow::ONE);
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            gl.blend_func_separate(
+                glow::SRC_ALPHA,
+                glow::ONE_MINUS_SRC_ALPHA,
+                glow::ZERO,
+                glow::ONE,
+            );
+        }
+    }
+
     /// Copy the finished picture to the framebuffer now bound for drawing.
     pub fn present(&self, gl: &glow::Context) {
         if let Some(target) = &self.target {
@@ -745,28 +840,59 @@ pub fn backing(m: &mut Mesh, quad: &Quad, edge: f32) {
     m.polygon(&corners, normal, cozy::FRAME);
 }
 
-fn outline(m: &mut Mesh, place: &Place, mark: Mark) {
+/// How an outline is drawn, in metres.
+#[derive(Clone, Copy)]
+struct Edge {
+    /// How far outside of its place it starts, and before it.
+    out: f32,
+    off: f32,
+    width: f32,
+    dash: f32,
+}
+
+const HUNG: Edge = Edge {
+    out: FRAME,
+    off: HANG + 0.035,
+    width: 0.035,
+    dash: 0.12,
+};
+/// On the computer, as you see it from across the room.
+const ON_DESK: Edge = Edge {
+    out: 0.0,
+    off: 0.004,
+    width: 0.014,
+    dash: 0.045,
+};
+/// The same when you sit at it.
+const SAT_AT: Edge = Edge {
+    out: 0.0,
+    off: 0.001,
+    width: 0.002,
+    dash: 0.0,
+};
+
+fn outline(m: &mut Mesh, place: &Place, mark: Mark, edge: Edge) {
     let dash = match mark {
         Mark::None => return,
-        Mark::Aimed => 0.12,
+        Mark::Aimed => edge.dash,
         Mark::Focused => f32::INFINITY,
     };
-    const WIDTH: f32 = 0.035;
-    let place = place.raised(HANG + 0.035);
-    let outer = place.size / 2.0 + FRAME + WIDTH / 2.0;
+    let width = edge.width;
+    let place = place.raised(edge.off);
+    let outer = place.size / 2.0 + edge.out + width / 2.0;
     // Two edges along the top and bottom, two up the sides.
     for (along, edge, length, offset) in [
         (place.right(), Vec3::Y, outer.x, outer.y),
         (Vec3::Y, place.right(), outer.y, outer.x),
     ] {
-        let length = length + WIDTH / 2.0;
+        let length = length + width / 2.0;
         for side in [-1.0, 1.0] {
             let mut from = -length;
             while from < length {
                 let to = (from + dash).min(length);
                 let middle = place.centre + edge * offset * side;
                 let (a, b) = (middle + along * from, middle + along * to);
-                let half = edge * WIDTH / 2.0;
+                let half = edge * width / 2.0;
                 m.polygon(
                     &[a - half, b - half, b + half, a + half],
                     place.normal(),

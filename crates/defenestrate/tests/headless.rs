@@ -3125,3 +3125,227 @@ fn headless_runs_need_a_log_to_say_what_they_sound_like() {
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("--headless"), "{error}");
 }
+
+/// From the entrance of the home room, at the computer on the desk with a new
+/// window in your hands.
+const AT_THE_DESK: &str = "wait 200; look -640 45; key t; windows 1; wait 900";
+
+/// The part of the picture right in front of you.
+fn ahead(picture: &Picture, matches: impl Fn(u8, u8, u8) -> bool) -> f32 {
+    picture.part((0.47, 0.46), (0.53, 0.54), matches)
+}
+
+/// Red or blue as seen on an old screen, which is darker.
+fn is_reddish(r: u8, g: u8, b: u8) -> bool {
+    r > 120 && g < 60 && b < 60
+}
+
+fn is_bluish(r: u8, g: u8, b: u8) -> bool {
+    b > 120 && r < 60 && g < 60
+}
+
+/// Seated at the computer, a window is as sharp as on a wall. Getting up leaves
+/// you where you were, and the window on the screen.
+#[test]
+fn the_computer_is_pixel_for_pixel() {
+    let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    each(
+        &[
+            (DISPLAY, WINDOW_SIZE),
+            ("750x480@1.5", (492, 312)),
+            ("1485x945@1.5", (738, 468)),
+        ],
+        |(display, seen)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let steps = format!(
+                "{AT_THE_DESK}; key e; wait 900; screenshot {}; click; wait 900; screenshot {};
+                 key right-ctrl; wait 1800; screenshot {}",
+                shot("before.png").display(),
+                shot("seated.png").display(),
+                shot("back.png").display(),
+            );
+            let extra = ["--no-terminal", "--display", display, "--terminal", red];
+            if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+                return;
+            }
+            let before = Picture::open(&shot("before.png"));
+            assert!(ahead(&before, is_reddish) > 0.5, "{display}");
+            assert_eq!(before.held(is_red), 0.0, "not in your hands any more");
+            let seated = Picture::open(&shot("seated.png"));
+            assert_eq!(seated.red_extent(), *seen, "{display}");
+            assert!(same(&shot("before.png"), &shot("back.png")), "{display}");
+        },
+    );
+}
+
+/// Seated, menus and dialogs are as large and as sharp as the window, and take
+/// clicks.
+#[test]
+fn menus_and_dialogs_open_on_the_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 900; click; wait 900; click; menus 1; screenshot {};
+         look 100 60; click; menus 0; look -60 -60;
+         type d; windows 2; wait 500; screenshot {}; type a;
+         look 220 0; click; wait 300; type b; wait 200; screenshot {}",
+        shot("menu.png").display(),
+        shot("dialog.png").display(),
+        shot("beside.png").display(),
+    );
+    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+        return;
+    };
+    let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
+    assert!(
+        (29_800.0..=30_000.0).contains(&menu),
+        "{menu} pixels of menu"
+    );
+    for name in ["dialog.png", "beside.png"] {
+        let dialog = Picture::open(&shot(name)).red() * SCREEN;
+        assert!((59_500.0..=60_001.0).contains(&dialog), "{dialog} pixels");
+    }
+    assert!(log.iter().any(|l| l == "click on Some(Menu)"), "{log:?}");
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(
+        keys,
+        [
+            "key 32 on Some(Window)",
+            "key 30 on Some(Dialog)",
+            "key 48 on Some(Window)",
+        ]
+    );
+}
+
+/// Thrown out, a window that has a question stays on the computer, with that in
+/// front. Without one it leaves the screen empty, also if you sit there.
+#[test]
+fn a_window_leaves_the_computer_if_it_will() {
+    each(&[true, false], |stubborn| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("shot.png");
+        let then = if *stubborn {
+            "windows 2; wait 2000"
+        } else {
+            "windows 0; wait 2500"
+        };
+        let steps = format!(
+            "{AT_THE_DESK}; key e; wait 900; key q; {then}; screenshot {}",
+            shot.display()
+        );
+        if with_little_app_on_tablet(tmp.path(), *stubborn, &steps).is_none() {
+            return;
+        }
+        let picture = Picture::open(&shot);
+        assert_eq!(picture.share(is_red) > 0.0, *stubborn);
+        assert_eq!(picture.share(is_bluish) > 0.0, *stubborn);
+        assert_eq!(picture.held(is_blue), 0.0);
+    });
+}
+
+/// Locked while you sit there, you come back still seated.
+#[test]
+fn locks_while_you_sit_at_the_computer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 900; click; wait 900; screenshot {}; {LOCK}; wait 500;
+         {UNLOCK}; wait 1500; screenshot {}; type b; wait 200",
+        shot("before.png").display(),
+        shot("back.png").display(),
+    );
+    let Some(log) = with_little_app_on_tablet(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert!(same(&shot("before.png"), &shot("back.png")));
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(keys.last().unwrap(), &"key 48 on Some(Window)");
+}
+
+/// A second window swaps places with the first. It may still be a card, whose
+/// app then comes up on the screen. E takes a window off again.
+#[test]
+fn windows_swap_places_on_the_computer() {
+    let desk = Desk::new();
+    desk.install_little_app("2");
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 900; {ROLODEX}; key enter; wait 1200; key e; wait 700;
+         screenshot {}; windows 2; wait 1500; screenshot {}; key e; wait 700; screenshot {};
+         key e; wait 700; key e; wait 700; screenshot {}",
+        shot("card.png"),
+        shot("little.png"),
+        shot("swapped.png"),
+        shot("both.png"),
+    );
+    let home = desk.path("room");
+    let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let ran = run_with(
+        Some(&home),
+        Some(&home),
+        &[
+            ("XDG_DATA_HOME", desk.path("share")),
+            ("XDG_DATA_DIRS", home.clone()),
+        ],
+        &["--no-terminal", "--terminal", red],
+        &steps,
+    );
+    if !ran {
+        return;
+    }
+    let card = desk.picture("card.png");
+    assert!(card.held(is_red) > 0.05, "the first is in your hands");
+    assert_eq!(ahead(&card, is_reddish) + ahead(&card, is_bluish), 0.0);
+    let little = desk.picture("little.png");
+    assert!(little.held(is_red) > 0.05 && ahead(&little, is_bluish) > 0.5);
+    let swapped = desk.picture("swapped.png");
+    assert!(swapped.held(is_blue) > 0.05 && ahead(&swapped, is_reddish) > 0.5);
+    let both = desk.picture("both.png");
+    assert!(both.held(is_blue) > 0.05 || both.held(is_red) > 0.05);
+}
+
+/// The window on the computer stays there while you are elsewhere. A message
+/// from its app takes you behind the chair, or brings you the window.
+#[test]
+fn a_message_leads_to_the_computer() {
+    let (go, fetch) = ("key enter; key enter", "key enter; key down; key enter");
+    each(&[(go, true), (fetch, false)], |(choose, goes)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("a");
+        fs::create_dir(&other).unwrap();
+        let app = std::thread::spawn({
+            let tmp = tmp.path().to_owned();
+            move || {
+                let app = Notifier::new(&tmp)?;
+                let hints = [("desktop-entry", "foot".into())];
+                app.notify(0, ("Done", ""), &[], &hints, -1);
+                Some(())
+            }
+        });
+        let shot = |name: &str| tmp.path().join(name);
+        let then = if *goes { "click; wait 900" } else { "wait 100" };
+        let steps = format!(
+            "{AT_THE_DESK}; key e; wait 700; messages 1; look 502 -28; click; room {}; windows 0;
+             key r; wait 700; {choose}; wait 100; room {}; windows 1; wait 1200; screenshot {};
+             {then}; screenshot {}",
+            other.display(),
+            if *goes { tmp.path() } else { &other }.display(),
+            shot("there.png").display(),
+            shot("then.png").display(),
+        );
+        let terminal = notifier::terminal(tmp.path());
+        let extra = ["--bus", "own", "--no-terminal", "--terminal", &terminal];
+        if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+            return;
+        }
+        app.join().unwrap().expect("the program ended too early");
+        let there = Picture::open(&shot("there.png"));
+        assert_eq!(ahead(&there, is_reddish) > 0.5, *goes);
+        assert_eq!(there.held(is_red) > 0.2, !goes);
+        if *goes {
+            let (w, h) = Picture::open(&shot("then.png")).red_extent();
+            assert_eq!((w, h), WINDOW_SIZE, "a click sits you down");
+        }
+    });
+}

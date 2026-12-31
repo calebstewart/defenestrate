@@ -477,6 +477,13 @@ impl App {
         }
     }
 
+    pub fn card_on_desk(&self) -> Option<Id> {
+        let mut waiting = self.waiting();
+        waiting
+            .find(|card| card.spot == Spot::Desk)
+            .map(|card| card.id)
+    }
+
     /// Whether a card waits in this spot.
     pub fn is_promised(&self, room: &RoomId, spot: Spot) -> bool {
         self.waiting()
@@ -499,15 +506,17 @@ impl App {
     /// Where a card hangs, if it does so in this room.
     fn card_place(&self, card: &Card) -> Option<Place> {
         let (spot, room) = self.whereabouts(card);
-        let Spot::Wall(slot) = spot else {
+        if room != self.room.id {
             return None;
+        }
+        let spot = match spot {
+            Spot::Wall(slot) => self.slot(slot),
+            Spot::Desk => self.computer()?.spot,
+            _ => return None,
         };
-        (room == self.room.id).then(|| {
-            let spot = self.slot(slot);
-            Place {
-                size: self.hung_size(spot.size, self.card_size(card)),
-                ..spot
-            }
+        Some(Place {
+            size: self.hung_size(spot.size, self.card_size(card)),
+            ..spot
         })
     }
 
@@ -515,6 +524,9 @@ impl App {
     /// wide its frame is.
     fn card_rest(&self, card: &Card) -> Option<(Quad, f32)> {
         if let Some(place) = self.card_place(card) {
+            if self.whereabouts(card).0 == Spot::Desk {
+                return Some((place.raised(0.002).quad(), 0.0));
+            }
             return Some((place.raised(HANG + 0.002).quad(), FRAME));
         }
         let carried = self.whereabouts(card).0 == Spot::Carried;
@@ -545,7 +557,7 @@ impl App {
 
     /// Hang up a card you carry, or cut short the way of one whose window you
     /// hang up. True if there is no window yet.
-    pub fn put_down_card(&mut self, id: Id, slot: usize) -> bool {
+    pub fn put_down_card(&mut self, id: Id, spot: Spot) -> bool {
         let Some(card) = self.launcher.cards.iter_mut().find(|card| card.id == id) else {
             return false;
         };
@@ -553,7 +565,7 @@ impl App {
         if card.has_window {
             return false;
         }
-        card.spot = Spot::Wall(slot);
+        card.spot = spot;
         self.lose_window(id);
         true
     }
@@ -640,7 +652,7 @@ impl App {
             let slot = self.free_slot(new);
             for card in self.waiting_mut().filter(|card| card.id == id) {
                 card.room = new.clone();
-                if matches!(card.spot, Spot::Wall(_)) {
+                if matches!(card.spot, Spot::Wall(_) | Spot::Desk) {
                     card.spot = Spot::Wall(slot);
                 }
             }
@@ -706,7 +718,7 @@ impl App {
             another && alone
         });
         let free = match window.spot {
-            Spot::Wall(_) | Spot::Carried => true,
+            Spot::Wall(_) | Spot::Desk | Spot::Carried => true,
             Spot::Tablet => self.is_guess(window.id),
             _ => false,
         };
@@ -843,6 +855,8 @@ impl App {
                 continue;
             }
             match self.card_place(card) {
+                // The computer has a frame of its own.
+                Some(_) if edge == 0.0 => {}
                 Some(place) => contents.panes.push(Pane {
                     place,
                     texture: None,

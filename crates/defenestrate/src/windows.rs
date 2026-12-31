@@ -2,7 +2,7 @@
 //! them up, hanging them elsewhere and throwing them out.
 
 use crate::{
-    app::{App, Id, Subject},
+    app::{Aimed, App, Id, Subject},
     launcher::Cargo,
     render::{HANG, Leaf, surface},
     sound::Noise,
@@ -12,6 +12,7 @@ use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
     hands::Item,
+    home::DESKTOP,
     monitor::{metres_per_pixel, shrunk},
     room::{HEIGHT, Place},
     workspace::RoomId,
@@ -39,6 +40,8 @@ const PATIENCE: Duration = Duration::from_millis(1500);
 /// clear its frame.
 const MENU: f32 = 0.08;
 const MENU_STEP: f32 = 0.01;
+/// How far a dialog stands out from the desk's screen, which you sit close to.
+const OFF_SCREEN: f32 = 0.03;
 
 /// Where a window is in its room.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +55,8 @@ pub enum Spot {
     Carried,
     /// On the tablet.
     Tablet,
+    /// On the screen of the computer at home.
+    Desk,
 }
 
 pub struct AppWindow {
@@ -288,7 +293,11 @@ impl App {
                 _ => break,
             }
         }
-        place = place.raised(depth as f32 * IN_FRONT);
+        let step = match root.spot {
+            Spot::Desk => OFF_SCREEN,
+            _ => IN_FRONT,
+        };
+        place = place.raised(depth as f32 * step);
         place.size = window.pixels() * self.metres_per_pixel(window);
         place
     }
@@ -298,7 +307,12 @@ impl App {
         match root.spot {
             Spot::Wall(slot) => self.slot(slot),
             Spot::Tablet => tablet::SCREEN,
-            _ => self.slot(0),
+            Spot::Desk => match self.computer() {
+                Some(computer) => computer.spot,
+                // It is at home, and you are not.
+                None => self.slot(0),
+            },
+            Spot::Carried | Spot::Over(_) => self.slot(0),
         }
     }
 
@@ -317,15 +331,19 @@ impl App {
         of(root).min(of(window))
     }
 
-    /// How many real pixels a window covers once you have snapped to it. On the
-    /// tablet you never face a dialog itself, but always the screen.
-    pub fn seen_pixels(&self, window: &AppWindow) -> Vec2 {
+    /// What you look at while you type in a window. On the tablet and at the desk
+    /// that is never a dialog itself, but always the screen.
+    pub fn faced<'a>(&'a self, window: &'a AppWindow) -> &'a AppWindow {
         let root = self.root(window);
-        let faced = if root.spot == Spot::Tablet {
-            root
-        } else {
-            window
-        };
+        match root.spot {
+            Spot::Tablet | Spot::Desk => root,
+            _ => window,
+        }
+    }
+
+    /// How many real pixels a window covers once you have snapped to it.
+    pub fn seen_pixels(&self, window: &AppWindow) -> Vec2 {
+        let faced = self.faced(window);
         let smaller = self.metres_per_pixel(window) / self.metres_per_pixel(faced);
         let shrunk = shrunk(faced.pixels() * self.scale, self.view_size());
         window.pixels() * self.scale * smaller * shrunk
@@ -335,15 +353,19 @@ impl App {
     pub fn face(&self, window: &AppWindow) -> Place {
         let place = self.place(window);
         let root = self.root(window);
-        if root.spot == Spot::Tablet && root.id != window.id {
-            // You cannot step back from the tablet to see a dialog sharply, so
+        if self.faced(window).id != window.id {
+            // You cannot step back from a screen to see a dialog sharply, so
             // that is smaller by as much as it is nearer.
             let screen = self.face(root);
             let eye = self.facing_place(screen, root.pixels()).at;
+            let by = (place.centre - self.spot_of(root).centre).dot(place.normal());
             let size = place.size;
-            return Place { size, ..screen }.nearer(eye, place.centre.z);
+            return Place { size, ..screen }.nearer(eye, by);
         }
-        place.raised(HANG)
+        match root.spot {
+            Spot::Desk => place,
+            _ => place.raised(HANG),
+        }
     }
 
     /// The display is another: ask every window for its new size. Dialogs
@@ -556,7 +578,7 @@ impl App {
         let (carried, title) = (window.spot == Spot::Carried, window.title());
         // By now the app may have taken its picture down, and its size with it.
         let from = match window.spot {
-            Spot::Wall(_) => Some(
+            Spot::Wall(_) | Spot::Desk => Some(
                 Place {
                     size: self.hung_size(self.spot_of(window).size, window.size),
                     ..self.face(window)
@@ -652,10 +674,13 @@ impl App {
         (slot, self.slot(slot))
     }
 
-    /// Hang up what you hold.
+    /// Hang up what you hold, or put it on the computer if you aim at that.
     pub fn put_down(&mut self) {
         if let Some(id) = self.in_hand() {
-            self.hang_up(id);
+            match self.aimed() {
+                Some(Aimed::Computer) => self.put_on_computer(id),
+                _ => self.hang_up(id),
+            }
         }
     }
 
@@ -663,7 +688,7 @@ impl App {
     pub fn hang_up(&mut self, id: Id) {
         self.stale = true;
         let (slot, place) = self.hanging_spot();
-        if self.put_down_card(id, slot) {
+        if self.put_down_card(id, Spot::Wall(slot)) {
             self.hear(Noise::Hang, place.centre);
             return;
         }
@@ -846,7 +871,12 @@ impl App {
             (view.h, view.h)
         } else {
             let pixel = self.metres_per_pixel(window);
-            (((HEIGHT - middle) / pixel) as i32, (middle / pixel) as i32)
+            let floor = match self.root(window).spot {
+                Spot::Desk => DESKTOP,
+                _ => 0.0,
+            };
+            let below = (middle - floor) / pixel;
+            (((HEIGHT - middle) / pixel) as i32, below as i32)
         };
         let up = above.min(view.h / 2);
         let down = below.min(view.h / 2);

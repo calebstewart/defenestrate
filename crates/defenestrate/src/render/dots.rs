@@ -175,6 +175,18 @@ fn accented(c: char) -> Option<Glyph> {
     Some(letter)
 }
 
+/// The same for a line of plain letters, which need no font.
+pub fn plain(text: &str) -> impl Iterator<Item = (usize, usize)> {
+    let letters = text.chars().enumerate();
+    letters.flat_map(|(i, c)| {
+        let rows = glyph(c).unwrap_or_default().into_iter().enumerate();
+        rows.flat_map(move |(y, row)| {
+            let set = (0..5).filter(move |x| row >> x & 1 == 1);
+            set.map(move |x| (i * ACROSS + x, y))
+        })
+    })
+}
+
 /// The dots of a line of text, as where they are across and down.
 pub fn line(writer: &mut Writer, text: &str) -> Vec<(usize, usize)> {
     let mut dots = Vec::new();

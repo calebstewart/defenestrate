@@ -281,11 +281,15 @@ layer of the crate directly. PipeWire speaks it too, with its PulseAudio server.
   waits for the server, for three seconds at most, and sends back what it says over a
   channel. Notes older than a second are dropped, so the volume does not jump once a slow
   server is back. A connection that broke is tried once more at once, and after that at
-  every press.
+  every press, and every second while you hold the Walkman up. A press that is tried again
+  goes for the same level, so that it counts once.
 - **It shows what the server says.** We subscribe to outputs and to the server itself, which
   has the name of the default one, and look again at every change.
 - **It starts at the first key or lift,** not before.
-- The left and right keep their balance, also through 0%, as we remember it from before.
+- The left and right keep their balance, also through 0%, as we remember that for each
+  output.
+- Without a cookie file we send 256 zeros. PipeWire wants no particular ones, but refuses
+  any other length.
 
 `App::input` takes the volume keys out before anything else sees a key, and repeats them
 with a timer, since neither backend repeats keys.

@@ -38,6 +38,8 @@ const LIFT: f32 = 0.25;
 /// How long a key is held before it repeats, and how often it does then.
 const DELAY: Duration = Duration::from_millis(300);
 const REPEAT: Duration = Duration::from_millis(80);
+/// How often it looks whether there is a sound server again.
+const SEEK: Duration = Duration::from_secs(1);
 
 /// What the keyboard's own keys for it do.
 pub fn volume_key(code: u32) -> Option<Press> {
@@ -55,7 +57,9 @@ pub struct Walkman {
     output: Option<Output>,
     timers: LoopHandle<'static, App>,
     /// The key that is held, and what will repeat it.
-    turning: Option<(Press, RegistrationToken)>,
+    turning: Option<(u32, RegistrationToken)>,
+    /// It is looking for a sound server while you hold it up.
+    seeking: bool,
     peek: Peek,
     /// How far up it is on your belt, and how far lifted, from 0 to 1.
     level: f32,
@@ -86,6 +90,7 @@ impl Walkman {
             output: None,
             timers: events,
             turning: None,
+            seeking: false,
             peek: Peek::default(),
             level: HIDDEN,
             up: 0.0,
@@ -128,6 +133,25 @@ impl App {
         if self.walkman.seen() {
             self.stale = true;
         }
+        self.seek_volume();
+    }
+
+    /// While you hold it up with nothing to turn, it goes on looking.
+    fn seek_volume(&mut self) {
+        let wanted = |app: &App| app.holds_walkman() && app.walkman.output.is_none();
+        if self.walkman.seeking || !wanted(self) {
+            return;
+        }
+        let timer = Timer::from_duration(SEEK);
+        let set = self.walkman.timers.insert_source(timer, move |_, _, app| {
+            app.walkman.seeking = wanted(app);
+            if !app.walkman.seeking {
+                return TimeoutAction::Drop;
+            }
+            app.ask_volume(Order::LookAgain);
+            TimeoutAction::ToDuration(SEEK)
+        });
+        self.walkman.seeking = set.is_ok();
     }
 
     /// As if another program did this, for tests.
@@ -138,33 +162,45 @@ impl App {
     }
 
     /// One of the keyboard's own keys for it.
-    pub fn volume_key(&mut self, press: Press, pressed: bool) {
+    pub fn volume_key(&mut self, code: u32, press: Press, pressed: bool) {
+        if pressed {
+            // Asleep you stay so, but it can still wake you before that.
+            self.stirred();
+        }
+        self.hold_key(code, press, pressed);
+    }
+
+    /// A key that turns it for as long as it is held.
+    fn hold_key(&mut self, code: u32, press: Press, pressed: bool) {
         if !pressed {
             // Another one may be held by now.
             if self
                 .walkman
                 .turning
                 .as_ref()
-                .is_some_and(|(p, _)| *p == press)
+                .is_some_and(|(c, _)| *c == code)
             {
                 self.stop_turning();
             }
             return;
         }
         self.stop_turning();
-        // Asleep you stay so, but it can still wake you before that.
-        self.stirred();
         self.turn(press);
         if press == Press::Mute {
             return;
         }
         let timer = Timer::from_duration(DELAY);
         let set = self.walkman.timers.insert_source(timer, move |_, _, app| {
+            // The arrows are only for this while you hold it up.
+            if volume_key(code).is_none() && !app.holds_walkman() {
+                app.walkman.turning = None;
+                return TimeoutAction::Drop;
+            }
             app.turn(press);
             TimeoutAction::ToDuration(REPEAT)
         });
         match set {
-            Ok(token) => self.walkman.turning = Some((press, token)),
+            Ok(token) => self.walkman.turning = Some((code, token)),
             Err(error) => tracing::warn!("the volume keys do not repeat: {error}"),
         }
     }
@@ -196,12 +232,12 @@ impl App {
         self.stale = true;
     }
 
-    pub fn walkman_key(&mut self, code: u32) {
+    pub fn walkman_key(&mut self, code: u32, pressed: bool) {
         match code {
-            KEY_ESC | KEY_V | KEY_TAB => self.release(),
-            KEY_UP => self.turn(Press::Louder),
-            KEY_DOWN => self.turn(Press::Quieter),
-            KEY_M => self.turn(Press::Mute),
+            KEY_UP => self.hold_key(code, Press::Louder, pressed),
+            KEY_DOWN => self.hold_key(code, Press::Quieter, pressed),
+            KEY_ESC | KEY_V | KEY_TAB if pressed => self.release(),
+            KEY_M if pressed => self.turn(Press::Mute),
             _ => {}
         }
     }

@@ -24,6 +24,8 @@ struct State {
     clients: Vec<UnixStream>,
     /// How often something was set.
     sets: usize,
+    /// Break the connection right after the next change is confirmed.
+    breaks: bool,
 }
 
 struct Fake {
@@ -58,6 +60,7 @@ impl Fake {
             default: Some(c"built-in"),
             clients: Vec::new(),
             sets: 0,
+            breaks: false,
         };
         let fake = Fake {
             dir: tempfile::tempdir().unwrap(),
@@ -120,7 +123,9 @@ fn serve(client: UnixStream, state: &Mutex<State>) {
             all.position(|sink| Some(&sink.name) == name.as_ref())
         };
         match command {
-            Command::Auth(_) => {
+            Command::Auth(auth) => {
+                // As real ones insist.
+                assert_eq!(auth.cookie.len(), 256);
                 let reply = AuthReply {
                     version: MAX_VERSION,
                     ..Default::default()
@@ -163,6 +168,13 @@ fn serve(client: UnixStream, state: &Mutex<State>) {
             other => panic!("nobody should ask for {other:?}"),
         }
         .unwrap();
+        if state.breaks && state.sets > 0 {
+            state.breaks = false;
+            for client in state.clients.drain(..) {
+                let _ = client.shutdown(std::net::Shutdown::Both);
+            }
+            return;
+        }
     }
 }
 
@@ -315,6 +327,85 @@ fn a_restarted_server_is_found_again() {
     fake.open();
     listener.send(LOUDER);
     listener.is("Speakers", 55, false);
+}
+
+/// What one press did is not done again, only because the answer got lost.
+#[test]
+fn a_press_counts_once() {
+    let fake = Fake::new();
+    let mut listener = Listener::new(fake.socket());
+    listener.send(Order::Look);
+    listener.is("Speakers", 50, false);
+    for (order, percent, muted) in [(MUTE, 50, true), (LOUDER, 55, false)] {
+        fake.state.lock().unwrap().breaks = true;
+        fake.state.lock().unwrap().sets = 0;
+        listener.heard.clear();
+        listener.send(order);
+        listener.is("Speakers", percent, muted);
+        thread::sleep(Duration::from_millis(100));
+        let state = fake.state.lock().unwrap();
+        assert!(!state.breaks, "it broke");
+        assert_eq!(state.sinks[0].muted, muted);
+    }
+    assert_eq!(fake.loudness(0)[0], (NORM * 55 + 50) / 100);
+}
+
+/// What another program did just before you pressed something is not undone, nor
+/// is the wrong output turned.
+#[test]
+fn a_press_goes_by_the_latest() {
+    let fake = Fake::new();
+    let stream = UnixStream::connect(fake.socket()).unwrap();
+    let mut server = Server::connect(stream, Balances::new()).unwrap();
+    assert_eq!(server.output().unwrap().level.percent, 50);
+    fake.change(SubscriptionEventFacility::Sink, |state| {
+        state.sinks[0].cvolume = channels(&[NORM / 5; 2]);
+    });
+    server.hear().unwrap();
+    let Goal(name, level) = server.goal(Press::Louder).unwrap();
+    assert_eq!((name.as_c_str(), level.percent), (c"built-in", 25));
+    fake.change(SubscriptionEventFacility::Server, |state| {
+        state.default = Some(c"usb");
+    });
+    server.hear().unwrap();
+    // One that was meant for the other does nothing.
+    server.reach(&Goal(name, level)).unwrap();
+    assert_eq!(fake.state.lock().unwrap().sets, 0);
+    assert_eq!(server.goal(Press::Louder).unwrap().0.as_c_str(), c"usb");
+}
+
+#[test]
+fn the_balance_outlasts_silence_and_other_outputs() {
+    let fake = Fake::new();
+    let mut listener = Listener::new(fake.socket());
+    listener.send(Order::Look);
+    listener.is("Speakers", 50, false);
+    for _ in 0..10 {
+        listener.send(QUIETER);
+    }
+    listener.is("Speakers", 0, false);
+    let plug = |name| {
+        fake.change(SubscriptionEventFacility::Server, |state| {
+            state.default = Some(name);
+        });
+    };
+    plug(c"usb");
+    listener.is("Headphones", 20, false);
+    // The server starts anew, too.
+    for client in fake.state.lock().unwrap().clients.drain(..) {
+        client.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+    listener.expect(&News::Gone {
+        why: NO_SERVER,
+        asked: false,
+    });
+    plug(c"built-in");
+    listener.send(Order::LookAgain);
+    listener.is("Speakers", 0, false);
+    listener.send(LOUDER);
+    listener.is("Speakers", 5, false);
+    let loudness = fake.loudness(0);
+    assert!(loudness[0].abs_diff(loudness[1] * 2) <= 2, "{loudness:?}");
 }
 
 #[test]

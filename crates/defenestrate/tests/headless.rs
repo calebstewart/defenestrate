@@ -2911,7 +2911,8 @@ fn the_walkman_turns_and_mutes() {
     let steps = format!(
         "{LIFT_IT}; volume-is 40; {WHEEL_UP}; volume-is 45; {THEN_DOWN}; volume-is 40;
          {THEN_MUTE}; volume-is 40 muted; key m; volume-is 40; scroll -2; volume-is 50; scroll 1;
-         volume-is 45; key up; key up; key down; volume-is 50; output Headphones 95; wait 100;
+         volume-is 45; key up; key up; key down; volume-is 50; key down 1300; volume-is 0;
+         output none; wait 100; output Headphones 95; wait 100;
          screenshot {}; volume 130; volume-is 130; key volume-up; volume-is 130; key volume-down;
          volume-is 125; key w 300; {LIFT_IT}; screenshot {}; key r; wait 700; key esc; wait 700;
          {LIFT_IT}; look -390 0; click; wait 700; screenshot {}",

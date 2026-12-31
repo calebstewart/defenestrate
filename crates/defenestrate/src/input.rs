@@ -136,7 +136,7 @@ impl App {
             // These are nobody else's, wherever you are and whatever has the keyboard.
             Event::Key { code, pressed } if let Some(press) = volume_key(code) => {
                 self.held.tapping = false;
-                self.volume_key(press, pressed);
+                self.volume_key(code, press, pressed);
             }
             Event::Key { code, pressed } => self.key(code, pressed),
             Event::Motion { x, y } => self.motion(x, y),
@@ -260,9 +260,7 @@ impl App {
                 self.beeper_key(code);
             }
         } else if self.focus.on() == Some(&Subject::Walkman) {
-            if pressed {
-                self.walkman_key(code);
-            }
+            self.walkman_key(code, pressed);
         } else if self.focus.on() == Some(&Subject::Floor) {
             if pressed {
                 self.floor_key(code);

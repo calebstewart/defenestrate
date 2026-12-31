@@ -21,6 +21,7 @@ use smithay::reexports::calloop::{
     generic::Generic,
 };
 use std::{
+    collections::HashMap,
     ffi::CString,
     io::{BufReader, Read},
     os::unix::net::UnixStream,
@@ -63,7 +64,15 @@ const NO_OUTPUT: &str = "Nothing here makes sound";
 pub enum Order {
     /// Only say how loud it is.
     Look,
+    /// The same, but if there still is nothing to turn up you need not hear it again.
+    LookAgain,
     Press(Press),
+}
+
+impl Order {
+    fn asked(self) -> bool {
+        !matches!(self, Order::LookAgain)
+    }
 }
 
 /// Who to ask.
@@ -90,7 +99,7 @@ impl Volume {
                 if let (Some(output), Order::Press(press)) = (&mut *output, order) {
                     output.level = output.level.after(press);
                 }
-                Some(self.pretended(true))
+                Some(self.pretended(order.asked()))
             }
             Volume::Server { news, queue } => {
                 if queue.is_none() {
@@ -156,6 +165,7 @@ fn listen(
         events: events.handle(),
         stop: events.get_signal(),
         line: None,
+        balances: HashMap::new(),
         said: None,
         warned: false,
     };
@@ -177,6 +187,8 @@ struct Asker {
     events: LoopHandle<'static, Asker>,
     stop: LoopSignal,
     line: Option<(Server, RegistrationToken)>,
+    /// What the last connection knew of these.
+    balances: Balances,
     /// What we told last.
     said: Option<News>,
     warned: bool,
@@ -188,22 +200,32 @@ impl Asker {
             return;
         }
         let known = self.line.is_some();
-        let mut result = self.obey(order);
+        let mut goal = None;
+        let mut result = self.obey(order, &mut goal);
         if known && result.is_err() && since.elapsed() <= LATE {
             // It may only have been restarted.
             self.hang_up();
-            result = self.obey(order);
+            result = self.obey(order, &mut goal);
         }
-        self.tell(result, true);
+        self.tell(result, order.asked());
     }
 
-    fn obey(&mut self, order: Order) -> Result<Option<Output>> {
+    /// The `goal` is what a press comes to, once that is known. Trying again goes
+    /// for the same, as the first try may have got there.
+    fn obey(&mut self, order: Order, goal: &mut Option<Goal>) -> Result<Option<Output>> {
         if self.line.is_none() {
             self.connect()?;
         }
         let (server, _) = self.line.as_mut().context("not connected")?;
+        // What others did comes first.
+        server.hear()?;
         if let Order::Press(press) = order {
-            server.press(press)?;
+            if goal.is_none() {
+                *goal = server.goal(press);
+            }
+            if let Some(goal) = goal {
+                server.reach(goal)?;
+            }
         }
         server.settle()?;
         Ok(server.output())
@@ -214,7 +236,7 @@ impl Asker {
             Some(path) => path.clone(),
             None => pulseaudio::socket_path_from_env().context("there is no sound server")?,
         };
-        let server = Server::connect(UnixStream::connect(socket)?)?;
+        let server = Server::connect(UnixStream::connect(socket)?, self.balances.clone())?;
         let heard = Generic::new(
             server.stream.get_ref().try_clone()?,
             Interest::READ,
@@ -241,7 +263,8 @@ impl Asker {
     }
 
     fn hang_up(&mut self) {
-        if let Some((_, token)) = self.line.take() {
+        if let Some((server, token)) = self.line.take() {
+            self.balances = server.balances;
             self.events.remove(token);
         }
     }
@@ -272,34 +295,29 @@ impl Asker {
     }
 }
 
+/// How loud each channel of an output was when it last was not silent, by its name.
+type Balances = HashMap<CString, Vec<u32>>;
+
+/// How loud an output should become, by its name.
+struct Goal(CString, Level);
+
 /// The output that sounds go to.
 struct Sink {
     name: CString,
     called: String,
     loudness: Vec<u32>,
-    /// The same when it last was not silent. That has the balance in it.
-    balance: Vec<u32>,
     muted: bool,
 }
 
 impl Sink {
-    fn new(info: SinkInfo, before: Option<Sink>) -> Sink {
-        let loudness: Vec<u32> = info.cvolume.channels().iter().map(|v| v.as_u32()).collect();
-        let silent = loudness.iter().all(|v| *v == 0);
-        let kept = before
-            .filter(|old| old.name == info.name && old.balance.len() == loudness.len())
-            .map(|old| old.balance);
+    fn new(info: SinkInfo) -> Sink {
         let port = info.ports.get(info.active_port);
         let port = port.and_then(|port| port.description.as_deref());
         let called = port.or(info.description.as_deref());
         let called = called.unwrap_or(&info.name).to_string_lossy().into_owned();
         Sink {
             called,
-            balance: match kept {
-                Some(kept) if silent => kept,
-                _ => loudness.clone(),
-            },
-            loudness,
+            loudness: info.cvolume.channels().iter().map(|v| v.as_u32()).collect(),
             muted: info.muted,
             name: info.name,
         }
@@ -313,18 +331,28 @@ impl Sink {
             muted: self.muted,
         }
     }
+}
 
-    /// As loud as this, with the same balance.
-    fn turned(&self, percent: u32) -> Vec<u32> {
-        let whole = u64::from(Loudness::NORM.as_u32());
-        let to = (whole * u64::from(percent) + 50) / 100;
-        let most = u64::from(self.balance.iter().copied().max().unwrap_or(0));
-        let turn = |v: &u32| match most {
-            0 => to as u32,
-            _ => ((u64::from(*v) * to + most / 2) / most) as u32,
-        };
-        self.balance.iter().map(turn).collect()
-    }
+/// As loud as this, with the same balance.
+fn turned(balance: &[u32], percent: u32) -> Vec<u32> {
+    let whole = u64::from(Loudness::NORM.as_u32());
+    let to = (whole * u64::from(percent) + 50) / 100;
+    let most = u64::from(balance.iter().copied().max().unwrap_or(0));
+    let turn = |v: &u32| match most {
+        0 => to as u32,
+        _ => ((u64::from(*v) * to + most / 2) / most) as u32,
+    };
+    balance.iter().map(turn).collect()
+}
+
+/// What proves that we are the same user. A server that wants no proof still wants
+/// something of this length.
+fn cookie() -> Vec<u8> {
+    const LENGTH: usize = 256;
+    let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
+    cookie
+        .filter(|cookie| cookie.len() == LENGTH)
+        .unwrap_or_else(|| vec![0; LENGTH])
 }
 
 /// An answer as it came, or why the server refuses.
@@ -339,10 +367,11 @@ struct Server {
     /// Something changed since we last looked.
     stale: bool,
     sink: Option<Sink>,
+    balances: Balances,
 }
 
 impl Server {
-    fn connect(stream: UnixStream) -> Result<Server> {
+    fn connect(stream: UnixStream, balances: Balances) -> Result<Server> {
         stream.set_read_timeout(Some(PATIENCE))?;
         stream.set_write_timeout(Some(PATIENCE))?;
         let mut server = Server {
@@ -351,13 +380,13 @@ impl Server {
             asked: 0,
             stale: false,
             sink: None,
+            balances,
         };
-        let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
         let auth: AuthReply = server.ask(&Command::Auth(AuthParams {
             version: MAX_VERSION,
             supports_shm: false,
             supports_memfd: false,
-            cookie: cookie.unwrap_or_default(),
+            cookie: cookie(),
         }))?;
         server.version = auth.version.min(MAX_VERSION);
         let mut props = Props::new();
@@ -381,7 +410,7 @@ impl Server {
         self.stale = false;
         let info: ServerInfo = self.ask(&Command::GetServerInfo)?;
         let name = info.default_sink_name.filter(|name| !name.is_empty());
-        let before = self.sink.take();
+        self.sink = None;
         let Some(name) = name else {
             return Ok(());
         };
@@ -392,7 +421,12 @@ impl Server {
         match self.request(&Command::GetSinkInfo(which))? {
             Ok(answer) => {
                 let (_, info): (_, SinkInfo) = read_reply_message(&mut &answer[..], self.version)?;
-                self.sink = Some(Sink::new(info, before));
+                let sink = Sink::new(info);
+                if sink.loudness.iter().any(|v| *v > 0) {
+                    self.balances
+                        .insert(sink.name.clone(), sink.loudness.clone());
+                }
+                self.sink = Some(sink);
             }
             // It went just now. We will hear of the next.
             Err(why) => tracing::debug!("no default output: {why}"),
@@ -400,31 +434,35 @@ impl Server {
         Ok(())
     }
 
-    fn press(&mut self, press: Press) -> Result<()> {
-        let Some(sink) = &mut self.sink else {
+    fn goal(&self, press: Press) -> Option<Goal> {
+        let sink = self.sink.as_ref()?;
+        Some(Goal(sink.name.clone(), sink.level().after(press)))
+    }
+
+    fn reach(&mut self, Goal(name, is): &Goal) -> Result<()> {
+        let Some(sink) = self.sink.as_ref().filter(|sink| sink.name == *name) else {
+            // Another one is in its place, which may be much louder.
             return Ok(());
         };
-        let (was, name) = (sink.level(), sink.name.clone());
-        let is = was.after(press);
+        let was = sink.level();
         if is.percent != was.percent {
-            let turned = sink.turned(is.percent);
+            let balance = self.balances.get(name);
+            let balance = balance.filter(|b| b.len() == sink.loudness.len());
+            let loudness = turned(balance.unwrap_or(&sink.loudness), is.percent);
             self.tell(&Command::SetSinkVolume(SetDeviceVolumeParams {
                 device_index: None,
                 device_name: Some(name.clone()),
-                volume: channels(&turned),
+                volume: channels(&loudness),
             }))?;
             // Until the server says otherwise, which it does if it changed.
             if let Some(sink) = &mut self.sink {
-                if is.percent > 0 {
-                    sink.balance.clone_from(&turned);
-                }
-                sink.loudness = turned;
+                sink.loudness = loudness;
             }
         }
         if is.muted != was.muted {
             self.tell(&Command::SetSinkMute(SetDeviceMuteParams {
                 device_index: None,
-                device_name: Some(name),
+                device_name: Some(name.clone()),
                 mute: is.muted,
             }))?;
             if let Some(sink) = &mut self.sink {
@@ -434,14 +472,21 @@ impl Server {
         Ok(())
     }
 
-    /// The server has said something by itself.
+    /// Take in what the server has said by itself, if anything.
     fn hear(&mut self) -> Result<()> {
-        // Unless a request took that in already: then there is nothing to wait for.
-        let mut heard = [PollFd::new(self.stream.get_ref(), PollFlags::IN)];
-        if poll(&mut heard, Some(&Timespec::default()))? > 0 {
+        self.settle()?;
+        // A request may have taken it in already: then there is nothing to wait for.
+        while self.waiting()? {
             self.read()?;
+            self.settle()?;
         }
-        self.settle()
+        Ok(())
+    }
+
+    /// Whether there is something to read, or the server is gone.
+    fn waiting(&self) -> Result<bool> {
+        let mut heard = [PollFd::new(self.stream.get_ref(), PollFlags::IN)];
+        Ok(poll(&mut heard, Some(&Timespec::default()))? > 0)
     }
 
     /// Take in all that came along, and look again if something changed.

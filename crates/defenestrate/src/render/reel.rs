@@ -1,9 +1,8 @@
 //! Copies of the picture for the camcorder, at the size of its video and with
 //! its lettering, fetched from the graphics card without waiting for it.
 
-#![expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
-
 use super::{gl_err, lens::Lettering};
+use crate::ticks;
 use anyhow::{Result, anyhow};
 use glow::HasContext;
 use std::{
@@ -102,9 +101,14 @@ impl Reel {
     /// Whether it wants the picture that is being drawn. If not, it asks for
     /// another soon.
     pub(super) fn ready(&mut self) -> bool {
-        let early = self.last.is_some_and(|last| last.elapsed() < APART);
-        self.owed = early || self.free.is_empty();
+        self.owed = self.early() || self.free.is_empty();
         !self.owed
+    }
+
+    /// Whether it got one just now.
+    pub fn early(&self) -> bool {
+        let since = |last| ticks::stamp().saturating_duration_since(last);
+        self.last.is_some_and(|last| since(last) < APART)
     }
 
     /// Copy a finished picture, upside down so that its rows come from the top.
@@ -132,7 +136,7 @@ impl Reel {
         let Some(buffer) = self.free.pop() else {
             return;
         };
-        let now = Instant::now();
+        let now = ticks::stamp();
         self.last = Some(now);
         unsafe {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.framebuffer));

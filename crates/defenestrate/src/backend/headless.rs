@@ -654,11 +654,15 @@ impl Stage {
         }
     }
 
-    /// Move a stopped clock on by one picture, which nobody draws.
+    /// Move a stopped clock on by one picture, which nobody draws but for a tape.
     fn beat(&mut self) -> Result<()> {
         self.app.settle(Some(self.monitor));
         self.app.doze();
-        self.app.skip()?;
+        if self.app.is_shot() {
+            self.app.draw()?;
+        } else {
+            self.app.skip()?;
+        }
         self.app.frame_done();
         for id in self.app.displays.ids() {
             if self.app.display_waits(id) {

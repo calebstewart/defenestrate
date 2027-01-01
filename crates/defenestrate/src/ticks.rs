@@ -69,6 +69,13 @@ pub fn now() -> Instant {
     from.map_or(real, |(shown, then)| shown + (real - then))
 }
 
+/// What time it is for what goes to threads of ours, such as the sounds and pictures for a
+/// tape. That is the computer's, as they go by that, unless the world's stands still.
+#[expect(clippy::disallowed_methods, reason = "this is where it comes from")]
+pub fn stamp() -> Instant {
+    stopped(|clock| clock.now).unwrap_or_else(Instant::now)
+}
+
 /// How long ago that was.
 pub fn since(then: Instant) -> Duration {
     now().saturating_duration_since(then)

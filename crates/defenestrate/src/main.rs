@@ -85,6 +85,7 @@ use defenestrate_world::{
 };
 use disk::trash::Mounts;
 use doze::{After, Doze};
+use film::Tapes;
 use glam::Vec2;
 use input::{Held, ReleaseKey};
 use lamps::Lamps;
@@ -330,6 +331,11 @@ struct Args {
     /// the tests does. So the clock stands still for them. Any other program has to end
     #[arg(long, requires = "headless")]
     cues: bool,
+
+    /// What a headless run makes its tapes with. `raw` keeps the pictures and the sounds as they
+    /// are, and needs no other program, so the clock stands still for it
+    #[arg(long, value_enum, default_value_t, requires = "headless")]
+    tapes: Tapes,
 
     /// Have something stand in for what sets the computer's time in a headless run, and
     /// write down here what it was told: move by so many minutes, and sync on or off.
@@ -622,6 +628,7 @@ fn set_up(args: &mut Args) -> Result<(Setup, Option<Broom>)> {
         opener,
         held: Held::new(release_key(args)),
         walk_in,
+        tapes: args.tapes,
         cues: args.cues.then(Cues::open).transpose()?,
     };
 
@@ -754,6 +761,7 @@ struct Setup {
     lamps: Lamps,
     clock: Clock,
     cues: Option<Cues>,
+    tapes: Tapes,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -813,7 +821,7 @@ fn start(
     let watch = files::Watch::new(events.handle()).context("watching for changes")?;
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
     let trash = trash::Trash::new(events.handle(), setup.mounts)?;
-    let optics = lens::Optics::new(events.handle())?;
+    let optics = lens::Optics::new(events.handle(), setup.tapes)?;
     let socket = socket_name.to_string_lossy();
     let line = beeper::Line::open(
         setup.bus,

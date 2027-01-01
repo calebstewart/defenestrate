@@ -168,6 +168,11 @@ says how much that was. Once nobody had anything to do, the clock moves. One tha
 nobody waits for it. One that was killed or exits is waited for until it is gone. A program that
 neither listens nor ends within a minute ends the run.
 
+A tape is made by another program too, and that cannot wait. With `--tapes raw` there is none: the
+world itself says what is on the tape by the clock that stands still, and the file has the pictures and
+the samples as they are (`film.rs`). Each picture for the tape is drawn then. What `ffmpeg` makes of
+the same is up to the tests in `film.rs`, without a world.
+
 Whoever deals with other programs or with threads keeps to real time: sound, films, the sound server,
 X11, D-Bus and what has the devices of a session in `backend/tty/`. What that decides about its
 screens and terminals goes by `ticks` too. Clippy refuses `Instant::now` and calloop's timers

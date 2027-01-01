@@ -8,7 +8,7 @@
 use crate::{
     app::{Aimed, App},
     disk,
-    film::{Film, Take, Trouble},
+    film::{Film, Take, Tapes, Trouble},
     on_path,
     parcels::plain,
     render::{
@@ -30,7 +30,6 @@ use jiff::ZonedDateTime;
 use smithay::reexports::calloop::{
     LoopHandle,
     channel::{self, Sender},
-    timer::{TimeoutAction, Timer},
 };
 use std::{sync::Arc, time::Duration};
 
@@ -47,8 +46,18 @@ const BLINK: u128 = 500;
 /// How long the last pictures of a tape may take.
 const PATIENCE: Duration = Duration::from_millis(40);
 
+/// How long to wait for the graphics card. While the clock stands still it does for that too.
+fn patience(usual: Duration) -> Duration {
+    if ticks::is_stopped() {
+        Duration::from_secs(2)
+    } else {
+        usual
+    }
+}
+
 pub struct Optics {
     events: LoopHandle<'static, App>,
+    tapes: Tapes,
     done: Sender<Take>,
     /// What you took off the dresser, in the order of `Lens`.
     taken: Vec<Lens>,
@@ -84,19 +93,22 @@ pub struct Label {
     pub door: bool,
 }
 
-#[expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
 impl Tape {
+    fn ran(&self) -> Duration {
+        ticks::stamp().saturating_duration_since(self.film.began)
+    }
+
     fn lit(&self) -> bool {
-        (self.film.began.elapsed().as_millis() / BLINK).is_multiple_of(2)
+        (self.ran().as_millis() / BLINK).is_multiple_of(2)
     }
 
     fn seconds(&self) -> u64 {
-        self.film.began.elapsed().as_secs()
+        self.ran().as_secs()
     }
 }
 
 impl Optics {
-    pub fn new(events: LoopHandle<'static, App>) -> Result<Optics> {
+    pub fn new(events: LoopHandle<'static, App>, tapes: Tapes) -> Result<Optics> {
         let (done, takes) = channel::channel::<Take>();
         events
             .insert_source(takes, |event, _, app| {
@@ -107,6 +119,7 @@ impl Optics {
             .map_err(|e| anyhow::anyhow!("event loop: {e}"))?;
         Ok(Optics {
             events,
+            tapes,
             done,
             taken: Vec::new(),
             raised: None,
@@ -297,6 +310,12 @@ impl App {
         self.optics.tape.is_some()
     }
 
+    /// Whether a tape runs that wants the next picture.
+    pub fn is_shot(&self) -> bool {
+        let tape = self.optics.tape.as_ref();
+        tape.is_some_and(|tape| !tape.reel.early())
+    }
+
     /// What the camcorder writes over its picture right now.
     fn lettering(&self) -> Lettering {
         let tape = self.optics.tape.as_ref();
@@ -325,7 +344,7 @@ impl App {
         if self.optics.last.is_some() {
             return self.notice("The last tape is still winding");
         }
-        if !on_path("ffmpeg") {
+        if self.optics.tapes == Tapes::Ffmpeg && !on_path("ffmpeg") {
             return self.notice("The camcorder needs ffmpeg, which is not installed");
         }
         let file = match disk::nameless() {
@@ -348,16 +367,17 @@ impl App {
         }
     }
 
-    #[expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
     fn roll(&mut self, file: std::fs::File) -> Result<Tape> {
-        // A tape is made by another program.
-        ticks::resume(&self.optics.events);
+        if self.optics.tapes == Tapes::Ffmpeg {
+            // That will not wait for anybody who stops the clock.
+            ticks::resume(&self.optics.events);
+        }
         let says = self.lettering();
         let gl = self.renderer.with_context(Arc::clone)?;
         let reel = Reel::new(&gl, self.view, says)?;
         let done = self.optics.done.clone();
         let sounds = self.sounds.record();
-        let film = Film::start(file, reel.size, sounds, move |take| {
+        let film = Film::start(self.optics.tapes, file, reel.size, sounds, move |take| {
             // Nobody listens any more once we quit.
             let _ = done.send(take);
         });
@@ -368,18 +388,10 @@ impl App {
                 return Err(error);
             }
         };
-        let timer = Timer::from_duration(APART);
-        self.optics
-            .events
-            .insert_source(timer, |_, _, app| {
-                app.wind();
-                if app.filming() {
-                    TimeoutAction::ToDuration(APART)
-                } else {
-                    TimeoutAction::Drop
-                }
-            })
-            .map_err(|e| anyhow::anyhow!("event loop: {e}"))?;
+        ticks::after(&self.optics.events, APART, |app| {
+            app.wind();
+            app.filming().then_some(APART)
+        })?;
         Ok(Tape {
             film,
             reel,
@@ -400,7 +412,7 @@ impl App {
         };
         match self.renderer.with_context(Arc::clone) {
             Ok(gl) => {
-                for still in tape.reel.collect(&gl, Duration::ZERO) {
+                for still in tape.reel.collect(&gl, patience(Duration::ZERO)) {
                     tape.film.show(still);
                 }
             }
@@ -418,7 +430,7 @@ impl App {
         };
         match self.renderer.with_context(Arc::clone) {
             Ok(gl) => {
-                for still in tape.reel.collect(&gl, PATIENCE) {
+                for still in tape.reel.collect(&gl, patience(PATIENCE)) {
                     tape.film.show(still);
                 }
                 tape.reel.delete(&gl);

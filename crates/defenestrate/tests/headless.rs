@@ -3620,9 +3620,6 @@ fn a_battery_warns_nobody_outside() {
 /// A tape has the battery as it is, also when that changes on the way.
 #[test]
 fn a_tape_shows_the_battery() {
-    if !can_film() {
-        return;
-    }
     let steps = format!(
         "battery 80; {TAKE_CAMCORDER}; {RAISE}; screenshot TMP/80.png; battery 50; wait 100;
          screenshot TMP/50.png; battery 80; click; wait 1000; battery 20; wait 1000; click;
@@ -3634,12 +3631,8 @@ fn a_tape_shows_the_battery() {
     let shot = |name: &str| tmp.path().join(name);
     let finder = differs(&shot("80.png"), &shot("50.png"), 0..120);
     assert!(finder.is_some_and(|[left, ..]| left > 600), "{finder:?}");
-    let files = files_in(&tmp, "home");
-    let [tape] = &files[..] else {
-        panic!("{files:?}");
-    };
     // Only the battery, at the top right.
-    let frames = seen_in(tape, "scale=800:500,crop=50:30:682:38", 50 * 30);
+    let frames = Tape::only(&tmp, "home").part([682, 38, 50, 30]);
     let (first, last) = (&frames[2], &frames[frames.len() - 3]);
     assert!(apart(first, &frames[6]) < 3.0, "it changes by itself");
     assert!(apart(first, last) > 8.0, "{}", apart(first, last));
@@ -4080,9 +4073,6 @@ fn the_mic_is_on_no_photo() {
 /// talked to.
 #[test]
 fn a_tape_has_the_mic_with_a_blank_tag() {
-    if !can_film() {
-        return;
-    }
     let steps = format!(
         "{TAKE_CAMCORDER}; listen Firefox; {RAISE}; wait 300; screenshot TMP/finder.png; click;
          wait 1000; click; wait 1500; {RAISE}; {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
@@ -4090,21 +4080,17 @@ fn a_tape_has_the_mic_with_a_blank_tag() {
     let Some((tmp, _)) = with_lens_and(&["--mic"], &steps) else {
         return;
     };
-    let files = files_in(&tmp, "home");
-    let [tape] = &files[..] else {
-        panic!("{files:?}");
-    };
+    let tape = Tape::only(&tmp, "home");
     let finder = Picture::open(&tmp.path().join("finder.png"));
     let ink = |r: u8, g: u8, b: u8| r < 0x80 && g < 0x70 && b < 0x60;
     let tag = ((0.92, 0.136), (0.985, 0.152));
     assert!(finder.part(tag.0, tag.1, ink) > 0.05, "no tag there");
     // Clear of the camcorder's own battery.
-    let (wide, high) = (48, 8);
-    let frames = seen_in(tape, "scale=800:500,crop=48:8:738:68", wide * high);
+    let frames = tape.part([738, 68, 48, 8]);
     let frame = &frames[frames.len() / 2];
     assert!(frame.iter().all(|light| *light > 200), "{frame:?}");
     // And there is the mic.
-    let foam = seen_in(tape, "scale=800:500,crop=10:4:722:24", 40);
+    let foam = tape.part([722, 24, 10, 4]);
     let foam = &foam[foam.len() / 2];
     assert!(foam.iter().all(|light| *light < 110), "{foam:?}");
 }
@@ -5310,7 +5296,8 @@ fn with_lens_and(extra: &[&str], steps: &str) -> Option<(tempfile::TempDir, usiz
         .replace("HOME", home.to_str().unwrap())
         .replace("TMP", tmp.path().to_str().unwrap());
     let log = tmp.path().join("log");
-    let usual = ["--no-terminal", "--sound-log", log.to_str().unwrap()];
+    let usual = ["--no-terminal", "--tapes", "raw", "--sound-log"];
+    let usual = [&usual[..], &[log.to_str().unwrap()]].concat();
     let extra = [&usual[..], extra].concat();
     let set = [("XDG_CACHE_HOME", cache.clone())];
     run_with(Some(&home), Some(&home), &set, &extra, &steps).then(|| {
@@ -5407,35 +5394,75 @@ fn a_photo_can_be_thrown_out() {
     assert!(files_in(&tmp, "home").is_empty());
 }
 
-/// Whether there is an ffmpeg to film with. The sandbox must have one.
-fn can_film() -> bool {
-    let there = ["ffmpeg", "ffprobe"].iter().all(|name| {
-        let run = Command::new(name).arg("-version").output();
-        run.is_ok()
-    });
-    let must = env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_some();
-    assert!(there || !must, "no ffmpeg");
-    there
+/// What `--tapes raw` makes. What `ffmpeg` does with the same is tested in `src/film.rs`.
+struct Tape {
+    size: (usize, usize),
+    pictures: Vec<Vec<u8>>,
+    /// Which of those it shows, for every thirtieth of a second.
+    shows: Vec<usize>,
+    samples: Vec<i16>,
 }
 
-/// Its pictures, as small as this and grey.
-fn frames(tape: &Path) -> Vec<Vec<u8>> {
-    seen_in(tape, "scale=80:50", 80 * 50)
+impl Tape {
+    /// The only file in that directory.
+    fn only(tmp: &tempfile::TempDir, dir: &str) -> Tape {
+        let files = files_in(tmp, dir);
+        let [file] = &files[..] else {
+            panic!("{files:?}");
+        };
+        Tape::open(file)
+    }
+
+    fn open(path: &Path) -> Tape {
+        let bytes = fs::read(path).unwrap();
+        let side = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        let size = (side(0), side(4));
+        let (mut pictures, mut shows, mut samples) = (Vec::new(), Vec::new(), Vec::new());
+        let mut rest = &bytes[8..];
+        while let Some((new, after)) = rest.split_first() {
+            rest = after;
+            if *new == 1 {
+                let (picture, after) = rest.split_at(size.0 * size.1 * 4);
+                pictures.push(picture.to_vec());
+                rest = after;
+            }
+            shows.push(pictures.len() - 1);
+            let (sound, after) = rest.split_at(48000 / 30 * 2);
+            let sound = sound.chunks(2);
+            samples.extend(sound.map(|two| i16::from_le_bytes([two[0], two[1]])));
+            rest = after;
+        }
+        Tape {
+            size,
+            pictures,
+            shows,
+            samples,
+        }
+    }
+
+    fn seconds(&self) -> f32 {
+        self.shows.len() as f32 / 30.0
+    }
+
+    /// How light this part is in each picture: from the left, from the top, width and height.
+    fn part(&self, [left, top, wide, high]: [usize; 4]) -> Vec<Vec<u8>> {
+        let grey = |picture: &Vec<u8>| {
+            let rows = (top..top + high).flat_map(|y| (left..left + wide).map(move |x| (x, y)));
+            let pixels = rows.map(|(x, y)| &picture[(y * self.size.0 + x) * 4..][..3]);
+            let light = |rgb: &[u8]| rgb.iter().map(|part| u32::from(*part)).sum::<u32>() / 3;
+            pixels.map(|rgb| light(rgb) as u8).collect::<Vec<_>>()
+        };
+        let parts: Vec<_> = self.pictures.iter().map(grey).collect();
+        self.shows.iter().map(|n| parts[*n].clone()).collect()
+    }
+
+    /// All of each picture.
+    fn whole(&self) -> Vec<Vec<u8>> {
+        self.part([0, 0, self.size.0, self.size.1])
+    }
 }
 
-/// The same through this filter, which leaves so many pixels.
-fn seen_in(tape: &Path, filter: &str, pixels: usize) -> Vec<Vec<u8>> {
-    let output = Command::new("ffmpeg")
-        .args(["-v", "error", "-i"])
-        .arg(tape)
-        .args(["-vf", filter, "-pix_fmt", "gray", "-f", "rawvideo", "-"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    output.stdout.chunks(pixels).map(<[u8]>::to_vec).collect()
-}
-
-/// How different two of those are, from 0 to 255.
+/// How different two such parts are, from 0 to 255.
 fn apart(a: &[u8], b: &[u8]) -> f32 {
     let all = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as f32);
     all.sum::<f32>() / a.len() as f32
@@ -5445,9 +5472,6 @@ fn apart(a: &[u8], b: &[u8]) -> f32 {
 /// can be saved, and has nothing but the video in the end.
 #[test]
 fn a_tape_is_saved_in_a_cabinet() {
-    if !can_film() {
-        return;
-    }
     let steps = format!(
         "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {RAISE}; click; room HOME/far;
          {RAISE}; click; wait 1500; {RAISE}; look 219 43; wait 100; {KEEPSAKE}; click;
@@ -5458,30 +5482,18 @@ fn a_tape_is_saved_in_a_cabinet() {
     };
     assert_eq!(cached, 0);
     assert!(files_in(&tmp, "home").is_empty());
-    let files = files_in(&tmp, "home/far");
-    let [tape] = &files[..] else {
-        panic!("{files:?}");
-    };
-    let output = Command::new("ffprobe")
-        .args(["-v", "error", "-of", "csv=p=0", "-show_entries"])
-        .arg("stream=codec_name,width,height")
-        .arg(tape)
-        .output()
-        .unwrap();
-    let streams = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(streams.trim(), "h264,800,500\naac");
+    let tape = Tape::only(&tmp, "home/far");
+    assert_eq!(tape.size, (800, 500));
+    assert!(tape.samples.iter().any(|sample| *sample != 0), "silence");
 
     let log = fs::read_to_string(tmp.path().join("log")).unwrap();
     let at = |name: &str| {
         let line = log.lines().find(|line| line.contains(name)).unwrap();
         line.split(' ').next().unwrap().parse::<f32>().unwrap()
     };
-    let frames = frames(tape);
-    let (ran, length) = (
-        at("tape-stop") - at("tape-start"),
-        frames.len() as f32 / 30.0,
-    );
-    assert!((ran - length).abs() < 0.25, "{length} s of {ran} s");
+    let frames = tape.whole();
+    let (ran, length) = (at("tape-stop") - at("tape-start"), tape.seconds());
+    assert!((ran - length).abs() < 0.05, "{length} s of {ran} s");
     // Two rooms.
     assert!(apart(&frames[0], &frames[frames.len() - 1]) > 10.0);
 }
@@ -5490,9 +5502,6 @@ fn a_tape_is_saved_in_a_cabinet() {
 /// once you are back.
 #[test]
 fn a_tape_stops_when_you_lock() {
-    if !can_film() {
-        return;
-    }
     let steps = format!(
         "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {LOCK}; wait 1500; {UNLOCK};
          {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
@@ -5500,11 +5509,7 @@ fn a_tape_stops_when_you_lock() {
     let Some((tmp, _)) = with_lens(&steps) else {
         return;
     };
-    let files = files_in(&tmp, "home");
-    let [tape] = &files[..] else {
-        panic!("{files:?}");
-    };
-    let frames = frames(tape);
+    let frames = Tape::only(&tmp, "home").whole();
     assert!((25..50).contains(&frames.len()), "{} frames", frames.len());
     for (n, frame) in frames.iter().enumerate() {
         let apart = apart(&frames[0], frame);
@@ -5515,9 +5520,6 @@ fn a_tape_stops_when_you_lock() {
 /// It stops when you put the camcorder back, too, and is yours to keep.
 #[test]
 fn a_tape_stops_when_you_put_the_camcorder_back() {
-    if !can_film() {
-        return;
-    }
     let steps = format!(
         "{TAKE_CAMCORDER}; {RAISE}; click; wait 700; {RAISE}; look -333 42; click; wait 1500;
          look 617 -37; scroll -1; wait 700; click; wait 1500"
@@ -5534,9 +5536,6 @@ fn a_tape_stops_when_you_put_the_camcorder_back() {
 /// If you leave with a tape running, there is nothing left of it.
 #[test]
 fn an_unsaved_tape_is_gone() {
-    if !can_film() {
-        return;
-    }
     let film = format!("{TAKE_CAMCORDER}; {RAISE}; click; wait 700");
     for steps in [film.clone(), format!("{film}; click; wait 1000")] {
         let Some((tmp, cached)) = with_lens(&steps) else {
@@ -6445,11 +6444,13 @@ fn a_wish_from_behind_the_lock_is_granted_after_it() {
 /// A tape films a whole screen too, so its red dot and counter stay.
 #[test]
 fn a_whole_screen_shows_that_a_tape_runs() {
+    let desk = Desk::new();
+    let terminal = little_terminal(&desk, "");
     let steps = format!(
         "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {RAISE}; key t; windows 1; wait 1200;
          key e; wait 900; look -77 -17; key f; {FILLED}; screenshot TMP/full.png"
     );
-    let Some((tmp, _)) = with_lens(&steps) else {
+    let Some((tmp, _)) = with_lens_and(&["--terminal", &terminal], &steps) else {
         return;
     };
     let full = Picture::open(&tmp.path().join("full.png"));

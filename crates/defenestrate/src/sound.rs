@@ -494,10 +494,10 @@ impl Sounds {
         let (tape, notes) = mpsc::channel();
         if !self.silent {
             if self.motor.get() {
-                let _ = tape.send((Order::Start(Noise::LiftMotor), Instant::now()));
+                let _ = tape.send((Order::Start(Noise::LiftMotor), ticks::stamp()));
             }
             let around = Order::Surround(self.background.get(), FADE);
-            let _ = tape.send((around, Instant::now()));
+            let _ = tape.send((around, ticks::stamp()));
             *self.tape.borrow_mut() = Some(tape);
         }
         Recorded(notes)
@@ -509,7 +509,7 @@ impl Sounds {
 
     /// Never waits. If the queue is full, nobody hears this one, and it is false.
     fn send(&self, order: Order) -> bool {
-        let now = Instant::now();
+        let now = ticks::stamp();
         let queued = match &self.queue {
             Some(queue) => queue.try_send(Message::Order(order, now)).is_ok(),
             None => true,

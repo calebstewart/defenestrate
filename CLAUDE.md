@@ -88,6 +88,9 @@ little app in `tests/little_app` does, or end. The step `cue NAME WORDS` has the
 name do something: `cue log open`, `another`, `hang`, `wake`, `exit 3` or `start other
 LITTLE_APP_WAITS=1`. They are listed at `LittleApp::cue`.
 
+`--tapes raw` makes tapes without `ffmpeg`: the pictures and the sounds as they are, on the clock that
+stands still. `Tape::open` in `tests/headless.rs` reads one.
+
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.
 

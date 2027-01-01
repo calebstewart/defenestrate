@@ -79,7 +79,7 @@ that changes files.
 - `kept.rs`: a yes or no that is kept for the next time, such as those two have
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `notify.rs`: the notification service that apps talk to
-- `bus.rs`: the D-Bus session bus for apps in here
+- `bus.rs`: the D-Bus session bus for apps in a nested run
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
   `assets/sounds`, and `SOURCES.md` there says where each comes from
 - `gun.rs`: the portal guns, their portal, and the way out of a workspace
@@ -244,14 +244,14 @@ once the minute is another than the last one shows, also after a suspend. In a h
 `--time` or the step `time` says otherwise. What ends up on disk, such as the names
 of photos and when a file was trashed, has the computer's own time.
 
-`bus.rs` runs a `dbus-daemon` for the apps in here, with its configuration in
+`bus.rs` runs a `dbus-daemon` for the apps in a nested run, with its configuration in
 memory and its socket in `$XDG_RUNTIME_DIR`. `App::launch_in` gives apps its
 address. It ends with the program, however that ends. It starts no services on
 demand, since a second keyring or portal would fight with the desktop's over the
 same files. Without `dbus-daemon`, apps keep the bus they had and a warning says
-so.
+so. A session uses [the user's bus](#the-users-bus) instead.
 
-`notify.rs` answers there with `zbus`, on threads of its own, one call at a time.
+`notify.rs` answers on either with `zbus`, on threads of its own, one call at a time.
 What comes in reaches the program over a channel, like any other event. Signals
 only go to the app that sent the message.
 
@@ -271,7 +271,7 @@ Its body and screen are drawn small and near, like the tablet, with each dot a
 whole number of pixels (`Sight`). `render/dots.rs` has the letters.
 
 A headless run gives apps no bus and makes no sound. The `notify` step stands in
-for an app. With `--bus own` a test gets a real bus, never the user's.
+for an app. With `--bus own` a test gets a real bus. It refuses `--bus user`.
 
 ## Sound
 
@@ -441,6 +441,41 @@ Nobody may get stuck in here:
   log of a session that is still running alone. That one holds a lock on it. Standard error goes there, so it has panics and what the libraries and apps
   say. It must never have what you type: Smithay's traces of the keyboard stay off.
 
+### The user's bus
+
+Apps in a session use the user's bus, so that it starts portals and the keyring for them
+(`backend/tty/userbus.rs`). Only a session can have a `Claim` to it: like `Logind`, that
+takes a `LibSeatSession`. Before the first app starts we
+
+1. look whether another desktop of the user is running. Either logind has another
+   graphical session of theirs on a seat, or the display that systemd knows of answers.
+   Then we leave the bus alone and start one of our own, as in a nested run.
+2. stop `graphical-session.target` if it is still active. Nobody answered, so it is from a
+   desktop that crashed, and its services could start again on our display.
+3. wait in line for `org.freedesktop.Notifications`. Mostly nobody else has it. If someone
+   does we stop nobody, and get it when they leave. Nobody can take it from us.
+4. tell systemd and the bus our `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP` and
+   `XDG_SESSION_TYPE`, for the services that they start.
+5. start the portal.
+
+**The portal** is a child of ours. Its systemd unit has
+`Requisite=graphical-session.target`, and many things start with that target: the bars,
+lock screens and notification daemons of other desktops, and whatever else people hang on
+it. So we never start the target. We run the command from the portal's D-Bus service file,
+and as its name is then taken, the bus does not try the unit. That also avoids drop-ins for
+the unit that are meant for another desktop. What the portal needs in turn, such as the GTK
+file picker, the bus starts without the target.
+
+**The broom** cleans up. It is the program itself, run with `--sweep-up`, and waits on a
+pipe that closes when we are gone, also after a crash or `kill -9`. Then it takes back what
+we told systemd and the bus, unless `XDG_CURRENT_DESKTOP` there is no longer ours. When we
+quit we wait for it, two seconds at most. A bus cannot forget a variable, only make it
+empty. dbus-broker passes that on to systemd in its own time, so the broom waits for that
+before it removes them there.
+
+If another desktop starts while we run, it tells systemd about its own display, and we do
+not fight over that.
+
 `nix build .#session-test` runs it on a virtual computer and leaves pictures of the
 screen. It needs KVM, so it is not among the checks.
 
@@ -457,12 +492,12 @@ screen. It needs KVM, so it is not among the checks.
   we wait for it for five seconds.
 - **It comes last** in the list. Without a default session, NixOS starts the first one in
   it for an automatic login.
-- **The bus** is our own here too. On the user's, the beeper would compete for its name
-  with the daemons of other desktops, and portals would start as systemd services that do
-  not know our display. The cost is no keyring and no portals. `--bus outside` gives apps
-  the user's bus, without the beeper.
-- **`graphical-session.target`** is not started. Other desktops hang their services on
-  it, such as their lock screen and their bar, and those would start in here. NixOS
+- **Portals.** It turns on `xdg.portal` with the GTK ones, which have a file picker, and
+  picks them for the desktop `defenestrate` only.
+- **The keyring** is up to the system. With `services.gnome.gnome-keyring.enable`, NixOS
+  has the login unlock it with your password. After an automatic login it is locked, as
+  nobody typed one.
+- **`graphical-session.target`** is not started (see [the user's bus](#the-users-bus)). NixOS
   starts it for sessions it does not know, with SDDM, LightDM and ly.
   `X-NIXOS-SYSTEMD-AWARE` in the entry's `DesktopNames` prevents that.
 

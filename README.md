@@ -97,6 +97,13 @@ Then pick Defenestrate on the login screen. Your default session stays what it w
 a login screen may remember what you picked last. If you are back at once, the reason is
 in `~/.local/state/defenestrate/session.log`.
 
+Apps get a file picker when they ask for one. To have them remember passwords too, turn on
+a keyring, unless your desktop already has. Your login unlocks it:
+
+```nix
+services.gnome.gnome-keyring.enable = true;
+```
+
 > [!CAUTION]
 > **The lock protects nothing here either.** Any key opens it, also when the computer
 > wakes up. Log out before you walk away from the computer or close its lid.

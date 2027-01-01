@@ -46,6 +46,11 @@ in
 assert displayManager.defaultSession == null;
 assert displayManager.sessionData.autologinSession == "other";
 assert system.security.polkit.enable && system.hardware.graphics.enable;
+assert system.xdg.portal.enable;
+assert lib.elem pkgs.xdg-desktop-portal-gtk system.xdg.portal.extraPortals;
+# Which keyring you have is up to you, as is what other desktops use.
+assert !system.services.gnome.gnome-keyring.enable;
+assert lib.attrNames system.xdg.portal.config == [ "defenestrate" ];
 assert lib.elem defenestrate system.environment.systemPackages;
 runCommand "defenestrate-module" { } ''
   entries=${displayManager.sessionData.desktops}/share/wayland-sessions

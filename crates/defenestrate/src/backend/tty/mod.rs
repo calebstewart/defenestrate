@@ -9,6 +9,7 @@
 mod input;
 mod logind;
 mod screen;
+pub mod userbus;
 
 pub use screen::{Scale, Wishes};
 
@@ -47,6 +48,7 @@ use std::{
     rc::Rc,
     time::{Duration, Instant},
 };
+use userbus::{Broom, Claim};
 
 /// A clock that jumps by more than this against another has seen a suspend.
 const SLEPT: Duration = Duration::from_secs(1);
@@ -147,6 +149,11 @@ impl Host {
     /// The computer itself, to turn off and to suspend. Only a session has it.
     pub fn machine(&self, news: channel::Sender<News>) -> Result<Box<dyn Machine>> {
         Ok(Box::new(Logind::new(&self.session, news)?))
+    }
+
+    /// Your own bus for the apps in here. Only a session may have it.
+    pub fn claim(&self, broom: Broom) -> Claim {
+        Claim::new(&self.session, broom)
     }
 
     /// Have the event loop collect everything there is to know.

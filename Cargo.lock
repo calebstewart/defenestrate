@@ -521,6 +521,7 @@ dependencies = [
  "glow",
  "jiff",
  "lewton",
+ "libc",
  "png",
  "pulseaudio",
  "resvg",

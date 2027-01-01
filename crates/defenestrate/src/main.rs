@@ -44,7 +44,10 @@ mod windows;
 use anyhow::{Context, Result, bail};
 use app::App;
 use backend::{
-    tty::{Scale, Wishes},
+    tty::{
+        Scale, Wishes,
+        userbus::{self, Broom, Claim, DESKTOP},
+    },
     window::Monitors,
 };
 use buds::Buds;
@@ -140,8 +143,8 @@ struct Args {
     #[arg(long, value_enum)]
     release_key: Option<ReleaseKey>,
 
-    /// The D-Bus session bus for apps in here. Only on their own do notifications
-    /// come to the beeper [default: own, or none if headless]
+    /// The D-Bus session bus for apps in here
+    /// [default: user in a session, none if headless, or own]
     #[arg(long, value_enum, value_name = "WHICH")]
     bus: Option<Which>,
 
@@ -311,6 +314,12 @@ fn scale(text: &str) -> Result<f32> {
 }
 
 fn main() -> Result<()> {
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == userbus::SWEEP)
+    {
+        return userbus::sweep();
+    }
     let args = Args::try_parse();
     let session = match &args {
         Ok(args) => args.session,
@@ -364,7 +373,7 @@ fn alone(args: Args, log: &log::Log) -> Result<()> {
     unsafe {
         // Apps go by these, and so do the entries for the Rolodex.
         env::set_var("XDG_SESSION_TYPE", "wayland");
-        env::set_var("XDG_CURRENT_DESKTOP", "Defenestrate");
+        env::set_var("XDG_CURRENT_DESKTOP", DESKTOP);
     }
     run(args, Some(log.watchdog()?))
 }
@@ -399,10 +408,25 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
     let opener = args.opener.split_whitespace().map(str::to_owned).collect();
     let usual = if args.headless {
         Which::None
+    } else if session.is_some() {
+        Which::User
     } else {
         Which::Own
     };
-    let bus = args.bus.unwrap_or(usual);
+    let mut bus = args.bus.unwrap_or(usual);
+    if args.headless && bus == Which::User {
+        bail!("a headless run stays away from your bus; use --bus own or none");
+    }
+    // Early, so that nothing we do can come before it.
+    let broom = match session.is_some() && bus == Which::User {
+        true => Broom::start()
+            .inspect_err(|error| {
+                tracing::warn!("apps get a bus of their own: {error:#}");
+                bus = Which::Own;
+            })
+            .ok(),
+        false => None,
+    };
     let may_erase = !args.headless || args.mounts.is_some();
     let mounts = match args.mounts {
         Some(file) => {
@@ -435,10 +459,16 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
     } else {
         log::state().ok()
     };
-    let setup = Setup {
+    let mut setup = Setup {
         mounts,
         may_erase,
         bus,
+        claim: None,
+        // In a window, apps keep what they have. Elsewhere that is not for them.
+        otherwise: match args.headless || session.is_some() {
+            true => Which::None,
+            false => Which::User,
+        },
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
         battery: if args.headless {
@@ -488,6 +518,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         };
         let (mut host, renderer) = backend::tty::open(watchdog, wishes, quit_after)?;
         let (view, monitor) = host.view().context("no display is connected")?;
+        setup.claim = broom.map(|broom| host.claim(broom));
         let (events, mut app) = start(renderer, view, monitor, setup)?;
         // Nothing else has a computer to give.
         app.empower(&events.handle(), |news| host.machine(news))?;
@@ -538,6 +569,10 @@ struct Setup {
     /// Start at the front door rather than in the room.
     walk_in: bool,
     bus: Which,
+    /// Only a session has one.
+    claim: Option<Claim>,
+    /// What apps get if we cannot make a bus for them.
+    otherwise: Which,
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
@@ -606,7 +641,14 @@ fn start(
     let parcels = parcels::Parcels::new(events.handle(), setup.may_erase)?;
     let trash = trash::Trash::new(events.handle(), setup.mounts)?;
     let optics = lens::Optics::new(events.handle())?;
-    let line = beeper::Line::open(setup.bus, &events.handle())?;
+    let socket = socket_name.to_string_lossy();
+    let line = beeper::Line::open(
+        setup.bus,
+        setup.claim,
+        setup.otherwise,
+        &socket,
+        &events.handle(),
+    )?;
     let belt = beeper::Belt::new(line, events.handle());
     let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
     let room = setup.room;
@@ -692,6 +734,9 @@ fn start(
     app.enter(room, &id)?;
     if let Some(home) = app.room.home.as_ref().filter(|_| setup.walk_in) {
         app.camera = home.at_front_door();
+    }
+    if let Some(text) = app.belt.about_bus() {
+        app.notice_for(text, Duration::from_secs(8));
     }
     if !setup.bare {
         app.luggage.first = app.open_terminal().map(luggage::Program::new);

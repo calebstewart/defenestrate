@@ -30,7 +30,8 @@ let
 
   # The second name keeps the wrapper that NixOS puts around sessions, with SDDM
   # among others, from starting graphical-session.target for us. The services of
-  # other desktops hang on that. The program sets its own name for apps.
+  # other desktops hang on that. The program sets its own name for apps, and runs
+  # the one service that needs the target, the portal, by itself.
   entry = pkgs.writeTextFile {
     name = "defenestrate-session";
     destination = "/share/wayland-sessions/defenestrate.desktop";
@@ -88,5 +89,15 @@ in
     hardware.graphics.enable = lib.mkDefault true;
     # logind asks it who may switch terminals.
     security.polkit.enable = lib.mkDefault true;
+    # Apps ask these for a file picker, among others.
+    xdg.portal = {
+      enable = lib.mkDefault true;
+      extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
+      # Only in here. Other desktops keep what they have.
+      config.defenestrate = {
+        default = lib.mkDefault [ "gtk" ];
+        "org.freedesktop.impl.portal.Secret" = lib.mkDefault [ "gnome-keyring" ];
+      };
+    };
   };
 }

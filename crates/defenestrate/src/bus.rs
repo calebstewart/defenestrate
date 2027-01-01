@@ -1,9 +1,11 @@
-//! A D-Bus session bus for the apps in here, apart from that of the desktop
+//! A D-Bus session bus for the apps in a nested run, apart from that of the desktop
 //! outside. On it their notifications come to the beeper, and an app that runs
 //! outside as well does not open its next window there.
 //!
 //! It starts no services when apps ask for them. The usual ones, such as a
 //! keyring, are not made to run twice for the same user.
+//!
+//! A session of its own has yours instead: see `backend/tty/userbus.rs`.
 
 use anyhow::{Context, Result, bail};
 use rustix::{
@@ -26,10 +28,12 @@ use std::{
 /// Which bus the apps in here talk to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Which {
-    /// One of their own, with the beeper on it.
+    /// Yours. In a session it has the beeper, portals and your keyring. In a window it
+    /// is that of the desktop outside, which then shows their notifications.
+    #[value(alias = "outside")]
+    User,
+    /// One of their own, with the beeper but no portals or keyring.
     Own,
-    /// That of the desktop outside, which then shows their notifications.
-    Outside,
     /// None at all.
     None,
 }
@@ -44,7 +48,7 @@ pub struct Bus {
 }
 
 /// A path as it goes into an address. None of it means anything to XML either.
-fn escaped(path: &Path) -> String {
+pub fn escaped(path: &Path) -> String {
     let mut out = String::new();
     for byte in path.as_os_str().as_bytes() {
         match byte {
@@ -80,6 +84,15 @@ fn config(dir: &Path) -> String {
     )
 }
 
+/// However we end, this program does too. Start it from the main thread, as it goes
+/// with the thread that did.
+pub fn with_us(command: &mut Command) {
+    // SAFETY: this is a plain system call, which is fine after a fork.
+    unsafe {
+        command.pre_exec(|| Ok(set_parent_process_death_signal(Some(Signal::TERM))?));
+    }
+}
+
 impl Bus {
     pub fn start() -> Result<Bus> {
         let dir = env::var_os("XDG_RUNTIME_DIR").map(Into::into);
@@ -94,14 +107,10 @@ impl Bus {
             .args(["--nofork", "--nopidfile", "--print-address=1"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped());
-        // SAFETY: these are plain system calls, which are fine after a fork.
+        with_us(&mut command);
+        // SAFETY: this is a plain system call, which is fine after a fork.
         unsafe {
-            command.pre_exec(move || {
-                fcntl_setfd(&file, FdFlags::empty())?;
-                // However we end, it does too.
-                set_parent_process_death_signal(Some(Signal::TERM))?;
-                Ok(())
-            });
+            command.pre_exec(move || Ok(fcntl_setfd(&file, FdFlags::empty())?));
         }
         let mut daemon = command.spawn().context("starting dbus-daemon")?;
         let mut address = String::new();

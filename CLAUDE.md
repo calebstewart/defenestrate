@@ -86,6 +86,9 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
 - Only a session turns off or suspends the computer. The code for it is in
   `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
   way to make one. Never try it on a real computer yourself, only in `session-test`.
+- Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
+  and tests make a bus of their own with `Bus::start`. Do not try a session's bus on a real
+  computer yourself, only in `session-test` and `login-test`.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

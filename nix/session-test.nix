@@ -4,6 +4,7 @@
 # for a real computer. It can be turned off, which comes last.
 {
   testers,
+  dbus,
   defenestrate,
   strace,
 }:
@@ -31,6 +32,7 @@ testers.runNixOSTest {
       fonts.packages = [ pkgs.dejavu_fonts ];
       environment.systemPackages = [
         defenestrate
+        dbus
         pkgs.foot
         strace
       ];
@@ -65,6 +67,33 @@ testers.runNixOSTest {
         # The keyboard and the screen are the terminal's again.
         machine.succeed("test $(cat /sys/class/tty/tty0/active) = tty1")
 
+    def alice(command):
+        # Not in a session of its own, which could pass for another desktop.
+        bus = "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
+        return f"runuser -u alice -- env {bus} {command}"
+
+    def told():
+        machine.succeed(
+            alice("systemctl --user show-environment") + " | grep -q ^XDG_CURRENT_DESKTOP=Defenestrate"
+        )
+
+    def forgotten():
+        # The broom may need a moment after a crash.
+        machine.wait_until_fails(
+            alice("systemctl --user show-environment")
+            + " | grep -E '^(WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)='",
+            timeout=5,
+        )
+        machine.wait_until_fails("pgrep -u alice defenestrate", timeout=5)
+
+    def notify(text):
+        machine.succeed(
+            alice(
+                "busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications"
+                f" org.freedesktop.Notifications Notify 'susssasa{{sv}}i' Test 0 \"\" '{text}' \"\" 0 0 0"
+            )
+        )
+
     def plug(number, on):
         state = "on" if on else "off"
         machine.succeed(f"echo {state} > /sys/class/drm/card0-Virtual-{number}/status")
@@ -92,6 +121,12 @@ testers.runNixOSTest {
         machine.sleep(2)
         machine.screenshot("3-bag")
         machine.send_key("esc")
+
+    with subtest("The beeper is on the bus of the user"):
+        told()
+        notify("The cake is ready")
+        machine.sleep(1)
+        machine.screenshot("3-beeper")
 
     with subtest("Another terminal and back"):
         machine.send_key("ctrl-alt-f2")
@@ -137,6 +172,64 @@ testers.runNixOSTest {
         said("the end")
         machine.sleep(1)
         machine.screenshot("11-quit")
+        forgotten()
+
+    with subtest("Killed, it leaves nothing behind either"):
+        start()
+        said("showing 1280x800")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        told()
+        machine.succeed("pkill -KILL -u alice -o defenestrate")
+        ended(137)
+        forgotten()
+
+    with subtest("Another program may have the notifications"):
+        machine.succeed(
+            alice(
+                "systemd-run --user --unit rival"
+                " dbus-test-tool echo --name=org.freedesktop.Notifications"
+            )
+        )
+        machine.wait_until_succeeds(
+            alice("busctl --user status org.freedesktop.Notifications"), timeout=10
+        )
+        start()
+        said("dbus-test-tool has the notifications")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(2)
+        machine.screenshot("11-rival")
+        told()
+        machine.succeed(alice("systemctl --user stop rival"))
+        machine.wait_until_succeeds(
+            alice("busctl --user status org.freedesktop.Notifications") + " | grep -q defenestrate",
+            timeout=5,
+        )
+        notify("Now it is ours")
+        machine.sleep(1)
+        machine.screenshot("11-took-over")
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+
+    with subtest("Another desktop keeps the bus"):
+        machine.succeed(
+            alice(
+                "systemd-run --user --unit other"
+                " --socket-property=ListenStream=/run/user/1000/other sleep 1000"
+            )
+        )
+        machine.succeed(alice("systemctl --user set-environment WAYLAND_DISPLAY=other"))
+        start()
+        said("another desktop of yours has the bus")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(2)
+        machine.screenshot("11-other-desktop")
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+        machine.succeed(
+            alice("systemctl --user show-environment") + " | grep -q ^WAYLAND_DISPLAY=other"
+        )
+        machine.succeed(alice("systemctl --user stop other.socket other.service"))
+        machine.succeed(alice("systemctl --user unset-environment WAYLAND_DISPLAY"))
 
     with subtest("It quits by itself"):
         start("--quit-after 5s --scale 1.25")
@@ -174,6 +267,7 @@ testers.runNixOSTest {
         ended(134, within=20)
         machine.sleep(1)
         machine.screenshot("12-hung")
+        forgotten()
 
     # From the entrance of the home room to the button. The pointer acceleration
     # makes about twice as much of these steps.

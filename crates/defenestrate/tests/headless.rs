@@ -3250,7 +3250,7 @@ fn a_low_battery_warns() {
         battery 5; wait 200; messages 1; battery 4; wait 200; messages 1;
         battery 4 charging; wait 200; messages 0; battery 4; wait 200; messages 1;
         battery 80; wait 200; messages 0";
-    each(&["none", "outside"], |bus| {
+    each(&["none", "own"], |bus| {
         let beeps = beeps("16", &["--bus", bus], down);
         assert!(beeps.is_none_or(|beeps| beeps == 2), "{bus}: {beeps:?}");
     });

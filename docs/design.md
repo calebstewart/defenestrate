@@ -330,12 +330,13 @@ arrows. A small grey display in its top edge has [the time](#telling-the-time), 
   the system's fonts. Dense ones, such as many Chinese characters, are hard to
   read that small. Emoji become a smiley, a heart or a star.
 
-The apps in here talk to a bus of their own, so their notifications come here
-and those of the desktop outside stay there. The price is that they do not reach
+In a window, the apps in here talk to a bus of their own, so their notifications come
+here and those of the desktop outside stay there. The price is that they do not reach
 that desktop's keyring, portals or settings service. Browsers may forget that
-you signed in, for one. `--bus outside` puts them on the desktop's bus, which
+you signed in, for one. `--bus user` puts them on the desktop's bus, which
 then shows their notifications, and the beeper only warns of a low
-[battery](#the-battery).
+[battery](#the-battery). [A session of its own](#a-session-of-its-own) has no desktop
+outside, so there they use your bus, and the beeper is on it.
 
 Not chosen: keeping it in the bag, where you would not notice it, or on the
 nightstand, where you would seldom be; a wider screen with smaller letters;
@@ -416,7 +417,7 @@ nothing of this.
 - Plugging in takes the warning back, read or not. Each beeps once until you charge it
   for a minute. Unplugged sooner it comes back without a beep, so that a loose cable does
   not nag.
-- They come from Defenestrate and from no app, so they also do with `--bus outside`.
+- They come from Defenestrate and from no app, so they also do with `--bus user`.
   A desktop around it may well warn you too.
 - **On the porch** and asleep they neither show nor sound, like any message. So a
   locked laptop runs out in silence. Back in, the beeper rises once if it still matters.
@@ -829,6 +830,13 @@ Everything looks and works the same, except:
   your bag.
 - [Shutting down](#shutting-down) turns the computer off, and
   [the bed](#falling-asleep) suspends it.
+- Apps use your D-Bus bus, as in any desktop. An app that asks for a file gets a file
+  picker, which drops into your bag like any new window, and passwords come from your
+  keyring. What belongs to your other desktops, such as their bar and their lock, does
+  not start in here.
+- If another desktop of yours is running on another terminal, that keeps the bus. Apps
+  then get one of their own, as in a window, and a line of text says so. If only another
+  program shows notifications, a line names it, and the beeper takes over when it ends.
 - The lock still only pretends, also after a suspend. Whoever sits down at the computer
   can get in, or quit to the terminal you started it from.
 - Started from the login screen, leaving brings that back, however you leave. So does a

@@ -3782,6 +3782,35 @@ fn what_does_not_burn_stays() {
     }
 }
 
+/// You may go while it burns, and hear what came of it where you get to.
+#[test]
+fn you_hear_of_a_fire_you_left() {
+    let shots = tempfile::tempdir().unwrap();
+    let runs = thread::scope(|scope| {
+        let fire = scope.spawn(|| left_behind(&shots.path().join("fire.png"), "click"));
+        let none = scope.spawn(|| left_behind(&shots.path().join("none.png"), "right-click"));
+        fire.join().unwrap() && none.join().unwrap()
+    });
+    if runs {
+        let shot = |name: &str| shots.path().join(name);
+        assert!(!same(&shot("fire.png"), &shot("none.png")));
+    }
+}
+
+/// With a match lit at the can, do this and go elsewhere.
+fn left_behind(shot: &Path, does: &str) -> bool {
+    let desk = Desk::with_trash("old.md");
+    let next = desk.path("home/next");
+    fs::create_dir_all(&next).unwrap();
+    let steps = format!(
+        "{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; {does}; wait 1000; look -720 -60;
+         wait 60; click; room {}; wait 700; screenshot {}",
+        next.display(),
+        shot.display()
+    );
+    desk.run_home(&[], &steps)
+}
+
 #[test]
 fn a_match_dies_in_an_empty_can() {
     let desk = Desk::with_file();

@@ -111,6 +111,8 @@ struct Burning {
     time: f32,
     /// How many there were.
     count: usize,
+    /// Whether the can had burnt before.
+    again: bool,
     /// What came of it, if that is known before the flames are out.
     came: Option<String>,
 }
@@ -639,6 +641,7 @@ impl App {
             fire: (!what.is_empty()).then(|| Fire::new(what.len())),
             time: 0.0,
             count: what.len(),
+            again: self.trash.scorched.contains(&self.room.id),
             came: None,
         });
         self.notice = None;
@@ -721,12 +724,15 @@ impl App {
 
     /// What fire has done to the can in this room.
     fn burnt(&self) -> Burnt {
-        let fire = self.trash.burning.as_ref().and_then(|b| b.fire.as_ref());
+        let burning = self.trash.burning.as_ref();
+        let again = burning.is_some_and(|burning| burning.again);
+        let fire = burning.and_then(|burning| burning.fire.as_ref());
         let fire = fire.filter(|fire| fire.burning());
         let before = self.trash.scorched.contains(&self.room.id);
         match fire {
             Some(fire) => Burnt {
-                soot: fire.soot(),
+                // A second fire leaves it no cleaner.
+                soot: if again { 1.0 } else { fire.soot() },
                 charred: fire.charred(),
                 hot: fire.power() * 0.85,
             },

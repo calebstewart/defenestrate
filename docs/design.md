@@ -1131,7 +1131,8 @@ it back, also out of your bag. It is back there each time you start, and never r
 - **The trash** burns for good, with no further question. Before you click, the bottom of
   the screen says how much is in the can. What goes is what was in it when you let go.
 - The flames last six seconds, however much there is, and are higher for more. You can walk
-  about meanwhile. If you go, you miss the rest, but the trash is deleted all the same.
+  about meanwhile. If you go, you miss the rest, but the trash is deleted all the same
+  and you hear what came of it.
 - Until they are out the can takes no click, no E, no file and no other match, and says that
   it is on fire. So no file seems to burn that does not. Then you read what came of it.
 - After dark the fire lights the floor, the wall and the ceiling. Nothing you read flickers.

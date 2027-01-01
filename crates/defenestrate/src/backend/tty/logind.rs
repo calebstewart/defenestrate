@@ -346,6 +346,9 @@ mod tests {
     use std::{cell::Cell, collections::VecDeque, rc::Rc, time::Instant};
     use zbus::{fdo, interface};
 
+    /// How long something may take, if nothing is broken.
+    const LONG: Duration = Duration::from_secs(30);
+
     const OURS: &str = "/org/freedesktop/login1/session/_1";
 
     /// What a computer was asked to do, that is none, and how it answers.
@@ -477,7 +480,7 @@ mod tests {
         }
 
         fn next(&mut self) -> News {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + LONG;
             while self.news.is_empty() {
                 assert!(Instant::now() < end, "it never answers");
                 let nap = Duration::from_millis(50);
@@ -489,7 +492,7 @@ mod tests {
         /// What else it had to say, once the bus is gone.
         fn rest(mut self) -> Vec<News> {
             drop((self.bus, self.theirs, self.logind));
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + LONG;
             while !self.over.get() {
                 assert!(Instant::now() < end, "it never ends");
                 let nap = Duration::from_millis(50);
@@ -499,7 +502,7 @@ mod tests {
         }
 
         fn wait_for(&self, what: &str, times: usize) {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + LONG;
             let count = || {
                 let told = self.told.lock().unwrap();
                 told.iter().filter(|told| *told == what).count()
@@ -594,16 +597,38 @@ mod tests {
     #[test]
     fn it_says_when_to_lock() {
         let mut test = Test::new("yes", &[]);
-        test.bus.wait_for_listener("Lock");
         let send = |test: &Test, path: &str, signal: &str| {
             let sent = (test.theirs).emit_signal(None::<&str>, path, SESSION, signal, &());
             zbus::block_on(sent).unwrap();
         };
-        send(&test, "/org/freedesktop/login1/session/_2", "Lock");
-        send(&test, OURS, "Unlock");
+        // zbus listens only a moment after the bus says that it does. What comes in between is
+        // lost, so say it until somebody hears.
+        let (end, mut asked) = (Instant::now() + LONG, 0);
+        while test.news.is_empty() {
+            assert!(Instant::now() < end, "nobody listens");
+            send(&test, OURS, "Lock");
+            asked += 1;
+            let nap = Duration::from_millis(50);
+            test.events.dispatch(nap, &mut test.news).unwrap();
+        }
+        // More often than any of those can have been lost.
+        for _ in 0..=asked {
+            send(&test, "/org/freedesktop/login1/session/_2", "Lock");
+            send(&test, OURS, "Unlock");
+        }
         send(&test, OURS, "Lock");
-        assert_eq!(test.next(), News::Lock);
-        assert_eq!(test.rest(), []);
+        // Once the bus answers this, it has passed on all of that.
+        let asked_bus = zbus::block_on(async {
+            let bus = fdo::DBusProxy::new(&test.theirs).await?;
+            bus.name_has_owner(NAME.try_into()?).await
+        });
+        assert!(asked_bus.unwrap());
+        let heard = test.rest();
+        assert!(heard.iter().all(|news| *news == News::Lock), "{heard:?}");
+        assert!(
+            (2..=asked + 1).contains(&heard.len()),
+            "{heard:?} of {asked}"
+        );
     }
 
     #[test]

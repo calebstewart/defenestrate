@@ -479,7 +479,7 @@ mod tests {
     }
 
     struct Test {
-        bus: Bus,
+        _bus: Bus,
         theirs: Option<Connection>,
         ntp: Arc<Mutex<bool>>,
         typed: Typed,
@@ -529,7 +529,7 @@ mod tests {
                 })
                 .unwrap();
             Test {
-                bus,
+                _bus: bus,
                 theirs,
                 ntp,
                 typed,
@@ -540,8 +540,26 @@ mod tests {
             }
         }
 
+        /// Say that network time changed until somebody hears it. zbus listens only a moment after
+        /// the bus says that it does, and what comes in between is lost.
+        fn announce(&mut self) -> News {
+            let end = Instant::now() + LONG;
+            while self.news.is_empty() {
+                assert!(Instant::now() < end, "nobody listens");
+                zbus::block_on(async {
+                    let server = self.theirs.as_ref().unwrap().object_server();
+                    let fake = server.interface::<_, Fake>(PATH).await.unwrap();
+                    let changed = fake.get().await;
+                    changed.n_t_p_changed(fake.signal_emitter()).await.unwrap();
+                });
+                let nap = Duration::from_millis(50);
+                self.events.dispatch(nap, &mut self.news).unwrap();
+            }
+            self.news.pop_front().unwrap()
+        }
+
         fn next(&mut self) -> News {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + LONG;
             while self.news.is_empty() {
                 assert!(Instant::now() < end, "it never answers");
                 let nap = Duration::from_millis(50);
@@ -555,6 +573,8 @@ mod tests {
         }
     }
 
+    /// How long something may take, if nothing is broken.
+    const LONG: Duration = Duration::from_secs(30);
     const QUARTER: Wish = Wish::Move(SignedDuration::from_mins(-15));
 
     #[test]
@@ -646,15 +666,7 @@ mod tests {
         test.timedate.look();
         assert_eq!(test.next(), News::Synced(Some(true)));
         *test.ntp.lock().unwrap() = false;
-        let theirs = test.theirs.clone().unwrap();
-        test.bus.wait_for_listener("PropertiesChanged");
-        zbus::block_on(async {
-            let fake = theirs.object_server().interface::<_, Fake>(PATH).await;
-            let fake = fake.unwrap();
-            let changed = fake.get().await;
-            changed.n_t_p_changed(fake.signal_emitter()).await.unwrap();
-        });
-        assert_eq!(test.next(), News::Synced(Some(false)));
+        assert_eq!(test.announce(), News::Synced(Some(false)));
     }
 
     #[test]

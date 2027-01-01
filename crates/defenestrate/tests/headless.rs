@@ -159,13 +159,21 @@ impl Picture {
         self.share(is_red)
     }
 
-    /// How much of a part left of the middle is as an app drew it that had one column
-    /// blue and the next one red. Blurred, both are purple. Drawn without a GPU each has
-    /// a little of the other.
+    /// How much of a part left of the middle, and above the mouse, is as an app drew it that
+    /// had one column blue and the next one red. Blurred, both are purple, and blown up, two of
+    /// a colour are side by side. Drawn without a GPU each has a little of the other.
     fn striped(&self) -> f32 {
-        self.part((0.3, 0.35), (0.48, 0.45), |r, g, b| {
-            g < 30 && r.max(b) > 190 && r.min(b) < 60
-        })
+        let wide = SIZE.0 as usize * 4;
+        let (xs, ys) = (240..384, 165..215);
+        let all = xs.len() * ys.len();
+        let red = |x: usize, y: usize| {
+            let at = y * wide + x * 4;
+            let (r, g, b) = (self.0[at], self.0[at + 1], self.0[at + 2]);
+            (g < 30 && r.max(b) > 190 && r.min(b) < 60).then_some(r > b)
+        };
+        let sharp = |x, y| matches!((red(x, y), red(x + 1, y)), (Some(a), Some(b)) if a != b);
+        let good = ys.flat_map(|y| xs.clone().map(move |x| (x, y)));
+        good.filter(|(x, y)| sharp(*x, *y)).count() as f32 / all as f32
     }
 
     /// The most red pixels in any one row, and in any one column.

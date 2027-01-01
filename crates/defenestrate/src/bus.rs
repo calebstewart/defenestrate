@@ -148,7 +148,7 @@ mod tests {
         collections::HashMap, future::poll_fn, pin::Pin, sync::mpsc, thread, time::Duration,
     };
     use zbus::{
-        Connection, Message, MessageStream, OwnedFd,
+        Connection, Message, OwnedFd,
         connection::Builder,
         export::futures_core::Stream,
         fdo::{DBusProxy, ReleaseNameReply, RequestNameFlags, RequestNameReply},
@@ -200,9 +200,11 @@ mod tests {
     impl Guest {
         fn new(address: &str) -> Guest {
             let builder = Builder::address(address).serve_at(PATH, Service);
-            let bus = zbus::block_on(async { builder.build().await }).unwrap();
+            // One that is made later could miss the first thing that the bus says.
+            let stream = zbus::block_on(async { builder.build_message_stream().await });
+            let mut stream = stream.unwrap();
+            let bus = Connection::from(&stream);
             let (tell, inbox) = mpsc::channel();
-            let mut stream = MessageStream::from(&bus);
             thread::spawn(move || {
                 let mut next = || zbus::block_on(poll_fn(|cx| Pin::new(&mut stream).poll_next(cx)));
                 while let Some(Ok(message)) = next() {

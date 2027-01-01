@@ -20,7 +20,6 @@ use std::{
     },
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
-    time::{Duration, Instant},
 };
 use zbus::{
     DynamicType, Message, OwnedMatchRule,
@@ -83,24 +82,6 @@ impl Fake {
             dir,
             listener,
             state,
-        }
-    }
-
-    /// Wait until somebody listens for this signal.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "it has nothing to do with the world"
-    )]
-    pub fn wait_for_listener(&self, signal: &str) {
-        let hears = |rule: &OwnedMatchRule| rule.member().is_some_and(|member| member == signal);
-        let end = Instant::now() + Duration::from_secs(20);
-        while !lock(&self.state)
-            .peers
-            .values()
-            .any(|peer| peer.rules.iter().any(hears))
-        {
-            assert!(Instant::now() < end, "nobody listens for {signal}");
-            thread::sleep(Duration::from_millis(1));
         }
     }
 

@@ -2,7 +2,8 @@
 //! a moment. What time of the day it is belongs to `clock.rs`.
 //!
 //! Usually that is the computer's. A test can stop it, and then it only moves when told to.
-//! So nobody has to wait for anything, and a busy computer changes nothing.
+//! So nobody has to wait for anything, and a busy computer changes nothing. A program that
+//! is started has to be waited for, so that sets it going again.
 //!
 //! Whoever deals with other programs or with threads goes by the computer's clock whatever
 //! happens here: sound, films, the sound server, X11, D-Bus and the session.
@@ -28,9 +29,27 @@ struct Stopped {
     tasks: Vec<(u64, Instant, Task)>,
 }
 
+impl Stopped {
+    fn add(&mut self, time: Duration, task: Task) -> u64 {
+        self.next += 1;
+        self.tasks.push((self.next, self.now + time, task));
+        self.next
+    }
+}
+
+/// One that goes again.
+#[derive(Default)]
+struct Resumed {
+    /// What it showed when, by the computer's.
+    from: Option<(Instant, Instant)>,
+    /// What became of the tasks it had.
+    tasks: Vec<(u64, RegistrationToken)>,
+}
+
 thread_local! {
     /// Only for the thread that the world is on.
     static STOPPED: RefCell<Option<Stopped>> = const { RefCell::new(None) };
+    static RESUMED: RefCell<Resumed> = RefCell::default();
 }
 
 fn stopped<T>(with: impl FnOnce(&mut Stopped) -> T) -> Option<T> {
@@ -39,7 +58,12 @@ fn stopped<T>(with: impl FnOnce(&mut Stopped) -> T) -> Option<T> {
 
 #[expect(clippy::disallowed_methods, reason = "this is where it comes from")]
 pub fn now() -> Instant {
-    stopped(|clock| clock.now).unwrap_or_else(Instant::now)
+    if let Some(now) = stopped(|clock| clock.now) {
+        return now;
+    }
+    let real = Instant::now();
+    let from = RESUMED.with_borrow(|resumed| resumed.from);
+    from.map_or(real, |(shown, then)| shown + (real - then))
 }
 
 /// How long ago that was.
@@ -58,6 +82,21 @@ pub fn stop() {
     }));
 }
 
+/// Have a stopped clock go by itself again, from what it shows.
+#[expect(clippy::disallowed_methods, reason = "this is where it comes from")]
+pub fn resume(events: &LoopHandle<'static, App>) {
+    let Some(clock) = STOPPED.take() else {
+        return;
+    };
+    RESUMED.with_borrow_mut(|resumed| resumed.from = Some((clock.now, Instant::now())));
+    for (id, at, task) in clock.tasks {
+        match ring_after(events, at.saturating_duration_since(clock.now), task) {
+            Ok(token) => RESUMED.with_borrow_mut(|resumed| resumed.tasks.push((id, token))),
+            Err(error) => tracing::warn!("something will not happen: {error}"),
+        }
+    }
+}
+
 pub fn is_stopped() -> bool {
     stopped(|_| ()).is_some()
 }
@@ -74,7 +113,7 @@ pub fn ring(app: &mut App) {
     loop {
         let due = stopped(|clock| {
             let tasks = clock.tasks.iter().enumerate();
-            let due = tasks.filter(|(_, (id, at, _))| *id < until && *at <= clock.now);
+            let due = tasks.filter(|(_, (id, at, _))| *id <= until && *at <= clock.now);
             let first = due.min_by_key(|(_, (id, at, _))| (*at, *id))?.0;
             Some(clock.tasks.remove(first))
         });
@@ -95,26 +134,29 @@ pub enum Alarm {
 }
 
 /// Do this after so much time.
-#[expect(clippy::disallowed_methods, reason = "this is where it comes from")]
 pub fn after(
     events: &LoopHandle<'static, App>,
     time: Duration,
-    mut task: impl FnMut(&mut App) -> Option<Duration> + 'static,
+    task: impl FnMut(&mut App) -> Option<Duration> + 'static,
 ) -> Result<Alarm> {
-    if is_stopped() {
-        let id = stopped(|clock| {
-            let id = clock.next;
-            clock.next += 1;
-            clock.tasks.push((id, clock.now + time, Box::new(task)));
-            id
-        });
-        return Ok(Alarm::Stopped(id.expect("it is stopped")));
+    let mut task = Some(Box::new(task) as Task);
+    let id = stopped(|clock| clock.add(time, task.take().expect("not yet given away")));
+    match task {
+        None => Ok(Alarm::Stopped(id.expect("it is stopped"))),
+        Some(task) => ring_after(events, time, task).map(Alarm::Real),
     }
+}
+
+#[expect(clippy::disallowed_methods, reason = "this is where it comes from")]
+fn ring_after(
+    events: &LoopHandle<'static, App>,
+    time: Duration,
+    mut task: Task,
+) -> Result<RegistrationToken> {
     events
         .insert_source(Timer::from_duration(time), move |_, _, app| {
             task(app).map_or(TimeoutAction::Drop, TimeoutAction::ToDuration)
         })
-        .map(Alarm::Real)
         .map_err(|e| anyhow!("event loop: {}", e.error))
 }
 
@@ -129,16 +171,13 @@ pub fn pretend_to_take(time: Duration, task: impl FnOnce() + Send + 'static) {
         return;
     }
     let mut task = Some(task);
-    stopped(|clock| {
-        let done = Box::new(move |_: &mut App| {
-            if let Some(task) = task.take() {
-                task();
-            }
-            None
-        });
-        clock.tasks.push((clock.next, clock.now + time, done));
-        clock.next += 1;
-    });
+    let done = move |_: &mut App| {
+        if let Some(task) = task.take() {
+            task();
+        }
+        None
+    };
+    stopped(|clock| clock.add(time, Box::new(done)));
 }
 
 /// It is not to happen after all. Not for one that is happening right now.
@@ -147,6 +186,13 @@ pub fn cancel(events: &LoopHandle<'static, App>, alarm: Alarm) {
         Alarm::Real(token) => events.remove(token),
         Alarm::Stopped(id) => {
             stopped(|clock| clock.tasks.retain(|(other, ..)| *other != id));
+            let token = RESUMED.with_borrow_mut(|resumed| {
+                let at = resumed.tasks.iter().position(|(other, _)| *other == id)?;
+                Some(resumed.tasks.swap_remove(at).1)
+            });
+            if let Some(token) = token {
+                events.remove(token);
+            }
         }
     }
 }

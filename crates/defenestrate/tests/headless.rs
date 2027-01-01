@@ -89,7 +89,13 @@ fn run_with(
     let turn = Turn::wait();
     let output = command
         .args(room)
-        .args(["--headless", "--size", &format!("{}x{}", SIZE.0, SIZE.1)])
+        .args([
+            "--headless",
+            "--clock",
+            "steps",
+            "--size",
+            &format!("{}x{}", SIZE.0, SIZE.1),
+        ])
         .args(display)
         .args(extra)
         .args(["--do", steps])

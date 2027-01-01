@@ -17,6 +17,7 @@ use crate::{
         reel::{APART, Reel},
     },
     sound::Noise,
+    ticks,
 };
 use anyhow::Result;
 use defenestrate_world::{
@@ -347,6 +348,8 @@ impl App {
 
     #[expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
     fn roll(&mut self, file: std::fs::File) -> Result<Tape> {
+        // A tape is made by another program.
+        ticks::resume(&self.optics.events);
         let says = self.lettering();
         let gl = self.renderer.with_context(Arc::clone)?;
         let reel = Reel::new(&gl, self.view, says)?;

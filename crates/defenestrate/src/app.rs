@@ -69,6 +69,7 @@ use smithay::{
     desktop::{PopupGrab, PopupManager, utils::with_surfaces_surface_tree},
     input::{keyboard::KeyboardHandle, pointer::PointerHandle},
     output::Output,
+    reexports::calloop::LoopHandle,
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     utils::Transform,
     wayland::{compositor::send_surface_state, fractional_scale::with_fractional_scale},
@@ -157,6 +158,7 @@ const TAB_DENSITY: f32 = 900.0;
 
 pub struct App {
     pub display: DisplayHandle,
+    pub events: LoopHandle<'static, App>,
     pub protocols: Protocols,
     pub keyboard: KeyboardHandle<App>,
     pub pointer: PointerHandle<App>,
@@ -1370,6 +1372,8 @@ impl App {
                 None => command.env_remove(name),
             };
         }
+        // It will not wait for anybody who stops the clock.
+        ticks::resume(&self.events);
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id();

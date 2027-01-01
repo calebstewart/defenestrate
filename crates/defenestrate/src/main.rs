@@ -308,8 +308,8 @@ struct Args {
     power_log: Option<PathBuf>,
 
     /// What moves the clock of a headless run: the computer's own, or only the steps.
-    /// Then `wait 5000` takes no time, and nothing is drawn but screenshots. Not for runs
-    /// that start other programs, which would not keep up
+    /// Then `wait 5000` takes no time, and nothing is drawn but screenshots. It goes by
+    /// itself once the run starts another program, which would not keep up
     #[arg(long, value_enum, default_value_t, requires = "headless")]
     clock: Moves,
 
@@ -481,7 +481,9 @@ fn tells_no_keys(what: &tracing::Metadata) -> bool {
 
 /// A watchdog comes with a session of our own.
 fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
-    if args.clock == Moves::Steps {
+    let alone = args.bus.is_none_or(|bus| bus == Which::None)
+        && args.x11.is_none_or(|x11| x11 == x11::Which::None);
+    if args.clock == Moves::Steps && alone {
         // Before anything that remembers when it began.
         ticks::stop();
     }
@@ -789,6 +791,7 @@ fn start(
 
     let mut app = App {
         display: handle,
+        events: events.handle(),
         protocols,
         keyboard,
         pointer,

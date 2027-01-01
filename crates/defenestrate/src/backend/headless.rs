@@ -645,9 +645,6 @@ impl Stage {
 
     /// Move a stopped clock on by one picture, which nobody draws.
     fn beat(&mut self) -> Result<()> {
-        if self.app.filming() || !self.app.children.is_empty() {
-            bail!("a stopped clock does not wait for other programs");
-        }
         self.app.settle(Some(self.monitor));
         self.app.doze();
         self.app.skip()?;

@@ -1,26 +1,11 @@
-//! The graphics card, and the pictures on its screens.
+//! What is on which screen: the displays as they come and go, and the pictures on their
+//! way there. The card itself is in `drm.rs`, and tests have one that only pretends.
 
-use crate::{app::App, displays::DisplayId};
-use anyhow::{Context, Result, bail};
+#![warn(clippy::disallowed_methods)]
+
+use crate::{app::App, displays::DisplayId, ticks};
+use anyhow::{Context, Result};
 use defenestrate_world::monitor::{Monitor, likely_scale};
-use smithay::{
-    backend::{
-        allocator::{
-            Format, Fourcc, Modifier,
-            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
-        },
-        drm::{DrmDevice, DrmDeviceFd, DrmDeviceNotifier, GbmBufferedSurface},
-        egl::{EGLContext, EGLDisplay},
-        renderer::{Bind, Frame, Renderer, glow::GlowRenderer},
-        session::{Session, libseat::LibSeatSession},
-        udev::primary_gpu,
-    },
-    reexports::{
-        drm::control::{Device, Mode, ModeTypeFlags, connector, crtc},
-        rustix::fs::OFlags,
-    },
-    utils::{DeviceFd, Transform},
-};
 use std::{
     str::FromStr,
     time::{Duration, Instant},
@@ -66,14 +51,72 @@ impl Wishes {
     }
 }
 
-pub struct Card {
+/// What we ask of a graphics card. It decides nothing.
+pub trait Gpu {
+    type Mode: Copy + PartialEq;
+    type Surface: Surface;
+
+    /// Every display that is plugged in, in the order of its sockets.
+    fn plugged_in(&self) -> Result<Vec<Plugged<Self::Mode>>>;
+    /// Get a display ready for pictures, with something that drives none of the others.
+    /// Gives what that is, too.
+    fn light(
+        &mut self,
+        display: &Plugged<Self::Mode>,
+        used: &[u32],
+    ) -> Result<(u32, Self::Surface)>;
+    /// Somebody else has it now.
+    fn pause(&mut self);
+    /// It is ours again.
+    fn activate(&mut self) -> Result<()>;
+    /// Set it up again, whatever state it is in.
+    fn reset(&mut self) -> Result<()>;
+}
+
+/// Where the pictures for one display go.
+pub trait Surface {
+    /// Have the world draw what you look through, or else another display.
+    fn draw(&self, app: &mut App, id: Option<DisplayId>) -> Result<()> {
+        match id {
+            None => app.draw(),
+            Some(id) => app.draw_display(id),
+        }
+    }
+
+    /// Send what the world drew, along with whether that is plain.
+    fn queue(
+        &mut self,
+        app: &mut App,
+        id: Option<DisplayId>,
+        size: (i32, i32),
+        plain: bool,
+    ) -> Result<()>;
+    /// The last one is on the screen, or nobody will tell. Gives whether it is plain, if
+    /// there was one on its way.
+    fn submitted(&mut self) -> Result<Option<bool>>;
+    /// Turn the display off.
+    fn clear(&mut self) -> Result<()>;
+}
+
+/// A display that is plugged in, and how to show something on it.
+pub struct Plugged<Mode> {
+    /// The socket.
+    pub connector: u32,
+    pub name: String,
+    /// Whether it is part of the computer.
+    pub built_in: bool,
+    pub mode: Mode,
+    /// What that means in pixels, and how often a second.
+    pub size: (i32, i32),
+    pub rate: u32,
+    pub millimetres: (u32, u32),
+}
+
+pub struct Card<G: Gpu> {
     // Fields drop in order: the screens have to go before their card.
     /// In the order of the card's sockets.
-    screens: Vec<Screen>,
-    drm: DrmDevice,
-    gbm: GbmDevice<DrmDeviceFd>,
-    /// What the renderer can draw to.
-    formats: Vec<Format>,
+    screens: Vec<Screen<G>>,
+    pub gpu: G,
     wishes: Wishes,
     /// The display you first looked through. You do again when it is back.
     first: Option<String>,
@@ -82,16 +125,16 @@ pub struct Card {
 }
 
 /// A display with our pictures on it.
-pub struct Screen {
+pub struct Screen<G: Gpu> {
     name: String,
-    connector: connector::Handle,
-    mode: Mode,
+    connector: u32,
+    mode: G::Mode,
     built_in: bool,
     /// Which of the world's displays it is. None for the one you look through.
     id: Option<DisplayId>,
-    /// Each picture comes with whether it is plain.
-    surface: GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, bool>,
-    crtc: crtc::Handle,
+    surface: G::Surface,
+    /// What drives it.
+    crtc: u32,
     pub monitor: Monitor,
     pub size: (i32, i32),
     /// Since when a picture is on its way.
@@ -110,13 +153,6 @@ struct Refusal {
     count: u32,
 }
 
-/// A display that is plugged in, and how to show something on it.
-struct Found {
-    name: String,
-    connector: connector::Info,
-    mode: Mode,
-}
-
 /// Which of these to look through, given the name of each and whether it is built
 /// in. The names in `order` come first.
 fn leading(displays: &[(&str, bool)], order: &[Option<&str>]) -> Option<usize> {
@@ -128,78 +164,12 @@ fn leading(displays: &[(&str, bool)], order: &[Option<&str>]) -> Option<usize> {
         .or_else(|| (!displays.is_empty()).then_some(0))
 }
 
-/// Whether a display is part of the computer.
-fn built_in(connector: &connector::Info) -> bool {
-    use connector::Interface::{DSI, EmbeddedDisplayPort, LVDS};
-    matches!(connector.interface(), EmbeddedDisplayPort | LVDS | DSI)
-}
-
-fn name(connector: &connector::Info) -> String {
-    let number = connector.interface_id();
-    format!("{}-{number}", connector.interface().as_str())
-}
-
-/// The mode a display asks for, or else its largest.
-fn best(modes: &[Mode]) -> Option<Mode> {
-    let asked = |mode: &&Mode| mode.mode_type().contains(ModeTypeFlags::PREFERRED);
-    let large = |mode: &&Mode| {
-        let (w, h) = mode.size();
-        (u32::from(w) * u32::from(h), mode.vrefresh())
-    };
-    let mode = modes.iter().find(asked);
-    mode.or_else(|| modes.iter().max_by_key(large)).copied()
-}
-
-/// Every display that is plugged in.
-fn plugged_in(drm: &DrmDevice) -> Result<Vec<Found>> {
-    let mut found = Vec::new();
-    for &handle in drm.resource_handles()?.connectors() {
-        let connector = match drm.get_connector(handle, true) {
-            Ok(connector) => connector,
-            Err(error) => {
-                // Those of a dock come and go.
-                tracing::warn!("a display went while we looked: {error}");
-                continue;
-            }
-        };
-        if connector.state() == connector::State::Connected
-            && let Some(mode) = best(connector.modes())
-        {
-            found.push(Found {
-                name: name(&connector),
-                connector,
-                mode,
-            });
-        }
-    }
-    Ok(found)
-}
-
-impl Card {
-    /// Take over the card and light up every display.
-    pub fn open(
-        session: &mut LibSeatSession,
-        wishes: Wishes,
-    ) -> Result<(Card, DrmDeviceNotifier, GlowRenderer)> {
-        let path = primary_gpu(session.seat())?.context("no graphics card")?;
-        tracing::info!("graphics card {}", path.display());
-        let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
-        let file = session
-            .open(&path, flags)
-            .with_context(|| format!("opening {}", path.display()))?;
-        let file = DrmDeviceFd::new(DeviceFd::from(file));
-        let (drm, notifier) = DrmDevice::new(file.clone(), true)?;
-        let gbm = GbmDevice::new(file)?;
-        let renderer = unsafe {
-            let display = EGLDisplay::new(gbm.clone()).context("EGL on the graphics card")?;
-            GlowRenderer::new(EGLContext::new(&display)?)?
-        };
-        let formats = renderer.egl_context().dmabuf_render_formats();
+impl<G: Gpu> Card<G> {
+    /// Light up every display.
+    pub fn new(gpu: G, wishes: Wishes) -> Result<Card<G>> {
         let mut card = Card {
             screens: Vec::new(),
-            drm,
-            gbm,
-            formats: formats.iter().copied().collect(),
+            gpu,
             wishes,
             first: None,
             shut: false,
@@ -209,16 +179,16 @@ impl Card {
         card.first = Some(card.screens[main].name.clone());
         // It has to be known which one that is before there is a world.
         card.screens.swap(0, main);
-        Ok((card, notifier, renderer))
+        Ok(card)
     }
 
     /// The one you look through, if any display is left. Until `arrange` has been
     /// called that is the first.
-    pub fn main(&mut self) -> Option<&mut Screen> {
+    pub fn main(&mut self) -> Option<&mut Screen<G>> {
         self.screens.iter_mut().find(|screen| screen.id.is_none())
     }
 
-    pub fn screens(&mut self) -> impl Iterator<Item = &mut Screen> {
+    pub fn screens(&mut self) -> impl Iterator<Item = &mut Screen<G>> {
         self.screens.iter_mut()
     }
 
@@ -234,25 +204,21 @@ impl Card {
     }
 
     /// See which displays there are. Gives those that went.
-    fn look(&mut self) -> Result<Vec<Screen>> {
-        let mut found = plugged_in(&self.drm)?;
-        if self.shut && found.iter().any(|found| !built_in(&found.connector)) {
-            found.retain(|found| !built_in(&found.connector));
+    fn look(&mut self) -> Result<Vec<Screen<G>>> {
+        let mut found = self.gpu.plugged_in()?;
+        if self.shut && found.iter().any(|found| !found.built_in) {
+            found.retain(|found| !found.built_in);
         }
-        let still = |screen: &Screen| {
+        let still = |screen: &Screen<G>| {
             let same =
-                |f: &Found| f.connector.handle() == screen.connector && f.mode == screen.mode;
+                |f: &Plugged<G::Mode>| f.connector == screen.connector && f.mode == screen.mode;
             found.iter().any(same)
         };
         let (stay, gone) = self.screens.drain(..).partition(still);
         self.screens = stay;
-        let handles: Vec<_> = found.iter().map(|found| found.connector.handle()).collect();
+        let handles: Vec<_> = found.iter().map(|found| found.connector).collect();
         for found in found {
-            if self
-                .screens
-                .iter()
-                .any(|s| s.connector == found.connector.handle())
-            {
+            if self.screens.iter().any(|s| s.connector == found.connector) {
                 continue;
             }
             match self.light(&found) {
@@ -260,7 +226,7 @@ impl Card {
                 Err(error) => tracing::warn!("nothing on {}: {error:#}", found.name),
             }
         }
-        let place = |screen: &Screen| handles.iter().position(|h| *h == screen.connector);
+        let place = |screen: &Screen<G>| handles.iter().position(|h| *h == screen.connector);
         self.screens.sort_by_key(place);
         Ok(gone)
     }
@@ -294,67 +260,36 @@ impl Card {
         Ok(())
     }
 
-    /// Something that can drive this display and drives no other.
-    fn free_crtc(&self, connector: &connector::Info) -> Result<crtc::Handle> {
-        let resources = self.drm.resource_handles()?;
-        for encoder in connector.encoders() {
-            let encoder = self.drm.get_encoder(*encoder)?;
-            let fit = resources.filter_crtcs(encoder.possible_crtcs());
-            let used = |crtc: &crtc::Handle| self.screens.iter().any(|s| s.crtc == *crtc);
-            if let Some(crtc) = fit.into_iter().find(|crtc| !used(crtc)) {
-                return Ok(crtc);
-            }
-        }
-        bail!("the card has no room for another display")
-    }
-
-    /// Get a display ready for pictures.
-    fn light(&mut self, found: &Found) -> Result<Screen> {
-        let Found {
+    fn light(&mut self, found: &Plugged<G::Mode>) -> Result<Screen<G>> {
+        let Plugged {
             name,
-            connector,
-            mode,
+            size,
+            millimetres,
+            ..
         } = found;
-        for mode in connector.modes() {
-            let asked = mode.mode_type().contains(ModeTypeFlags::PREFERRED);
-            let ((w, h), rate) = (mode.size(), mode.vrefresh());
-            let asked = if asked { ", preferred" } else { "" };
-            tracing::info!("{name} can do {w}x{h} at {rate} Hz{asked}");
-        }
-        let (w, h) = mode.size();
-        let size = (i32::from(w), i32::from(h));
-        let millimetres = connector.size().unwrap_or_default();
-        let likely = likely_scale(size, millimetres, built_in(connector));
-        let monitor = Monitor::new(size, self.wishes.scale(name).unwrap_or(likely));
+        let likely = likely_scale(*size, *millimetres, found.built_in);
+        let monitor = Monitor::new(*size, self.wishes.scale(name).unwrap_or(likely));
         tracing::info!(
-            "showing {w}x{h} at {} Hz on {name}, {millimetres:?} mm, scale {} ({likely} is \
+            "showing {}x{} at {} Hz on {name}, {millimetres:?} mm, scale {} ({likely} is \
              likely), windows {}",
-            mode.vrefresh(),
+            size.0,
+            size.1,
+            found.rate,
             monitor.scale,
             monitor.window(),
         );
-        let crtc = self.free_crtc(connector)?;
-        // The card's own ways to lay out a picture may take more than it has for so
-        // many displays. The plain one always works.
-        let plain =
-            |format: &Format| matches!(format.modifier, Modifier::Linear | Modifier::Invalid);
-        let surface = match self.surface(connector, *mode, crtc, |_| true) {
-            Err(error) => {
-                tracing::warn!("{name} gets plain pictures: {error:#}");
-                self.surface(connector, *mode, crtc, plain)?
-            }
-            surface => surface?,
-        };
+        let used: Vec<u32> = self.screens.iter().map(|screen| screen.crtc).collect();
+        let (crtc, surface) = self.gpu.light(found, &used)?;
         Ok(Screen {
             name: name.clone(),
-            connector: connector.handle(),
-            mode: *mode,
-            built_in: built_in(connector),
+            connector: found.connector,
+            mode: found.mode,
+            built_in: found.built_in,
             id: None,
             surface,
             crtc,
             monitor,
-            size,
+            size: *size,
             flipping: None,
             refusal: None,
             blank: true,
@@ -362,26 +297,8 @@ impl Card {
         })
     }
 
-    fn surface(
-        &mut self,
-        connector: &connector::Info,
-        mode: Mode,
-        crtc: crtc::Handle,
-        fits: impl Fn(&Format) -> bool,
-    ) -> Result<GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, bool>> {
-        let surface = self.drm.create_surface(crtc, mode, &[connector.handle()])?;
-        let flags = GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT;
-        Ok(GbmBufferedSurface::new(
-            surface,
-            GbmAllocator::new(self.gbm.clone(), flags),
-            // Without alpha, which our pictures may have some of.
-            &[Fourcc::Xrgb8888, Fourcc::Xbgr8888, Fourcc::Argb8888],
-            self.formats.iter().copied().filter(fits),
-        )?)
-    }
-
     /// A picture has made it to a screen.
-    pub fn shown(&mut self, crtc: crtc::Handle) {
+    pub fn shown(&mut self, crtc: u32) {
         if let Some(screen) = self.screens.iter_mut().find(|s| s.crtc == crtc) {
             screen.shown();
         }
@@ -391,7 +308,7 @@ impl Card {
     /// you look through may have an older one of those until the world has `drawn`.
     pub fn dark(&mut self, drawn: bool) -> bool {
         // One with a picture on its way may be about to show it.
-        let dark = |screen: &Screen| screen.plain && screen.flipping.is_none();
+        let dark = |screen: &Screen<G>| screen.plain && screen.flipping.is_none();
         (drawn || self.main().is_none()) && self.screens.iter().all(dark)
     }
 
@@ -403,7 +320,7 @@ impl Card {
                 continue;
             }
             tracing::warn!("{} did not go dark, and is switched off", screen.name);
-            if let Err(error) = screen.surface.surface().clear() {
+            if let Err(error) = screen.surface.clear() {
                 tracing::warn!("nor did it do that: {error}");
             }
             screen.blank = true;
@@ -412,12 +329,12 @@ impl Card {
 
     /// Somebody else has the screens now.
     pub fn pause(&mut self) {
-        self.drm.pause();
+        self.gpu.pause();
     }
 
     /// They are ours again, in whatever state they were left.
     pub fn resume(&mut self) {
-        if let Err(error) = self.drm.activate(true) {
+        if let Err(error) = self.gpu.activate() {
             tracing::warn!("taking the screens back: {error}");
         }
         self.afresh();
@@ -425,7 +342,7 @@ impl Card {
 
     /// They were ours all along, but something else may have changed them.
     pub fn reset(&mut self) {
-        if let Err(error) = self.drm.reset_state() {
+        if let Err(error) = self.gpu.reset() {
             tracing::warn!("setting the screens up again: {error}");
         }
         self.afresh();
@@ -441,7 +358,7 @@ impl Card {
     }
 }
 
-impl Screen {
+impl<G: Gpu> Screen<G> {
     /// The world's number for it, or none for the one you look through.
     pub fn id(&self) -> Option<DisplayId> {
         self.id
@@ -449,7 +366,7 @@ impl Screen {
 
     fn shown(&mut self) {
         self.flipping = None;
-        match self.surface.frame_submitted() {
+        match self.surface.submitted() {
             Ok(Some(plain)) => self.plain = plain,
             Ok(None) => {}
             Err(error) => self.refuse(&error),
@@ -463,7 +380,7 @@ impl Screen {
     }
 
     fn refuse(&mut self, error: &dyn std::fmt::Display) {
-        let now = Instant::now();
+        let now = ticks::now();
         let refusal = self.refusal.get_or_insert(Refusal {
             since: now,
             last: now,
@@ -482,16 +399,16 @@ impl Screen {
     /// will tell.
     pub fn wait(&mut self) -> Option<Duration> {
         if let Some(since) = self.flipping {
-            if since.elapsed() < LOST {
+            if ticks::since(since) < LOST {
                 return Some(LOST);
             }
             tracing::warn!("the last picture for {} got lost", self.name);
             self.lost();
         }
         let refusal = self.refusal.as_ref()?;
-        let often = refusal.since.elapsed() < REFUSAL;
+        let often = ticks::since(refusal.since) < REFUSAL;
         let again = if often { AGAIN } else { SELDOM };
-        let ago = refusal.last.elapsed();
+        let ago = ticks::since(refusal.last);
         (ago < again).then(|| again - ago)
     }
 
@@ -503,11 +420,16 @@ impl Screen {
         }
     }
 
+    /// Have the world draw for it.
+    pub fn draw(&self, app: &mut App) -> Result<()> {
+        self.surface.draw(app, self.id)
+    }
+
     /// Send what the world drew for it.
     pub fn present(&mut self, app: &mut App) -> Result<()> {
-        match self.send(app) {
+        match self.surface.queue(app, self.id, self.size, app.plain) {
             Ok(()) => {
-                self.flipping = Some(Instant::now());
+                self.flipping = Some(ticks::now());
                 self.refusal = None;
                 self.blank = false;
             }
@@ -518,25 +440,13 @@ impl Screen {
                 if self.id.is_none() {
                     app.stale = true;
                     let since = self.refusal.as_ref().map(|refusal| refusal.since);
-                    if since.is_some_and(|since| since.elapsed() >= REFUSAL) {
+                    if since.is_some_and(|since| ticks::since(since) >= REFUSAL) {
                         return Err(error.context("the screen takes no pictures"));
                     }
                 }
             }
         }
         Ok(())
-    }
-
-    fn send(&mut self, app: &mut App) -> Result<()> {
-        let (mut buffer, _) = self.surface.next_buffer()?;
-        let done = {
-            let mut target = app.renderer.bind(&mut buffer)?;
-            let size = self.size.into();
-            let mut frame = app.renderer.render(&mut target, size, Transform::Normal)?;
-            frame.with_context(|gl| app.scene.present_from_top(gl, self.id))?;
-            frame.finish()?
-        };
-        Ok(self.surface.queue_buffer(Some(done), None, app.plain)?)
     }
 }
 

@@ -19,7 +19,8 @@ use defenestrate_world::{
 };
 use glam::{Vec2, vec2};
 use jiff::{SignedDuration, civil::DateTime};
-use std::time::{Duration, Instant};
+use rustix::time::{ClockId, clock_gettime};
+use std::time::Duration;
 
 pub const KEY_C: u32 = 46;
 
@@ -33,8 +34,15 @@ pub struct Coffee {
     curled: f32,
 }
 
+/// How long ago the computer started, suspended or not. Coffee gets cold while it sleeps,
+/// but an `Instant` stands still then, and nested in another desktop nobody tells us.
+fn since_boot() -> Duration {
+    Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default()
+}
+
 struct Cup {
-    poured: Instant,
+    /// By [`since_boot`].
+    poured: Duration,
     /// How old it was then, for tests.
     older: Duration,
     /// When it wears off, by the clock in here.
@@ -43,7 +51,7 @@ struct Cup {
 
 impl Cup {
     fn age(&self) -> Duration {
-        self.poured.elapsed() + self.older
+        since_boot().saturating_sub(self.poured) + self.older
     }
 }
 
@@ -109,7 +117,7 @@ impl App {
         let more = SignedDuration::try_from(LASTS.saturating_sub(age)).unwrap_or_default();
         let now = self.clock.now();
         self.coffee.cup = Some(Cup {
-            poured: Instant::now(),
+            poured: since_boot(),
             older: age,
             until: now.checked_add(more).unwrap_or(now),
         });

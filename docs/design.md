@@ -567,7 +567,8 @@ watch. A cup of coffee keeps you from [nodding off](#falling-asleep) for an hour
 
 **It only keeps you from nodding off,** and so from being suspended for that on battery. It
 does not stop the lid, Sleep in the bed or an empty battery, whose warnings come as ever.
-Nested in another desktop it does nothing to that one, which may still lock itself.
+Nested in another desktop it does nothing to that one, which may still lock itself. Nor does
+it notice there that the computer is suspended, but the hour goes on meanwhile.
 
 - The steam moves only when there are new pictures anyway, so it does not keep the computer busy.
 

@@ -32,6 +32,7 @@ const KEY_Q: u32 = 16;
 const KEY_E: u32 = 18;
 const KEY_T: u32 = 20;
 const KEY_S: u32 = 31;
+const KEY_F: u32 = 33;
 const KEY_G: u32 = 34;
 const KEY_ESC: u32 = 1;
 const KEY_SPACE: u32 = 57;
@@ -100,6 +101,11 @@ impl Held {
             self.keys.remove(&code);
         }
         tapped
+    }
+
+    /// Whether the release key is down.
+    fn releasing(&self) -> bool {
+        self.keys.iter().any(|code| self.release_key.matches(*code))
     }
 
     /// Forget the keys that walk.
@@ -172,7 +178,13 @@ impl App {
         let closing = pressed && self.doze.closing();
         let woken = self.stirred() && pressed;
         let outside = self.outside();
-        let kept = if pressed && (outside || woken || closing) {
+        // Apps leave Super to the desktop. Right Ctrl+F they want for themselves.
+        let fills = pressed
+            && code == KEY_F
+            && self.held.release_key == ReleaseKey::Super
+            && self.held.releasing()
+            && self.focused().is_some();
+        let kept = if pressed && (outside || woken || closing || fills) {
             self.held.kept.insert(code);
             true
         } else {
@@ -210,6 +222,10 @@ impl App {
             }
             return;
         }
+        if fills && !outside {
+            self.toggle_filling();
+            return;
+        }
         let resting = self.focus.on() == Some(&Subject::Bed);
         let climbing = self.focus.on() == Some(&Subject::Sill);
         if outside {
@@ -240,6 +256,11 @@ impl App {
             } else {
                 self.free_mouse = true;
             }
+        } else if pressed
+            && code == KEY_F
+            && let Some(id) = self.just_left()
+        {
+            self.fill(id, Vec2::splat(0.5));
         } else if searching {
             let typed = typed.flatten().and_then(Keysym::key_char);
             self.search_key(code, typed, pressed);
@@ -319,6 +340,13 @@ impl App {
                     self.ask_for_terminal();
                 }
                 (KEY_TAB, _, _) => self.open_bag(),
+                (KEY_F, None, Some(id)) => {
+                    let uv = match at {
+                        Some(Aimed::Window(_, hit)) => hit.uv,
+                        _ => Vec2::splat(0.5),
+                    };
+                    self.fill(id, uv);
+                }
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_R, _, _) => self.lift_beeper(),
                 (KEY_V, _, _) => self.lift_walkman(),
@@ -613,6 +641,7 @@ impl App {
         let keyboard = self.keyboard.clone();
         keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
         self.point();
+        self.grant_wish(id);
     }
 
     /// Tell the focused window that it no longer is.
@@ -635,7 +664,9 @@ impl App {
     pub fn release(&mut self) {
         self.dismiss_menus();
         self.leave();
+        self.letting_go();
         self.focus.release(&self.camera);
+        self.watch_filling();
         self.close_folder();
         self.drop_beeper();
         self.silence();

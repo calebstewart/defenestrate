@@ -98,6 +98,16 @@ pub fn shrunk(pixels: Vec2, view: Vec2) -> f32 {
     (view * ROOM / pixels).min_element().min(1.0)
 }
 
+/// The same for a window that fills the picture, if it can. It may be cut off by less
+/// than one of the app's pixels, each of which is this many of its own.
+pub fn shrunk_to_fill(pixels: Vec2, density: f32, view: Vec2) -> f32 {
+    if (pixels - view).max_element() < density {
+        1.0
+    } else {
+        (view / pixels).min_element()
+    }
+}
+
 /// Metres to an app pixel for a window of `pixels` in a spot of size `spot`.
 /// One of the `usual` size just fits. A smaller one is not blown up, and a
 /// larger one is made to fit.
@@ -112,6 +122,13 @@ impl Camera {
     pub fn snapped(room: &Room, place: &Place, pixels: Vec2, density: f32, view: Vec2) -> Camera {
         let drawn = (pixels * density).round();
         Camera::facing(room, place, drawn * shrunk(drawn, view), view)
+    }
+
+    /// The same, but so that it fills the view if it is as large.
+    pub fn filled(room: &Room, place: &Place, pixels: Vec2, density: f32, view: Vec2) -> Camera {
+        let drawn = (pixels * density).round();
+        let shrunk = shrunk_to_fill(drawn, density, view);
+        Camera::facing(room, place, drawn * shrunk, view)
     }
 }
 
@@ -227,6 +244,16 @@ pub(crate) mod tests {
         assert_eq!(shrunk(vec2(900.0, 500.0), view), 1.0);
         assert_eq!(shrunk(vec2(1900.0, 500.0), view), 0.5);
         assert_eq!(shrunk(vec2(500.0, 1880.0), view), 0.5);
+    }
+
+    #[test]
+    fn what_fills_the_picture_shrinks_only_if_it_must() {
+        let view = vec2(800.0, 500.0);
+        assert_eq!(shrunk_to_fill(view, 1.0, view), 1.0);
+        // 534 by 334 app pixels, drawn at 1.5.
+        assert_eq!(shrunk_to_fill(vec2(801.0, 501.0), 1.5, view), 1.0);
+        assert_eq!(shrunk_to_fill(vec2(300.0, 200.0), 1.0, view), 1.0);
+        assert_eq!(shrunk_to_fill(vec2(1600.0, 500.0), 1.0, view), 0.5);
     }
 
     #[test]

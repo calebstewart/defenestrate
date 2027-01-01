@@ -16,7 +16,7 @@ use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
     hands::Item,
-    monitor::{metres_per_pixel, shrunk},
+    monitor::{metres_per_pixel, shrunk, shrunk_to_fill},
     room::{HEIGHT, Place},
     workspace::RoomId,
 };
@@ -76,9 +76,11 @@ pub struct AppWindow {
     /// The size of the latest picture, in the window's pixels. Until there is
     /// one, the size we asked for.
     size: Vec2,
-    /// The size we asked for last, unless it is a dialog, and how densely we told
-    /// it to draw.
-    told: (Option<Vec2>, f32),
+    /// What we told its app last.
+    told: Told,
+    /// Its app would like to be fullscreen, and has yet to hear that it is. On a
+    /// display of its own it stays so for as long as its app likes.
+    pub wishes: bool,
     /// Its menus, the lowest first.
     pub menus: Vec<Menu>,
     /// The app has drawn since the pictures were made.
@@ -98,6 +100,15 @@ pub struct AppWindow {
     pub silent: bool,
     /// Its app needs X11, so it comes from the satellite.
     pub behind: Option<Behind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Told {
+    /// The size we asked for, unless it is a dialog.
+    size: Option<Vec2>,
+    /// How densely to draw.
+    scale: f32,
+    fullscreen: bool,
 }
 
 pub struct Menu {
@@ -135,14 +146,20 @@ impl AppWindow {
         }
     }
 
-    /// Ask it to be this large, in its own pixels.
-    fn ask_size(&self, size: Vec2) {
+    /// Ask it to be this large, in its own pixels, and say whether that is all of a
+    /// screen.
+    fn ask_size(&self, size: Vec2, fullscreen: bool) {
         let toplevel = self.toplevel();
         toplevel.with_pending_state(|state| {
             state.size = Some((size.x as i32, size.y as i32).into());
             // Tiled windows fill their size exactly, with no rounded corners.
             for edge in EDGES {
                 state.states.set(edge);
+            }
+            if fullscreen {
+                state.states.set(State::Fullscreen);
+            } else {
+                state.states.unset(State::Fullscreen);
             }
         });
         if toplevel.is_initial_configure_sent() {
@@ -308,6 +325,7 @@ impl App {
             }
         }
         let step = match root.spot {
+            _ if self.fills(root) => OFF_SCREEN,
             Spot::Display(_) => OFF_SCREEN,
             _ => IN_FRONT,
         };
@@ -347,6 +365,9 @@ impl App {
 
     /// How densely a window draws: pixels per app pixel.
     pub fn scale_of(&self, window: &AppWindow) -> f32 {
+        if let Some(screen) = self.filled_by(window) {
+            return screen.sharpest();
+        }
         let display = self
             .display_of(window)
             .and_then(|id| self.displays.monitor(id));
@@ -357,29 +378,53 @@ impl App {
     /// than they were told.
     pub fn fit_windows(&mut self) {
         for index in 0..self.windows.len() {
-            let window = &self.windows[index];
-            let scale = self.scale_of(window);
-            // Dialogs choose their own size.
-            let size = (!matches!(window.spot, Spot::Over(_))).then(|| self.usual(window.spot));
-            if window.told == (size, scale) {
-                continue;
-            }
-            // The satellite goes by the scale it knows when it hears of a size, and
-            // leaves an X11 window as it is until then.
-            let denser = window.told.1 != scale;
-            if denser {
-                self.announce_scale(window);
-            }
-            if let Some(size) = size.filter(|size| window.told.0 != Some(*size)) {
-                window.ask_size(size);
-            } else if denser && window.behind.is_some() {
-                window.toplevel().send_configure();
-            }
-            let window = &mut self.windows[index];
-            window.told = (size, scale);
-            window.changed = true;
-            self.stale = true;
+            self.fit(index);
         }
+    }
+
+    /// The same for one. True if there was anything to tell.
+    pub fn fit_window(&mut self, id: Id) -> bool {
+        let index = self.windows.iter().position(|w| w.id == id);
+        index.is_some_and(|index| self.fit(index))
+    }
+
+    fn fit(&mut self, index: usize) -> bool {
+        let window = &self.windows[index];
+        let scale = self.scale_of(window);
+        let fullscreen = self.is_fullscreen(window);
+        let filled = self.filled_by(window).map(|screen| screen.filled());
+        let size = match window.spot {
+            // Dialogs choose their own size.
+            Spot::Over(_) => None,
+            spot => Some(filled.unwrap_or_else(|| self.usual(spot))),
+        };
+        let told = Told {
+            size,
+            scale,
+            fullscreen,
+        };
+        let before = window.told;
+        if before == told {
+            return false;
+        }
+        // The satellite goes by the scale it knows when it hears of a size, and
+        // leaves an X11 window as it is until then.
+        let denser = before.scale != scale;
+        if denser {
+            self.announce_scale(window);
+        }
+        if let Some(size) = size
+            && (before.size, before.fullscreen) != (Some(size), fullscreen)
+        {
+            window.ask_size(size, fullscreen);
+        } else if denser && window.behind.is_some() {
+            window.toplevel().send_configure();
+        }
+        let window = &mut self.windows[index];
+        window.told = told;
+        window.changed = true;
+        self.stale = true;
+        true
     }
 
     /// How large one of a window's pixels is where it hangs. A dialog goes by
@@ -388,14 +433,21 @@ impl App {
         let root = self.root(window);
         let (spot, usual) = (self.spot_of(root).size, self.usual(root.spot));
         let of = |window: &AppWindow| metres_per_pixel(spot, usual, window.pixels());
-        of(root).min(of(window))
+        let largest = of(root).min(of(window));
+        if self.fills(root) {
+            // Nor may it be larger than that, as there is nowhere else to see it.
+            let fits = (root.pixels() / window.pixels()).min_element();
+            return largest.min(of(root) * fits);
+        }
+        largest
     }
 
-    /// What you look at while you type in a window. On the tablet and at the desk
-    /// that is never a dialog itself, but always the screen.
+    /// What you look at while you type in a window. On the tablet, at the desk and
+    /// while it fills the screen that is never a dialog itself, but always the screen.
     pub fn faced<'a>(&'a self, window: &'a AppWindow) -> &'a AppWindow {
         let root = self.root(window);
         match root.spot {
+            _ if self.fills(root) => root,
             Spot::Tablet | Spot::Display(_) => root,
             _ => window,
         }
@@ -405,7 +457,12 @@ impl App {
     pub fn seen_pixels(&self, window: &AppWindow) -> Vec2 {
         let (faced, scale) = (self.faced(window), self.scale_of(window));
         let smaller = self.metres_per_pixel(window) / self.metres_per_pixel(faced);
-        let shrunk = shrunk(faced.pixels() * scale, self.view_size());
+        let drawn = faced.pixels() * scale;
+        let shrunk = if self.fills(faced) {
+            shrunk_to_fill(drawn, scale, self.view_size())
+        } else {
+            shrunk(drawn, self.view_size())
+        };
         window.pixels() * scale * smaller * shrunk
     }
 
@@ -417,12 +474,19 @@ impl App {
             // You cannot step back from a screen to see a dialog sharply, so
             // that is smaller by as much as it is nearer.
             let screen = self.face(root);
-            let eye = self
-                .facing_place(screen, root.pixels(), self.scale_of(root))
-                .at;
+            let eye = self.facing(root).at;
             let by = (place.centre - self.spot_of(root).centre).dot(place.normal());
             let size = place.size;
-            return Place { size, ..screen }.nearer(eye, by);
+            let mut face = Place { size, ..screen };
+            if self.fills(root) {
+                // On whole pixels: in the middle it may be half of one off.
+                let scale = self.scale_of(root);
+                let drawn = |window: &AppWindow| (window.pixels() * scale).round();
+                let odd = (drawn(root) - drawn(window)).rem_euclid(Vec2::splat(2.0));
+                let half = odd.round() % 2.0 * 0.5 * screen.size / drawn(root);
+                face.centre += screen.right() * half.x - Vec3::Y * half.y;
+            }
+            return face.nearer(eye, by);
         }
         match root.spot {
             Spot::Display(_) => place,
@@ -451,7 +515,12 @@ impl App {
             picture: None,
             last: None,
             size: self.monitor.window(),
-            told: (Some(self.monitor.window()), self.scale),
+            told: Told {
+                size: Some(self.monitor.window()),
+                scale: self.scale,
+                fullscreen: false,
+            },
+            wishes: false,
             menus: Vec::new(),
             changed: false,
             opened: Instant::now(),
@@ -466,7 +535,7 @@ impl App {
         let id = window.id;
         self.next_id += 1;
         // The same wherever it goes, but for a display of its own.
-        window.ask_size(self.monitor.window());
+        window.ask_size(self.monitor.window(), false);
         self.windows.push(window);
         if let Some(card) = card {
             self.claim(card, id);
@@ -499,12 +568,15 @@ impl App {
         let window = &mut self.windows[child];
         window.spot = Spot::Over(id);
         window.room = room;
-        window.told.0 = None;
+        window.told.size = None;
+        window.told.fullscreen = false;
+        window.wishes = false;
         dialog.with_pending_state(|state| {
             state.size = None;
             for edge in EDGES {
                 state.states.unset(edge);
             }
+            state.states.unset(State::Fullscreen);
         });
         if dialog.is_initial_configure_sent() {
             dialog.send_pending_configure();
@@ -829,6 +901,7 @@ impl App {
     /// Pictures that hang on no wall: menus, and windows held or in the air.
     pub fn leaves(&self) -> Vec<Leaf> {
         let mut leaves = Vec::new();
+        leaves.extend(self.dialogs_on_screen());
         for window in self.hung() {
             leaves.extend(self.menu_leaves(window, self.camera.at));
         }
@@ -897,11 +970,19 @@ impl App {
         let Some(focused) = self.focused() else {
             return (Vec2::ZERO, Vec2::ONE);
         };
-        let own = self.face(focused).size;
+        let (own, eye) = (self.face(focused), self.eye().at);
+        let away = |place: &Place| (eye - place.centre).dot(place.normal());
+        let full = self.fills(focused);
         self.family()
             .iter()
+            .filter(|(id, _)| *id != focused.id)
             .fold(focused.reach(), |(a, b), (_, place)| {
-                let half = place.size / own / 2.0;
+                let mut half = place.size / own.size / 2.0;
+                if full {
+                    // As far as you see it reach past the nearer one, and a little short
+                    // of the edge of the screen, or it would miss.
+                    half *= away(&own) / away(place) * 0.998;
+                }
                 (a.min(0.5 - half), b.max(0.5 + half))
             })
     }
@@ -932,9 +1013,11 @@ impl App {
     /// floor and ceiling. In the window's pixels.
     pub fn menu_space(&self, window: &AppWindow) -> Rectangle<i32, Logical> {
         let size = window.window.geometry().size;
-        if let Spot::Display(id) = self.root(window).spot
-            && let Some(monitor) = self.displays.monitor(id)
-        {
+        let screen = self.filled_by(window).or_else(|| {
+            let display = self.display_of(window)?;
+            self.displays.monitor(display)
+        });
+        if let Some(monitor) = screen {
             // All of that, but nothing beyond: it would not show there.
             let all: Size<i32, Logical> = (monitor.size.x as i32, monitor.size.y as i32).into();
             let from = ((size.w - all.w) / 2, (size.h - all.h) / 2);

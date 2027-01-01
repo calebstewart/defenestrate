@@ -37,7 +37,8 @@ and everything indoors is warmer, apps too. `--night never` keeps it day.
 
 A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
-`display 2 WxH[@SCALE]` change them on the way.
+`display 2 WxH[@SCALE]` change them on the way. `display 1 WxH[@SCALE]` changes the main one,
+and `size WxH` the picture.
 
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.

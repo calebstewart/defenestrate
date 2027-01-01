@@ -13,6 +13,7 @@ mod displays;
 mod doze;
 mod files;
 mod film;
+mod fullscreen;
 mod guard;
 mod gun;
 mod hands;
@@ -731,6 +732,7 @@ fn start(
         cursor: Vec2::ZERO,
         held: setup.held,
         windows: Vec::new(),
+        fullscreen: fullscreen::Fullscreen::default(),
         next_id: 0,
         popups: PopupManager::default(),
         menu: None,

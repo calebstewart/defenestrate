@@ -191,6 +191,10 @@ impl App {
 
     /// See it fall, after what falls already.
     pub fn fall_in(&mut self, item: Item) {
+        if self.filling().is_some() {
+            // It is in there once you look.
+            return;
+        }
         let last = self.luggage.falling.iter().map(|(_, time)| *time);
         let start = last.fold(APART, f32::min) - APART;
         self.luggage.falling.push((item, start.min(0.0)));
@@ -236,6 +240,10 @@ impl App {
         self.luggage.order.push(item);
         self.touched(id);
         if let Some(window) = self.window_mut(id) {
+            if matches!(window.spot, Spot::Display(_)) {
+                // It was fullscreen there, and that was for the display.
+                window.wishes = false;
+            }
             window.spot = Spot::Carried;
         }
     }
@@ -474,6 +482,9 @@ impl App {
     /// Where the corner belongs right now.
     fn corner_level(&self) -> f32 {
         if self.bag.is_some() {
+            return HIDDEN;
+        }
+        if self.filling().is_some() {
             return HIDDEN;
         }
         if self.luggage.falling.iter().any(|(_, time)| *time < SINKS) {

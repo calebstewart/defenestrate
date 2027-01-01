@@ -13,6 +13,7 @@
   libglvnd,
   libinput,
   libxkbcommon,
+  linux-pam,
   mesa,
   seatd,
   udev,
@@ -44,6 +45,7 @@ let
       libglvnd
       libinput
       libxkbcommon
+      linux-pam
       seatd
       udev
       wayland

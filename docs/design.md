@@ -337,12 +337,13 @@ arrows. A small grey display in its top edge has [the time](#telling-the-time), 
   the system's fonts. Dense ones, such as many Chinese characters, are hard to
   read that small. Emoji become a smiley, a heart or a star.
 
-The apps in here talk to a bus of their own, so their notifications come here
-and those of the desktop outside stay there. The price is that they do not reach
+In a window, the apps in here talk to a bus of their own, so their notifications come
+here and those of the desktop outside stay there. The price is that they do not reach
 that desktop's keyring, portals or settings service. Browsers may forget that
-you signed in, for one. `--bus outside` puts them on the desktop's bus, which
+you signed in, for one. `--bus user` puts them on the desktop's bus, which
 then shows their notifications, and the beeper only warns of a low
-[battery](#the-battery).
+[battery](#the-battery). [A session of its own](#a-session-of-its-own) has no desktop
+outside, so there they use your bus, and the beeper is on it.
 
 Not chosen: keeping it in the bag, where you would not notice it, or on the
 nightstand, where you would seldom be; a wider screen with smaller letters;
@@ -423,7 +424,7 @@ nothing of this.
 - Plugging in takes the warning back, read or not. Each beeps once until you charge it
   for a minute. Unplugged sooner it comes back without a beep, so that a loose cable does
   not nag.
-- They come from Defenestrate and from no app, so they also do with `--bus outside`.
+- They come from Defenestrate and from no app, so they also do with `--bus user`.
   A desktop around it may well warn you too.
 - **On the porch** and asleep they neither show nor sound, like any message. So a
   locked laptop runs out in silence. Back in, the beeper rises once if it still matters.
@@ -627,7 +628,9 @@ light behind its frosted glass. **Light on means your apps are still running.**
   Typing ends the wait and counts. Nothing is closed.
 - The key is blank. Each character of your password cuts a tooth. Enter puts it
   in the lock, where it turns, and the door opens. A wrong one rattles and comes
-  out blank. Esc starts over.
+  out blank. Esc starts over. While PAM thinks about it the key waits in the lock, and
+  nothing you type counts. Typing ends the rattle and counts.
+- Leave it half typed for twenty seconds and the key is blank again.
 - Unlocked, you stand just inside the front door, with whatever you held still in
   your hands. If you turn back you are where you were.
 - **The door** logs out, clicked or walked into. The key locks it behind you,
@@ -645,8 +648,25 @@ The porch gives nothing away:
   nobody can count a longer password.
 - There is no way to log out from it, or a passer-by could close your work.
 
-For now the lock only pretends. Any character opens it, and the screen says so,
-to keep people from typing a real password. What you type is counted, never kept.
+**The lock is real in a session of its own**, and opens for your password. Chosen from a
+design with mock-ups on 2026-12-31. In a window it only pretends: any character opens
+it, and the screen says so, to keep people from typing a real password.
+
+- PAM checks it, and also decides how long a wrong one takes and when there have been
+  too many. What it says about that, the porch says.
+- If nothing can be checked it stays locked and names Ctrl+Alt+F3, which is another
+  terminal. If there is no PAM service for Defenestrate at all, the lock pretends and
+  says why.
+- Caps Lock is mentioned, and the keyboard layout if you have several.
+- Dead keys and Compose work. A tooth is a whole character.
+- An account without a password is locked too, and has none to open it with. The power
+  button is the way out.
+- **Two ways around it stay open.** Ctrl+Alt+F1 to F12 show other terminals, as they are
+  the way out if PAM breaks: log out there. And if you started from a terminal, a crash
+  leaves that open, which the porch says. From the login screen a crash ends there.
+
+Not chosen: refusing to lock when started from a terminal; asking for a fingerprint; and
+counting wrong tries ourselves.
 
 Not chosen: a shortcut that locks from any room, which there was until
 2026-12-31: the bed and [nodding off](#falling-asleep) do that now;
@@ -683,11 +703,14 @@ again, with what you typed.
   one. Enter rings it. Backspace winds back, and Esc starts over.
 - The first character counts, even in the dark. Only Space and Enter then do no
   more than bring up the clock, as people press those to wake a screen.
-- A wrong password only clunks, and you snore again.
+- A wrong password only clunks, and you snore again. You can type the next at once.
 - After half a turn the key looks as before, and turns that come too fast run
   together. So no picture says how much you typed. Winding makes no sound.
 - As on the porch nothing of the room shows, no app gets keys, clicks or leave to
-  draw, there is no way to log out, and for now anything opens it.
+  draw, there is no way to log out, and only
+  [your password](#leaving-lock-or-log-out) rings it. In a window anything does.
+- `loginctl lock-session` puts you to sleep at once, wherever you are, unless you are
+  locked out already.
 
 **The computer sleeps too** in a session of its own. Chosen from a design on
 2026-12-31. Elsewhere it never does.
@@ -699,13 +722,13 @@ again, with what you typed.
   `--suspend-after 30m` changes the time, and `never` turns it off.
 - Files on their way hold it off, and so does a program that asked for the computer to
   stay on. If it does not sleep, the clock says why before anything else.
-- Whoever suspends it, also the lid, it is dark here first. A door that was being
+- Whoever suspends it, also the lid, it is dark here first, on every display. One that
+  does not go dark within four seconds is switched off. A door that was being
   unlocked is locked again. Logging out or shutting down is called off.
-- When it wakes up the clock is there already. For now anything rings it, so **whoever
-  opens the lid gets in**.
+- When it wakes up the clock is there already, and rings for your password.
 
 Not chosen: suspending as soon as you nod off, when five minutes may be reading; and
-getting up without the clock, which is where the real lock will be.
+getting up without the clock, which is the lock.
 
 **Waking up**, your eyes open in bed. You sit up and blink, and then you are where
 you nodded off, down to the window you typed in or held. If you were lying in the
@@ -829,17 +852,23 @@ Everything looks and works the same, except:
 - Ctrl+Alt+F1 to F12 show another terminal. The world stands still until you are back,
   and you do not nod off meanwhile.
 - The volume keys are ours, as there is no desktop to take them.
-- Ctrl+Alt+Backspace quits at once, wherever you are, without asking your apps. It is
-  for when something is wrong. The way to leave is still the front door.
+- Ctrl+Alt+Backspace quits at once, without asking your apps, unless you are locked
+  out. It is for when something is wrong. The way to leave is still the front door.
 - Every display that is plugged in has a monitor on the desk at home. If the one you
   look through goes, you look through another until it is back. What was on that is in
   your bag.
 - [Shutting down](#shutting-down) turns the computer off, and
   [the bed](#falling-asleep) suspends it.
-- The lock still only pretends, also after a suspend. Whoever sits down at the computer
-  can get in, or quit to the terminal you started it from.
+- Apps use your D-Bus bus, as in any desktop. An app that asks for a file gets a file
+  picker, which drops into your bag like any new window, and passwords come from your
+  keyring. What belongs to your other desktops, such as their bar and their lock, does
+  not start in here.
+- If another desktop of yours is running on another terminal, that keeps the bus. Apps
+  then get one of their own, as in a window, and a line of text says so. If only another
+  program shows notifications, a line names it, and the beeper takes over when it ends.
+- [The lock](#leaving-lock-or-log-out) is real, also after a suspend.
 - Started from the login screen, leaving brings that back, however you leave. So does a
-  start that fails, and the log says why. Only logging out keeps others out.
+  start that fails, and the log says why.
 
 ### The filing cabinet
 
@@ -1131,7 +1160,7 @@ awake.
 ## Not decided
 
 - What Defenestrate still needs before it can run on its own: a way to find a
-  window in another room, to go to a directory by name, status such as the
-  network, and a lock that checks passwords.
+  window in another room, to go to a directory by name, and status such as the
+  network.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

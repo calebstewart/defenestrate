@@ -5,6 +5,7 @@
 
 use crate::{
     app::{App, Id, Subject},
+    backend::tty::userbus::{Answer, Claim, Claimed},
     bus::{Bus, NOWHERE, Which},
     launcher::{app_id, descends},
     notify::{DEFAULT, News, Origin, Reason, Service},
@@ -62,35 +63,96 @@ const AIR: f32 = 16.0;
 /// What there is to talk to apps with.
 pub struct Line {
     pub which: Which,
-    /// It ends when this does.
+    /// These end when this does.
     _bus: Option<Bus>,
+    _claimed: Option<Claimed>,
+    /// What you should know about it.
+    notice: Option<String>,
     address: Option<String>,
     service: Option<Service>,
 }
 
 impl Line {
-    /// Before any app starts, as they look for it only then.
-    pub fn open(which: Which, events: &LoopHandle<'static, App>) -> Result<Line> {
+    /// Before any app starts, as they look for it only then. A session has a `claim` to
+    /// your bus, and `socket` is where our display is. If we cannot make a bus, it is to
+    /// be the one from `otherwise`.
+    pub fn open(
+        which: Which,
+        claim: Option<Claim>,
+        otherwise: Which,
+        socket: &str,
+        events: &LoopHandle<'static, App>,
+    ) -> Result<Line> {
         let mut line = Line {
             which,
             _bus: None,
+            _claimed: None,
+            notice: None,
             address: None,
             service: None,
         };
-        if which != Which::Own {
+        if let (Which::User, Some(claim)) = (which, claim) {
+            match claim.make(socket) {
+                Ok(Answer::Yes(claimed)) => {
+                    line.share(claimed, socket, events)?;
+                    return Ok(line);
+                }
+                Ok(Answer::Taken) => {
+                    tracing::info!("another desktop of yours has the bus");
+                    line.notice = Some(
+                        "Your other desktop has the bus. No portals or keyring in here".into(),
+                    );
+                }
+                Err(error) => {
+                    tracing::warn!("apps get a bus of their own: {error:#}");
+                    line.notice =
+                        Some("Your bus does not answer. No portals or keyring in here".into());
+                }
+            }
+            line.which = Which::Own;
+        }
+        if line.which != Which::Own {
             return Ok(line);
         }
         let bus = match Bus::start() {
             Ok(bus) => bus,
             Err(error) => {
                 tracing::warn!("apps cannot reach the beeper: {error:#}");
-                line.which = Which::Outside;
+                line.which = otherwise;
                 return Ok(line);
             }
         };
+        line.listen(&bus.address, events)?;
+        line.address = Some(bus.address.clone());
+        line._bus = Some(bus);
+        Ok(line)
+    }
+
+    /// Put the beeper on your own bus.
+    fn share(
+        &mut self,
+        mut claimed: Claimed,
+        socket: &str,
+        events: &LoopHandle<'static, App>,
+    ) -> Result<()> {
+        // First, or the bus could start something else for notifications.
+        self.listen(&claimed.address, events)?;
+        if let Some(rival) = self.service.as_ref().and_then(|s| s.rival.as_ref()) {
+            tracing::info!("{rival} has the notifications, and we are next");
+            self.notice = Some(format!("{rival} shows the notifications"));
+        }
+        if let Err(error) = claimed.open(socket) {
+            tracing::warn!("portals may not work: {error:#}");
+        }
+        self.address = Some(claimed.address.clone());
+        self._claimed = Some(claimed);
+        Ok(())
+    }
+
+    fn listen(&mut self, address: &str, events: &LoopHandle<'static, App>) -> Result<()> {
         let (news, inbox) = channel::channel();
-        match Service::start(&bus.address, news) {
-            Ok(service) => line.service = Some(service),
+        match Service::start(address, news) {
+            Ok(service) => self.service = Some(service),
             Err(error) => tracing::warn!("the beeper hears nothing: {error}"),
         }
         events
@@ -100,16 +162,14 @@ impl Line {
                 }
             })
             .map_err(|e| anyhow!("event loop: {}", e.error))?;
-        line.address = Some(bus.address.clone());
-        line._bus = Some(bus);
-        Ok(line)
+        Ok(())
     }
 
     /// Show a program which bus to use.
     pub fn connect(&self, command: &mut Command) {
         const NAME: &str = "DBUS_SESSION_BUS_ADDRESS";
         match (self.which, &self.address) {
-            (Which::Own, Some(address)) => command.env(NAME, address),
+            (_, Some(address)) => command.env(NAME, address),
             (Which::None, _) => command.env(NAME, NOWHERE),
             _ => command,
         };
@@ -161,6 +221,11 @@ impl Belt {
             errand: None,
             made_up: u32::MAX,
         }
+    }
+
+    /// What you should know about the bus, once.
+    pub fn about_bus(&mut self) -> Option<String> {
+        self.line.notice.take()
     }
 
     pub fn connect(&self, command: &mut Command) {

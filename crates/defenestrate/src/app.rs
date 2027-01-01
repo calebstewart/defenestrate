@@ -8,6 +8,7 @@ use crate::{
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
+    guard::Guard,
     gun::{Bolt, Gate, Left},
     hands::OpenBag,
     home::Rest,
@@ -224,6 +225,9 @@ pub struct App {
     /// Where you wake up.
     pub bedroom: Bedroom,
     pub porch: Porch,
+    pub guard: Guard,
+    /// The last picture had nothing of the inside in it, whichever display it was for.
+    pub plain: bool,
     pub shutdown: Shutdown,
     /// The computer, if this is more than a game to it.
     pub power: Power,
@@ -525,7 +529,8 @@ impl App {
         self.stale = false;
         self.clock.shown();
         self.fit_windows();
-        if self.outside() {
+        self.plain = self.outside();
+        if self.plain {
             // Apps may come and go, but nothing else happens in there.
             self.picture_windows()?;
             let contents = self.porch_contents();

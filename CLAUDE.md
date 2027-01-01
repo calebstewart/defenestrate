@@ -15,7 +15,7 @@ Inside `nix develop` (or direnv):
   files must be known to git (`git add -N`) or the flake does not see them.
 
 - `nix build .#session-test`: runs `--session` on a virtual computer, with pictures of
-  its screen in `result/`. Needs KVM. Run it after touching `backend/tty/` or `log.rs`
+  its screen in `result/`. Needs KVM. Run it after touching `backend/tty/`, `guard.rs` or `log.rs`
 - `nix build .#login-test`: the same from a login screen. Run it after touching
   `nix/module.nix`, or how a session starts and ends
 
@@ -49,6 +49,11 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 
 `--battery 72` gives a headless run a battery, which only pretends. The steps `battery 14`,
 `battery 14 charging` and `battery none` change it. Without them there is none.
+
+`--password-is WORD` gives a headless run a real lock that opens for that word. The step
+`lock` says what it is like, such as `lock slow 900`, `lock broken`, `lock says No more
+tries`, `lock gone` (no PAM service) or `lock shell` (started from a terminal), and
+`lock now` is logind asking for it, and `lock slept` a suspend that logind did not announce.
 
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
@@ -87,6 +92,12 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
 - Only a session turns off or suspends the computer. The code for it is in
   `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
   way to make one. Never try it on a real computer yourself, only in `session-test`.
+- Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
+  and tests make a bus of their own with `Bus::start`. Do not try a session's bus on a real
+  computer yourself, only in `session-test` and `login-test`.
+- Only a session checks your password, in `backend/tty/pam.rs`. Tests never ask the PAM of
+  the computer they run on. Never lock a real computer to try it, only in `session-test`
+  and `login-test`. A password is never logged, nor kept outside of a `Secret`.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

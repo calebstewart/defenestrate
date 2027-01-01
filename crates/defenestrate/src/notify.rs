@@ -18,7 +18,7 @@ use zbus::{
     Connection, OwnedVariant,
     connection::Builder,
     export::futures_core::Stream,
-    fdo::{self, DBusProxy},
+    fdo::{self, DBusProxy, RequestNameFlags, RequestNameReply},
     interface,
     message::Header,
 };
@@ -78,8 +78,10 @@ fn lock(waiting: &Shared) -> MutexGuard<'_, Waiting> {
 }
 
 impl Waiting {
-    fn number(&mut self, replaces: u32) -> u32 {
-        if replaces != 0 {
+    fn number(&mut self, replaces: u32, app: &str) -> u32 {
+        // The number may be from before us, and somebody else's by now.
+        let taken = self.apps.get(&replaces).is_some_and(|other| other != app);
+        if replaces != 0 && !taken {
             // Even if it is long gone, or never was: they ask for this one.
             self.last = self.last.max(replaces);
             return replaces;
@@ -110,6 +112,8 @@ enum What {
 pub struct Service {
     waiting: Shared,
     signals: mpsc::Sender<Signal>,
+    /// Who shows notifications on this bus, if we do not. Once they leave, we do.
+    pub rival: Option<String>,
 }
 
 impl Service {
@@ -120,14 +124,20 @@ impl Service {
             waiting: waiting.clone(),
             news: news.clone(),
         };
-        let connection = zbus::block_on(async {
-            Builder::address(address)
+        let (connection, rival) = zbus::block_on(async {
+            let connection = Builder::address(address)
                 .serve_at(PATH, desk)
                 // Or a message could overtake the one it replaces.
                 .serve_calls_sequentially(true)
-                .name(NAME)
                 .build()
-                .await
+                .await?;
+            // Wait in line for the name, and let nobody take it from us.
+            let flags = RequestNameFlags::empty();
+            let rival = match connection.request_name_with_flags(NAME, flags).await? {
+                RequestNameReply::InQueue => Some(owner(&connection).await),
+                _ => None,
+            };
+            zbus::Result::Ok((connection, rival))
         })?;
         let (signals, inbox) = mpsc::channel();
         let (theirs, ours) = (connection.clone(), waiting.clone());
@@ -141,7 +151,11 @@ impl Service {
                     tracing::warn!("not watching who leaves the bus: {error}");
                 }
             })?;
-        Ok(Service { waiting, signals })
+        Ok(Service {
+            waiting,
+            signals,
+            rival,
+        })
     }
 
     /// This message is over. Its app hears of it once.
@@ -166,6 +180,27 @@ impl Service {
         // That only fails once the bus is gone, and the apps with it.
         let _ = self.signals.send(Signal { app, id, what });
     }
+}
+
+/// The program that has our name.
+async fn owner(connection: &Connection) -> String {
+    let find = async {
+        let bus = DBusProxy::new(connection).await.ok()?;
+        let name = NAME.try_into().ok()?;
+        let pid = bus.get_connection_unix_process_id(name).await.ok()?;
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let program = line.split(|byte| *byte == 0).next()?;
+        program_name(&String::from_utf8_lossy(program))
+    };
+    let found = find.await;
+    found.unwrap_or_else(|| "Another program".into())
+}
+
+/// What to call it. NixOS runs some as `.dunst-wrapped`.
+fn program_name(path: &str) -> Option<String> {
+    let name = path.rsplit('/').next()?.trim_start_matches('.');
+    let name = name.strip_suffix("-wrapped").unwrap_or(name);
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 async fn tell(connection: Connection, inbox: mpsc::Receiver<Signal>) {
@@ -318,7 +353,7 @@ impl Desk {
         };
         let id = {
             let mut waiting = lock(&self.waiting);
-            let id = waiting.number(replaces_id);
+            let id = waiting.number(replaces_id, sender.as_str());
             waiting.apps.insert(id, sender.to_string());
             id
         };
@@ -389,13 +424,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rival_has_a_name() {
+        let name = |path| program_name(path);
+        assert_eq!(name("/nix/store/x/bin/.dunst-wrapped").unwrap(), "dunst");
+        assert_eq!(name("mako").unwrap(), "mako");
+        assert_eq!(name(""), None);
+    }
+
+    #[test]
     fn numbers_are_never_nought_nor_taken() {
         let mut waiting = Waiting::default();
-        assert_eq!(waiting.number(0), 1);
-        assert_eq!(waiting.number(7), 7);
-        assert_eq!(waiting.number(0), 8, "7 may still be there to read");
+        assert_eq!(waiting.number(0, ":1.1"), 1);
+        assert_eq!(waiting.number(7, ":1.1"), 7);
+        assert_eq!(waiting.number(0, ":1.1"), 8, "7 may still be there to read");
         waiting.last = u32::MAX;
         waiting.apps.insert(1, ":1.1".into());
-        assert_eq!(waiting.number(0), 2);
+        assert_eq!(waiting.number(0, ":1.1"), 2);
+        assert_eq!(waiting.number(1, ":1.1"), 1);
+        assert_eq!(waiting.number(1, ":1.2"), 3, "that is another app's");
     }
 }

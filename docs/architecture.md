@@ -81,7 +81,7 @@ that changes files.
 - `kept.rs`: a yes or no that is kept for the next time, such as those two have
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `notify.rs`: the notification service that apps talk to
-- `bus.rs`: the D-Bus session bus for apps in here
+- `bus.rs`: the D-Bus session bus for apps in a nested run
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
   `assets/sounds`, and `SOURCES.md` there says where each comes from
 - `gun.rs`: the portal guns, their portal, and the way out of a workspace
@@ -89,6 +89,7 @@ that changes files.
 - `home.rs`: the bed
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `doze.rs`: nodding off, being asleep, and the alarm clock
+- `guard.rs`: what is typed at either lock, and who says whether it is the password
 - `shutdown.rs`: the way out of the window, and the red button
 - `power.rs`: what the world knows of the computer it may turn off or suspend
 - `lift.rs`: stepping into a lift, using its board, riding
@@ -96,7 +97,8 @@ that changes files.
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
-  `logind.rs` in it turns the computer off and suspends it, and nothing else does
+  `logind.rs` in it turns the computer off and suspends it, and `pam.rs` checks your
+  password. Nothing else does either
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
@@ -286,14 +288,14 @@ once the minute is another than the last one shows, also after a suspend. In a h
 `--time` or the step `time` says otherwise. What ends up on disk, such as the names
 of photos and when a file was trashed, has the computer's own time.
 
-`bus.rs` runs a `dbus-daemon` for the apps in here, with its configuration in
+`bus.rs` runs a `dbus-daemon` for the apps in a nested run, with its configuration in
 memory and its socket in `$XDG_RUNTIME_DIR`. `App::launch_in` gives apps its
 address. It ends with the program, however that ends. It starts no services on
 demand, since a second keyring or portal would fight with the desktop's over the
 same files. Without `dbus-daemon`, apps keep the bus they had and a warning says
-so.
+so. In a session or a headless run they get none. A session uses [the user's bus](#the-users-bus) instead.
 
-`notify.rs` answers there with `zbus`, on threads of its own, one call at a time.
+`notify.rs` answers on either with `zbus`, on threads of its own, one call at a time.
 What comes in reaches the program over a channel, like any other event. Signals
 only go to the app that sent the message.
 
@@ -313,7 +315,7 @@ Its body and screen are drawn small and near, like the tablet, with each dot a
 whole number of pixels (`Sight`). `render/dots.rs` has the letters.
 
 A headless run gives apps no bus and makes no sound. The `notify` step stands in
-for an app. With `--bus own` a test gets a real bus, never the user's.
+for an app. With `--bus own` a test gets a real bus. It refuses `--bus user`.
 
 ## Sound
 
@@ -472,16 +474,56 @@ and logind asks polkit whether we may switch terminals. Only one graphics card i
 Nobody may get stuck in here:
 
 - Ctrl+Alt+Backspace quits at once and Ctrl+Alt+F1 to F12 switch terminals. They are
-  taken out before the world sees any key (`Keys`), also while you are locked out.
+  taken out before the world sees any key (`Keys`). While you are
+  [locked out](#the-lock) the first does nothing, or it would open the lock.
 - They need the event loop. If that stands still for 20 seconds, the watchdog aborts,
   and logind gives the screen and the keyboard back. Anything that blocks the main
   thread for that long, such as a disk that hangs, ends the session.
-- `--quit-after 60s` ends it by itself, for a first try.
+- `--quit-after 60s` ends it by itself, for a first try. If a real lock holds then, it
+  waits until you are back in.
 - Each run writes `$XDG_STATE_HOME/defenestrate/session.log`, and nine older ones are
   kept. It begins before anything that can fail, even a mistake in the arguments, as a
   login screen shows no errors. Only a mistaken `--session` inside a desktop leaves the
   log of a session that is still running alone. That one holds a lock on it. Standard error goes there, so it has panics and what the libraries and apps
-  say. It must never have what you type: Smithay's traces of the keyboard stay off.
+  say. It must never have what you type: Smithay's traces of the keyboard stay off, whatever
+  `RUST_LOG` says (`tells_no_keys`).
+
+### The user's bus
+
+Apps in a session use the user's bus, so that it starts portals and the keyring for them
+(`backend/tty/userbus.rs`). Only a session can have a `Claim` to it: like `Logind`, that
+takes a `LibSeatSession`. Before the first app starts we
+
+1. look whether another desktop of the user is running. Either logind has another
+   graphical session of theirs on a seat, or the display that systemd knows of answers.
+   Then we leave the bus alone and start one of our own, as in a nested run.
+2. stop `graphical-session.target` if it is still active. Nobody answered, so it is from a
+   desktop that crashed, and its services could start again on our display.
+3. wait in line for `org.freedesktop.Notifications`. Mostly nobody else has it. If someone
+   does we stop nobody, and get it when they leave. Nobody can take it from us.
+4. tell systemd and the bus our `WAYLAND_DISPLAY`, `XDG_CURRENT_DESKTOP` and
+   `XDG_SESSION_TYPE`, for the services that they start. Those do not get our
+   [X11](#x11) display.
+5. start the portal.
+
+**The portal** is a child of ours. Its systemd unit has
+`Requisite=graphical-session.target`, and many things start with that target: the bars,
+lock screens and notification daemons of other desktops, and whatever else people hang on
+it. So we never start the target. We run the command from the portal's D-Bus service file,
+and as its name is then taken, the bus does not try the unit. That also avoids drop-ins for
+the unit that are meant for another desktop. What the portal needs in turn, such as the GTK
+file picker, the bus starts without the target. Nor could the bus start the portal again, so
+we do if it crashes, three times.
+
+**The broom** cleans up. It is the program itself, run with `--sweep-up`, and waits on a
+pipe that closes when we are gone, also after a crash or `kill -9`. Then it takes back what
+we told systemd and the bus, unless the display or the desktop there is no longer ours. When we
+quit we wait for it, two seconds at most. A bus cannot forget a variable, only make it
+empty. dbus-broker passes that on to systemd in its own time, so the broom waits for that
+before it removes them there.
+
+If another desktop starts while we run, it tells systemd about its own display, and we do
+not fight over that.
 
 `nix build .#session-test` runs it on a virtual computer and leaves pictures of the
 screen. It needs KVM, so it is not among the checks.
@@ -494,17 +536,18 @@ screen. It needs KVM, so it is not among the checks.
 - **The entry** runs a script with `defenestrate --session` and `extraArgs`. It drops
   the `WAYLAND_DISPLAY` that an earlier desktop may have left behind, which we would
   refuse to start with, and passes on the keyboard of `services.xserver.xkb`. It ends in
-  `exec`, so whoever quits gets the login screen, not a shell.
+  `exec`, so whoever quits gets the login screen, not a shell. `--login-screen` tells the
+  program so. Without it [the lock](#the-lock) says that a crash leaves a terminal open.
 - **The seat.** A login manager may still be switching to our terminal when we start, so
   we wait for it for five seconds.
 - **It comes last** in the list. Without a default session, NixOS starts the first one in
   it for an automatic login.
-- **The bus** is our own here too. On the user's, the beeper would compete for its name
-  with the daemons of other desktops, and portals would start as systemd services that do
-  not know our display. The cost is no keyring and no portals. `--bus outside` gives apps
-  the user's bus, without the beeper.
-- **`graphical-session.target`** is not started. Other desktops hang their services on
-  it, such as their lock screen and their bar, and those would start in here. NixOS
+- **Portals.** It turns on `xdg.portal` with the GTK ones, which have a file picker, and
+  picks them for the desktop `defenestrate` only.
+- **The keyring** is up to the system. With `services.gnome.gnome-keyring.enable`, NixOS
+  has the login unlock it with your password. After an automatic login it is locked, as
+  nobody typed one.
+- **`graphical-session.target`** is not started (see [the user's bus](#the-users-bus)). NixOS
   starts it for sessions it does not know, with SDDM, LightDM and ly.
   `X-NIXOS-SYSTEMD-AWARE` in the entry's `DesktopNames` prevents that.
 
@@ -533,12 +576,42 @@ work on the thread that is in `block_on`, so that thread must not wait for order
   one that has a question.
 - **Before a suspend** logind waits for us, five seconds at most, since we hold a delay
   lock. `App::before_sleep` is called for every suspend, whoever wants it. It puts you to
-  sleep, and `let_go` drops the lock once that is on the screens. **A real lock belongs in
-  there.**
+  sleep, which locks. Each picture goes to its screen with whether it is `plain`, that is
+  shows nothing of the inside, and `App::gone_dark` drops the delay lock once all that
+  are on the screens are. A screen that has none after four seconds is switched off.
 - **After it** `App::after_sleep` lights the clock. That logind agreed does not mean that
   the computer slept. `Logind` compares two clocks for that. If it did not, the graphics
   card may still have been reset, so the screens are set up from scratch. The sound
   server may have gone meanwhile, so the next noise asks for a new stream.
+
+## The lock
+
+Being locked out is `Stage::Locked` on the porch, or `Stage::Asleep`. The world has a
+`Guard` (`guard.rs`), which works like `Power`: the lock pretends unless somebody gave it
+a `Checker`. `Pam` (`backend/tty/pam.rs`) needs a `LibSeatSession`. The other one knows the
+word after `--password-is`. So no test can ask the computer's own PAM.
+
+- **Which kind** a lock is, `Guard::lock` says as you go out, and it stays that. Without
+  `defenestrate` in `/etc/pam.d` or `/usr/lib/pam.d` it pretends, as PAM would go by `other` and refuse everybody.
+  `App::locked` is the question whether a real one holds, also for the keys of a session.
+- **What you type** is a `Secret`: a page of its own that is not swapped, not in core dumps
+  and wiped before it goes. A lock that pretends keeps only a number. Single characters do
+  pass through libinput, xkbcommon and the stack. There is no `Debug` for a `Secret`, and
+  nothing that has one may be logged.
+- **Checking.** `Pam` starts the program once more for every try, as a helper: `main` looks
+  for `--check-password` before all else. The password goes through a pipe and the answer is
+  the exit code. A PAM module that crashes takes only the helper along, where in the session
+  it would open the lock. After 30 seconds the helper is killed. It answers one hidden
+  prompt, and only calls `pam_authenticate`: that an account expired since is no reason to
+  keep you out.
+- **Late answers.** Every try has a number, and `Lock::shut` forgets it. A suspend calls
+  that, and so does logind's `Lock` signal unless you are locked out already. logind's
+  `Unlock` is ignored, as any program of yours can send it.
+- **Suspended without a word**, say as logind was not there: `Host::go_round` sees the
+  clocks drift apart and calls `App::has_slept`, which locks and forgets a try from before.
+
+`session-test` and `login-test` ask a real PAM, on a virtual computer. The first also looks
+for the password in the program's memory and in the logs.
 
 ## Rooms and the disk
 
@@ -663,7 +736,8 @@ screen on with `zwp_idle_inhibit_manager_v1`. A headless run nods off only if
 Logging out sends every window a normal close request and quits once none are
 left. An app that has not closed within a few seconds keeps you in. The bed, the
 window and the red button only pretend, unless the world was given a
-[computer](#turning-the-computer-off). The lock and the alarm clock check nothing.
+[computer](#turning-the-computer-off). The lock and the alarm clock are
+[real](#the-lock) only if somebody can check a password.
 
 Other rooms have a view painted on the wall. The home room's window is a hole,
 with a sky, a lawn and the outside of the building behind it
@@ -680,11 +754,10 @@ moves the camera (`world/src/jump.rs`).
    hand, and going through the trash and emptying it.
 5. Windows: done. Menus and dialogs, carrying, throwing them out
 6. The way home: done. The portal gun, the foyer and logging out, the bed,
-   shutting down and locking. The first two only pretend outside of a session, and
-   the lock everywhere. A bag with the gun and a tablet, where new windows go.
+   shutting down and locking. They only pretend outside of a session. A bag with the gun and a tablet, where new windows go.
    Nodding off, which locks
 7. Applications: done. The Rolodex
 8. Notifications: done. The beeper
 9. A real session: under way. Displays that come and go, input, switching
    terminals, a login entry and a NixOS module, turning the computer off and
-   suspending it. Later: a lock that locks
+   suspending it, a lock that locks

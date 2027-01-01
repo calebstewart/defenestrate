@@ -17,6 +17,8 @@ pub const LOCKING: f32 = 2.0;
 /// Seconds for it to unlock the door, or to find that it does not.
 pub const UNLOCKING: f32 = 0.9;
 pub const RATTLING: f32 = 1.3;
+/// When it is in, either way. There it waits if the lock has to think.
+pub const INSERTED: f32 = 0.3;
 /// Seconds for a key to come out of the lock when you turn back.
 pub const PULLING: f32 = 0.3;
 /// Seconds for the door to open and the light to swallow the picture.
@@ -89,7 +91,7 @@ impl Pose {
     pub fn unlocking(time: f32) -> Pose {
         let out = share(time, UNLOCKING - 0.15, 0.15);
         Pose {
-            into: share(time, 0.0, 0.3) - out,
+            into: share(time, 0.0, INSERTED) - out,
             roll: share(time, 0.35, 0.3) * FRAC_PI_2 * (1.0 - out),
         }
     }
@@ -98,7 +100,7 @@ impl Pose {
     pub fn rattling(time: f32) -> Pose {
         let stuck = share(time, 0.3, 0.05) - share(time, 0.7, 0.05);
         Pose {
-            into: share(time, 0.0, 0.3) - share(time, 0.75, 0.25),
+            into: share(time, 0.0, INSERTED) - share(time, 0.75, 0.25),
             roll: (time * 45.0).sin() * 0.16 * stuck,
         }
     }

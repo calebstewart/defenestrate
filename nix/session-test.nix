@@ -2,8 +2,11 @@
 # `nix build .#session-test` leaves pictures of its screen in result/. Its devices
 # cannot sleep, and its graphics card does not survive an attempt, so waking up is
 # for a real computer. It can be turned off, which comes last.
+#
+# This is also the only place besides login-test.nix where the lock meets PAM.
 {
   testers,
+  dbus,
   defenestrate,
   strace,
 }:
@@ -23,17 +26,42 @@ testers.runNixOSTest {
       hardware.graphics.enable = true;
       # logind asks it who may switch terminals. Any desktop has it.
       security.polkit.enable = true;
+      security.pam.services.defenestrate = { };
       users.users.alice = {
         isNormalUser = true;
+        # The test gives them another.
         password = "alice";
       };
+      # A euro sign on AltGr+E.
+      environment.sessionVariables.XKB_DEFAULT_LAYOUT = "de";
       services.getty.autologinUser = "alice";
       fonts.packages = [ pkgs.dejavu_fonts ];
       environment.systemPackages = [
         defenestrate
+        dbus
         pkgs.foot
         pkgs.xterm
         strace
+        # Counts how often a process has something in its memory, in UTF-8.
+        (pkgs.writers.writePython3Bin "find-in-memory" { } ''
+          import re
+          import sys
+
+          pid, what = sys.argv[1], sys.argv[2].encode()
+          count = 0
+          with open(f"/proc/{pid}/maps") as maps, open(f"/proc/{pid}/mem", "rb") as mem:
+              for line in maps:
+                  start, end, kind = re.match(r"(\w+)-(\w+) (\S+)", line).groups()
+                  if not kind.startswith("rw"):
+                      continue
+                  try:
+                      mem.seek(int(start, 16))
+                      part = mem.read(int(end, 16) - int(start, 16))
+                      count += part.count(what)
+                  except (OSError, ValueError):
+                      pass
+          print(count)
+        '')
       ];
       programs.bash.loginShellInit = ''
         # For the test to say what to run on the terminal.
@@ -42,7 +70,11 @@ testers.runNixOSTest {
             until [ -e /home/alice/go ]; do sleep 0.2; done
             args=$(cat /home/alice/go)
             rm -f /home/alice/go
-            defenestrate --session --no-sound $args
+            if [ -e /home/alice/env ]; then
+              env $(cat /home/alice/env) defenestrate --session --no-sound $args
+            else
+              defenestrate --session --no-sound $args
+            fi
             echo $? > /home/alice/ended
           done
         fi
@@ -50,6 +82,8 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import time
+
     LOG = "/home/alice/.local/state/defenestrate/session.log"
 
     def start(args=""):
@@ -66,6 +100,33 @@ testers.runNixOSTest {
         # The keyboard and the screen are the terminal's again.
         machine.succeed("test $(cat /sys/class/tty/tty0/active) = tty1")
 
+    def alice(command):
+        # Not in a session of its own, which could pass for another desktop.
+        bus = "XDG_RUNTIME_DIR=/run/user/1000 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus"
+        return f"runuser -u alice -- env {bus} {command}"
+
+    def told():
+        machine.succeed(
+            alice("systemctl --user show-environment") + " | grep -q ^XDG_CURRENT_DESKTOP=Defenestrate"
+        )
+
+    def forgotten():
+        # The broom may need a moment after a crash.
+        machine.wait_until_fails(
+            alice("systemctl --user show-environment")
+            + " | grep -E '^(WAYLAND_DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_TYPE)='",
+            timeout=5,
+        )
+        machine.wait_until_fails("pgrep -u alice defenestrate", timeout=5)
+
+    def notify(text):
+        machine.succeed(
+            alice(
+                "busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications"
+                f" org.freedesktop.Notifications Notify 'susssasa{{sv}}i' Test 0 \"\" '{text}' \"\" 0 0 0"
+            )
+        )
+
     def plug(number, on):
         state = "on" if on else "off"
         machine.succeed(f"echo {state} > /sys/class/drm/card0-Virtual-{number}/status")
@@ -78,6 +139,8 @@ testers.runNixOSTest {
 
     machine.wait_for_unit("multi-user.target")
     machine.wait_until_succeeds("pgrep -u alice bash", timeout=10)
+    # With a capital, and a character that takes AltGr. The module cannot set that.
+    machine.succeed("echo 'alice:Wind0w€pane' | chpasswd")
 
     machine.sleep(1)
     with subtest("It shows a picture and takes input"):
@@ -93,6 +156,12 @@ testers.runNixOSTest {
         machine.sleep(2)
         machine.screenshot("3-bag")
         machine.send_key("esc")
+
+    with subtest("The beeper is on the bus of the user"):
+        told()
+        notify("The cake is ready")
+        machine.sleep(1)
+        machine.screenshot("3-beeper")
 
     with subtest("Another terminal and back"):
         machine.send_key("ctrl-alt-f2")
@@ -147,11 +216,181 @@ testers.runNixOSTest {
         said("the end")
         machine.sleep(1)
         machine.screenshot("11-quit")
+        forgotten()
+
+    with subtest("Killed, it leaves nothing behind either"):
+        start()
+        said("showing 1280x800")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        told()
+        machine.succeed("pkill -KILL -u alice -o defenestrate")
+        ended(137)
+        forgotten()
+
+    with subtest("Another program may have the notifications"):
+        machine.succeed(
+            alice(
+                "systemd-run --user --unit rival"
+                " dbus-test-tool echo --name=org.freedesktop.Notifications"
+            )
+        )
+        machine.wait_until_succeeds(
+            alice("busctl --user status org.freedesktop.Notifications"), timeout=10
+        )
+        start()
+        said("dbus-test-tool has the notifications")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(2)
+        machine.screenshot("11-rival")
+        told()
+        machine.succeed(alice("systemctl --user stop rival"))
+        machine.wait_until_succeeds(
+            alice("busctl --user status org.freedesktop.Notifications") + " | grep -q defenestrate",
+            timeout=5,
+        )
+        notify("Now it is ours")
+        machine.sleep(1)
+        machine.screenshot("11-took-over")
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+
+    with subtest("Another desktop keeps the bus"):
+        machine.succeed(
+            alice(
+                "systemd-run --user --unit other"
+                " --socket-property=ListenStream=/run/user/1000/other sleep 1000"
+            )
+        )
+        machine.succeed(alice("systemctl --user set-environment WAYLAND_DISPLAY=other"))
+        start()
+        said("another desktop of yours has the bus")
+        machine.wait_until_succeeds("pgrep -u alice foot", timeout=10)
+        machine.sleep(2)
+        machine.screenshot("11-other-desktop")
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+        machine.succeed(
+            alice("systemctl --user show-environment") + " | grep -q ^WAYLAND_DISPLAY=other"
+        )
+        machine.succeed(alice("systemctl --user stop other.socket other.service"))
+        machine.succeed(alice("systemctl --user unset-environment WAYLAND_DISPLAY"))
+
+    def type_password(last="e"):
+        for key in ["shift-w", "i", "n", "d", "0", "w", "alt_r-e", "p", "a", "n", last]:
+            machine.send_key(key)
+        machine.send_key("ret")
+
+    def locked_by_logind():
+        session = "$(loginctl show-seat seat0 -p ActiveSession --value)"
+        machine.succeed(f"loginctl lock-session {session}")
+        said("the computer: Lock")
+        machine.sleep(1)
+
+    def looks_at(name):
+        """How bright the screen is on average, up to 255."""
+        path = driver.out_dir / f"{name}.ppm"
+        machine.send_monitor_command(f"screendump {path}")
+        return brightness(path)
+
+    def brightness(path):
+        for _ in range(50):
+            if path.exists() and path.stat().st_size > 100:
+                break
+            time.sleep(0.1)
+        time.sleep(0.3)
+        picture = path.read_bytes().split(b"\n", 3)[3]
+        return sum(picture[::101]) / len(picture[::101])
+
+    def remembers(what):
+        """How often the running program has this in its memory."""
+        return int(machine.succeed(f"find-in-memory $(pgrep -u alice -o defenestrate) '{what}'"))
+
+    with subtest("Without a PAM service the lock pretends"):
+        machine.succeed("mv /etc/pam.d/defenestrate /root/service")
+        start("--no-terminal")
+        said("the lock only pretends")
+        said("showing 1280x800")
+        machine.sleep(3)
+        lit = looks_at("lock-0-inside")
+        locked_by_logind()
+        assert looks_at("lock-1-asleep") < 20 < lit
+        machine.send_key("x")
+        machine.sleep(1)
+        machine.screenshot("lock-2-pretending")
+        # So this still quits, too.
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+        machine.succeed("mv /root/service /etc/pam.d/defenestrate")
+
+    with subtest("With one it takes the password"):
+        # Whatever this says, no key may get into the log.
+        machine.succeed("echo RUST_LOG=trace > /home/alice/env")
+        start("--no-terminal")
+        said("showing 1280x800")
+        machine.sleep(3)
+        machine.fail(f"grep -q 'only pretends' {LOG}")
+        locked_by_logind()
+        machine.send_key("shift")
+        machine.sleep(1)
+        machine.screenshot("lock-3-real")
+        # Not with a wrong one, nor by quitting.
+        type_password(last="x")
+        machine.sleep(1)
+        machine.screenshot("lock-4-trying")
+        machine.sleep(5)
+        machine.send_key("ctrl-alt-backspace")
+        machine.sleep(1)
+        machine.fail("test -e /home/alice/ended")
+        assert looks_at("lock-5-wrong") < 60
+        # Another terminal is there, and back here it is still locked.
+        machine.send_key("ctrl-alt-f2")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty2")
+        machine.send_key("ctrl-alt-f1")
+        machine.wait_until_succeeds("test $(cat /sys/class/tty/tty0/active) = tty1")
+        machine.sleep(3)
+        assert looks_at("lock-6-back") < 60
+        # A display that comes now shows nothing.
+        plug(2, True)
+        said("showing 1024x768.*on Virtual-2")
+        machine.sleep(2)
+        second_screen("lock-7-second")
+        assert brightness(driver.out_dir / "lock-7-second.ppm") < 20
+        plug(2, False)
+        machine.sleep(1)
+        # The clock may have gone, and the first key counts all the same.
+        type_password()
+        machine.sleep(5)
+        assert looks_at("lock-8-in") > 60
+        # Now it quits again.
+
+    with subtest("And keeps nothing of it"):
+        # To know that it finds what is there.
+        assert remembers("/home/alice") > 0
+        for part in ["Wind0w", "0w€pan", "w€pane"]:
+            assert remembers(part) == 0, f"{part} is still in memory"
+            machine.fail(f"grep -rq '{part}' /home/alice/.local/state")
+            machine.fail(f"journalctl --no-pager | grep -v 'must fail' | grep -q '{part}'")
+        machine.fail(f"grep -q 'Calling input filter' {LOG}")
+        machine.succeed("rm /home/alice/env")
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
 
     with subtest("It quits by itself"):
         start("--quit-after 5s --scale 1.25")
         said("scale 1.25")
         ended(0)
+
+    with subtest("But not while it is locked, as the terminal is open"):
+        start("--no-terminal --quit-after 8s")
+        said("showing 1280x800")
+        # That may be from the log before. By now it listens to logind.
+        machine.sleep(3)
+        locked_by_logind()
+        machine.sleep(10)
+        machine.fail("test -e /home/alice/ended")
+        type_password()
+        ended(0)
+        said("the time is up")
 
     with subtest("It waits until its terminal is on the screen"):
         machine.succeed("chvt 2")
@@ -184,6 +423,7 @@ testers.runNixOSTest {
         ended(134, within=20)
         machine.sleep(1)
         machine.screenshot("12-hung")
+        forgotten()
 
     # From the entrance of the home room to the button. The pointer acceleration
     # makes about twice as much of these steps.
@@ -224,14 +464,22 @@ testers.runNixOSTest {
     with subtest("It goes dark before a suspend, and says if there was none"):
         # Stops every program for 5 seconds, and leaves the devices alone.
         machine.succeed("echo freezer > /sys/power/pm_test")
+        plug(2, True)
+        said("showing 1024x768.*on Virtual-2")
+        machine.sleep(2)
+        second_screen("16-second-before")
         machine.succeed("systemctl suspend")
+        # Nobody can ask the computer anything now, only look at it.
+        time.sleep(2)
+        assert looks_at("16-frozen") < 20
+        second_screen("16-second-frozen")
+        assert brightness(driver.out_dir / "16-second-frozen.ppm") < 20
         said("the computer: Sleeping")
         said("the computer: Woken { slept: false }", within=20)
         machine.sleep(1)
         machine.screenshot("16-not-suspended")
-        for key in ["x", "ret"]:
-            machine.send_key(key)
-        machine.sleep(3)
+        type_password()
+        machine.sleep(5)
 
     machine.copy_from_machine("/home/alice/.local/state/defenestrate", "")
 

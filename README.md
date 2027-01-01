@@ -41,8 +41,8 @@ walls. To close one, you throw it out of the window.
 </table>
 
 > [!WARNING]
-> **This is just a silly toy.** The goal is to be funny, not useful. The lock
-> protects nothing. Your files are real, though: move one to another cabinet or
+> **This is just a silly toy.** The goal is to be funny, not useful. In a window the
+> lock protects nothing. Your files are real, though: move one to another cabinet or
 > drop it in the trash can, and that happens on disk too. In a window, shutting
 > down and sleeping only pretend. With `--session` they turn off and suspend your
 > computer.
@@ -75,8 +75,9 @@ cargo run -- ~/some/directory
 It can also run without a desktop around it. This is new and rough: log in on another
 terminal with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd>, and add `-- --session`.
 <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Backspace</kbd> quits at once.
-There, jumping out of the window turns the computer off, and the bed suspends it. Waking
-it up takes no password.
+There, jumping out of the window turns the computer off, and the bed suspends it. The
+lock only takes your password if there is a PAM service called `defenestrate`, which the
+module below sets up. Without one anything opens it, and it says so.
 
 So far it has only been tried on NixOS.
 
@@ -101,9 +102,18 @@ Then pick Defenestrate on the login screen. Your default session stays what it w
 a login screen may remember what you picked last. If you are back at once, the reason is
 in `~/.local/state/defenestrate/session.log`.
 
+Apps get a file picker when they ask for one. To have them remember passwords too, turn on
+a keyring, unless your desktop already has. Your login unlocks it:
+
+```nix
+services.gnome.gnome-keyring.enable = true;
+```
+
 > [!CAUTION]
-> **The lock protects nothing here either.** Any key opens it, also when the computer
-> wakes up. Log out before you walk away from the computer or close its lid.
+> **The lock is real here, but new.** It opens for your password, also when the computer
+> wakes up. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F1</kbd> to <kbd>F12</kbd> still show other
+> terminals, so log out on those. If you start `defenestrate --session` from a terminal
+> yourself, a crash leaves that open.
 
 ## 🎮 Controls
 

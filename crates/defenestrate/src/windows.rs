@@ -725,7 +725,7 @@ impl App {
                 Some(match window.spot {
                     // A monitor has a frame of its own.
                     Spot::Display(_) => (place.quad(), framed(0.0)),
-                    _ => (place.raised(HANG).quad(), framed(FRAME)),
+                    _ => (place.quad(), framed(FRAME)),
                 })
             }
             Spot::Carried => {

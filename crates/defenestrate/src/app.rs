@@ -6,6 +6,7 @@ use crate::{
     boom::Boom,
     buds::Buds,
     clock::Clock,
+    coffee::Coffee,
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
@@ -212,6 +213,7 @@ pub struct App {
     pub keepsakes: Keepsakes,
     pub optics: Optics,
     pub buds: Buds,
+    pub coffee: Coffee,
     pub lamps: Lamps,
     pub trash: Trash,
     pub belt: Belt,
@@ -537,6 +539,7 @@ impl App {
             || self.beeping()
             || self.walkman_moving()
             || self.boom_moving()
+            || self.coffee_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -651,6 +654,7 @@ impl App {
         self.work_keepsakes(dt);
         self.work_trash(dt);
         self.work_beeper(dt);
+        self.work_coffee(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -802,6 +806,9 @@ impl App {
         if looking.is_none() {
             self.beeper_contents(&mut contents);
             self.walkman_contents(&mut contents, &self.camera);
+        }
+        if !photo {
+            self.coffee_contents(&mut contents);
         }
         // While you are at the cabinet, its drawer comes with the caption below.
         if self.focus.on() != Some(&Subject::Cabinet) {

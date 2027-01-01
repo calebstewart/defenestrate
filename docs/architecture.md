@@ -47,6 +47,7 @@ and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
 their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
+how coffee gets cold, where its mug stands and how you pour it,
 how the boom mic hangs in front of you and what its tag says,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
@@ -84,6 +85,7 @@ that changes files.
 - `battery.rs`: how full the computer's battery is, and warning you
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
+- `coffee.rs`: the thermos, and the mug that keeps you awake
 - `kept.rs`: a yes or no that is kept for the next time, such as those two have
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `pulse.rs`: the connection to the sound server that this and the next have
@@ -830,7 +832,9 @@ directory (`Bedroom`), whose picture says nothing of your own.
 Whether it is time to nod off or to sleep goes by the clock, in the event loop
 (`App::doze`), as nobody asks a hidden window for pictures. All input goes through
 `App::stirred` first, which says whether it only woke you. Apps ask to keep the
-screen on with `zwp_idle_inhibit_manager_v1`. A headless run nods off only if
+screen on with `zwp_idle_inhibit_manager_v1`. `App::busy` is what keeps you awake: those, and
+a cup of coffee (`coffee.rs`), which `App::watch_eyes` takes away once it is an hour old. Its
+steam never asks for a new picture (`App::coffee_moving`). A headless run nods off only if
 `--sleep-after` or the step `nod` says so.
 
 Logging out sends every window a normal close request and quits once none are

@@ -37,6 +37,7 @@ Editorial Collection", and each one used here states CC0 1.0.
 | R02-47 | R02-47-Metal Trash Can Foley.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
 | R22-42 | R22-42-Moving Wood Objects in Room.wav | [Red_Library_Foley_Props_3](https://archive.org/details/Red_Library_Foley_Props_3) |
 | R20-19 | R20-19-Lift and Hang Up Telephone Receiver.wav | [Red_Library_Communications](https://archive.org/details/Red_Library_Communications) |
+| R23-22 | R23-22-Water Poured from Bottle.wav | [Red_Library_Water_1](https://archive.org/details/Red_Library_Water_1) |
 | R17-26 | R17-26-Canvas Bag.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
 | SCIWeap | SCIWeap_1950s ray gun_CS_USC.wav | [SSE_Library_SCIFI](https://archive.org/details/SSE_Library_SCIFI) |
 | R19-49 | R19-49-Old Tape Recorder On and Off.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
@@ -103,6 +104,7 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `jump.ogg` | Wilhelm scream, all of it, after 0.35 s; WIND at 3 s for 1.85 s, rising; FOLYProp at 0.03 s for 0.6 s, after 2.3 s |
 | `bed.ogg` | R10-13 at 1.48 s for 0.9 s |
 | `into-bed.ogg` | R10-13 at 18.95 s for 1.15 s; R24-18 at 12.6 s for 1.1 s, muffled, after 0.45 s |
+| `pour.ogg` | R23-22 at 7.53 s for 1.68 s, its loudest parts held back |
 | `snore-1.ogg` | Ronflements at 36.25 s for 1.45 s |
 | `snore-2.ogg` | Ronflements at 40.25 s for 1.5 s |
 | `alarm.ogg` | ALRMClok at 26.5 s for 1.25 s, where it stops by itself |

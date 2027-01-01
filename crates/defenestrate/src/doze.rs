@@ -139,6 +139,11 @@ impl Doze {
         }
     }
 
+    /// Whether you ever do by yourself.
+    pub fn nods_off(&self) -> bool {
+        self.after.is_some()
+    }
+
     /// Whether the computer waits for us before it is suspended.
     pub fn leaving(&self) -> bool {
         self.leaving.is_some()
@@ -475,6 +480,7 @@ impl App {
             || (self.walking() && self.held.walking())
             || !self.doze.present
             || self.kept_awake()
+            || self.coffee.works()
     }
 
     /// Whether an app you could be looking at asks to keep the screen on.
@@ -512,6 +518,13 @@ impl App {
     fn watch_eyes(&mut self) {
         let now = Instant::now();
         self.doze.awake.retain(Resource::is_alive);
+        if self.coffee.wears_off() {
+            self.doze.rested = now;
+            self.stale = true;
+            if !self.outside() {
+                self.notice("Your coffee has worn off");
+            }
+        }
         if self.outside() {
             self.doze.rested = now;
             if let Some(Stage::Asleep(slumber)) = &mut self.porch.stage

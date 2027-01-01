@@ -23,6 +23,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The battery](#the-battery)
   - [The Walkman](#the-walkman)
   - [The ear buds](#the-ear-buds)
+  - [The coffee](#the-coffee)
   - [The boom mic](#the-boom-mic)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
@@ -144,8 +145,8 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30. There was a key to lock with too,
 until 2026-12-31.
 
-You have four things with you from the start: the portal gun, a tablet, a
-Rolodex and [ear buds](#the-ear-buds). Any number of windows, files, photos and tapes can join them, and
+You have five things with you from the start: the portal gun, a tablet, a
+Rolodex, [ear buds](#the-ear-buds) and a thermos of [coffee](#the-coffee). Any number of windows, files, photos and tapes can join them, and
 the guns from the rack at home, and the camera and the camcorder from the dresser
 below it.
 
@@ -155,6 +156,7 @@ below it.
 | Tablet | Touches the room | Raises it to type |
 | Rolodex | Touches the room | Opens it to find an app |
 | Ear buds | Touches the room | Puts them in, or takes them out |
+| Thermos | Touches the room | Pours a coffee, or tops it up |
 | Window | Hangs it up, or throws it out of the real window | Raises it to use |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 | Camera, camcorder | Touches the room | Raises it to your eye |
@@ -163,8 +165,8 @@ below it.
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the tablet, the
-  Rolodex, the ear buds, the camera and the camcorder, and the windows, files,
-  photos and tapes.
+  Rolodex, the ear buds, the thermos, the camera and the camcorder, and the
+  windows, files, photos and tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
   top. Click something, or press its number, and you look up with it in your
@@ -174,7 +176,8 @@ below it.
   somewhere else. Things can be buried, and nothing promises that one jiggle is
   enough. Numbers and the wheel also reach what you cannot see.
 - **Numbers** always mean the same thing: 1 to 5 are the guns from the rack, 6
-  the gun that leads home, 7 the ear buds, 8 the tablet and 9 the Rolodex.
+  the gun that leads home, 7 the ear buds, 8 the tablet, 9 the Rolodex and 0 the
+  thermos.
   Nothing else has one. While you walk, 1 to 5 draw those guns without the bag.
 - Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
@@ -531,6 +534,48 @@ before the tablet, which adds a notch to a way you go all day; a case that shuts
 what you want to know; ear muffs at the edges of the view; a key of their own; and a settings
 file, for one yes or no.
 
+### The coffee
+
+Chosen from a design with mock-ups on 2026-12-31.
+
+Some things take longer than five minutes of sitting still: a long read, a talk, a build you
+watch. A cup of coffee keeps you from [nodding off](#falling-asleep) for an hour.
+
+- **The thermos** is in your bag. **Right-click** pours a cup, or tops up the one you have,
+  and words say until when it works. From then on it is an hour again, never more: coffee
+  that you forget about must not leave the computer unlocked all night.
+- **The mug** stands at the bottom right, so that you see that nothing will lock by itself.
+  Steam curls from it, in three wisps, then two from 20 minutes on, one from 38 and none from
+  55, and there is less and less in it. The bag says in words until when.
+- **C** throws it out of the window while you walk, mug and all, wherever you are. Like
+  anything else that flies out it may [hit somebody](#sounds).
+- **When it wears off** words say so, without a sound. Then the five minutes start over.
+- **Whatever locks empties it:** the front door, the bed, `loginctl lock-session`, and a
+  computer that is suspended. Turn back before the door is locked and you still have it.
+  Nothing of it is kept for the next time you start.
+- With `--sleep-after never` the thermos pours nothing, and says that you never nod off.
+
+| Where you are | What you see of the mug |
+| --- | --- |
+| Walking | All of it |
+| Typing in a window | As much as fits beside or below the window, so that it covers none of that. Maybe nothing |
+| Over a whole screen, in your bag, or at papers on the floor | Nothing |
+| With the camera or the camcorder at your eye, and on your photos | Nothing |
+| On your tapes | Nothing while the camcorder is at your eye, then as you see it |
+| On other displays | Nothing |
+| On the porch and asleep | Nothing, and there is none left |
+
+**It only keeps you from nodding off,** and so from being suspended for that on battery. It
+does not stop the lid, Sleep in the bed or an empty battery, whose warnings come as ever.
+Nested in another desktop it does nothing to that one, which may still lock itself.
+
+- The steam moves only when there are new pictures anyway, so it does not keep the computer busy.
+
+Not chosen: a click on the mug to put it down, as there is no free mouse while you walk, and
+one while you type is for the app; setting it down on the floor, which is less fun than the
+window; a cup that lasts until you say so, or for as long as you choose; a light or a word in a
+corner, which every desktop has; and a sound as it wears off.
+
 ### The boom mic
 
 Chosen from a design with a mock-up to look around in, on 2026-12-31.
@@ -780,6 +825,7 @@ locks. So does choosing Sleep in the bed at home.
   while its window is in your room, in your hands, on a raised tablet or on a
   display. One in your bag or in another room does not. When it stops, the five
   minutes start over.
+- **[A cup of coffee](#the-coffee)** keeps you awake for an hour, whatever your apps do.
 - Notifications do not keep you awake, nor do files being copied. On the way
   through a door, in a lift or on the porch you do not nod off.
 - Nested in another desktop the time only runs while one of Defenestrate's windows
@@ -1169,7 +1215,8 @@ because you or its app asked for that.
 - **Only some things show over it:** the Walkman's strip when you press a volume key, a
   critical message for ten seconds, the counter of a tape that runs, the tip of
   [the boom mic](#the-boom-mic), captions and your eyelids. Other messages beep, and
-  the beeper comes up once for all of them when you are out. A new window goes into
+  the beeper comes up once for all of them when you are out. Your [coffee](#the-coffee) still
+  works, and words say when it has worn off. A new window goes into
   the bag unseen, and a caption names it.
 - **Locking and sleep** hide it like everything else. Then it fills the screen again.
 - It ends when the window closes, or when the main display becomes another.
@@ -1257,6 +1304,7 @@ recordings, and a few made for this.
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| The thermos | Coffee running into a mug |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |

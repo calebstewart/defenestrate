@@ -27,7 +27,8 @@ Look at a picture rather than guessing:
 
 `key t`, `room PATH` and `workspace N` (wait until you are there) and `look X Y` cover most of
 getting around. `nod MS` nods off as if that began so long ago: `nod 12000` is
-asleep, which is the quickest way to lock. The steps are listed in
+asleep, which is the quickest way to lock. `coffee MINUTES` has you hold a cup that old, and
+`coffee 60` has it wear off. The steps are listed in
 `crates/defenestrate/src/backend/headless.rs`. While walking, a typed
 T opens another terminal, so check that a click hit its window before typing.
 

@@ -4,6 +4,7 @@ pub mod beeper;
 pub mod boom;
 pub mod buds;
 pub mod clock;
+pub mod coffee;
 pub mod cozy;
 pub mod display;
 mod dots;
@@ -230,6 +231,8 @@ pub struct Contents {
     pub faces: Vec<(Quad, Face)>,
     /// Things that move, lit like the room.
     pub props: Mesh,
+    /// Steam, which is see-through and before all else in the room.
+    pub steam: Mesh,
     /// Outlines other than the panes' own.
     pub marks: Vec<(Place, Mark)>,
     /// The same for what is on a monitor: small, and seen from up close.
@@ -619,6 +622,11 @@ impl Scene {
             for print in &contents.prints {
                 self.draw_print(gl, &view, self.light.on(false), print);
             }
+            if !contents.steam.vertices.is_empty() {
+                self.set_view(gl, &view, true);
+                self.moving.upload(gl, &contents.steam, glow::STREAM_DRAW);
+                self.moving.draw(gl);
+            }
 
             gl.disable(glow::DEPTH_TEST);
             let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
@@ -741,6 +749,7 @@ impl Scene {
             for Flyer { solid, front } in &contents.flying {
                 let light = front.light(contents.light, solid.outdoors);
                 let texture = match front {
+                    Front::Mug => continue,
                     Front::Window(texture) => *texture,
                     Front::Face(face) | Front::Keepsake(face, _) => {
                         self.faces.get(face).map(|label| label.texture)

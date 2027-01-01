@@ -19,7 +19,7 @@ use glam::{Vec2, vec2};
 const KEY_ESC: u32 = 1;
 pub const KEY_1: u32 = 2;
 pub const KEY_5: u32 = 6;
-const KEY_9: u32 = 10;
+const KEY_0: u32 = 11;
 const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
 const KEY_SPACE: u32 = 57;
@@ -55,6 +55,7 @@ impl App {
             Item::Rolodex => self.open_rolodex(),
             Item::Buds => self.use_buds(),
             Item::Window(id) => self.raise_window(id),
+            Item::Thermos => self.use_thermos(),
             Item::File(id) => self.return_file(id),
             Item::Lens(_) => self.hold_up(),
             Item::Keepsake(id) => self.use_keepsake(id),
@@ -85,6 +86,7 @@ impl App {
                 self.notice("Rolodex: right-click to open an app");
             }
             Item::Buds => self.say_buds(),
+            Item::Thermos => self.say_thermos(),
             Item::Lens(lens) => {
                 let name = lens.name();
                 self.notice(format!("Right-click to look through the {name}"));
@@ -176,8 +178,8 @@ impl App {
                 self.take_out(picked);
             }
             KEY_SPACE => self.jiggle(),
-            KEY_1..=KEY_9 => {
-                let digit = Some(code - KEY_1 + 1);
+            KEY_1..=KEY_0 => {
+                let digit = Some((code - KEY_1 + 1) % 10);
                 let things = self.bag.iter().flat_map(|open| &open.bag.things);
                 let index = things
                     .map(|thing| thing.item.digit())
@@ -372,6 +374,7 @@ impl App {
             Item::Rolodex => "Rolodex".into(),
             Item::Buds if self.buds.worn() => "Ear buds, in your ears".into(),
             Item::Buds => "Ear buds".into(),
+            Item::Thermos => self.thermos_name(),
             Item::Lens(Lens::Camera) => "Camera".into(),
             Item::Lens(Lens::Camcorder) => "Camcorder".into(),
             Item::Keepsake(id) => self.keepsake_name(id)?,
@@ -420,6 +423,7 @@ impl App {
                 }
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
                 Item::Buds => self.lying_buds(contents, &quad),
+                Item::Thermos => self.lying_thermos(contents, &quad),
                 Item::Lens(lens) => {
                     let runs = self.camcorder_lit(lens);
                     lens::lens(m, &Pose::lying(lens, &quad), lens, runs);

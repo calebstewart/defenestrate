@@ -2731,7 +2731,7 @@ impl Desk {
 }
 
 /// Take the Rolodex out with the wheel and open it.
-const ROLODEX: &str = "scroll -1; scroll -1; wait 500; right-click; wait 600";
+const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
 /// Runs a red terminal.
 const RED: &str = "exec foot --config=/dev/null --override=colors-dark.background=ff0000";
 const NO_TERMINAL: &[&str] = &["--no-terminal"];
@@ -2860,7 +2860,7 @@ fn a_running_app_hands_over_another_window() {
     let shot = |name| desk.path(name).display().to_string();
     let steps = format!(
         "wait 200; {ROLODEX}; type lit; key enter; windows 1; wait 1500; key e; wait 700;
-         scroll 1; scroll 1; {AT_A}; click; room {}; wait 500; {ROLODEX}; type zec; key enter;
+         scroll 1; scroll 1; scroll 1; {AT_A}; click; room {}; wait 500; {ROLODEX}; type zec; key enter;
          windows 1; wait 2000; screenshot {}",
         desk.path("room/a").display(),
         shot("held.png"),
@@ -4935,7 +4935,7 @@ fn the_case_shows_whether_they_are_in() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
+        "wait 200; scroll -1; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
         shot("full.png").display(),
         shot("empty.png").display(),
     );
@@ -4952,6 +4952,210 @@ fn the_case_shows_whether_they_are_in() {
     assert!(green(&full) > 0.0002 && green(&empty) == 0.0);
     assert!(amber(&empty) > 0.0002 && amber(&full) == 0.0);
     assert!(shell(&full) > shell(&empty) + 0.002);
+}
+
+/// The thermos out of your bag, and a cup from it.
+const THERMOS: &str = "key tab; wait 700; key 0; wait 600";
+const COFFEE: &str = "key tab; wait 700; key 0; wait 600; right-click; wait 2700";
+
+/// The blue rim of the mug, by day.
+fn is_rim(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0x49) < 8 && g.abs_diff(0x5e) < 8 && b.abs_diff(0x76) < 8
+}
+
+/// How much of it there is at the bottom right.
+fn mug(shot: &Path) -> f32 {
+    Picture::open(shot).part((0.85, 0.6), (1.0, 1.0), is_rim)
+}
+
+/// It keeps you from nodding off until it wears off or you throw it out, and then you
+/// may do nothing for as long as ever.
+#[test]
+fn coffee_keeps_you_awake() {
+    const NOD: &str = "nod 11000; wait 1500";
+    let cases = [
+        ("5m", format!("{COFFEE}; {NOD}"), false),
+        ("5m", format!("coffee 59; {NOD}"), false),
+        ("5m", format!("coffee 60; {NOD}"), true),
+        ("5m", format!("{COFFEE}; key c; wait 300; {NOD}"), true),
+        // There is nothing to throw.
+        ("5m", format!("key c; {NOD}"), true),
+        ("1s", "coffee 1; wait 14500".into(), false),
+        (
+            "2s",
+            "coffee 1; wait 5000; coffee 60; wait 9000".into(),
+            false,
+        ),
+        (
+            "2s",
+            "coffee 1; wait 5000; coffee 60; wait 15500".into(),
+            true,
+        ),
+    ];
+    each(&cases, |(after, then, asleep)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("shot.png");
+        let steps = format!("wait 300; {then}; screenshot {}", shot.display());
+        let extra = ["--no-terminal", "--sleep-after", after];
+        if run(tmp.path(), &extra, &steps) {
+            assert_eq!(black(&shot) > 0.99, *asleep, "{after}: {then}");
+        }
+    });
+}
+
+/// Whatever locks empties the mug. Turning back at the door does not.
+#[test]
+fn a_lock_empties_the_mug() {
+    let open = format!("type {WORD}; key enter; wait 2500");
+    let cases = [
+        (format!("{LOCK_UP}; {open}"), true),
+        (format!("lock now; wait 3500; {open}"), true),
+        (format!("lock slept; wait 3500; {open}"), true),
+        (format!("{TO_SLEEP}; wait 2500; {open}"), true),
+        (
+            "look 1289 28; click; wait 500; key esc; wait 1500".into(),
+            false,
+        ),
+    ];
+    each(&cases, |(then, empty)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "wait 300; coffee 1; wait 500; screenshot {}; {then}; wait 500; screenshot {};
+             nod 11000; wait 1500; screenshot {}",
+            shot("before.png").display(),
+            shot("after.png").display(),
+            shot("later.png").display(),
+        );
+        let log = shot("told").display().to_string();
+        let extra = [
+            "--no-terminal",
+            "--sleep-after",
+            "5m",
+            "--password-is",
+            WORD,
+            "--power-log",
+            &log,
+        ];
+        if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+            assert!(mug(&shot("before.png")) > 0.0, "{then}: no mug");
+            assert!(black(&shot("after.png")) < 0.3, "{then}: not back in");
+            assert_eq!(mug(&shot("after.png")) == 0.0, *empty, "{then}");
+            assert_eq!(black(&shot("later.png")) > 0.99, *empty, "{then}");
+        }
+    });
+}
+
+/// Nobody outside learns of it, whatever you left there.
+#[test]
+fn coffee_is_nobodys_business_outside() {
+    for lock in [LOCK_UP, "lock now; wait 3500; key a; wait 1200"] {
+        let shots = ["wait 100", "coffee 1"].map(|before| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = tmp.path().join("shot.png");
+            let steps = format!(
+                "wait 300; {before}; wait 400; {lock}; wait 800; screenshot {}",
+                shot.display()
+            );
+            let log = tmp.path().join("told").display().to_string();
+            let extra = ["--no-terminal", "--password-is", WORD, "--power-log", &log];
+            run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps)
+                .then(|| Picture::open(&shot).0)
+        });
+        assert!(shots[0] == shots[1], "{lock}");
+    }
+}
+
+/// The mug is there while you walk and while you type, but not where it would be in
+/// the way.
+#[test]
+fn the_mug_keeps_out_of_the_way() {
+    let cases = [
+        ("wait 600", true),
+        // Beside a smaller window there is room.
+        ("look -90 0; click; wait 900", false),
+        (
+            "display 1 800x500; wait 900; look -90 0; click; wait 900",
+            true,
+        ),
+        ("look -90 0; key e; wait 900", true),
+        ("key tab; wait 900", false),
+        ("key tab; wait 900; key tab; wait 900", true),
+        ("look -90 0; key f; wait 1500", false),
+        (
+            "look -90 0; key f; wait 1500; key right-ctrl; wait 1200",
+            true,
+        ),
+        ("coffee 60; wait 700", false),
+    ];
+    each(&cases, |(then, there)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = tmp.path().join("shot.png");
+        let steps = format!(
+            "windows 1; wait 300; coffee 1; {then}; screenshot {}",
+            shot.display()
+        );
+        if with_little_app(tmp.path(), false, &steps).is_some() {
+            assert_eq!(mug(&shot) > 0.0, *there, "{then}");
+        }
+    });
+}
+
+/// Like all that you hold.
+#[test]
+fn the_mug_is_on_no_photo() {
+    let steps = format!(
+        "{TAKE_CAMERA}; coffee 1; wait 500; screenshot TMP/walking.png; {RAISE};
+         screenshot TMP/finder.png; click; wait 1500; {RAISE}; {TO_CABINET}; {KEEPSAKE};
+         click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let files = files_in(&tmp, "home");
+    let [photo] = &files[..] else {
+        panic!("{files:?}");
+    };
+    assert!(mug(&tmp.path().join("walking.png")) > 0.0);
+    assert_eq!(mug(&tmp.path().join("finder.png")), 0.0);
+    assert_eq!(mug(photo), 0.0);
+}
+
+/// You hear it pour, and it flies out like anything else. Where you never nod off it
+/// stays in the thermos.
+#[test]
+fn coffee_is_poured_and_thrown_out() {
+    let poured = format!("{COFFEE}; key c; wait 400; key c; wait 400");
+    let cases: [(&[&str], String, &str); 5] = [
+        (
+            &["--sleep-after", "5m"],
+            poured.clone(),
+            "bag-open pour throw",
+        ),
+        (
+            &["--sleep-after", "5m", "--yells", "100"],
+            poured.clone(),
+            "bag-open pour hit",
+        ),
+        // Topped up.
+        (
+            &["--sleep-after", "5m"],
+            format!("{COFFEE}; right-click; wait 2700"),
+            "bag-open pour pour",
+        ),
+        // You turned to something else before it ran.
+        (
+            &["--sleep-after", "5m"],
+            format!("{THERMOS}; right-click; scroll 1; wait 1000"),
+            "bag-open",
+        ),
+        (&["--sleep-after", "never"], poured, "bag-open"),
+    ];
+    each(&cases, |(extra, steps, wanted)| {
+        if let Some(heard) = listen_with(extra, &format!("wait 200; {steps}")) {
+            assert_eq!(heard.names().join(" "), *wanted, "{extra:?}: {steps}");
+        }
+    });
 }
 
 /// Asleep nobody hears how long a password is, nor what goes on around you.
@@ -5844,7 +6048,7 @@ fn x11_apps_go_where_others_do() {
         ),
         (
             "card",
-            "wait 200; scroll -1; scroll -1; wait 500; right-click; wait 600; key enter; windows 1; wait 2500",
+            "wait 200; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600; key enter; windows 1; wait 2500",
         ),
     ];
     each(&cases, |(what, steps)| {

@@ -231,6 +231,10 @@ impl App {
         if !asleep {
             self.sounds.play(Noise::DoorShut);
         }
+        if asleep || !matches!(back, Back::Here) {
+            // It was for what you did before.
+            self.coffee.empty();
+        }
         if !matches!(back, Back::Here) {
             self.focus.let_go();
             self.hop = Hop::default();

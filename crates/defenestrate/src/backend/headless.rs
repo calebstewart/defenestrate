@@ -79,6 +79,8 @@ pub enum Step {
     RightClick,
     /// Begin to nod off, as if that was so long ago. After 12 seconds you sleep.
     Nod(Duration),
+    /// Have a cup of coffee that was poured so many minutes ago.
+    Coffee(Duration),
     /// It becomes this time of the day, and stays it.
     Time(Time),
     /// Wait until you have logged out.
@@ -376,6 +378,9 @@ impl FromStr for Step {
             ("right-click", []) => Step::RightClick,
             ("nod", []) => Step::Nod(Duration::ZERO),
             ("nod", [time]) => Step::Nod(ms(time)?),
+            ("coffee", [minutes]) => {
+                Step::Coffee(Duration::from_secs(60 * minutes.parse::<u32>()? as u64))
+            }
             ("time", [time]) => Step::Time(Time::strptime("%H:%M", time)?),
             ("logged-out", []) => Step::LoggedOut,
             ("notify", [_, ..]) => Step::Notify(Box::new(message(rest)?)),
@@ -637,6 +642,10 @@ impl Stage<'_> {
             }
             Step::Nod(ago) => {
                 self.app.nod(*ago);
+                self.app.doze();
+            }
+            Step::Coffee(age) => {
+                self.app.brew(*age);
                 self.app.doze();
             }
             Step::Time(time) => self.app.clock.set(*time),

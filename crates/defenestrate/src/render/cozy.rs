@@ -10,6 +10,7 @@ use super::{
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, TOP_DRAWER},
+    ladder::Dial,
     room::{Area, CABINET, HEIGHT, Look, Place, Quad, Room},
     workspace::Workspace,
 };
@@ -413,12 +414,12 @@ fn clock(m: &mut Mesh, place: &Place) {
     }
 }
 
-/// Its hands, this many hours after midnight. They move, so they are not part of
+/// Its hands. They move, so they are not part of
 /// the room.
-pub fn hands(m: &mut Mesh, room: &Room, hour: f32) {
+pub fn hands(m: &mut Mesh, room: &Room, dial: Dial) {
     let place = room.clock();
-    hand(m, &place, 3.0, hour / 12.0, [-0.12, 0.48], 0.15, INK);
-    hand(m, &place, 4.0, hour, [-0.12, 0.72], 0.09, INK);
+    hand(m, &place, 3.0, dial.hour, [-0.12, 0.48], 0.15, INK);
+    hand(m, &place, 4.0, dial.minute, [-0.12, 0.72], 0.09, INK);
     let hub = place.raised(DIAL + 5.0 * LAYER);
     m.ellipse(&hub, Vec2::splat(0.5), Vec2::splat(0.09), OUT);
 }

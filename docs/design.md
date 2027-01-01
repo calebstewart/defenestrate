@@ -19,6 +19,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The Rolodex](#the-rolodex)
   - [The beeper](#the-beeper)
   - [Telling the time](#telling-the-time)
+  - [Setting the time](#setting-the-time)
   - [Day and night](#day-and-night)
   - [The battery](#the-battery)
   - [The Walkman](#the-walkman)
@@ -398,7 +399,8 @@ Chosen from a design with mock-ups on 2026-12-31. The time is always in 24 hours
 - **On the wall**, a wooden clock hangs straight ahead as you come in, high on the
   front wall. It is in the same place in every room, at home and in workspaces. You
   also see it while you type in the main window. From far away you only see roughly
-  what time it is. It has no numbers and you cannot click it.
+  what time it is. It has no numbers. From near by you can [climb up to
+  it](#setting-the-time).
 - **On the porch** there is no clock. Asleep, the alarm clock has the time.
 - Photos and tapes show the clock on the wall. The beeper is only on a tape that you
   film with the camcorder lowered, like your hands.
@@ -408,6 +410,61 @@ beeper's screen, where it looks like when the message came; raising the beeper
 until its screen shows, which is in the way; a larger clock further to the right,
 out of view while you type; and a second hand, which always moves while you read
 and needs a new picture every second.
+
+### Setting the time
+
+Chosen from a design with a mock-up to try out, on 2026-12-31.
+
+The clock on the wall is the computer's. Turn its hands, and the computer's own time
+changes, for everything that runs on it. That takes a [session of its
+own](#a-session-of-its-own).
+
+- **Click the clock** from within two metres. A step ladder swings in, and you climb three
+  rungs in 1.2 seconds. What you held drops out of view. Esc, S or the release key takes
+  you down again, to where you stood. That alone never sets anything.
+- **A green work glove is the mouse.** Take the outer half of the dial to turn the minute
+  hand, and the inner half to turn the hour hand by whole hours. The wheel and the left and
+  right arrows turn by a minute, and up and down by an hour.
+- **Winding past midnight changes the date**, and past noon the half of the day. Words
+  below say all of it, such as "Click the red middle to make it Thu 31 Dec 22:10".
+- **Click the red middle, or press Enter,** to set it. A tick, and words say what time it is.
+- **If it does not work**, the hands whirl back for two seconds, with a ratchet that ends in
+  a clunk. Words say why: you were not allowed, nothing could ask you for a password, or
+  that is longer ago than the computer takes.
+
+**The blue cable** from the clock to a socket beside it is network time. While it is plugged
+in a light in the socket is green, and the hands only give a little: pull the plug first.
+
+- Click the plug or drag it. It strains until the computer has answered, and then comes out,
+  or springs back and words say why. Put it back the same way. The hands then run to the
+  network's time by themselves.
+- It shows what the computer says, never what you asked for. If another program turns network
+  time on or off, the plug moves by itself.
+- On NixOS, where the system's settings are its own, it is out until the computer restarts.
+  Words say that, too.
+- Climb down while it is out and you are told once more.
+- There is neither cable nor socket if nothing could sync the time, or outside of a session.
+
+**Your password** may be needed for either. The question comes to your hands up there, like any
+[prompt](#new-windows): a right-click raises it. There is no hurry, as the clock goes on
+meanwhile from what you set. Once it is answered you are still at the clock. You can also
+climb down and answer it there.
+
+**Nod off up there** and you sway, and fall off the ladder with a great clatter. You wake up on
+your feet, below the clock, and it is as it was. `loginctl lock-session` leaves you on it.
+
+| Elsewhere | What you see |
+| --- | --- |
+| On photos | The cable, but neither the ladder nor your glove |
+| On your tapes | All of it |
+| On other displays | Nothing |
+
+- Whatever goes by the time follows at once: the beeper, [night](#day-and-night), and until
+  when your coffee works. That still works for an hour, and you nod off no sooner.
+
+Not chosen: setting the time as soon as you let go of a hand, which asks for your password
+when you only want to look; a little lever beside the clock to set it; a calendar for the
+date; a time limit for the password; and the plug as a mere light.
 
 ### Day and night
 
@@ -1306,6 +1363,9 @@ recordings, and a few made for this.
 | The Rolodex | Cards flicking past, and one pulled out |
 | Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The thermos | Coffee running into a mug |
+| The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |
+| The same, if it will not be set | A ratchet that whirls and slows down, and a clunk |
+| Falling off the ladder in your sleep | A great clatter |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |
@@ -1317,7 +1377,7 @@ recordings, and a few made for this.
 - What you hold or do yourself is always as loud. Things in the room are at full
   up to 1.5 m away, half at 4 m and a quarter at 8 m.
 - **On the porch** you hear only the lock, the front door and birds, and **asleep** only
-  yourself and the clock. Whatever sounded in the room stops as you lock. Typing is silent, since the number of keys and
+  yourself, also as you fall off a ladder, and the clock. Whatever sounded in the room stops as you lock. Typing is silent, since the number of keys and
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
   dialogs. You do those all day.

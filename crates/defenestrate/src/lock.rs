@@ -215,6 +215,7 @@ impl App {
             dazzle: 0.0,
         };
         self.holding = None;
+        self.drop_on_ladder();
         self.silence();
         self.stale = true;
     }
@@ -260,6 +261,7 @@ impl App {
             self.grant_wish(id);
         }
         let mut told: Vec<String> = self.untold().into_iter().collect();
+        told.extend(self.ladder.untold());
         told.extend(self.displays.news());
         told.extend(self.see_to_prompts());
         self.trash.look();

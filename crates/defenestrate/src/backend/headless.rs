@@ -11,6 +11,7 @@ use crate::{
     microphone,
     power::{Deed, Leave, Machine, News},
     render::png,
+    timedate::{self, Keeper as _, Why, Wish},
     volume::Output,
 };
 use anyhow::{Context, Result, bail};
@@ -30,7 +31,7 @@ use smithay::{
     reexports::calloop::{EventLoop, channel::Sender},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs::File,
     io::Write,
     path::{Path, PathBuf},
@@ -77,6 +78,8 @@ pub enum Step {
     },
     /// Uses what you hold: fires the portal gun, to begin with.
     RightClick,
+    /// The left button goes down, or comes up again.
+    Button(bool),
     /// Begin to nod off, as if that was so long ago. After 12 seconds you sleep.
     Nod(Duration),
     /// Have a cup of coffee that was poured so many minutes ago.
@@ -119,6 +122,8 @@ pub enum Step {
     Lock(Mood),
     /// What the computer that `--power-log` stands in for is like from now on.
     Power(Whim),
+    /// What `--time-log` has stand in for what sets the time is like from now on.
+    Timedate(Pace),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +165,22 @@ pub enum Mood {
     Now,
     /// Now the computer has slept, and logind did not say so before.
     Slept,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pace {
+    /// It does what it is asked at once, as to begin with.
+    Fine,
+    /// Somebody has to type a password for this long.
+    Slow(Duration),
+    /// They typed the wrong one.
+    Refuses,
+    /// Nothing could ask them for it.
+    NoAgent,
+    /// What it does to network time lasts until the next start.
+    Half,
+    /// Something else plugs the clock in or out, or there is nothing to plug in.
+    Synced(Option<bool>),
 }
 
 /// Somebody who knows a word, and that it is the password.
@@ -285,6 +306,83 @@ pub fn stand_in(
     given.context("no computer")
 }
 
+/// What sets no computer's time, but writes down that it should.
+pub struct Timekeeper {
+    pace: RefCell<Pace>,
+    synced: Cell<Option<bool>>,
+    log: File,
+    news: Sender<timedate::News>,
+}
+
+impl timedate::Keeper for Rc<Timekeeper> {
+    fn look(&self) {
+        let _ = self.news.send(timedate::News::Synced(self.synced.get()));
+    }
+
+    fn ask(&self, wish: Wish) {
+        let told = match wish {
+            Wish::Move(by) => writeln!(&self.log, "move {}", by.as_mins()),
+            Wish::Sync(on) => writeln!(&self.log, "sync {}", if on { "on" } else { "off" }),
+        };
+        if let Err(error) = told {
+            tracing::warn!("could not write down what became of the time: {error}");
+        }
+        let pace = self.pace.borrow().clone();
+        let why = match pace {
+            Pace::Refuses => Some(Why::NotAllowed),
+            Pace::NoAgent => Some(Why::NobodyAsks),
+            _ => None,
+        };
+        let mut all = Vec::new();
+        match (why, wish) {
+            (Some(why), _) => all.push(timedate::News::Failed(wish, why)),
+            (None, wish) => {
+                if let Wish::Sync(on) = wish {
+                    self.synced.set(Some(on));
+                    all.push(timedate::News::Synced(Some(on)));
+                }
+                let lasts = pace != Pace::Half;
+                all.push(timedate::News::Done { wish, lasts });
+            }
+        }
+        let news = self.news.clone();
+        let tell = move || {
+            for one in all {
+                let _ = news.send(one);
+            }
+        };
+        if let Pace::Slow(time) = pace {
+            thread::spawn(move || {
+                thread::sleep(time);
+                tell();
+            });
+        } else {
+            tell();
+        }
+    }
+}
+
+/// Give the clock on the wall something to set.
+pub fn time_with(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    log: &Path,
+) -> Result<Rc<Timekeeper>> {
+    let log = File::create(log).with_context(|| format!("writing {}", log.display()))?;
+    let mut given = None;
+    app.keep_time(&events.handle(), |news| {
+        let keeper = Rc::new(Timekeeper {
+            pace: RefCell::new(Pace::Fine),
+            synced: Cell::new(Some(true)),
+            log,
+            news,
+        });
+        given = Some(keeper.clone());
+        Ok(Box::new(keeper))
+    })?;
+    given.context("no timekeeper")
+}
+
 const SHIFT: u32 = 42;
 const TAP: Duration = Duration::from_millis(20);
 /// Unshifted and shifted characters by key code, on a US keyboard.
@@ -376,6 +474,8 @@ impl FromStr for Step {
             ("click", []) => Step::Click { shift: false },
             ("shift-click", []) => Step::Click { shift: true },
             ("right-click", []) => Step::RightClick,
+            ("press", []) => Step::Button(true),
+            ("let-go", []) => Step::Button(false),
             ("nod", []) => Step::Nod(Duration::ZERO),
             ("nod", [time]) => Step::Nod(ms(time)?),
             ("coffee", [minutes]) => {
@@ -445,6 +545,20 @@ impl FromStr for Step {
                     _ => bail!("a computer cannot be {rest:?}"),
                 })
             }
+            ("timedate", [pace, words @ ..]) => {
+                let words = words.join(" ");
+                Step::Timedate(match (*pace, &*words) {
+                    ("fine", "") => Pace::Fine,
+                    ("slow", time) => Pace::Slow(ms(time)?),
+                    ("refuses", "") => Pace::Refuses,
+                    ("no", "agent") => Pace::NoAgent,
+                    ("half", "") => Pace::Half,
+                    ("sync", "on") => Pace::Synced(Some(true)),
+                    ("sync", "off") => Pace::Synced(Some(false)),
+                    ("sync", "none") => Pace::Synced(None),
+                    _ => bail!("what sets the time cannot be {rest:?}"),
+                })
+            }
             ("lock", [mood, words @ ..]) => {
                 let words = words.join(" ");
                 Step::Lock(match (*mood, &*words) {
@@ -477,8 +591,7 @@ pub fn parse(steps: &str) -> Result<Vec<Step>> {
 }
 
 struct Stage<'a> {
-    computer: Option<Rc<Computer>>,
-    keeper: Option<Rc<Keeper>>,
+    cast: Cast,
     events: EventLoop<'static, App>,
     app: &'a mut App,
     /// The main display, which the world follows a little later.
@@ -632,6 +745,10 @@ impl Stage<'_> {
                 }
                 Ok(())
             })?,
+            Step::Button(pressed) => self.app.input(Event::Button {
+                code: 0x110,
+                pressed: *pressed,
+            }),
             Step::RightClick => {
                 for pressed in [true, false] {
                     self.app.input(Event::Button {
@@ -648,7 +765,10 @@ impl Stage<'_> {
                 self.app.brew(*age);
                 self.app.doze();
             }
-            Step::Time(time) => self.app.clock.set(*time),
+            Step::Time(time) => {
+                self.app.clock.set(*time);
+                self.app.ladder.forget_hands();
+            }
             Step::LoggedOut => {
                 let end = Instant::now() + Duration::from_secs(10);
                 while !self.app.quit {
@@ -735,12 +855,23 @@ impl Stage<'_> {
             Step::Lock(Mood::Slept) => self.app.has_slept(),
             Step::Lock(Mood::Shell) => self.app.guard.shell = true,
             Step::Lock(mood) => {
-                let keeper = self.keeper.as_ref();
+                let keeper = self.cast.keeper.as_ref();
                 let keeper = keeper.context("there is no --password-is")?;
                 *keeper.mood.borrow_mut() = mood.clone();
             }
+            Step::Timedate(pace) => {
+                let keeper = self.cast.timekeeper.as_ref();
+                let keeper = keeper.context("there is no --time-log")?;
+                match pace {
+                    Pace::Synced(synced) => {
+                        keeper.synced.set(*synced);
+                        keeper.look();
+                    }
+                    pace => *keeper.pace.borrow_mut() = pace.clone(),
+                }
+            }
             Step::Power(whim) => {
-                let computer = self.computer.as_ref();
+                let computer = self.cast.computer.as_ref();
                 let computer = computer.context("there is no --power-log")?;
                 match whim {
                     Whim::Lid => computer.say(News::Sleeping),
@@ -752,16 +883,21 @@ impl Stage<'_> {
     }
 }
 
+/// What only stands in for the computer that this runs on.
+pub struct Cast {
+    pub computer: Option<Rc<Computer>>,
+    pub keeper: Option<Rc<Keeper>>,
+    pub timekeeper: Option<Rc<Timekeeper>>,
+}
+
 pub fn run(
     events: EventLoop<'static, App>,
     app: &mut App,
-    computer: Option<Rc<Computer>>,
-    keeper: Option<Rc<Keeper>>,
+    cast: Cast,
     steps: &[Step],
 ) -> Result<()> {
     let mut stage = Stage {
-        computer,
-        keeper,
+        cast,
         events,
         monitor: app.monitor,
         app,
@@ -822,6 +958,17 @@ mod tests {
         );
         assert!(parse("lock slow; lock tight").is_err());
         assert!(parse("power refuses").is_err());
+        assert_eq!(
+            parse("timedate slow 900; timedate no agent; timedate sync off; timedate sync none")
+                .unwrap(),
+            [
+                Step::Timedate(Pace::Slow(Duration::from_millis(900))),
+                Step::Timedate(Pace::NoAgent),
+                Step::Timedate(Pace::Synced(Some(false))),
+                Step::Timedate(Pace::Synced(None)),
+            ]
+        );
+        assert!(parse("timedate sync maybe").is_err());
         let time = jiff::civil::time(17, 5, 0, 0);
         assert_eq!(parse("time 17:05").unwrap(), [Step::Time(time)]);
         assert!(parse("time 25:00").is_err());

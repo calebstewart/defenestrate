@@ -14,7 +14,7 @@ testers.runNixOSTest {
   name = "defenestrate-session";
   # Mesa's software renderer draws, and needs the cores.
   nodes.machine =
-    { pkgs, ... }:
+    { lib, pkgs, ... }:
     {
       virtualisation = {
         cores = 8;
@@ -27,8 +27,25 @@ testers.runNixOSTest {
       # logind asks it who may switch terminals. Any desktop has it.
       security.polkit.enable = true;
       security.pam.services.defenestrate = { };
+      # Whether it takes a password to set the time is up to the test.
+      security.polkit.extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          var time = action.id.indexOf("org.freedesktop.timedate1.") == 0;
+          var network = action.id == "org.freedesktop.systemd1.manage-units"
+            && action.lookup("unit") == "systemd-timesyncd.service";
+          if (!time && !network) return;
+          try {
+            polkit.spawn(["${lib.getExe' pkgs.coreutils "test"}", "-e", "/run/anybody-sets-the-time"]);
+            return polkit.Result.YES;
+          } catch (error) {}
+        });
+      '';
+      # It finds no servers, and is there to be stopped.
+      services.timesyncd.enable = lib.mkForce true;
       users.users.alice = {
         isNormalUser = true;
+        # polkit takes her password for that of an administrator.
+        extraGroups = [ "wheel" ];
         # The test gives them another.
         password = "alice";
       };
@@ -42,6 +59,13 @@ testers.runNixOSTest {
         pkgs.foot
         pkgs.xterm
         strace
+        pkgs.soteria
+        # How far the time is from one that nobody can set.
+        (pkgs.writers.writePython3Bin "time-offset" { } ''
+          import time
+
+          print(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME))
+        '')
         # Counts how often a process has something in its memory, in UTF-8.
         (pkgs.writers.writePython3Bin "find-in-memory" { } ''
           import re
@@ -444,6 +468,88 @@ testers.runNixOSTest {
         machine.send_monitor_command("mouse_button 1")
         machine.send_monitor_command("mouse_button 0")
         machine.sleep(1)
+
+    def up_to_the_clock(args=""):
+        """Up the ladder in an empty room, where the wall stops you."""
+        machine.succeed("install -d -o alice /home/alice/empty")
+        start(f"/home/alice/empty --no-terminal {args}")
+        machine.sleep(2)
+        said("showing 1280x800")
+        machine.sleep(3)
+        machine.send_monitor_command("sendkey w 3000")
+        machine.sleep(4)
+        for steps in (10, 10, 11):
+            for _ in range(steps):
+                machine.send_monitor_command("mouse_move 0 -10")
+            # Or it loses some.
+            machine.sleep(1)
+
+    def offset():
+        return float(machine.succeed("time-offset"))
+
+    def moved_by(before, seconds):
+        by = offset() - before
+        assert abs(by - seconds) < 2, f"the time moved by {by} s"
+
+    def to_the_plug():
+        for _ in range(20):
+            machine.send_monitor_command("mouse_move 6 -5")
+        machine.sleep(1)
+
+    with subtest("The clock on the wall sets the time"):
+        machine.succeed("touch /run/anybody-sets-the-time")
+        machine.succeed("systemctl is-active systemd-timesyncd")
+        before = offset()
+        up_to_the_clock()
+        machine.screenshot("13-below-the-clock")
+        click()
+        machine.sleep(2)
+        machine.screenshot("13-at-the-clock")
+        to_the_plug()
+        machine.screenshot("13-at-the-plug")
+        click()
+        said("did Sync(false)")
+        said("lasts=false")
+        machine.screenshot("13-unplugged")
+        machine.fail("systemctl is-active systemd-timesyncd")
+        machine.send_key("up")
+        machine.send_key("ret")
+        said("did Move(1h)")
+        machine.sleep(1)
+        machine.screenshot("13-an-hour-later")
+        moved_by(before, 3600)
+
+    with subtest("But not without leave"):
+        machine.succeed("rm /run/anybody-sets-the-time")
+        before = offset()
+        machine.send_key("down")
+        machine.send_key("ret")
+        said("no Move(1h ago), NobodyAsks")
+        machine.screenshot("13-nobody-asks")
+        moved_by(before, 0)
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+
+    with subtest("An agent asks for a password, and that may take as long as it does"):
+        up_to_the_clock("--agent soteria")
+        click()
+        machine.sleep(2)
+        before = offset()
+        machine.send_key("down")
+        machine.send_key("ret")
+        machine.sleep(10)
+        machine.screenshot("13-asked")
+        machine.send_key("g")
+        machine.sleep(1)
+        machine.screenshot("13-raised")
+        type_password()
+        said("did Move(1h ago)")
+        machine.sleep(1)
+        machine.screenshot("13-an-hour-earlier")
+        moved_by(before, -3600)
+        machine.send_key("ctrl-alt-backspace")
+        ended(0)
+        machine.wait_until_fails("pgrep -u alice soteria", timeout=5)
 
     with subtest("A program keeps the computer on"):
         machine.succeed(

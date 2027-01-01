@@ -6,10 +6,12 @@
 //! locked out Ctrl+Alt+Backspace quits, as long as `run` goes round. If it does not, the
 //! watchdog in `log.rs` ends the program.
 
+mod helper;
 mod input;
 mod logind;
 pub mod pam;
 mod screen;
+mod timedate;
 pub mod userbus;
 
 pub use screen::{Scale, Wishes};
@@ -17,12 +19,15 @@ pub use screen::{Scale, Wishes};
 use super::Event;
 use crate::{
     app::App,
+    bus::with_us,
     guard::{Answer, Checker},
     log::Watchdog,
     power::{Machine, News},
+    timedate::{self as time, Keeper},
 };
 use anyhow::{Context, Result, bail};
 use defenestrate_world::monitor::Monitor;
+use helper::Helper;
 use input::{Act, Keys};
 use logind::Logind;
 use pam::Pam;
@@ -48,9 +53,11 @@ use smithay::{
 };
 use std::{
     cell::RefCell,
+    process::{Command, Stdio},
     rc::Rc,
     time::{Duration, Instant},
 };
+use timedate::Timedate;
 use userbus::{Broom, Claim};
 
 /// A clock that jumps by more than this against another has seen a suspend.
@@ -69,6 +76,8 @@ pub struct Host {
     watchdog: Watchdog,
     /// When to quit by itself, for a first try.
     until: Option<Instant>,
+    /// What asks for your password on behalf of polkit.
+    agent: Option<Helper>,
 }
 
 /// What the event loop collects for `run`, in order.
@@ -105,6 +114,7 @@ pub fn open(
         switches: Some(switches),
         watchdog,
         until: quit_after.map(|after| Instant::now() + after),
+        agent: None,
     };
     Ok((host, renderer))
 }
@@ -152,6 +162,37 @@ impl Host {
     /// The computer itself, to turn off and to suspend. Only a session has it.
     pub fn machine(&self, news: channel::Sender<News>) -> Result<Box<dyn Machine>> {
         Ok(Box::new(Logind::new(&self.session, news)?))
+    }
+
+    /// Who sets its time, and whether that comes from the network. Only a session has
+    /// that, too.
+    pub fn timekeeper(&self, news: channel::Sender<time::News>) -> Result<Box<dyn Keeper>> {
+        Ok(Box::new(Timedate::new(&self.session, news)?))
+    }
+
+    /// Run what asks for your password when polkit wants it. Only a session does: a
+    /// desktop around us has one of its own.
+    pub fn ask_with(&mut self, words: Vec<String>, app: &App) -> Result<()> {
+        let mut first = Command::new(words.first().context("the agent has no name")?);
+        first.args(&words[1..]);
+        app.set_up(&mut first);
+        let surroundings: Vec<_> = first
+            .get_envs()
+            .map(|(name, value)| (name.to_owned(), value.map(ToOwned::to_owned)))
+            .collect();
+        self.agent = Some(Helper::start("the polkit agent", move || {
+            let mut command = Command::new(&words[0]);
+            command.args(&words[1..]).stdin(Stdio::null());
+            for (name, value) in &surroundings {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
+            }
+            with_us(&mut command);
+            command
+        })?);
+        Ok(())
     }
 
     /// Your own bus for the apps in here. Only a session may have it.

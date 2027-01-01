@@ -110,6 +110,9 @@ a keyring, unless your desktop already has. Your login unlocks it:
 services.gnome.gnome-keyring.enable = true;
 ```
 
+A program asks for your password when something takes one, such as setting the computer's time
+from the clock on the wall. `programs.defenestrate.polkitAgent` chooses another, or none.
+
 > [!CAUTION]
 > **The lock is real here, but new.** It opens for your password, also when the computer
 > wakes up. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F1</kbd> to <kbd>F12</kbd> still show other
@@ -137,6 +140,7 @@ Click first, to capture the mouse.
 | <kbd>Tab</kbd>, <kbd>0</kbd>, right-click | Pour a coffee, which keeps you from nodding off for an hour |
 | <kbd>C</kbd> | Throw the coffee out |
 | Click the cord of the lamp | By night, choose white light instead of warm. `--night` says when night is |
+| Click the clock on the wall | Climb up to it. Pull its plug, turn its hands and click its red middle to set the computer's time, in a session of its own |
 | Wheel | Switch what you hold |
 | Right-click | Use what you hold, such as the portal gun or a window |
 

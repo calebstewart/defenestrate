@@ -156,6 +156,11 @@ noises! {
     Shutter "shutter" ["shutter"],
     TapeStart "tape-start" ["tape-start"],
     TapeStop "tape-stop" ["tape-stop"],
+    Ladder "ladder" ["ladder"],
+    Plug "plug" ["plug"],
+    Tick "tick" ["tick"],
+    Whirl "whirl" ["whirl"],
+    Clatter "clatter" ["clatter"],
 }
 
 /// What goes on behind all that, wherever you are.
@@ -239,6 +244,8 @@ impl Noise {
                 | Noise::Clunk
                 | Noise::Alarm
                 | Noise::Waking
+                // You are asleep before you are down.
+                | Noise::Clatter
         )
     }
 }

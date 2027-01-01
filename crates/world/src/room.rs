@@ -614,7 +614,8 @@ pub(crate) mod tests {
         let taken = (room.slots.iter().map(|slot| around(slot, 0.08)))
             .chain([around(&room.outside, 0.09)])
             .chain(exits.map(|exit| sign(&around(&exit, 0.1))));
-        let clock = room.clock();
+        // With its cable and the socket for that.
+        let clock = crate::ladder::taken(&room.clock());
         assert!(clock.centre.y + clock.size.y / 2.0 < HEIGHT);
         for place in taken.filter(|p| p.normal().dot(clock.normal()) > 0.9) {
             let off = place.centre - clock.centre;

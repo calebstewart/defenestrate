@@ -66,6 +66,13 @@ Look at the boom mic with `look 198 -119`.
 tries`, `lock gone` (no PAM service) or `lock shell` (started from a terminal), and
 `lock now` is logind asking for it, and `lock slept` a suspend that logind did not announce.
 
+`--time-log FILE` gives a headless run something that could set the time: it writes down `move 62`
+(minutes), `sync on` and `sync off`. The step `timedate` says what it is like: `timedate refuses`,
+`timedate no agent`, `timedate slow 900`, `timedate half` (what it does to network time does not
+last) or `timedate fine`, and `timedate sync off`, `on` or `none` is another program. `key w 2600;
+look 0 -600; click; wait 1800` takes you up to the clock in an empty room. `press` and `let-go`
+are the left button, for turning its hands.
+
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
 server for it without `--x11 own`.
@@ -103,6 +110,9 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
 - Only a session turns off or suspends the computer. The code for it is in
   `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
   way to make one. Never try it on a real computer yourself, only in `session-test`.
+- Only a session sets the computer's time, or whether it comes from the network. The code for it
+  is in `backend/tty/timedate.rs`, which needs the seat of a real terminal too. Never try it on a
+  real computer yourself, only in `session-test`. Tests have a timedated of their own.
 - Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
   and tests make a bus of their own with `Bus::start`. Do not try a session's bus on a real
   computer yourself, only in `session-test` and `login-test`.

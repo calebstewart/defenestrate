@@ -10,6 +10,8 @@ struct Glide {
     from: Camera,
     to: Camera,
     done: f32,
+    /// How many seconds it takes.
+    over: f32,
 }
 
 /// `W` names what can be focused.
@@ -64,6 +66,25 @@ impl<W: PartialEq> Focus<W> {
         self.glide_to(camera, view);
     }
 
+    /// The same, but something else moves the camera there.
+    pub fn climb(&mut self, subject: W, camera: &Camera, view: Camera) {
+        self.snap(subject, camera, view);
+        self.glide = None;
+    }
+
+    /// Back to what you were up at, having let go of something you held up there.
+    /// `floor` is where you come down.
+    pub fn perch(&mut self, subject: W, floor: Camera) {
+        self.subject = Some(subject);
+        self.back = Some(floor);
+        self.glide = None;
+    }
+
+    /// Where you would come back to.
+    pub fn floor(&self) -> Option<Camera> {
+        self.back
+    }
+
     /// The right view changed under a snapped window: it was resized, say.
     pub fn resnap(&mut self, camera: &Camera, view: Camera) {
         let heading = self.glide.map_or(*camera, |g| g.to);
@@ -86,9 +107,17 @@ impl<W: PartialEq> Focus<W> {
 
     /// Give the keyboard back, returning to where you stood.
     pub fn release(&mut self, camera: &Camera) {
+        self.release_over(camera, GLIDE);
+    }
+
+    /// The same, in so many seconds.
+    pub fn release_over(&mut self, camera: &Camera, seconds: f32) {
         self.subject = None;
         if let Some(back) = self.back.take() {
             self.glide_to(camera, back);
+            if let Some(glide) = &mut self.glide {
+                glide.over = seconds;
+            }
         }
     }
 
@@ -97,6 +126,7 @@ impl<W: PartialEq> Focus<W> {
             from: *from,
             to,
             done: 0.0,
+            over: GLIDE,
         });
     }
 
@@ -105,7 +135,7 @@ impl<W: PartialEq> Focus<W> {
         let Some(glide) = &mut self.glide else {
             return false;
         };
-        glide.done += dt / GLIDE;
+        glide.done += dt / glide.over;
         if glide.done >= 1.0 {
             *camera = glide.to;
             self.glide = None;
@@ -188,6 +218,26 @@ mod tests {
             focus.release(&camera);
             focus.advance(&mut camera, 0.1);
         }
+        settle(&mut focus, &mut camera);
+        assert_eq!(camera, HERE);
+    }
+
+    #[test]
+    fn what_you_hold_up_there_does_not_bring_you_down() {
+        let mut camera = HERE;
+        let mut focus = Focus::default();
+        focus.climb(7, &camera, THERE);
+        assert!(!focus.gliding() && !focus.walking());
+        camera = THERE;
+        let floor = focus.floor().unwrap();
+        focus.let_go();
+        focus.stand(8);
+        assert!(!focus.snapped());
+        focus.perch(7, floor);
+        assert!(!focus.advance(&mut camera, 0.1));
+        focus.release_over(&camera, 1.0);
+        focus.advance(&mut camera, 0.9);
+        assert_ne!(camera, HERE);
         settle(&mut focus, &mut camera);
         assert_eq!(camera, HERE);
     }

@@ -153,6 +153,10 @@ testers.runNixOSTest {
         machine.screenshot("2-started")
         machine.fail("test -e /home/alice/other-lock-began")
 
+    with subtest("Something asks for your password if polkit wants it"):
+        machine.succeed("pgrep -u alice soteria")
+        machine.fail(f"grep -q 'polkit agent' {LOG}")
+
     with subtest("The keyring is open"):
         machine.succeed("echo -n 1234 | " + alice("timeout 10 secret-tool store --label=Safe safe code"))
         code = machine.succeed(alice("timeout 10 secret-tool lookup safe code"))

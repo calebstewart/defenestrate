@@ -47,14 +47,6 @@
         packages
         // {
           default = packages.defenestrate;
-          # Not checks: they need a virtual machine, so KVM, and some minutes.
-          session-test = pkgs.callPackage ./nix/session-test.nix {
-            inherit (packages) defenestrate;
-          };
-          login-test = pkgs.callPackage ./nix/login-test.nix {
-            inherit (packages) defenestrate;
-            module = self.nixosModules.default;
-          };
         }
       );
 

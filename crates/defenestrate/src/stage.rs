@@ -11,6 +11,7 @@ mod locks;
 mod secrets;
 mod session;
 mod sleep;
+mod slips;
 mod troupe;
 
 use crate::{

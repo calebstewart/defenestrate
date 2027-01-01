@@ -180,6 +180,8 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `tick.ogg` | R18-26 at 9.05 s for 0.08 s |
 | `whirl.ogg` | made for this: a ratchet of 49 clicks that slows down; R18-26 at 21.38 s for 0.28 s, slowed to 80 %, after 2.2 s |
 | `clatter.ogg` | R22-42 at 13.2 s for 0.95 s; G26-08 at 0.1 s for 0.4 s, after 0.12 s; R16-44 at 12.22 s for 1.4 s, after 0.45 s; R22-42 at 24.1 s for 0.7 s, after 0.8 s; R18-26 at 7.14 s for 0.14 s, after 1.35 s |
+| `pen.ogg` | MECHClik at 8.18 s for 0.08 s, and at 10.49 s for 0.08 s, after 0.17 s and somewhat quieter |
+| `stamp.ogg` | `land.ogg`, muffled above 900 Hz; MECHClik at 19.5 s for 0.18 s, much quieter, after 0.1 s |
 
 In `hit-*.ogg` the whoosh is `throw.ogg` for 0.72 s, and the thud is `land.ogg`, muffled
 above 1500 Hz, after 2.3 s. "From the street" is without what is below 250 Hz or above 2600 Hz, and

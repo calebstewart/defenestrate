@@ -23,6 +23,8 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
 - Lock it. A wrong password does not open it, and the right one does, also after another terminal.
 - Suspend it, and wake it up. Every screen is back, and it is locked.
 - The clock on the wall and the button that turns the computer off.
+- `pkexec true` in a terminal, and Super+P: sign it, sign it wrong, refuse it, and lock the
+  computer while one waits. `pkexec` ends each time but that, and then once you have signed.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -105,6 +107,13 @@ are the left button, for turning its hands.
 tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
 server for it without `--x11 own`.
 
+`--signature WORD` gives a headless run somebody who needs your signature, which is that word:
+it only pretends. `asks clock` and `asks foot | Do it | org.example.do` (who, for what and the
+action) are slips, and `key p` or `chord super p` with `--release-key super` brings one up. The
+step `office` says what it is like: `office slow 900`, `mute`, `broken`, `says Two tries left`,
+`finger`, `code 123` (a second question), `signers 3` or `fine`, and `office withdraws` and
+`office closes` happen now.
+
 `--power-log FILE` gives a headless run something that stands in for the computer: it
 writes down `off` and `sleep`. The step `power` says what it is like, such as
 `power refuses A cake is in the oven`, `power battery` or `power lid`.
@@ -147,6 +156,11 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
 - Only a session checks your password, in `backend/tty/pam.rs`. Tests never ask the PAM of
   the computer they run on: theirs goes by a directory of its own (`pam/pretend.rs`), which the
   program has no way to name. Never lock a real computer to try it. A password is never logged, nor kept outside of a `Secret`.
+- Only a session is a polkit agent, in `backend/tty/polkit.rs`, which needs the seat of a real
+  terminal. Tests never ask the polkit of the computer they run on: theirs has a bus and a
+  helper of its own. Never register one, or call `pkexec`, on a real computer yourself. What
+  an app says of itself, such as a title, never goes on a slip. Keys typed on one never reach
+  an app, and nothing outside tells that one waits.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

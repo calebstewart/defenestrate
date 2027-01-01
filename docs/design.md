@@ -26,6 +26,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The ear buds](#the-ear-buds)
   - [The coffee](#the-coffee)
   - [The boom mic](#the-boom-mic)
+  - [The permission slip](#the-permission-slip)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
@@ -448,10 +449,10 @@ in a light in the socket is green, and the hands only give a little: pull the pl
 - Climb down while it is out and you are told once more.
 - There is neither cable nor socket if nothing could sync the time, or outside of a session.
 
-**Your password** may be needed for either. The question comes to your hands up there, like any
-[prompt](#prompts): a right-click raises it. There is no hurry, as the clock goes on
-meanwhile from what you set. Once it is answered you are still at the clock. You can also
-climb down and answer it there.
+**Your password** may be needed for either. Then Pam holds [a slip](#the-permission-slip) in front
+of you, without being asked: you have just asked for it yourself. There is no hurry, as the
+clock goes on meanwhile from what you set. Once you have signed you are still at the clock. You
+can also put it away, climb down and sign it later.
 
 **Nod off up there** and you sway, and fall off the ladder with a great clatter. You wake up on
 your feet, below the clock, and it is as it was. `loginctl lock-session` leaves you on it.
@@ -694,6 +695,55 @@ Not chosen: a light in a corner of the screen, which is what every desktop has; 
 belt, which you would not see while you type; one that always sways, which keeps the computer
 busy; a sound as it comes; taking it along only once you look past it, which leaves it behind;
 and a mute of our own, which would leave the real microphone open.
+
+### The permission slip
+
+Chosen from a design with mock-ups, on 2027-01-01. It takes a [session of its
+own](#a-session-of-its-own), where we are the one that polkit asks.
+
+When something wants to change the system and that takes your password, **Pam** from the front
+office holds out a clipboard. You only ever see her arm, in the corner of your eye on the
+left. On the clipboard is a permission slip, and your password is your signature.
+
+- **It waits until you want it.** Words say who needs it. P brings it up, or Super+P while you
+  type or do anything else. She comes along from room to room meanwhile, and nothing else
+  changes. Only what you asked for at [the clock](#setting-the-time) comes up by itself.
+- **It says what you sign:** the sentence that polkit has for it, in parts if it is long, the name of
+  the action, which program it is for, in which window and room that runs, who asked on its behalf,
+  and for how long it has waited. That is the name of its file, never what it calls itself.
+- **Each character is a loop** of blue ink, whichever it is. Enter signs, and Pam has it checked.
+  APPROVED, and she is off. VOID crosses it out, and your next key begins another.
+- **Delete refuses** it for good. **Esc** wipes what you typed, and then puts the slip away: she
+  goes on holding it out. So does the release key.
+- **If others may sign** too, Up and Down choose whose name is under the line. A second question,
+  such as a code, comes on the same line, and can be read if it is no secret. For a finger there
+  is an ink pad. Whatever else the computer says is written in red.
+- **You are back where you were.** The bag, the cabinet, the ladder or a whole screen is as it
+  was, and the window you typed in has the keyboard again.
+- After 20 seconds without a key what you typed is wiped. So it is when you go to another
+  terminal.
+- There are eight at most, one below another. Any more are refused, so nobody can bury you in them.
+
+**An app cannot pretend to be her.** It can draw a clipboard in its own window, but Super+P
+never reaches an app. With nobody waiting it takes you out of the window, and words say that
+nobody needs your signature. If you bring up every slip with that, it is a real one.
+
+| Where you are | What you see of it |
+| --- | --- |
+| In any room, whatever you hold or do there | Her arm, and words once |
+| Typing in a window | As much of the clipboard as there is room for beside it, or its corner |
+| Over a whole screen | Its corner |
+| Going through a door, or falling | It waits until you are there |
+| On the porch, asleep or nodding off | Nothing, and you hear nothing. A try that had begun ends. She is there when you are back |
+| On your photos, and on other displays | Nothing |
+| On your tapes | Her arm and the clipboard, with nothing written on it |
+
+If another program does this already she has the day off, and words say so. `--agent` chooses
+another, whose windows are [prompts](#prompts), or none.
+
+Not chosen: a letter or a phone call, which hide what it is about; a slip that always comes up by
+itself, where whatever you were typing could sign it; a time limit, which polkit does not have
+either; and a secret sign that only you know, which nobody looks for once it is missing.
 
 ### The home room
 
@@ -1058,6 +1108,7 @@ Everything looks and works the same, except:
   your bag.
 - [Shutting down](#shutting-down) turns the computer off, and
   [the bed](#falling-asleep) suspends it.
+- Pam has [slips for you to sign](#the-permission-slip) when something takes your password.
 - Apps use your D-Bus bus, as in any desktop. An app that asks for a file gets a file
   picker, which hangs on its window or [comes to your hands](#prompts), and passwords come from your
   keyring. What belongs to your other desktops, such as their bar and their lock, does
@@ -1248,7 +1299,7 @@ Styles not chosen:
 
 While you walk, the keyboard moves you. Once a window is selected, every key
 goes to the app except the release key, the keyboard's volume and microphone keys, and
-Super+F and Super+M where that is Super.
+Super+F, Super+M and Super+P where that is Super.
 
 | Action | Result |
 | --- | --- |
@@ -1429,6 +1480,7 @@ recordings, and a few made for this.
 | The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |
 | The same, if it will not be set | A ratchet that whirls and slows down, and a clunk |
 | Falling off the ladder in your sleep | A great clatter |
+| The permission slip | A pen as somebody needs your signature, paper as it comes up, and a stamp |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |

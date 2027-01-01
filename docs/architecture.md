@@ -27,6 +27,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [A session of its own](#a-session-of-its-own)
 - [Turning the computer off](#turning-the-computer-off)
 - [Setting the time](#setting-the-time)
+- [Signing a slip](#signing-a-slip)
 - [The lock](#the-lock)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
@@ -54,6 +55,7 @@ what turning the Walkman does and what its lights show, where both are on your b
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
 how the boom mic hangs in front of you and what its tag says,
+where Pam holds out her clipboard and what your signature looks like,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
@@ -100,6 +102,7 @@ that changes files.
 - `pulse.rs`: the connection to the sound server that this and the next have
 - `microphone.rs`: who listens to your microphones, and muting them
 - `boom.rs`: the boom mic that shows it, and the ways to mute from there
+- `clerk.rs`: Pam, the slips that she has for you, and signing one
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in a nested run
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
@@ -118,7 +121,7 @@ that changes files.
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
-  password, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
+  password, `polkit.rs` has polkit ask you for it, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
@@ -668,7 +671,7 @@ What a session decides is apart from its devices, so that tests can play those:
 - `round.rs` has what happens each time it goes round, and `screen.rs` what is on which screen. They
   know the devices only by what they ask of them: `Seat`, and `Gpu` with a `Surface` for each display.
 - `Host` has the real ones: the terminal and its input devices (`Console`), and the card (`drm.rs`).
-  Only `Host` gives out a `Logind`, `Timedate`, `Claim` or `Pam`, for which it needs its
+  Only `Host` gives out a `Logind`, `Timedate`, `Claim`, `Pam` or `Polkit`, for which it needs its
   `LibSeatSession`. A `Round` has none of them, so one that pretends is no way around that.
 
 `stage/session.rs` has a world with a `Round`, and a card that keeps what the world had drawn for each
@@ -757,10 +760,8 @@ asks systemd's timedated on the system bus. The other writes down what it is tol
   `SetNTP(false)` fails, and the service runs on. So if `/etc/systemd/system` is read-only we
   ask systemd to stop that service (`StopUnit`), for which polkit may ask too. It is back
   after a restart of the computer, or once you plug it in again.
-- **Somebody has to ask.** A desktop has a polkit agent for that, and the NixOS module starts
-  one (`programs.defenestrate.polkitAgent`) with `--agent`. It is a `Helper`
-  (`backend/tty/helper.rs`) as the portal is: it starts again if it crashes, and ends with
-  us. Its window is among the [prompts](#new-windows).
+- **Somebody has to ask** you for the password. That is [Pam](#signing-a-slip), or the program in
+  `--agent`.
 - **Nothing else goes by that time.** Nodding off, the lock, coffee and noticing a suspend all
   count with clocks that nobody can set. What you see asks `App::clock` for every picture.
 
@@ -768,6 +769,42 @@ On the ladder the focus is `Subject::Ladder`, and `world/src/ladder.rs` says whe
 is. A window you raise there takes the focus, and `App::release` gives it back to the ladder.
 
 The tests have a timedated of their own, on a bus of their own.
+
+## Signing a slip
+
+When polkit wants a password it asks the agent of that session. The world has a `Clerk` (`clerk.rs`)
+with room for an `Office`. Like a `Machine` there are two. `Polkit` (`backend/tty/polkit.rs`) needs a
+`LibSeatSession`. The other knows the word after `--signature`.
+
+- **Nothing of ours allows anything.** For each try `Polkit` connects to polkit's own helper, at
+  `/run/polkit/agent-helper.socket`. That is root, asks PAM, and tells polkit what came of it. We
+  carry its questions to you and your answers back. Before polkit 127 there is no socket, and then
+  there is no Pam either. Words say so, and `--agent` names another.
+- **polkit waits for as long as its call to us does.** `BeginAuthentication` returns once you have
+  signed, or fails once you refuse. A try that you put away is hung up on, and the request stays.
+- **Only polkit may call.** Each call has to come from whoever owns its name on the bus.
+- **It may start again,** and forgets us then. So do we what it asked, and register once more. If
+  another program is the agent we wait until it is not.
+- **If we crash** the bus tells polkit, which refuses what we had. Nobody can sign after that
+  until there is another session.
+- **What you type** is an `Entry` (`guard.rs`), as at the lock, with a `Secret` in it. It goes into the
+  socket from there. The helper takes 510 bytes, and reads more as the next answer, so that is the most.
+- **The focus stays where it was.** `App::slip_up` comes before it for every key, and for the mouse.
+  Only the keyboard's focus is taken from the app, and `App::return_keyboard` gives it back. So
+  nothing that you were at has to know of slips.
+- **Who it is for** we ask the kernel: the file of the process, and the window that it descends from.
+  A program that hides its file is called that. A process that runs as somebody else may not be
+  looked into, and has only its name.
+- **Where you are out** `App::hide_pam` takes her away, and nothing of hers is in `Contents`. The tests
+  compare those with and without a slip.
+
+The board is drawn flat, after the boom mic. What is on it comes after the camcorder has its picture, so
+a tape has a blank page.
+
+Another agent from `--agent` is a `Helper` (`backend/tty/helper.rs`) as the portal is: it starts again if it
+crashes, and ends with us. Its window is among the [prompts](#new-windows).
+
+The tests have a polkit and a helper of their own, on a bus of their own. No test sees the real ones.
 
 ## The lock
 

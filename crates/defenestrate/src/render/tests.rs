@@ -8,7 +8,10 @@ use super::{
     *,
 };
 use crate::backend::headless;
-use defenestrate_world::scan::Listing;
+use defenestrate_world::{
+    clerk::{Arm, Spot},
+    scan::Listing,
+};
 use smithay::backend::renderer::glow::GlowRenderer;
 use std::sync::Arc;
 
@@ -327,4 +330,57 @@ fn a_screen_gets_its_picture_the_right_way_up() {
             "{id:?}"
         );
     }
+}
+
+/// A tape shows that somebody holds out a slip, and nothing of what is on it.
+#[test]
+fn a_slip_has_words_but_not_on_tape() {
+    let Some(mut easel) = Easel::new() else {
+        return;
+    };
+    let room = room();
+    easel.scene.enter(&easel.gl.clone(), &room, Light::DAY);
+    let camera = Camera::entering(&room);
+    let says = lens::Lettering {
+        runs: Some(1),
+        lit: true,
+        bars: None,
+        time: "10:10".into(),
+        date: "31 DEC".into(),
+    };
+    let mut arm = Arm::default();
+    arm.work(Spot::Edge, true, 1.0);
+    let mut look = |slip: Option<(&str, usize)>| {
+        let board = slip.map(|(message, signed)| clerk::Board {
+            pose: arm.pose(VIEW),
+            shade: 0.5,
+            below: 0,
+            page: clerk::Page {
+                message: vec![message.into()],
+                ..clerk::Page::default()
+            },
+            signed,
+            struck: false,
+            dim: 1.0,
+        });
+        let contents = Contents {
+            slip: board,
+            ..Contents::default()
+        };
+        let Easel { gl, scene, .. } = &mut easel;
+        let mut reel = reel::Reel::new(gl, SIZE, says.clone()).unwrap();
+        let film = Some(&mut reel);
+        scene.draw(gl, SIZE, &camera, &contents, film).unwrap();
+        let seen = pixels(scene.read(gl).unwrap());
+        let mut taped = reel.collect(gl, std::time::Duration::from_secs(1));
+        reel.delete(gl);
+        (seen, taped.remove(0).1)
+    };
+    let (empty, tape_of_nothing) = look(None);
+    let (one, tape_of_one) = look(Some(("Restart the computer", 0)));
+    let (other, tape_of_other) = look(Some(("Format the disk", 0)));
+    let (signed, tape_of_signed) = look(Some(("Format the disk", 8)));
+    assert!(empty != one && one != other && other != signed);
+    assert!(tape_of_nothing != tape_of_one);
+    assert!(tape_of_one == tape_of_other && tape_of_other == tape_of_signed);
 }

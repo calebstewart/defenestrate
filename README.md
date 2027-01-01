@@ -11,7 +11,7 @@ It's obnoxious and dumb, but it's funny and entertaining.<br>
 ![Daily driver: no](https://img.shields.io/badge/daily_driver-no-c526a3?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-8a5a3b?style=flat-square)](LICENSE)
 
-<img src="docs/images/home.png" alt="A cozy low-poly room with doors named after directories, a terminal hanging on the wall, a portal, a filing cabinet and an open window" width="850">
+<img src="site/pictures/home.png" alt="A cozy low-poly room with doors named after directories, a portal, a terminal hanging on the wall and a rack of coloured guns" width="850">
 
 </div>
 
@@ -30,9 +30,9 @@ walls. To close one, you throw it out of the window.
 
 <table>
   <tr>
-    <td width="33%"><img src="docs/images/throw.png" alt="A terminal tumbling out of the window"></td>
-    <td width="33%"><img src="docs/images/portal.png" alt="A swirling magenta portal with a small house in it"></td>
-    <td width="33%"><img src="docs/images/bag.png" alt="Looking down into a bag with a portal gun, a Rolodex, a tablet and a terminal in it"></td>
+    <td width="33%"><img src="site/pictures/throw.png" alt="A terminal tumbling towards the open window"></td>
+    <td width="33%"><img src="site/pictures/portal.png" alt="A room at night with a moon in the window and a swirling magenta portal with a small house in it"></td>
+    <td width="33%"><img src="site/pictures/bag.png" alt="Looking down into a bag with a portal gun, a Rolodex, ear buds in their case, a thermos, a tablet and a terminal in it"></td>
   </tr>
   <tr>
     <td align="center">Closing a terminal</td>

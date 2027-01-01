@@ -99,8 +99,8 @@ and does nothing for the side walls.
 
 Chosen from a second mock-up, on 2026-12-30.
 
-- It stands open where the first door would be, facing you as you come in. No
-  doors stay beside it, which leaves room for two more windows.
+- It stands open where the first door would be, facing you as you come in. If
+  it is for directories no doors stay beside it, which leaves room for two more windows.
 - Walk in or click it, and you face a board of names. Type part of one to narrow
   them down, then press Enter, or click a name. W, T and the rest are only
   letters here. Esc clears what you typed, then steps out. The release key
@@ -261,8 +261,9 @@ password, say, or for a file. In the bag you would miss them, and their app wait
 - **It comes straight to your hands.** What you held goes into the bag, also if that was
   another prompt. Right-click raises it, and then you can answer.
 - **It never takes the keyboard by itself.** If you type in a window on a wall it is in your
-  hands meanwhile. If you hold something up, or look into the bag or the Rolodex, it waits
-  until you are done. A caption names it either way, also over a window that fills the screen.
+  hands meanwhile. If you hold up a window or the tablet, or look into the bag or the Rolodex,
+  it waits until you are done. A camera or a photo you lower for it. A caption names it
+  either way, also over a window that fills the screen.
 - On the porch nothing shows. You have it in your hands when you come back.
 - It is as large as it likes, as dialogs are.
 - **Which windows these are** we only tell by name, from a list of programs that show nothing
@@ -448,7 +449,7 @@ in a light in the socket is green, and the hands only give a little: pull the pl
 - There is neither cable nor socket if nothing could sync the time, or outside of a session.
 
 **Your password** may be needed for either. The question comes to your hands up there, like any
-[prompt](#new-windows): a right-click raises it. There is no hurry, as the clock goes on
+[prompt](#prompts): a right-click raises it. There is no hurry, as the clock goes on
 meanwhile from what you set. Once it is answered you are still at the clock. You can also
 climb down and answer it there.
 
@@ -727,8 +728,8 @@ shut down.
 
 Chosen from a design with mock-ups on 2026-12-31, in place of an old computer
 that held one window. You look through your main display. Every other one has a
-monitor on the desk at home, in the same order from left to right and in its
-display's shape. With only one display the desk is bare.
+monitor on the desk at home, in its display's shape. From left to right they are in the
+order the computer lists them, or you plug them in. With only one display the desk is bare.
 
 - **A monitor is a little window**, with a cream frame and a sill, on a wooden
   foot. While it is empty it looks out on the lawn, and so does its display. The
@@ -951,7 +952,7 @@ Chosen from a fourth mock-up, on 2026-12-30.
   nothing.
 - With a window in your hands, a click throws that out instead, as anywhere. One
   in your bag stays there while you jump. Other rooms' windows are shut, without
-  steps or a sign, and without a window in your hands they do nothing.
+  steps or a sign, and with nothing in your hands to throw out they do nothing.
 - In a window on another desktop it only pretends. Your apps stay open, and after a
   moment of black you wake up in bed.
 
@@ -1074,7 +1075,8 @@ Click it and the drawer slides open, about 15 folders at a time. The full name
 of the folder you point at shows at the bottom of the screen.
 
 Clicking one takes the folder out and opens it in front of you, with the file's
-kind, size, age, owner and what you may do with it. Then:
+kind, size, when it changed, what you may do with it, and its owner if that is not
+you. Then:
 
 - **Left click** opens the file in its usual application and closes the drawer.
 - **Right-click** puts the file in your bag. A red OUT card stands in its place.
@@ -1096,7 +1098,7 @@ disk until you let go of the file.
 | The trash can, with a copy | You no longer have the copy. The original stays |
 
 - The trash can and the copier stand under the far end of the window, in the same
-  place in every room.
+  place in every room with a cabinet.
 - A folder in your hands says where it is from. A copy is white, with a blue tab.
 - Right-click or G returns the file you hold. Right-click does the same in the
   open bag. A copy is discarded.
@@ -1131,7 +1133,7 @@ fuller it looks.
 **Shaking it out of the window** empties it for good, with no further question.
 
 - Picking it up is harmless, and the bottom of the screen says how much is in it.
-  Only a click on the window, with the can in your arms, deletes anything.
+  While you carry it only a click on the window deletes anything.
 - Esc, E, right-click, the wheel, the bag or stepping away puts it back. Q, which
   throws windows out, does nothing.
 - You lean out, crumpled paper falls, and the empty can goes back to its spot.
@@ -1200,12 +1202,12 @@ it back, also out of your bag. It is back there each time you start, and never r
   and once more when all is quiet. Its light is only on while it chirps. A match or the
   candle does not bother it.
 - **The candle** is a wax cactus in a pot, in front of the picture on the dresser. It does
-  nothing but look nice. A click blows it out, whatever you hold. It burns until you do that
-  or quit, also while you are elsewhere or asleep, and goes out with the last light when you
+  nothing but look nice. A click blows it out, whatever you hold but a window or the trash
+  can. It burns until you do that or quit, also while you are elsewhere or asleep, and goes out with the last light when you
   shut down. After dark a warm pool of light lies around it.
 - It flickers whenever you can see it. Out of sight it costs nothing.
-- Photos and tapes show the fire, the alarm and the candle. On photos there is never a box
-  or a match.
+- Photos and tapes show the fire, the alarm and the candle. On photos there is never the
+  box or the match in your hand.
 - The porch shows and says nothing of all this.
 
 Not chosen: a match that burns until you drop it, or that burns your fingers; lighting one
@@ -1245,7 +1247,8 @@ Styles not chosen:
 ### Focus
 
 While you walk, the keyboard moves you. Once a window is selected, every key
-goes to the app except the release key, and Super+F where that is Super.
+goes to the app except the release key, the keyboard's volume and microphone keys, and
+Super+F and Super+M where that is Super.
 
 | Action | Result |
 | --- | --- |
@@ -1273,7 +1276,7 @@ monitor, and 1704×960 on one of 3840×2160 at a scale of 1.5. We scale the pict
 to wherever it is shown, so hanging a window elsewhere never makes its app lay
 itself out again. The exceptions are a window on
 [a display of its own](#the-monitors-on-the-desk) and one that is
-[fullscreen](#fullscreen), which fill theirs.
+[fullscreen](#fullscreen), which fill theirs. Dialogs and prompts choose their own size.
 
 - **The real display** is the monitor Defenestrate is on, also when it runs in a
   window there. Making that window smaller changes nothing for apps. Moving it to
@@ -1436,7 +1439,7 @@ recordings, and a few made for this.
 
 - What you hold or do yourself is always as loud. Things in the room are at full
   up to 1.5 m away, half at 4 m and a quarter at 8 m.
-- **On the porch** you hear only the lock, the front door and birds, and **asleep** only
+- **On the porch** you hear only the lock, the front door, leaves and birds, and **asleep** only
   yourself, also as you fall off a ladder, and the clock. Whatever sounded in the room stops as you lock. Typing is silent, since the number of keys and
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
@@ -1486,7 +1489,7 @@ awake.
 
 ## Not decided
 
-- What Defenestrate still needs before it can run on its own: a way to find a
+- What a session of its own still needs: a way to find a
   window in another room, to go to a directory by name, and status such as the
   network.
 - Whether hidden files and directories appear. For now they do not, as with

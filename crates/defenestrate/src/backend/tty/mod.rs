@@ -16,6 +16,7 @@ mod helper;
 mod input;
 mod logind;
 pub mod pam;
+mod polkit;
 pub mod round;
 pub mod screen;
 mod timedate;
@@ -26,6 +27,7 @@ pub use screen::{Scale, Wishes};
 use crate::{
     app::App,
     bus::with_us,
+    clerk::{self, Office},
     guard::{Answer, Checker},
     log::Watchdog,
     power::{Machine, News},
@@ -38,6 +40,7 @@ use drm::Drm;
 use helper::Helper;
 use logind::Logind;
 use pam::Pam;
+use polkit::Polkit;
 use round::{Happening, Next, Round, Seat};
 use rustix::time::{ClockId, clock_gettime};
 use screen::Card;
@@ -78,7 +81,7 @@ pub struct Host {
     flips: Option<DrmDeviceNotifier>,
     switches: Option<LibSeatSessionNotifier>,
     watchdog: Watchdog,
-    /// What asks for your password on behalf of polkit.
+    /// What asks for your password on behalf of polkit, if that is not us.
     agent: Option<Helper>,
 }
 
@@ -233,8 +236,13 @@ impl Host {
         Ok(Box::new(Timedate::new(&self.round.seat.session, news)?))
     }
 
-    /// Run what asks for your password when polkit wants it. Only a session does: a
-    /// desktop around us has one of its own.
+    /// Who has slips for you to sign when polkit wants your password. Only a session does:
+    /// a desktop around us has somebody of its own.
+    pub fn office(&self, news: channel::Sender<clerk::News>) -> Result<Box<dyn Office>> {
+        Ok(Box::new(Polkit::new(&self.round.seat.session, news)?))
+    }
+
+    /// Run another program for that instead.
     pub fn ask_with(&mut self, words: Vec<String>, app: &App) -> Result<()> {
         let mut first = Command::new(words.first().context("the agent has no name")?);
         first.args(&words[1..]);

@@ -203,6 +203,7 @@ impl App {
         let asleep = matches!(stage, Stage::Asleep(_));
         // Before anything of the porch is there to be filmed or heard.
         self.stop_tape(true);
+        self.hide_pam();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();
@@ -255,18 +256,12 @@ impl App {
         }
         // Keys from before or from out here do not walk you.
         self.held.let_go();
-        if let Some(window) = self.focused() {
-            let (id, surface) = (window.id, window.toplevel().wl_surface().clone());
-            let keyboard = self.keyboard.clone();
-            keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
-            self.point();
-            // Its app may have asked while you were away.
-            self.grant_wish(id);
-        }
+        self.return_keyboard();
         let mut told: Vec<String> = self.untold().into_iter().collect();
         told.extend(self.ladder.untold());
         told.extend(self.displays.news());
         told.extend(self.see_to_prompts());
+        told.extend(self.pam_news());
         self.trash.look();
         self.check_beeper();
         let mut words = saying.into_iter().chain(told).collect::<Vec<_>>();

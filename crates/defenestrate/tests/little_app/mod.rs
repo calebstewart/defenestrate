@@ -575,7 +575,12 @@ impl Dispatch<WlKeyboard, ()> for State {
         handle: &QueueHandle<State>,
     ) {
         match event {
-            wl_keyboard::Event::Enter { surface, .. } => state.keys_on = Some(surface),
+            wl_keyboard::Event::Enter { surface, keys, .. } => {
+                state.keys_on = Some(surface);
+                if !keys.is_empty() {
+                    state.say(format!("held {keys:?}"));
+                }
+            }
             wl_keyboard::Event::Leave { .. } => state.keys_on = None,
             wl_keyboard::Event::Key {
                 key,

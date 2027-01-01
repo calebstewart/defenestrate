@@ -5,6 +5,7 @@ use crate::{
     beeper::Belt,
     boom::Boom,
     buds::Buds,
+    clerk::Clerk,
     clock::Clock,
     coffee::Coffee,
     displays::{DisplayId, Displays},
@@ -237,6 +238,8 @@ pub struct App {
     pub walkman: Walkman,
     pub boom: Boom,
     pub battery: Battery,
+    /// Who has the slips for you to sign.
+    pub clerk: Clerk,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
 
@@ -392,6 +395,7 @@ impl App {
             && !self.outside()
             && !self.ending()
             && !self.trash.busy()
+            && !self.slip_up()
     }
 
     pub fn aimed(&self) -> Option<Aimed> {
@@ -569,6 +573,7 @@ impl App {
             || self.beeping()
             || self.walkman_moving()
             || self.boom_moving()
+            || self.clerk_moving()
             || self.coffee_moving()
             || self.matches_moving()
             || self.ladder_moving()
@@ -707,6 +712,8 @@ impl App {
         };
         // One Rolodex at a time.
         let away = away || (self.sinking() && !window) || self.trash.in_arms();
+        // Nor anything in front of a slip, but for what you raised before.
+        let away = away || (self.slip_up() && self.focus.on().is_none());
         self.arms.lower(away || self.hands.changing(), dt);
         if self.arms.away() && self.hands.changing() {
             self.hands.swap();
@@ -724,6 +731,7 @@ impl App {
         self.work_coffee(dt);
         self.work_matches(dt);
         self.work_ladder(dt);
+        self.work_clerk(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -770,7 +778,8 @@ impl App {
                 self.sounds.play(Noise::Land);
             }
         }
-        if moved || !self.focus.walking() || self.ending() || self.trash.busy() {
+        let busy = self.ending() || self.trash.busy() || self.slip_up();
+        if moved || !self.focus.walking() || busy {
             return Ok(());
         }
 
@@ -1090,7 +1099,14 @@ impl App {
     fn write_on(&self, contents: &mut Contents, mut caption: Option<String>) {
         let veil = contents.veil.as_ref().map_or(0.0, |veil| veil.1);
         let night = contents.night.as_ref().map_or(0.0, |night| night.shade.1);
-        self.boom_contents(contents, &self.camera, (1.0 - veil) * (1.0 - 0.6 * night));
+        let dim = (1.0 - veil) * (1.0 - 0.6 * night);
+        self.boom_contents(contents, &self.camera, dim);
+        self.clerk_contents(contents, dim);
+        if self.slip_up() {
+            // The slip speaks for itself.
+            contents.captions.clear();
+            caption = None;
+        }
         if let Some(light) = self.dazzled() {
             contents.veil = Some(light);
         }

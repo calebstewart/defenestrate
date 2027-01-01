@@ -12,12 +12,11 @@ let
   cfg = config.programs.defenestrate;
   inherit (config.services.xserver) xkb;
 
-  arguments =
-    lib.optionals (cfg.polkitAgent != null) [
-      "--agent"
-      cfg.polkitAgent
-    ]
-    ++ cfg.extraArgs;
+  arguments = [
+    "--agent"
+    (if cfg.polkitAgent == null then "none" else cfg.polkitAgent)
+  ]
+  ++ cfg.extraArgs;
 
   # What the login screen runs. A shell would be left if it did not `exec`.
   login = pkgs.writeShellScript "defenestrate-login" ''
@@ -75,13 +74,14 @@ in
 
     polkitAgent = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = lib.getExe pkgs.soteria;
-      defaultText = lib.literalExpression "lib.getExe pkgs.soteria";
+      default = "own";
+      example = lib.literalExpression "lib.getExe pkgs.soteria";
       description = ''
-        The command that asks for your password when polkit wants it, such as to set
-        the computer's time from the clock on the wall. It runs for as long as the
-        session, with its arguments separated by spaces. With `null` there is none,
-        and whatever takes a password fails.
+        Who asks for your password when polkit wants it, such as to set the computer's
+        time from the clock on the wall. With `"own"` you sign a slip inside the world.
+        Anything else is the command of another agent, which runs for as long as the
+        session, with its arguments separated by spaces. With `null` there is none, and
+        whatever takes a password fails.
       '';
     };
 

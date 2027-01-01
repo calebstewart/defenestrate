@@ -215,13 +215,23 @@ enum Typed {
     Kept(Secret),
 }
 
+/// What you type where a password belongs, one key after another.
+#[derive(Default)]
+pub struct Entry {
+    /// Keep it, rather than only count.
+    keeps: bool,
+    typed: Typed,
+    compose: Option<compose::State>,
+    /// When something was last typed.
+    touched: Option<Instant>,
+}
+
 /// The lock on the door, and on the alarm clock. What kind it is stays the same from
 /// when it was locked until you are back in.
 #[derive(Default)]
 pub struct Lock {
     kind: Kind,
-    typed: Typed,
-    compose: Option<compose::State>,
+    entry: Entry,
     /// The number of the try that is under way.
     trying: Option<u64>,
     verdict: Option<Verdict>,
@@ -229,11 +239,9 @@ pub struct Lock {
     said: Option<String>,
     /// What the keyboard types, if you have a choice.
     pub layout: Option<String>,
-    /// When something was last typed.
-    touched: Option<Instant>,
 }
 
-fn locale() -> OsString {
+pub fn locale() -> OsString {
     let set = |name| env::var_os(name).filter(|value| !value.is_empty());
     let named = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter().find_map(set);
     named.unwrap_or_else(|| "C".into())
@@ -256,22 +264,30 @@ impl Guard {
             Some(checker) if checker.ready() => Kind::Real { shell: self.shell },
             Some(_) => Kind::NotSetUp,
         };
-        let table = self.table.as_ref();
         Lock {
             kind,
-            compose: table.map(|table| compose::State::new(table, compose::STATE_NO_FLAGS)),
+            entry: self.entry(matches!(kind, Kind::Real { .. })),
             ..Lock::default()
+        }
+    }
+
+    /// Somewhere to type a password, that `keeps` it or only counts.
+    pub fn entry(&self, keeps: bool) -> Entry {
+        let table = self.table.as_ref();
+        Entry {
+            keeps,
+            compose: table.map(|table| compose::State::new(table, compose::STATE_NO_FLAGS)),
+            ..Entry::default()
         }
     }
 
     /// Have it tried what was typed, and wipe that.
     pub fn check(&mut self, lock: &mut Lock) {
         self.tries += 1;
-        lock.reset();
         lock.said = None;
         lock.verdict = None;
         lock.trying = Some(self.tries);
-        let Typed::Kept(secret) = std::mem::take(&mut lock.typed) else {
+        let Some(secret) = lock.entry.take() else {
             lock.verdict = Some(Verdict::Broken);
             return;
         };
@@ -286,17 +302,32 @@ impl Guard {
     }
 }
 
-impl Lock {
-    pub fn real(&self) -> bool {
-        matches!(self.kind, Kind::Real { .. })
-    }
-
+impl Entry {
     /// How many characters there are.
     pub fn count(&self) -> usize {
         match &self.typed {
             Typed::Nothing => 0,
             Typed::Counted(count) => *count,
             Typed::Kept(secret) => secret.count(),
+        }
+    }
+
+    /// All of it, if it was kept. Nothing is left in here.
+    pub fn take(&mut self) -> Option<Secret> {
+        self.reset();
+        match std::mem::take(&mut self.typed) {
+            Typed::Kept(secret) => Some(secret),
+            Typed::Nothing | Typed::Counted(_) => None,
+        }
+    }
+
+    /// What was typed, where that may be seen.
+    pub fn legible(&self) -> String {
+        match &self.typed {
+            Typed::Kept(secret) => {
+                String::from_utf8_lossy(secret.bytes().unwrap_or_default()).into_owned()
+            }
+            Typed::Nothing | Typed::Counted(_) => String::new(),
         }
     }
 
@@ -335,8 +366,7 @@ impl Lock {
         if c.is_control() {
             return false;
         }
-        self.said = None;
-        if !self.real() {
+        if !self.keeps {
             self.typed = Typed::Counted(self.count() + 1);
             return true;
         }
@@ -367,9 +397,14 @@ impl Lock {
         }
     }
 
+    /// Whether there is anything to wipe.
+    pub fn begun(&self) -> bool {
+        self.count() > 0 || self.composing()
+    }
+
     /// Whether something was typed, and then nothing for this long.
     pub fn abandoned(&self, after: Duration) -> bool {
-        (self.count() > 0 || self.composing())
+        self.begun()
             && self
                 .touched
                 .is_some_and(|touched| ticks::since(touched) >= after)
@@ -385,6 +420,41 @@ impl Lock {
         if let Some(state) = &mut self.compose {
             state.reset();
         }
+    }
+}
+
+impl Lock {
+    pub fn real(&self) -> bool {
+        matches!(self.kind, Kind::Real { .. })
+    }
+
+    /// How many characters there are.
+    pub fn count(&self) -> usize {
+        self.entry.count()
+    }
+
+    /// Add what this key types. True if it typed anything.
+    pub fn types(&mut self, key: Option<Keysym>) -> bool {
+        let typed = self.entry.types(key);
+        if typed {
+            self.said = None;
+        }
+        typed
+    }
+
+    /// Take back the last character, or the part of one there is.
+    pub fn pop(&mut self) {
+        self.entry.pop();
+    }
+
+    /// Whether something was typed, and then nothing for this long.
+    pub fn abandoned(&self, after: Duration) -> bool {
+        self.entry.abandoned(after)
+    }
+
+    /// Wipe what was typed.
+    pub fn forget(&mut self) {
+        self.entry.forget();
     }
 
     /// The same, and whatever is still to be said of an earlier try counts no more.
@@ -602,16 +672,20 @@ mod tests {
         );
         Lock {
             kind: Kind::Real { shell: false },
-            compose: Some(compose::State::new(
-                &table.unwrap(),
-                compose::STATE_NO_FLAGS,
-            )),
+            entry: Entry {
+                keeps: true,
+                compose: Some(compose::State::new(
+                    &table.unwrap(),
+                    compose::STATE_NO_FLAGS,
+                )),
+                ..Entry::default()
+            },
             ..Lock::default()
         }
     }
 
     fn bytes(lock: &Lock) -> &[u8] {
-        match &lock.typed {
+        match &lock.entry.typed {
             Typed::Kept(secret) => secret.bytes().unwrap(),
             _ => b"",
         }
@@ -653,9 +727,9 @@ mod tests {
         assert_eq!(lock.count(), 3);
         // One that leads nowhere types nothing.
         assert!(!lock.types(Some(Keysym::dead_acute)));
-        assert!(lock.composing());
+        assert!(lock.entry.composing());
         assert!(!lock.types(Some(Keysym::x)));
-        assert!(!lock.composing());
+        assert!(!lock.entry.composing());
         lock.types(Some(Keysym::dead_acute));
         lock.pop();
         assert_eq!(lock.count(), 3);
@@ -670,7 +744,7 @@ mod tests {
     fn a_lock_that_pretends_keeps_nothing() {
         let mut lock = Lock::default();
         assert!(lock.types(Some(Keysym::a)));
-        assert!(matches!(lock.typed, Typed::Counted(1)));
+        assert!(matches!(lock.entry.typed, Typed::Counted(1)));
     }
 
     #[test]

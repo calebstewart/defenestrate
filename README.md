@@ -27,6 +27,7 @@ walls. To close one, you throw it out of the window.
 | 🖥️ App | A window on the wall |
 | ❌ Closing an app | Defenestration |
 | 🎤 An app that listens to you | A boom mic that gets into the picture |
+| 🔏 Something that needs your password | Pam from the front office, with a permission slip |
 
 <table>
   <tr>
@@ -110,8 +111,9 @@ a keyring, unless your desktop already has. Your login unlocks it:
 services.gnome.gnome-keyring.enable = true;
 ```
 
-A program asks for your password when something takes one, such as setting the computer's time
-from the clock on the wall. `programs.defenestrate.polkitAgent` chooses another, or none.
+When something takes your password, such as setting the computer's time from the clock on the
+wall, Pam from the front office holds out a slip for you to sign.
+`programs.defenestrate.polkitAgent` chooses another program for that, or none.
 
 > [!CAUTION]
 > **The lock is real here, but new.** It opens for your password, also when the computer
@@ -136,6 +138,7 @@ Click first, to capture the mouse.
 | <kbd>R</kbd> | Read your notifications on the beeper |
 | <kbd>V</kbd> | Lift the Walkman, to change the volume. The keyboard's volume keys work too |
 | <kbd>M</kbd>, or click the boom mic | Mute your microphone while an app listens. The keyboard's microphone key works too |
+| <kbd>P</kbd>, or <kbd>Super</kbd>+<kbd>P</kbd> while you type | Read the slip that Pam holds out. Your password is your signature, in a session of its own |
 | <kbd>Tab</kbd>, <kbd>7</kbd>, right-click | Put your ear buds in, to stop the background sound |
 | <kbd>Tab</kbd>, <kbd>0</kbd>, right-click | Pour a coffee, which keeps you from nodding off for an hour |
 | <kbd>C</kbd> | Throw the coffee out |

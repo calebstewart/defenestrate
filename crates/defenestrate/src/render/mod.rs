@@ -3,6 +3,7 @@
 pub mod beeper;
 pub mod boom;
 pub mod buds;
+pub mod clerk;
 pub mod clock;
 pub mod coffee;
 pub mod cozy;
@@ -260,6 +261,8 @@ pub struct Contents {
     pub iris: Option<f32>,
     /// The mic that hangs in front of you. The camcorder sees no names on it.
     pub boom: Option<boom::Boom>,
+    /// Pam's clipboard. The camcorder sees only a blank page on it.
+    pub slip: Option<clerk::Board>,
     /// Your eyelids, over all but the captions: how open they are, from 1 to 0. The
     /// camcorder has none.
     pub lids: Option<f32>,
@@ -518,9 +521,10 @@ impl Scene {
             self.sweep(gl);
             self.write_labels(gl, contents)?;
             let tag = contents.boom.as_ref().and_then(boom::Boom::face);
+            let slip = contents.slip.as_ref().map(clerk::Board::face);
             let faces = contents.faces.iter().map(|(_, face)| face);
             let flying = contents.flying.iter().filter_map(|f| f.front.face());
-            self.paint_faces(gl, faces.chain(flying).chain(&tag))?;
+            self.paint_faces(gl, faces.chain(flying).chain(&tag).chain(&slip))?;
             let mut lawns = Vec::new();
             for lawn in &contents.lawns {
                 let texture =
@@ -659,6 +663,9 @@ impl Scene {
             if let Some(boom) = &contents.boom {
                 self.draw_boom(gl, &view, boom, contents.light);
             }
+            if let Some(board) = &contents.slip {
+                self.draw_board(gl, &flat, view_size, board, contents.light);
+            }
             if let Some(reel) = film
                 && reel.ready()
             {
@@ -668,6 +675,9 @@ impl Scene {
             }
             if let Some(boom) = &contents.boom {
                 self.write_tag(gl, &view, boom, contents.light);
+            }
+            if let Some(board) = &contents.slip {
+                self.write_slip(gl, &flat, board, contents.light);
             }
             if !contents.overlay.vertices.is_empty() {
                 self.set_view(gl, &flat, false);
@@ -885,14 +895,15 @@ impl Scene {
             self.faces.insert(face.clone(), label);
         }
         let used = self.faces.values().filter(|label| label.used).count();
-        if self.faces.len() > used + SPARE_FACES {
-            self.faces.retain(|_, label| {
-                if !label.used {
-                    unsafe { gl.delete_texture(label.texture) };
-                }
-                label.used
-            });
-        }
+        let crowded = self.faces.len() > used + SPARE_FACES;
+        self.faces.retain(|face, label| {
+            // There may be a code on a slip, of which nothing is to stay.
+            let stays = label.used || !(crowded || matches!(face, Face::Slip(_)));
+            if !stays {
+                unsafe { gl.delete_texture(label.texture) };
+            }
+            stays
+        });
         Ok(())
     }
 

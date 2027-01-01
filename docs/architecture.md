@@ -249,7 +249,7 @@ memory and its socket in `$XDG_RUNTIME_DIR`. `App::launch_in` gives apps its
 address. It ends with the program, however that ends. It starts no services on
 demand, since a second keyring or portal would fight with the desktop's over the
 same files. Without `dbus-daemon`, apps keep the bus they had and a warning says
-so. A session uses [the user's bus](#the-users-bus) instead.
+so. In a session or a headless run they get none. A session uses [the user's bus](#the-users-bus) instead.
 
 `notify.rs` answers on either with `zbus`, on threads of its own, one call at a time.
 What comes in reaches the program over a channel, like any other event. Signals
@@ -464,11 +464,12 @@ lock screens and notification daemons of other desktops, and whatever else peopl
 it. So we never start the target. We run the command from the portal's D-Bus service file,
 and as its name is then taken, the bus does not try the unit. That also avoids drop-ins for
 the unit that are meant for another desktop. What the portal needs in turn, such as the GTK
-file picker, the bus starts without the target.
+file picker, the bus starts without the target. Nor could the bus start the portal again, so
+we do if it crashes, three times.
 
 **The broom** cleans up. It is the program itself, run with `--sweep-up`, and waits on a
 pipe that closes when we are gone, also after a crash or `kill -9`. Then it takes back what
-we told systemd and the bus, unless `XDG_CURRENT_DESKTOP` there is no longer ours. When we
+we told systemd and the bus, unless the display or the desktop there is no longer ours. When we
 quit we wait for it, two seconds at most. A bus cannot forget a variable, only make it
 empty. dbus-broker passes that on to systemd in its own time, so the broom waits for that
 before it removes them there.

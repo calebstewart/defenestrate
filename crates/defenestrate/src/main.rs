@@ -464,6 +464,11 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         may_erase,
         bus,
         claim: None,
+        // In a window, apps keep what they have. Elsewhere that is not for them.
+        otherwise: match args.headless || session.is_some() {
+            true => Which::None,
+            false => Which::User,
+        },
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
         battery: if args.headless {
@@ -566,6 +571,8 @@ struct Setup {
     bus: Which,
     /// Only a session has one.
     claim: Option<Claim>,
+    /// What apps get if we cannot make a bus for them.
+    otherwise: Which,
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
@@ -635,7 +642,13 @@ fn start(
     let trash = trash::Trash::new(events.handle(), setup.mounts)?;
     let optics = lens::Optics::new(events.handle())?;
     let socket = socket_name.to_string_lossy();
-    let line = beeper::Line::open(setup.bus, setup.claim, &socket, &events.handle())?;
+    let line = beeper::Line::open(
+        setup.bus,
+        setup.claim,
+        setup.otherwise,
+        &socket,
+        &events.handle(),
+    )?;
     let belt = beeper::Belt::new(line, events.handle());
     let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
     let room = setup.room;

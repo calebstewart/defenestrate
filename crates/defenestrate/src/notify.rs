@@ -78,8 +78,10 @@ fn lock(waiting: &Shared) -> MutexGuard<'_, Waiting> {
 }
 
 impl Waiting {
-    fn number(&mut self, replaces: u32) -> u32 {
-        if replaces != 0 {
+    fn number(&mut self, replaces: u32, app: &str) -> u32 {
+        // The number may be from before us, and somebody else's by now.
+        let taken = self.apps.get(&replaces).is_some_and(|other| other != app);
+        if replaces != 0 && !taken {
             // Even if it is long gone, or never was: they ask for this one.
             self.last = self.last.max(replaces);
             return replaces;
@@ -351,7 +353,7 @@ impl Desk {
         };
         let id = {
             let mut waiting = lock(&self.waiting);
-            let id = waiting.number(replaces_id);
+            let id = waiting.number(replaces_id, sender.as_str());
             waiting.apps.insert(id, sender.to_string());
             id
         };
@@ -432,11 +434,13 @@ mod tests {
     #[test]
     fn numbers_are_never_nought_nor_taken() {
         let mut waiting = Waiting::default();
-        assert_eq!(waiting.number(0), 1);
-        assert_eq!(waiting.number(7), 7);
-        assert_eq!(waiting.number(0), 8, "7 may still be there to read");
+        assert_eq!(waiting.number(0, ":1.1"), 1);
+        assert_eq!(waiting.number(7, ":1.1"), 7);
+        assert_eq!(waiting.number(0, ":1.1"), 8, "7 may still be there to read");
         waiting.last = u32::MAX;
         waiting.apps.insert(1, ":1.1".into());
-        assert_eq!(waiting.number(0), 2);
+        assert_eq!(waiting.number(0, ":1.1"), 2);
+        assert_eq!(waiting.number(1, ":1.1"), 1);
+        assert_eq!(waiting.number(1, ":1.2"), 3, "that is another app's");
     }
 }

@@ -8,6 +8,10 @@
 use crate::bus::{escaped, with_us};
 use anyhow::{Context, Result};
 use defenestrate_world::apps::data_dirs;
+use rustix::{
+    io::Errno,
+    process::{Pid, WaitId, WaitIdOptions, waitid},
+};
 use smithay::backend::session::libseat::LibSeatSession;
 use std::{
     collections::HashMap,
@@ -16,7 +20,8 @@ use std::{
     os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    thread::sleep,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    thread::{self, sleep},
     time::{Duration, Instant},
 };
 use zbus::{Connection, OwnedObjectPath, Proxy, connection::Builder};
@@ -30,6 +35,7 @@ const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
 const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 const UNIT: &str = "org.freedesktop.systemd1.Unit";
+const NO_SUCH_UNIT: &str = "org.freedesktop.systemd1.NoSuchUnit";
 const LOGIND: &str = "org.freedesktop.login1";
 const LOGIND_PATH: &str = "/org/freedesktop/login1";
 const LOGIND_MANAGER: &str = "org.freedesktop.login1.Manager";
@@ -37,6 +43,8 @@ const LOGIND_SESSION: &str = "org.freedesktop.login1.Session";
 const BUS: &str = "org.freedesktop.DBus";
 const BUS_PATH: &str = "/org/freedesktop/DBus";
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
+/// Where X11 displays are.
+const X11: &str = "/tmp/.X11-unix";
 /// Active while a desktop runs, or after one has crashed.
 const TARGET: &str = "graphical-session.target";
 
@@ -51,6 +59,8 @@ const STOPPING: Duration = Duration::from_secs(5);
 const SWEEPING: Duration = Duration::from_secs(2);
 /// How long the bus may take to pass on to systemd what we tell it.
 const PASSING_ON: Duration = Duration::from_millis(300);
+/// How often the portal may end before we leave it at that.
+const RETRIES: u32 = 4;
 const NAP: Duration = Duration::from_millis(20);
 
 /// A process that waits until we are gone, and then cleans up.
@@ -85,9 +95,9 @@ impl Broom {
     }
 
     /// From now on there is something to clean up, on this bus.
-    fn mind(&mut self, address: &str) -> Result<()> {
+    fn mind(&mut self, address: &str, socket: &str) -> Result<()> {
         let pipe = self.pipe.as_mut().context("the broom is gone")?;
-        Ok(pipe.write_all(address.as_bytes())?)
+        Ok(pipe.write_all(format!("{address}\n{socket}").as_bytes())?)
     }
 }
 
@@ -103,13 +113,13 @@ impl Drop for Broom {
 
 /// What the broom does.
 pub fn sweep() -> Result<()> {
-    let mut address = String::new();
-    std::io::stdin().read_to_string(&mut address)?;
-    if address.is_empty() {
+    let mut told = String::new();
+    std::io::stdin().read_to_string(&mut told)?;
+    let Some((address, socket)) = told.split_once('\n') else {
         // It never came to that.
         return Ok(());
-    }
-    zbus::block_on(async { take_back(&connect(&address).await?).await })
+    };
+    zbus::block_on(async { take_back(&connect(address).await?, socket).await })
 }
 
 async fn connect(address: &str) -> Result<Connection> {
@@ -160,10 +170,18 @@ async fn tell(connection: &Connection, socket: &str) -> Result<()> {
 }
 
 /// Undo that, unless somebody else has had their say since.
-async fn take_back(connection: &Connection) -> Result<()> {
+async fn take_back(connection: &Connection, socket: &str) -> Result<()> {
     let systemd = systemd(connection).await?;
     let now = environment(&systemd).await?;
-    if now.get(TOLD[1]).map(String::as_str) != Some(DESKTOP) {
+    let read = |now: &Variables| {
+        TOLD[..2]
+            .iter()
+            .map(|name| now.get(*name).cloned())
+            .collect()
+    };
+    let ours = vec![Some(socket.to_owned()), Some(DESKTOP.to_owned())];
+    let empty = vec![Some(String::new()); 2];
+    if read(&now) != ours {
         return Ok(());
     }
     // The bus can only be told to make them empty. Some buses pass that on to
@@ -171,12 +189,19 @@ async fn take_back(connection: &Connection) -> Result<()> {
     tell_bus(connection, &TOLD.map(|name| (name, "")).into()).await?;
     let end = Instant::now() + PASSING_ON;
     loop {
-        let now = environment(&systemd).await?;
-        match now.get(TOLD[1]).map(String::as_str) {
-            Some(DESKTOP) if Instant::now() < end => sleep(NAP),
-            Some(DESKTOP | "") | None => break,
-            Some(_) => return Ok(()),
+        let now: Vec<_> = read(&environment(&systemd).await?);
+        if now == empty || now == ours && Instant::now() >= end {
+            break;
         }
+        // Halfway there is nobody's but ours too.
+        let mixed = now.iter().zip(&ours);
+        if mixed
+            .clone()
+            .any(|(now, ours)| now != ours && now.as_deref() != Some(""))
+        {
+            return Ok(());
+        }
+        sleep(NAP);
     }
     let body = (TOLD.as_slice(),);
     systemd
@@ -232,7 +257,7 @@ impl Claim {
         let free = zbus::block_on(async {
             let systemd = systemd(&connection).await?;
             let environment = environment(&systemd).await.context("asking systemd")?;
-            if answers(&environment, socket, &runtime_dir()) {
+            if answers(&environment, socket, &runtime_dir(), Path::new(X11)) {
                 return anyhow::Ok(false);
             }
             stop_leftovers(&systemd).await?;
@@ -253,10 +278,14 @@ impl Claim {
 impl Claimed {
     /// Let what the bus starts find our display, and start the portal.
     pub fn open(&mut self, socket: &str) -> Result<()> {
-        self.broom.mind(&self.address)?;
+        self.broom.mind(&self.address, socket)?;
         zbus::block_on(tell(&self.connection, socket))?;
         match portal_command(&data_dirs()) {
-            Some(words) => self.portal = Some(Portal::start(&words, &self.address, socket)?),
+            Some(words) => {
+                let (address, socket) = (self.address.clone(), socket.to_owned());
+                let command = move || portal(&words, &address, &socket);
+                self.portal = Some(Portal::start(command)?);
+            }
             None => tracing::info!("no portals are installed"),
         }
         Ok(())
@@ -272,22 +301,25 @@ fn runtime_dir() -> PathBuf {
 }
 
 /// Whether there is somebody at the display that systemd was told of.
-fn answers(environment: &Variables, ours: &str, runtime: &Path) -> bool {
+fn answers(environment: &Variables, ours: &str, runtime: &Path, x11: &Path) -> bool {
     let set = |name: &str| environment.get(name).filter(|value| !value.is_empty());
-    if let Some(display) = set("WAYLAND_DISPLAY") {
-        // That we could have the same name means that its owner is gone.
-        return display != ours && UnixStream::connect(runtime.join(display)).is_ok();
+    // That we could have the same name means that its owner is gone.
+    let display = set("WAYLAND_DISPLAY").filter(|display| *display != ours);
+    if display.is_some_and(|display| UnixStream::connect(runtime.join(display)).is_ok()) {
+        return true;
     }
     let number = set("DISPLAY").and_then(|display| display.strip_prefix(':'));
     let number = number.and_then(|rest| rest.split('.').next());
-    number.is_some_and(|n| UnixStream::connect(format!("/tmp/.X11-unix/X{n}")).is_ok())
+    number.is_some_and(|n| UnixStream::connect(x11.join(format!("X{n}"))).is_ok())
 }
 
 async fn stop_leftovers(systemd: &Proxy<'_>) -> Result<()> {
     let unit = systemd.call::<_, _, OwnedObjectPath>("GetUnit", &(TARGET,));
-    let Ok(unit) = unit.await else {
+    let unit = match unit.await {
+        Ok(unit) => unit,
         // It was never started.
-        return Ok(());
+        Err(zbus::Error::MethodError(name, ..)) if name == NO_SUCH_UNIT => return Ok(()),
+        Err(error) => return Err(error).context("looking for an earlier desktop"),
     };
     let unit: Proxy<'_> = zbus::proxy::Builder::new(systemd.connection())
         .destination(SYSTEMD)
@@ -325,11 +357,20 @@ async fn another_session() -> bool {
         let logind = Proxy::new(&connection, LOGIND, LOGIND_PATH, LOGIND_MANAGER).await?;
         type Listed = (String, u32, String, String, OwnedObjectPath);
         let all: Vec<Listed> = logind.call("ListSessions", &()).await?;
+        // Started by systemd, we are in none, but may still know which one it is for.
         let own = logind.call("GetSessionByPID", &(std::process::id(),)).await;
-        let own: Option<OwnedObjectPath> = own.ok();
+        let own = own.ok().or_else(|| {
+            let id = env::var("XDG_SESSION_ID").ok()?;
+            let ours = all.iter().find(|(other, ..)| *other == id)?;
+            Some(ours.4.clone())
+        });
+        let Some(own): Option<OwnedObjectPath> = own else {
+            tracing::warn!("cannot tell which session is ours");
+            return Ok(false);
+        };
         let you = rustix::process::getuid().as_raw();
         for (_, uid, _, seat, path) in all {
-            if uid != you || seat.is_empty() || own.as_ref() == Some(&path) {
+            if uid != you || seat.is_empty() || own == path {
                 continue;
             }
             let session = Proxy::new(&connection, LOGIND, path, LOGIND_SESSION).await?;
@@ -357,30 +398,88 @@ fn is_desktop(class: &str, kind: &str, state: &str) -> bool {
 /// xdg-desktop-portal. Its systemd unit only starts where `graphical-session.target`
 /// is active, and with that would come the bar, the lock and the rest of your other
 /// desktop. So we run it ourselves. While it has its name, the bus starts no other.
-struct Portal(Child);
+struct Portal {
+    /// None once it should run no more.
+    running: Arc<Mutex<Option<Child>>>,
+}
 
 impl Portal {
-    fn start(words: &[String], address: &str, socket: &str) -> Result<Portal> {
-        let (program, rest) = words.split_first().context("no command")?;
-        let mut command = Command::new(program);
-        command
-            .args(rest)
-            // One may still be there from before.
-            .arg("--replace")
-            .env("DBUS_SESSION_BUS_ADDRESS", address)
-            .env("WAYLAND_DISPLAY", socket)
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_SOCKET")
-            .stdin(Stdio::null());
-        with_us(&mut command);
-        Ok(Portal(command.spawn().context("starting the portal")?))
+    /// It starts again if it crashes, as the bus could not do that.
+    fn start(command: impl Fn() -> Command + Send + 'static) -> Result<Portal> {
+        let running = Arc::new(Mutex::new(None));
+        let theirs = running.clone();
+        let (tell, started) = mpsc::channel();
+        // It ends with the thread that started it, so that one stays.
+        thread::Builder::new()
+            .name("portal".into())
+            .spawn(move || {
+                let first = command().spawn();
+                let pid = first.as_ref().ok().map(|child| child.id());
+                let began = first.map(|child| *lock(&theirs) = Some(child));
+                // Nobody listens if we quit already.
+                let _ = tell.send(began);
+                if let Some(pid) = pid {
+                    keep(&theirs, pid, command);
+                }
+            })?;
+        started.recv()?.context("starting the portal")?;
+        Ok(Portal { running })
     }
+}
+
+/// Start it again when it ends, but not for ever.
+fn keep(running: &Mutex<Option<Child>>, mut pid: u32, command: impl Fn() -> Command) {
+    for left in (0..RETRIES).rev() {
+        // Without the lock, as this lasts. It keeps its number until we take note below.
+        let id = Pid::from_raw(pid as i32).map(WaitId::Pid);
+        let over = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+        while let Some(Err(Errno::INTR)) = id.as_ref().map(|id| waitid(id.clone(), over)) {}
+        let mut running = lock(running);
+        let Some(child) = running.as_mut() else {
+            // We did that.
+            return;
+        };
+        let how = child.wait().map_or("unknown".into(), |how| how.to_string());
+        if left == 0 {
+            tracing::warn!("the portal ended again ({how}), so there are no more file pickers");
+            return;
+        }
+        tracing::warn!("the portal ended ({how}), and starts again");
+        match command().spawn() {
+            Ok(child) => {
+                pid = child.id();
+                *running = Some(child);
+            }
+            Err(error) => return tracing::warn!("the portal does not start: {error}"),
+        }
+    }
+}
+
+fn lock(running: &Mutex<Option<Child>>) -> MutexGuard<'_, Option<Child>> {
+    running.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn portal(words: &[String], address: &str, socket: &str) -> Command {
+    let mut command = Command::new(&words[0]);
+    command
+        .args(&words[1..])
+        // One may still be there from before.
+        .arg("--replace")
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .env("WAYLAND_DISPLAY", socket)
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_SOCKET")
+        .stdin(Stdio::null());
+    with_us(&mut command);
+    command
 }
 
 impl Drop for Portal {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        if let Some(mut child) = lock(&self.running).take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -402,10 +501,7 @@ fn portal_command(dirs: &[PathBuf]) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use crate::bus::Bus;
-    use std::{
-        os::unix::net::UnixListener,
-        sync::{Arc, Mutex, MutexGuard},
-    };
+    use std::os::unix::net::UnixListener;
     use zbus::{fdo, interface};
 
     #[derive(Default)]
@@ -528,22 +624,22 @@ mod tests {
             assert_eq!(all["XDG_CURRENT_DESKTOP"], DESKTOP);
             assert!(!all.contains_key("DISPLAY"));
         }
-        zbus::block_on(take_back(&connection)).unwrap();
+        zbus::block_on(take_back(&connection, "wayland-77")).unwrap();
         let left = Variables::from([("LANG".into(), "de".into())]);
         assert_eq!(test.state().environment, left);
     }
 
     #[test]
     fn leaves_alone_what_the_next_desktop_said() {
-        let next = [
-            ("WAYLAND_DISPLAY", "wayland-1"),
-            ("XDG_CURRENT_DESKTOP", "Other"),
-        ];
-        let Some(test) = Test::new(&next, false) else {
-            return;
-        };
-        zbus::block_on(take_back(&test.connection())).unwrap();
-        assert_eq!(test.state().environment.len(), 2);
+        // Not all of them say what they are called.
+        for (display, name) in [("wayland-77", "Other"), ("wayland-1", DESKTOP)] {
+            let next = [("WAYLAND_DISPLAY", display), ("XDG_CURRENT_DESKTOP", name)];
+            let Some(test) = Test::new(&next, false) else {
+                return;
+            };
+            zbus::block_on(take_back(&test.connection(), "wayland-77")).unwrap();
+            assert_eq!(test.state().environment.len(), 2);
+        }
     }
 
     #[test]
@@ -573,18 +669,67 @@ mod tests {
     }
 
     #[test]
+    fn an_x11_desktop_counts_after_a_dead_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let _desktop = UnixListener::bind(tmp.path().join("X3")).unwrap();
+        let environment = Variables::from([
+            ("WAYLAND_DISPLAY".into(), "wayland-77".into()),
+            ("DISPLAY".into(), ":3.0".into()),
+        ]);
+        let lives = answers(
+            &environment,
+            "wayland-77",
+            Path::new("/nowhere"),
+            tmp.path(),
+        );
+        assert!(lives);
+    }
+
+    #[test]
+    fn the_portal_starts_again_until_we_quit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("log");
+        let count = || fs::read_to_string(&log).map_or(0, |log| log.lines().count());
+        let wait_for = |runs| {
+            let end = Instant::now() + Duration::from_secs(20);
+            while count() < runs && Instant::now() < end {
+                sleep(NAP);
+            }
+            assert_eq!(count(), runs);
+        };
+        // The first one crashes, and the second stays.
+        let script = format!(
+            "echo >> '{0}'; [ $(wc -l < '{0}') = 1 ] || exec sleep 100",
+            log.display()
+        );
+        let portal = Portal::start(move || {
+            let mut command = Command::new("sh");
+            command.args(["-c", &script]);
+            command
+        });
+        let portal = portal.unwrap();
+        wait_for(2);
+        drop(portal);
+        sleep(NAP * 10);
+        assert_eq!(count(), 2);
+    }
+
+    #[test]
     fn the_broom_hears_when_we_are_gone() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("address");
         let script = format!("cat > '{0}.new'; mv '{0}.new' '{0}'", file.display());
         let mut broom = Broom::run(Command::new("sh").args(["-c", &script])).unwrap();
-        broom.mind("unix:path=/bus").unwrap();
+        broom.mind("unix:path=/bus", "wayland-77").unwrap();
         // As a login manager may at the end of a session.
         let pid = rustix::process::Pid::from_child(&broom.process);
         rustix::process::kill_process(pid, rustix::process::Signal::TERM).unwrap();
         assert!(!file.exists());
         drop(broom);
-        assert_eq!(fs::read_to_string(file).unwrap(), "unix:path=/bus");
+        assert_eq!(
+            fs::read_to_string(file).unwrap(),
+            "unix:path=/bus\nwayland-77"
+        );
     }
 
     #[test]

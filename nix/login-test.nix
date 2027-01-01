@@ -160,6 +160,10 @@ testers.runNixOSTest {
 
     with subtest("An app gets a file picker"):
         machine.succeed("echo yes > /home/alice/cake && chown alice /home/alice/cake")
+        # Also after the portal crashed.
+        machine.succeed("pkill -KILL -u alice -f 'xdg-desktop-portal --replace'")
+        said("the portal ended")
+        machine.sleep(2)
         machine.succeed(alice("systemd-run --user --unit asks asks"))
         machine.wait_until_succeeds("pgrep -u alice -f xdg-desktop-portal-gtk", timeout=10)
         machine.sleep(3)

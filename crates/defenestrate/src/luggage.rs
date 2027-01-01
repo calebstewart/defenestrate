@@ -98,10 +98,13 @@ impl Program {
     }
 
     /// Some terminals are one program with all the windows, which our command
-    /// only asks for another. That was there before the command.
+    /// only asks for another. That was there before the command, or the bus started it
+    /// for the command, and then it is none of ours.
     pub fn may_have_asked(&self, pid: Option<u32>) -> bool {
         let older = pid.and_then(start_of).zip(self.started);
-        older.is_none_or(|(theirs, ours)| theirs < ours) && self.since.elapsed() < SHARED
+        let asked = older.is_none_or(|(theirs, ours)| theirs < ours)
+            || pid.is_some_and(|pid| !descends(pid, std::process::id()));
+        asked && self.since.elapsed() < SHARED
     }
 }
 

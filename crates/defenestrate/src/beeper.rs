@@ -74,10 +74,12 @@ pub struct Line {
 
 impl Line {
     /// Before any app starts, as they look for it only then. A session has a `claim` to
-    /// your bus, and `socket` is where our display is.
+    /// your bus, and `socket` is where our display is. If we cannot make a bus, it is to
+    /// be the one from `otherwise`.
     pub fn open(
         which: Which,
         claim: Option<Claim>,
+        otherwise: Which,
         socket: &str,
         events: &LoopHandle<'static, App>,
     ) -> Result<Line> {
@@ -116,8 +118,7 @@ impl Line {
             Ok(bus) => bus,
             Err(error) => {
                 tracing::warn!("apps cannot reach the beeper: {error:#}");
-                // They keep what they have.
-                line.which = Which::User;
+                line.which = otherwise;
                 return Ok(line);
             }
         };

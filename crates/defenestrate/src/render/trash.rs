@@ -35,7 +35,7 @@ impl Kind {
 }
 
 /// From 0 to 1, always the same for the same number.
-fn random(seed: u32) -> f32 {
+pub fn random(seed: u32) -> f32 {
     let mixed = seed.wrapping_mul(0x9e37_79b1) ^ 0x5bd1_e995;
     let mixed = (mixed ^ (mixed >> 15)).wrapping_mul(0x85eb_ca77);
     (mixed ^ (mixed >> 13)) as f32 / u32::MAX as f32
@@ -85,6 +85,10 @@ const SIDES: [[usize; 3]; 20] = [
 
 /// A crumpled paper. No two look the same.
 pub fn paper(m: &mut Mesh, ball: &Ball, kind: Kind, picked: bool) {
+    crumpled(m, ball, kind.colour(), picked);
+}
+
+fn crumpled(m: &mut Mesh, ball: &Ball, colour: Colour, picked: bool) {
     let turn = Quat::from_rotation_z(ball.turn) * Quat::from_rotation_y(ball.turn * 0.7);
     let dent = |i: usize| 0.78 + 0.34 * random(ball.id.wrapping_mul(31).wrapping_add(i as u32));
     let corners: [Vec3; 12] = std::array::from_fn(|i| {
@@ -99,7 +103,7 @@ pub fn paper(m: &mut Mesh, ball: &Ball, kind: Kind, picked: bool) {
         let light = 0.87 + 0.12 * out.y - 0.06 * out.z - 0.04 * out.x;
         let light = light + 0.07 * random(ball.id.wrapping_mul(77) + i as u32);
         let light = if picked { light + 0.08 } else { light };
-        m.polygon(&[a, b, c], Vec3::Y, kind.colour().lit(light.min(1.03)));
+        m.polygon(&[a, b, c], Vec3::Y, colour.lit(light.min(1.03)));
     }
 }
 
@@ -145,8 +149,20 @@ fn heap(count: usize) -> Vec<Vec3> {
     papers
 }
 
+/// What fire does to a can. All of it from 0 to 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Burnt {
+    /// How black it is, and how black what is in it.
+    pub soot: f32,
+    pub charred: f32,
+    /// How much the inside glows.
+    pub hot: f32,
+}
+
+const SOOT: Colour = rgb(0x2b2320);
+
 /// A tin can with this many papers in it, though not all of them show.
-pub fn can(m: &mut Mesh, pose: &Pose, count: usize) {
+pub fn can(m: &mut Mesh, pose: &Pose, count: usize, burnt: Burnt) {
     const ROUND: usize = 20;
     const RIM: Colour = rgb(0x86b3a5);
     const LOW: f32 = 0.145;
@@ -180,14 +196,32 @@ pub fn can(m: &mut Mesh, pose: &Pose, count: usize) {
                 at(i, b.0, b.1),
             ]
         };
-        m.polygon(&band((LOW, 0.0), (WIDE, HIGH)), out, rgb(colour));
+        let (colour, seed) = (rgb(colour), i as u32);
+        let wall = |low: f32, high: f32| {
+            let at = |y: f32| (LOW + (WIDE - LOW) * y / HIGH, y);
+            band(at(low), at(high))
+        };
+        if burnt.soot > 0.0 {
+            // Tongues of soot down from the rim, no two as long.
+            let deep = (0.16 + 0.24 * random(seed * 3 + 1)) * burnt.soot;
+            let (edge, black) = (HIGH - deep, HIGH - deep * 0.55);
+            m.polygon(&wall(0.0, edge), out, colour);
+            for (low, high, much) in [(edge, black, 0.45), (black, HIGH, 0.82)] {
+                let colour = colour.towards(SOOT, much * burnt.soot);
+                m.polygon(&wall(low, high), out, colour);
+            }
+        } else {
+            m.polygon(&wall(0.0, HIGH), out, colour);
+        }
         // A little lighter where you look in.
         let inside = band((LOW - 0.004, 0.02), (WIDE - 0.004, HIGH));
-        m.polygon(&inside, -out, rgb(0x35594f));
+        let lining = rgb(0x35594f).towards(SOOT, 0.8 * burnt.soot);
+        m.polygon(&inside, -out, lining.towards(rgb(0xff8a3a), burnt.hot));
         let rim = WIDE + 0.016;
-        m.polygon(&band((rim, HIGH - 0.04), (rim, HIGH)), out, RIM);
+        let edge = RIM.towards(SOOT, burnt.soot * (0.55 + 0.35 * random(seed + 40)));
+        m.polygon(&band((rim, HIGH - 0.04), (rim, HIGH)), out, edge);
         let top = band((rim, HIGH), (WIDE - 0.012, HIGH));
-        m.polygon(&top, axis, RIM.lit(1.1));
+        m.polygon(&top, axis, edge.lit(1.1));
     }
     for (i, place) in heap(count).into_iter().enumerate() {
         let large = i == 2 && count > 8;
@@ -199,7 +233,7 @@ pub fn can(m: &mut Mesh, pose: &Pose, count: usize) {
             depth: 1.0,
         };
         let kind = if large { Kind::Folder } else { Kind::File };
-        paper(m, &ball, kind, false);
+        crumpled(m, &ball, kind.colour().towards(SOOT, burnt.charred), false);
     }
 }
 

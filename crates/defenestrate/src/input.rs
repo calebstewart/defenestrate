@@ -369,6 +369,9 @@ impl App {
                     self.fill(id, uv);
                 }
                 (KEY_G, _, _) => self.use_item(),
+                // With fire in your hand you throw nothing by mistake.
+                (KEY_ESC, _, _) => self.snuff(),
+                (KEY_Q, _, _) if self.matches.burns() => {}
                 (KEY_R, _, _) => self.lift_beeper(),
                 (KEY_V, _, _) => self.lift_walkman(),
                 (KEY_C, _, _) => self.throw_out_coffee(),
@@ -564,6 +567,8 @@ impl App {
                 Some(Aimed::Bed) => self.go_to_bed(),
                 Some(Aimed::Rack(workspace)) => self.use_rack(workspace),
                 Some(Aimed::Lens(lens)) => self.use_dresser(lens),
+                Some(Aimed::Matches) => self.use_matchbox(),
+                Some(Aimed::Candle) => self.use_candle(),
                 Some(Aimed::Cabinet) => self.open_cabinet(),
                 Some(Aimed::Outside) if self.trash.in_hand() => self.empty_out(),
                 Some(Aimed::Outside) if let Some(id) = self.keepsake_in_hand() => {
@@ -581,6 +586,8 @@ impl App {
                         self.refuse_keepsake(id, &at);
                     } else if let Some(id) = self.file_in_hand() {
                         self.use_file(id, &at);
+                    } else if matches!(at, Aimed::Trash) && self.hands.held() == Item::Matches {
+                        self.use_matches_on_can();
                     } else if matches!(at, Aimed::Trash) {
                         self.tip_out();
                     }
@@ -590,7 +597,7 @@ impl App {
                     let number = self.displays.number(id);
                     self.notice(format!("Display {number} is empty. Bring it a window"));
                 }
-                None => {}
+                None => self.strike(),
             }
         }
     }

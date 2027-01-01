@@ -29,6 +29,7 @@ pub mod lamp;
 pub mod lens;
 pub mod lift;
 pub mod machines;
+pub mod matches;
 pub mod monitor;
 pub mod night;
 pub mod outlook;

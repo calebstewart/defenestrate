@@ -28,6 +28,8 @@ pub enum Item {
     Thermos,
     /// The camera or the camcorder.
     Lens(Lens),
+    /// A box of them, and the one you struck.
+    Matches,
     /// A window you carry, by its number.
     Window(u32),
     /// A file out of a cabinet, or a copy of one, by a number of its own.
@@ -44,7 +46,7 @@ impl Item {
     }
 
     /// The number key that takes it: 1 to 5 are always the workspaces, whether
-    /// you have their guns or not. The camera and the camcorder have none, nor has
+    /// you have their guns or not. What you take off the furniture has none, nor has
     /// what comes and goes.
     pub fn digit(self) -> Option<u32> {
         match self {
@@ -54,20 +56,23 @@ impl Item {
             Item::Tablet => Some(8),
             Item::Rolodex => Some(9),
             Item::Thermos => Some(0),
-            Item::Lens(_) | Item::Window(_) | Item::File(_) | Item::Keepsake(_) => None,
+            Item::Lens(_) | Item::Matches | Item::Window(_) | Item::File(_) | Item::Keepsake(_) => {
+                None
+            }
         }
     }
 }
 
 /// What you have with you, in the order the wheel goes through it: what you
 /// always have, the guns you took off the rack, what you took off the dresser,
-/// and then these windows, files and keepsakes.
-pub fn items(guns: &[Workspace], lenses: &[Lens], more: &[Item]) -> Vec<Item> {
+/// the `matches` if you took those, and then these windows, files and keepsakes.
+pub fn items(guns: &[Workspace], lenses: &[Lens], matches: bool, more: &[Item]) -> Vec<Item> {
     let guns = guns.iter().map(|w| Item::Gun(Gun::Workspace(*w)));
     let first = [Item::Gun(Gun::Home)].into_iter().chain(guns);
     let others = [Item::Tablet, Item::Rolodex, Item::Buds, Item::Thermos];
     let lenses = lenses.iter().map(|lens| Item::Lens(*lens));
-    let all = first.chain(others).chain(lenses);
+    let matches = matches.then_some(Item::Matches);
+    let all = first.chain(others).chain(lenses).chain(matches);
     all.chain(more.iter().copied()).collect()
 }
 
@@ -264,7 +269,7 @@ mod tests {
     fn goes_round_all_the_windows_you_carry() {
         let go = |windows: &[u32], from, by| {
             let windows: Vec<_> = windows.iter().map(|id| Item::Window(*id)).collect();
-            along(&items(&[], &[], &windows), from, by)
+            along(&items(&[], &[], false, &windows), from, by)
         };
         assert_eq!(go(&[], GUN, 1), Item::Tablet);
         assert_eq!(go(&[], Item::Rolodex, 1), Item::Buds);
@@ -292,14 +297,15 @@ mod tests {
     #[test]
     fn guns_off_the_rack_come_after_the_first() {
         let guns: Vec<_> = [2, 4].into_iter().filter_map(Workspace::numbered).collect();
-        let all = items(&guns, &Lens::ALL, &[Item::Window(7)]);
+        let all = items(&guns, &Lens::ALL, true, &[Item::Window(7)]);
         let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
         let wanted = [6, 2, 4, 8, 9, 7, 0].map(Some);
         assert_eq!(digits[..7], wanted);
-        assert_eq!(digits[7..], [None; 3]);
+        assert_eq!(digits[7..], [None; 4]);
+        assert_eq!(all[9..], [Item::Matches, Item::Window(7)]);
         assert_eq!(along(&all, GUN, 1), Item::Gun(Gun::Workspace(guns[0])));
         // One that you put back leaves the wheel where it starts.
-        assert_eq!(along(&items(&[], &[], &[]), all[1], 1), Item::Tablet);
+        assert_eq!(along(&items(&[], &[], false, &[]), all[1], 1), Item::Tablet);
     }
 
     #[test]

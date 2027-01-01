@@ -200,6 +200,7 @@ impl App {
         self.leave_files();
         self.keepsakes.clear_tosses();
         self.leave_trash();
+        self.matches.leave();
         self.camera = travel::arrive(&room, from);
         let news = self.news.take();
         self.notice(news.unwrap_or_else(|| titled(&room.id)));

@@ -91,8 +91,8 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   copy) or into the trash can, or restore one from the trash. Only
   `crates/defenestrate/src/disk.rs` and the module `disk/trash.rs` in it do that.
   They never overwrite. They delete for good only what is in the trash, when the
-  user shakes the can out of the window or chooses "Delete forever", and the
-  original of a move to another disk, once its copy is complete.
+  user shakes the can out of the window, drops a lit match into it or chooses "Delete
+  forever", and the original of a move to another disk, once its copy is complete.
 - A photo or a tape dropped into a cabinet becomes a new file there. Until then it
   is in memory, or a file without a name in the cache directory.
 - Tests that reach the disk use temporary directories and their own

@@ -36,6 +36,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The filing cabinet](#the-filing-cabinet)
   - [Moving, copying and trashing files](#moving-copying-and-trashing-files)
   - [Emptying and exploring the trash](#emptying-and-exploring-the-trash)
+  - [The matches and the candle](#the-matches-and-the-candle)
 - [Visual style: cozy low-poly office](#visual-style-cozy-low-poly-office)
 - [Windows](#windows)
   - [Focus](#focus)
@@ -147,8 +148,8 @@ until 2026-12-31.
 
 You have five things with you from the start: the portal gun, a tablet, a
 Rolodex, [ear buds](#the-ear-buds) and a thermos of [coffee](#the-coffee). Any number of windows, files, photos and tapes can join them, and
-the guns from the rack at home, and the camera and the camcorder from the dresser
-below it.
+the guns from the rack at home, the camera and the camcorder from the dresser
+below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 
 | In hand | Left click | Right-click or G |
 | --- | --- | --- |
@@ -160,13 +161,14 @@ below it.
 | Window | Hangs it up, or throws it out of the real window | Raises it to use |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 | Camera, camcorder | Touches the room | Raises it to your eye |
+| Matches | Touches the room; strikes one at the trash can, the candle or nothing at all | Strikes one, or shakes it out |
 | Photo, tape | Saves it in the cabinet, or throws it out of the real window; else touches the room | Holds the photo up, or plays the tape |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the tablet, the
-  Rolodex, the ear buds, the thermos, the camera and the camcorder, and the
-  windows, files, photos and tapes.
+  Rolodex, the ear buds, the thermos, the camera and the camcorder, the
+  matches, and the windows, files, photos and tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
   top. Click something, or press its number, and you look up with it in your
@@ -181,7 +183,7 @@ below it.
   Nothing else has one. While you walk, 1 to 5 draw those guns without the bag.
 - Tab and Space only work while you walk. A window you type in gets Tab and the wheel.
 - Right-click uses what you hold, so a left click still reaches windows, doors
-  and the rest. Only a window in your hands changes that, the trash can, whatever
+  and the rest. Only a window in your hands changes that, the trash can, a match, whatever
   you hold up to your eye, and a file, a photo or a tape at the places that take
   one.
 - **A window you hold** goes into the bag when you switch. You hold one at a
@@ -645,7 +647,7 @@ front door logs out, the key beside it locks, and the window and the red button
 shut down.
 
 - **The bed** has its headboard against the right-hand wall and a nightstand on
-  each side. Click it to lie down. Sleep and Get up hang from the ceiling, and
+  each side. [Matches](#the-matches-and-the-candle) lie on one. Click the bed to lie down. Sleep and Get up hang from the ceiling, and
   the lights go down. Esc or the release key gets you up. Sleep
   [locks](#falling-asleep), and suspends the computer in a session of its own. Until
   your eyes are shut, in under a second, Esc or the release key still gets you up.
@@ -656,7 +658,7 @@ shut down.
 - **The desk** stands opposite, with a chair, a lamp on the wall and
   [a monitor for every other display](#the-monitors-on-the-desk).
 - **The dresser** beside it has [a camera and a camcorder](#the-camera-and-the-camcorder)
-  on it.
+  on it, and [a candle](#the-matches-and-the-candle).
 - **The rack** over the dresser holds the guns that lead to
   [workspaces](#workspaces).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
@@ -1067,6 +1069,7 @@ fuller it looks.
 | Click | You squat and tip it out on the floor |
 | E | You pick it up |
 | Click, with a file in your hands | The file goes in |
+| Click, with a lit match in your hand | [It all burns](#the-matches-and-the-candle) |
 
 **Shaking it out of the window** empties it for good, with no further question.
 
@@ -1102,6 +1105,57 @@ out waits until the trash is empty. The porch shows nothing of all this.
 Not chosen: papers in tidy rows with pages and a search, which is easier to use
 but no fun, for a trash that is seldom looked at; a question before deleting,
 since the window and the button are clear enough; and choosing several at once.
+
+### The matches and the candle
+
+Chosen from a mock-up on 2026-12-31.
+
+A box of matches lies on the nightstand at home, the one you see as you come in. It is
+larger than life, so that you can find it. Click it to take it, and its empty place to put
+it back, also out of your bag. It is back there each time you start, and never runs out.
+
+| With the box in hand | No match lit | One burns |
+| --- | --- | --- |
+| Click the trash can | Strikes one | Drops it in, which burns the trash |
+| Click the candle | Strikes one, or blows the candle out | Lights it, or blows it out |
+| Click a door, a window, the cabinet or anything else | As ever | As ever |
+| Click nothing at all | Strikes one | Nothing |
+| Right-click or G | Strikes one | Shakes it out |
+| Esc | Nothing | Shakes it out |
+| Q | Throws a window out, as ever | Nothing |
+
+- **A match** burns for ten seconds, and is smaller for the last two. It stays lit as you
+  walk, run, hop and go through doors. Whatever else needs your hands or your eyes puts it
+  out first, and so does the porch.
+- It cannot leave your hand for the first 0.6 s, so that no double click burns anything.
+- **The trash** burns for good, with no further question. Before you click, the bottom of
+  the screen says how much is in the can. What goes is what was in it when you let go.
+- The flames last six seconds, however much there is, and are higher for more. You can walk
+  about meanwhile. If you go, you miss the rest, but the trash is deleted all the same.
+- Until they are out the can takes no click, no E, no file and no other match, and says that
+  it is on fire. So no file seems to burn that does not. Then you read what came of it.
+- After dark the fire lights the floor, the wall and the ceiling. Nothing you read flickers.
+- **An empty can** burns nothing: the match flares in it and dies. While the trash is being
+  emptied, or nobody has looked through it yet, you keep the match and hear why.
+- **The can stays scorched** in that room until you quit.
+- **The smoke alarm** is on the ceiling of every room with a can. It goes off three times,
+  and once more when all is quiet. Its light is only on while it chirps. A match or the
+  candle does not bother it.
+- **The candle** is a wax cactus in a pot, in front of the picture on the dresser. It does
+  nothing but look nice. A click blows it out, whatever you hold. It burns until you do that
+  or quit, also while you are elsewhere or asleep, and goes out with the last light when you
+  shut down. After dark a warm pool of light lies around it.
+- It flickers whenever you can see it. Out of sight it costs nothing.
+- Photos and tapes show the fire, the alarm and the candle. On photos there is never a box
+  or a match.
+- The porch shows and says nothing of all this.
+
+Not chosen: a match that burns until you drop it, or that burns your fingers; lighting one
+from the candle; flames that spread, or that last until all is deleted, which can take
+minutes; standing still to watch; a fire extinguisher; an alarm with a button, or in
+workspaces, which have no can; a real alarm's loudness; remembering the candle for the next
+start, when nobody leaves one burning; and a brass saucer, a jar, a wine bottle, a pillar or
+three arms for the candle.
 
 ## Visual style: cozy low-poly office
 
@@ -1301,6 +1355,11 @@ recordings, and a few made for this.
 | The bag | Canvas, and a thump for what falls in |
 | The portal gun | A ray gun of the fifties, or a sputter if there is no room |
 | The rack and the dresser at home | Wood as you take something, and a hook as you put it back |
+| The matchbox | Matches rattling in cardboard |
+| Striking a match, and one or the candle going out | A scratch, and a puff |
+| A match in an empty can | A short fizz |
+| The trash on fire | A whoomp, and six seconds of crackling |
+| The smoke alarm | Three rounds of three electronic chirps, as loud as the beeper, and one more when all is quiet |
 | The camera | A shutter, and the motor that pushes the photo out |
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |

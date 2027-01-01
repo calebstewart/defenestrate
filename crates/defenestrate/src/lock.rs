@@ -216,6 +216,8 @@ impl App {
         };
         self.holding = None;
         self.silence();
+        self.matches.forget();
+        self.end_fire();
         self.stale = true;
     }
 

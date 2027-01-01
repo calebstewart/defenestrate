@@ -58,6 +58,7 @@ impl App {
             Item::Thermos => self.use_thermos(),
             Item::File(id) => self.return_file(id),
             Item::Lens(_) => self.hold_up(),
+            Item::Matches => self.use_matches(),
             Item::Keepsake(id) => self.use_keepsake(id),
         }
     }
@@ -91,6 +92,7 @@ impl App {
                 let name = lens.name();
                 self.notice(format!("Right-click to look through the {name}"));
             }
+            Item::Matches => self.notice("Matches: click to strike one"),
             Item::Keepsake(id) => {
                 if let Some(name) = self.keepsake_name(id) {
                     let look = match self.keepsakes.shape(id) {
@@ -125,7 +127,8 @@ impl App {
     }
 
     fn with_you(&self) -> Vec<Item> {
-        items(&self.guns, self.optics.taken(), &self.belongings())
+        let matches = self.matches.taken();
+        items(&self.guns, self.optics.taken(), matches, &self.belongings())
     }
 
     /// The wheel turned, and no app or drawer wants it.
@@ -377,6 +380,7 @@ impl App {
             Item::Thermos => self.thermos_name(),
             Item::Lens(Lens::Camera) => "Camera".into(),
             Item::Lens(Lens::Camcorder) => "Camcorder".into(),
+            Item::Matches => "Matches".into(),
             Item::Keepsake(id) => self.keepsake_name(id)?,
             Item::Window(id) => self.name_of(id)?,
             Item::File(id) => {
@@ -428,6 +432,7 @@ impl App {
                     let runs = self.camcorder_lit(lens);
                     lens::lens(m, &Pose::lying(lens, &quad), lens, runs);
                 }
+                Item::Matches => self.lying_matches(contents, &quad),
                 Item::Window(_) | Item::File(_) | Item::Keepsake(_) => {
                     self.show_carried(contents, thing.item, quad);
                 }

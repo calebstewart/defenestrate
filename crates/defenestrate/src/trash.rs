@@ -2,8 +2,9 @@
 //! floor in front of it. What that does on disk is in `disk/trash.rs`.
 //!
 //! The can holds what the last look at the disks found, and each thing keeps its
-//! number from one look to the next. Only two things here delete anything: a click
-//! on the window with the can in your arms, and "Delete forever" on a paper.
+//! number from one look to the next. Only three things here delete anything: a click
+//! on the window with the can in your arms, a lit match that you drop into the can, and
+//! "Delete forever" on a paper.
 
 use crate::{
     app::{App, Subject},
@@ -17,19 +18,22 @@ use crate::{
     render::{
         Contents, Sign,
         lift::grouped,
+        matches as flames,
         rolodex::Face,
         text::Text,
-        trash::{self as draw, Button, Kind, MOTH, Sheet, button_at},
+        trash::{self as draw, Burnt, Button, Kind, MOTH, Sheet, button_at},
     },
-    sound::Noise,
+    sound::{Noise, passed},
 };
 use defenestrate_world::{
     aim::onto,
     apps::data_dirs,
     cabinet::spread,
     hands::{Item, between},
+    matches::{FALL, Fire, LAST, ROUNDS, falling, flare, flares},
     room::Quad,
-    trash::{Ball, FALLING, Pile, Pose, Shake, Toss, lying_can},
+    trash::{Ball, FALLING, HIGH, Pile, Pose, Shake, Toss, lying_can},
+    workspace::RoomId,
 };
 use glam::{Vec3, vec2, vec3};
 use jiff::{ZonedDateTime, civil::DateTime};
@@ -71,6 +75,8 @@ const CAREFUL: f32 = 0.5;
 /// How much nearer the paper you point at is, so that nothing covers it.
 const NEARER: f32 = 0.35;
 
+pub const ON_FIRE: &str = "The trash can is on fire";
+
 /// Where the can belongs right now.
 #[derive(Clone, Copy, PartialEq)]
 enum Stance {
@@ -93,6 +99,27 @@ struct Shaking {
     kinds: Vec<Kind>,
     /// What came of it, if that is known before you are done.
     came: Option<String>,
+}
+
+/// A match on its way into the can, and what comes of it.
+struct Burning {
+    /// Where it left your hand.
+    from: Vec3,
+    /// None if there was nothing to burn.
+    fire: Option<Fire>,
+    /// Seconds since.
+    time: f32,
+    /// How many there were.
+    count: usize,
+    /// What came of it, if that is known before the flames are out.
+    came: Option<String>,
+}
+
+impl Burning {
+    /// Whether the can is on fire, or about to be.
+    fn hot(&self) -> bool {
+        self.fire.as_ref().map_or(flares(self.time), Fire::burning)
+    }
 }
 
 struct Floor {
@@ -156,6 +183,9 @@ pub struct Trash {
     moved: f32,
     carrying: Option<Carrying>,
     shaking: Option<Shaking>,
+    burning: Option<Burning>,
+    /// The rooms with a can that has burnt.
+    scorched: HashSet<RoomId>,
     floor: Option<Floor>,
     tossing: Option<Tossing>,
     /// How often it was tipped out.
@@ -361,6 +391,8 @@ impl Trash {
             moved: 1.0,
             carrying: None,
             shaking: None,
+            burning: None,
+            scorched: HashSet::new(),
             floor: None,
             tossing: None,
             tips: 0,
@@ -431,6 +463,7 @@ impl Trash {
     pub fn moving(&self) -> bool {
         self.moved < 1.0
             || self.shaking.is_some()
+            || self.burning.is_some()
             || self.tossing.is_some()
             || !self.jobs.is_empty()
             || self.floor.as_ref().is_some_and(|floor| {
@@ -440,6 +473,11 @@ impl Trash {
                     || open.is_some_and(|open| open.time < CAREFUL)
                     || (floor.pile.is_empty() && floor.time < MOTH)
             })
+    }
+
+    /// Whether the can is on fire, so that nothing can be done with it.
+    pub fn burns(&self) -> bool {
+        self.burning.as_ref().is_some_and(Burning::hot)
     }
 
     /// What keeps you from logging out, if the trash does.
@@ -455,7 +493,7 @@ impl Trash {
     }
 
     /// Add up the directories nobody has added up yet.
-    fn weigh(&mut self) {
+    pub fn weigh(&mut self) {
         for (_, thing) in &self.things {
             if thing.kind == Is::Folder && !self.weights.contains_key(&thing.key) {
                 self.weights.insert(thing.key.clone(), None);
@@ -506,6 +544,9 @@ impl App {
 
     /// Pick the can up. That alone does nothing to what is in it.
     pub fn lift_can(&mut self) {
+        if self.trash.burns() {
+            return self.notice(ON_FIRE);
+        }
         let what: Vec<Thing> = self.trash.inside().map(|(_, t)| t.clone()).collect();
         if what.is_empty() {
             let hint = self.trash_hint();
@@ -542,8 +583,6 @@ impl App {
             return;
         };
         self.sounds.play(Noise::Shake);
-        let keys: HashSet<Key> = what.iter().map(|thing| thing.key.clone()).collect();
-        self.trash.going.extend(keys.iter().cloned());
         self.trash.shaking = Some(Shaking {
             shake: Shake::new(&self.camera, from),
             count: what.len(),
@@ -552,9 +591,151 @@ impl App {
         });
         self.trash.stance = Stance::Spot;
         self.trash.moved = 1.0;
+        self.erase_all(what);
+    }
+
+    /// Delete these for good.
+    fn erase_all(&mut self, what: Vec<Thing>) {
+        let keys: HashSet<Key> = what.iter().map(|thing| thing.key.clone()).collect();
+        self.trash.going.extend(keys.iter().cloned());
         let control = self.parcels.erase(what);
         self.trash.jobs.push_back(Job::All { keys, control });
         self.stale = true;
+    }
+
+    /// Why no match can go in the can right now, if you have to be told.
+    fn no_match(&self) -> Option<String> {
+        let trash = &self.trash;
+        if trash.burns() {
+            return Some(ON_FIRE.into());
+        }
+        if trash.emptying().is_some() || !trash.listed {
+            return Some(self.trash_hint());
+        }
+        None
+    }
+
+    /// A click on the can with the matches: strike one, or drop it in. That deletes all
+    /// there is in it for good.
+    pub fn use_matches_on_can(&mut self) {
+        if let Some(why) = self.no_match() {
+            return self.notice(why);
+        }
+        if !self.matches.burns() {
+            return self.strike();
+        }
+        // Not with a double click, nor while the can or what was in it is on the move.
+        let trash = &self.trash;
+        let still = trash.stance == Stance::Spot && trash.moved >= 1.0 && trash.floor.is_none();
+        if !self.matches.ready() || !still || trash.busy() {
+            return;
+        }
+        let Some(from) = self.let_go_of_match() else {
+            return;
+        };
+        let what: Vec<Thing> = self.trash.inside().map(|(_, t)| t.clone()).collect();
+        self.trash.burning = Some(Burning {
+            from,
+            fire: (!what.is_empty()).then(|| Fire::new(what.len())),
+            time: 0.0,
+            count: what.len(),
+            came: None,
+        });
+        self.notice = None;
+        self.stale = true;
+        if !what.is_empty() {
+            self.trash.scorched.insert(self.room.id.clone());
+            self.erase_all(what);
+        }
+    }
+
+    /// What there is to say at the can with the matches in your hand.
+    pub fn match_over_can(&self) -> String {
+        if let Some(why) = self.no_match() {
+            return why;
+        }
+        let what: Vec<&Thing> = self.trash.inside().map(|(_, t)| t).collect();
+        match (what.len(), self.matches.burns()) {
+            (0, _) => self.trash_hint(),
+            (count, false) => format!("Trash can, {}: click to strike a match", things(count)),
+            (_, true) => {
+                let amount = self.amount(&what);
+                let silence = self.trash.silence().map(|silence| format!(". {silence}"));
+                let silence = silence.unwrap_or_default();
+                format!("{amount}. Click to burn them for good{silence}")
+            }
+        }
+    }
+
+    /// Nobody is there to see it any more. What burns is deleted all the same.
+    pub fn end_fire(&mut self) {
+        let Some(burning) = self.trash.burning.take() else {
+            return;
+        };
+        for noise in [Noise::Burn, Noise::SmokeAlarm, Noise::Chirp] {
+            self.sounds.stop(noise);
+        }
+        if let Some(text) = burning.came {
+            self.tell(text);
+        }
+    }
+
+    fn work_fire(&mut self, dt: f32) {
+        let (Some(can), Some(burning)) = (self.room.trash(), &mut self.trash.burning) else {
+            return;
+        };
+        burning.time += dt;
+        let time = burning.time;
+        let on = match &mut burning.fire {
+            Some(fire) => fire.advance(dt),
+            None => burning.hot(),
+        };
+        // It says what came of it once the flames are out.
+        let came = if burning.hot() {
+            None
+        } else {
+            burning.came.take()
+        };
+        let empty = burning.fire.is_none();
+        if passed(time, dt, FALL) {
+            self.hear(if empty { Noise::Sizzle } else { Noise::Burn }, can.top());
+        }
+        if let Some(alarm) = self.room.smoke_alarm().filter(|_| !empty) {
+            if ROUNDS.iter().any(|at| passed(time, dt, *at)) {
+                self.hear(Noise::SmokeAlarm, alarm);
+            }
+            if passed(time, dt, LAST) {
+                self.hear(Noise::Chirp, alarm);
+            }
+        }
+        if !on {
+            self.trash.burning = None;
+            if empty {
+                self.notice("There was nothing in it to burn");
+            }
+        }
+        if let Some(text) = came {
+            self.notice_for(text, Duration::from_secs(4));
+        }
+    }
+
+    /// What fire has done to the can in this room.
+    fn burnt(&self) -> Burnt {
+        let fire = self.trash.burning.as_ref().and_then(|b| b.fire.as_ref());
+        let fire = fire.filter(|fire| fire.burning());
+        let before = self.trash.scorched.contains(&self.room.id);
+        match fire {
+            Some(fire) => Burnt {
+                soot: fire.soot(),
+                charred: fire.charred(),
+                hot: fire.power() * 0.85,
+            },
+            None if before => Burnt {
+                soot: 1.0,
+                ..Burnt::default()
+            },
+            None => Burnt::default(),
+        }
     }
 
     /// The worker is done deleting.
@@ -576,9 +757,12 @@ impl App {
                 trash.going.retain(|key| !keys.contains(key));
                 trash.changed();
                 let text = emptied(all, &kept);
-                match trash.shaking.as_mut().filter(|s| s.shake.busy()) {
-                    Some(shaking) => shaking.came = Some(text),
-                    None => self.tell(text),
+                let shaking = trash.shaking.as_mut().filter(|s| s.shake.busy());
+                let burning = trash.burning.as_mut().filter(|burning| burning.hot());
+                match (shaking, burning) {
+                    (Some(shaking), _) => shaking.came = Some(text),
+                    (_, Some(burning)) => burning.came = Some(text),
+                    (None, None) => self.tell(text),
                 }
             }
             Some(Job::One { id, thing }) => {
@@ -683,6 +867,7 @@ impl App {
         if let Some(text) = shaking.and_then(|shaking| shaking.came) {
             self.tell(text);
         }
+        self.end_fire();
         if let Some((id, came)) = tossing.and_then(|t| Some((t.id, t.came?))) {
             self.tossed(id, came);
         }
@@ -702,6 +887,7 @@ impl App {
             }
         }
         self.work_shake(dt);
+        self.work_fire(dt);
         self.work_toss(dt);
         self.work_floor(dt);
     }
@@ -787,6 +973,9 @@ impl App {
 impl App {
     /// Squat in front of the can and tip it out.
     pub fn tip_out(&mut self) {
+        if self.trash.burns() {
+            return self.notice(ON_FIRE);
+        }
         let papers = self.trash.inside().take(MOST);
         let papers: Vec<_> = papers.map(|(id, t)| (*id, large(t))).collect();
         self.trash.tips += 1;
@@ -1055,6 +1244,9 @@ impl App {
     pub fn trash_hint(&self) -> String {
         let trash = &self.trash;
         let count = trash.inside().count();
+        if trash.burns() {
+            return ON_FIRE.into();
+        }
         if let Some(left) = trash.emptying() {
             return format!("Emptying: {} to go", things(left as usize));
         }
@@ -1076,6 +1268,17 @@ impl App {
     /// What is at stake with the can in your arms. `aimed` at the window or not.
     pub fn stake(&self, aimed: bool) -> Option<String> {
         let what = &self.trash.carrying.as_ref()?.what;
+        let does = if aimed {
+            "Click to empty it for good"
+        } else {
+            "Click the window to empty it for good"
+        };
+        let amount = self.amount(&what.iter().collect::<Vec<_>>());
+        Some(format!("{amount}. {does}. Esc to put it back"))
+    }
+
+    /// How many these are and how much space they take up.
+    fn amount(&self, what: &[&Thing]) -> String {
         let sizes = || what.iter().map(|thing| self.trash.size(thing));
         let known: u64 = sizes().flatten().sum();
         let least = if sizes().any(|size| size.is_none()) {
@@ -1083,20 +1286,13 @@ impl App {
         } else {
             ""
         };
-        let disks: HashSet<Option<&Path>> = what.iter().map(Thing::disk).collect();
+        let disks: HashSet<Option<&Path>> = what.iter().map(|thing| thing.disk()).collect();
         let disks = match disks.len() {
             0 | 1 => String::new(),
             n => format!(", on {n} disks"),
         };
-        let does = if aimed {
-            "Click to empty it for good"
-        } else {
-            "Click the window to empty it for good"
-        };
         let (count, size) = (things(what.len()), properties::size(known));
-        Some(format!(
-            "{count}, {least}{size}{disks}. {does}. Esc to put it back"
-        ))
+        format!("{count}, {least}{size}{disks}")
     }
 
     pub fn floor_caption(&self) -> Option<String> {
@@ -1201,9 +1397,16 @@ impl App {
                 draw::paper(m, &ball, shaking.kinds[ball.id as usize], false);
             }
         }
-        if self.room.trash().is_some() {
-            draw::can(m, &self.can_pose(), count);
+        if let Some(burning) = &trash.burning
+            && let Some(fire) = burning.fire.as_ref().filter(|fire| fire.burning())
+        {
+            count = (burning.count as f32 * fire.left()).ceil() as usize;
         }
+        if self.room.trash().is_some() {
+            draw::can(m, &self.can_pose(), count, self.burnt());
+        }
+        self.fire_contents(contents);
+        let m = &mut contents.props;
         if let Some(tossing) = &trash.tossing
             && let Some(ball) = tossing.toss.paper(&self.room, self.camera.at)
         {
@@ -1259,6 +1462,33 @@ impl App {
             let quad = between(&from, &quad, (open.time / SMOOTH).min(1.0));
             let face = Face::Sheet(self.sheet(thing, open));
             contents.faces.push((quad, face));
+        }
+    }
+
+    /// The match in the can, the flames and the smoke, and the alarm that goes off.
+    fn fire_contents(&self, contents: &mut Contents) {
+        let (m, shines) = (&mut contents.props, &mut contents.shining);
+        let (camera, night) = (&self.camera, contents.light.night);
+        let burning = self.trash.burning.as_ref();
+        let fire = burning.and_then(|burning| burning.fire.as_ref());
+        if let Some(at) = self.room.smoke_alarm() {
+            flames::alarm(m, shines, at, fire.is_some_and(Fire::alarmed), night);
+        }
+        let (Some(can), Some(burning)) = (self.room.trash(), burning) else {
+            return;
+        };
+        let (top, time) = (can.top(), burning.time);
+        let inside = top - Vec3::Y * HIGH * if fire.is_some() { 0.2 } else { 0.6 };
+        if let Some(at) = falling(burning.from, inside, time) {
+            // It comes closer to its real size as it gets away from you.
+            let high = 0.025 + 0.04 * time / FALL;
+            flames::loose(shines, camera, at, high, time);
+        }
+        if let Some(fire) = fire {
+            flames::fire(m, shines, camera, top, fire, night);
+            flames::smoke(&mut contents.steam, camera, top, fire);
+        } else if flare(time) > 0.0 {
+            flames::loose(shines, camera, inside, 0.16 * flare(time), time);
         }
     }
 

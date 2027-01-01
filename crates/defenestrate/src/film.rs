@@ -5,6 +5,11 @@
 //! Where nothing moved, or a picture came too late, the last one is shown for
 //! longer. So the tape is as long as the time it ran, whatever happens.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a tape runs by real time, as its sound does"
+)]
+
 use crate::{
     render::reel::Still,
     sound::{Recorded, Soundtrack},

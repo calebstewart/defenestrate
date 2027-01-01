@@ -10,6 +10,7 @@ use crate::{
     luggage::Program,
     render::{Contents, HANG, Leaf, hands as draw, leaf_edge, surface::Flat},
     sound::Noise,
+    ticks,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
@@ -112,7 +113,7 @@ impl App {
     fn is_coming(&self) -> bool {
         self.tablet.coming.as_ref().is_some_and(|coming| {
             let runs = self.children.iter().any(|(c, _)| c.id() == coming.pid);
-            runs || coming.since.elapsed() < PATIENCE
+            runs || ticks::since(coming.since) < PATIENCE
         })
     }
 

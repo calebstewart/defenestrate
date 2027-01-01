@@ -22,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
+    Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
@@ -65,6 +65,9 @@ const KEY_L: u32 = 38;
 const KEY_V: u32 = 47;
 const KEY_X: u32 = 45;
 
+/// How long it hangs if it comes to its senses.
+pub const NAP: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Part {
     Window,
@@ -95,6 +98,8 @@ struct State {
     keys_on: Option<WlSurface>,
     log: File,
     closing: Closing,
+    /// It hangs from now on.
+    stuck: Option<Closing>,
     /// Grows by a byte for each frame it may draw.
     frames: Option<File>,
     /// Gets a line for each size it is asked to be.
@@ -122,7 +127,7 @@ pub enum Closing {
     Asks,
     /// Hang for good.
     Hangs,
-    /// Hang for five seconds, and stay open.
+    /// Hang for a `NAP`, and stay open.
     Naps,
     /// Close the window, and open another a little later.
     AsksLate,
@@ -145,97 +150,154 @@ pub struct Setup {
     pub parent: Option<(String, Duration)>,
 }
 
+/// One of these while it runs.
+pub struct LittleApp {
+    connection: Connection,
+    queue: EventQueue<State>,
+    state: State,
+    asked: Option<PathBuf>,
+    parent: Option<(String, Duration)>,
+    importer: ZxdgImporterV2,
+    opened: Instant,
+}
+
+/// Run one until it is done.
 pub fn run(log: File, setup: Setup) {
-    let Setup {
-        closing,
-        asked,
-        frames,
-        sizes,
-        plays,
-        fills,
-        handle: written,
-        prompt,
-        mut parent,
-    } = setup;
     let connection = Connection::connect_to_env().unwrap();
-    let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
-    let handle = queue.handle();
-    let seat: WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
-    let pointer = seat.get_pointer(&handle, ());
-    seat.get_keyboard(&handle, ());
-    let mut state = State {
-        compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
-        shell: globals.bind(&handle, 1..=3, ()).unwrap(),
-        shm: globals.bind(&handle, 1..=1, ()).unwrap(),
-        seat,
-        shown: Vec::new(),
-        pointer_on: None,
-        pointer_at: (0.0, 0.0),
-        keys_on: None,
-        log,
-        closing,
-        frames,
-        sizes,
-        fullscreen: false,
-        pointer,
-        entered: 0,
-        hidden: false,
-        done: false,
-        id: prompt.clone().unwrap_or("little-app".into()),
-        exporter: globals.bind(&handle, 1..=1, ()).unwrap(),
-        handle: written,
-    };
-    let importer: ZxdgImporterV2 = globals.bind(&handle, 1..=1, ()).unwrap();
-    let adopt = |state: &State, name: String| {
-        let imported = importer.import_toplevel(name, &handle, ());
-        imported.set_parent_of(&state.window().surface);
-    };
-    let part = if prompt.is_some() {
-        Part::Prompt
-    } else {
-        Part::Window
-    };
-    state.open(&handle, part, (300, 200));
-    if let Some((name, _)) = parent.take_if(|(_, late)| late.is_zero()) {
-        adopt(&state, name);
-    }
-    let opened = Instant::now();
-    if fills {
-        state
-            .window()
-            .toplevel
-            .as_ref()
-            .unwrap()
-            .set_fullscreen(None);
-    }
-    if plays {
-        let manager: ZwpIdleInhibitManagerV1 = globals.bind(&handle, 1..=1, ()).unwrap();
-        manager.create_inhibitor(&state.window().surface, &handle, ());
-    }
-    while !state.done {
-        if asked.is_none() && parent.is_none() {
-            queue.blocking_dispatch(&mut state).unwrap();
-            continue;
+    let mut app = LittleApp::open(connection, log, setup);
+    while !app.done() {
+        app.adopt();
+        if app.asked.is_none() && app.parent.is_none() {
+            app.queue.blocking_dispatch(&mut app.state).unwrap();
+        } else {
+            app.hear(Duration::from_millis(50));
         }
-        if let Some((name, _)) = parent.take_if(|(_, late)| opened.elapsed() >= *late) {
-            adopt(&state, name);
+        if let Some(asked) = app.asked.as_ref().filter(|asked| asked.exists()) {
+            fs::remove_file(asked).unwrap();
+            let handle = app.queue.handle();
+            app.state.open(&handle, Part::Another, (300, 200));
         }
-        queue.flush().unwrap();
-        if let Some(guard) = queue.prepare_read() {
-            let mut fds = [PollFd::new(&connection, PollFlags::IN)];
+        match app.stuck() {
+            Some(Closing::Naps) => std::thread::sleep(NAP),
+            Some(_) => {
+                // Until whoever started us is gone.
+                let parent = std::os::unix::process::parent_id();
+                while std::os::unix::process::parent_id() == parent {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                std::process::exit(0);
+            }
+            None => {}
+        }
+    }
+}
+
+impl LittleApp {
+    /// Waits for the other side to answer.
+    pub fn open(connection: Connection, log: File, setup: Setup) -> LittleApp {
+        let Setup {
+            closing,
+            asked,
+            frames,
+            sizes,
+            plays,
+            fills,
+            handle: written,
+            prompt,
+            parent,
+        } = setup;
+        let (globals, queue) = registry_queue_init::<State>(&connection).unwrap();
+        let handle = queue.handle();
+        let seat: WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
+        let pointer = seat.get_pointer(&handle, ());
+        seat.get_keyboard(&handle, ());
+        let mut state = State {
+            compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
+            shell: globals.bind(&handle, 1..=3, ()).unwrap(),
+            shm: globals.bind(&handle, 1..=1, ()).unwrap(),
+            seat,
+            shown: Vec::new(),
+            pointer_on: None,
+            pointer_at: (0.0, 0.0),
+            keys_on: None,
+            log,
+            closing,
+            stuck: None,
+            frames,
+            sizes,
+            fullscreen: false,
+            pointer,
+            entered: 0,
+            hidden: false,
+            done: false,
+            id: prompt.clone().unwrap_or("little-app".into()),
+            exporter: globals.bind(&handle, 1..=1, ()).unwrap(),
+            handle: written,
+        };
+        let importer = globals.bind(&handle, 1..=1, ()).unwrap();
+        let part = if prompt.is_some() {
+            Part::Prompt
+        } else {
+            Part::Window
+        };
+        state.open(&handle, part, (300, 200));
+        let mut app = LittleApp {
+            connection,
+            queue,
+            state,
+            asked,
+            parent,
+            importer,
+            opened: Instant::now(),
+        };
+        app.adopt();
+        let window = app.state.window();
+        if fills {
+            window.toplevel.as_ref().unwrap().set_fullscreen(None);
+        }
+        if plays {
+            let manager: ZwpIdleInhibitManagerV1 = globals.bind(&handle, 1..=1, ()).unwrap();
+            manager.create_inhibitor(&window.surface, &handle, ());
+        }
+        app
+    }
+
+    /// Say whose dialog it is, once it is time to.
+    fn adopt(&mut self) {
+        let opened = self.opened;
+        let due = |(_, late): &mut (String, Duration)| opened.elapsed() >= *late;
+        if let Some((name, _)) = self.parent.take_if(due) {
+            let handle = self.queue.handle();
+            let imported = self.importer.import_toplevel(name, &handle, ());
+            imported.set_parent_of(&self.state.window().surface);
+        }
+    }
+
+    /// Send what it has to say, and do what it is told within so much time. Returns how
+    /// much that was.
+    pub fn hear(&mut self, patience: Duration) -> usize {
+        self.queue.flush().unwrap();
+        if let Some(guard) = self.queue.prepare_read() {
+            let mut fds = [PollFd::new(&self.connection, PollFlags::IN)];
             let patience = Timespec {
                 tv_sec: 0,
-                tv_nsec: 50_000_000,
+                tv_nsec: patience.subsec_nanos().into(),
             };
             if poll(&mut fds, Some(&patience)).unwrap() > 0 {
                 guard.read().unwrap();
             }
         }
-        queue.dispatch_pending(&mut state).unwrap();
-        if let Some(asked) = asked.as_ref().filter(|asked| asked.exists()) {
-            fs::remove_file(asked).unwrap();
-            state.open(&handle, Part::Another, (300, 200));
-        }
+        self.queue.dispatch_pending(&mut self.state).unwrap()
+    }
+
+    pub fn done(&self) -> bool {
+        self.state.done
+    }
+
+    /// How it hangs, if it has just begun to: for good, or for a `NAP`. Until that is over
+    /// nobody may have it `hear` anything.
+    pub fn stuck(&mut self) -> Option<Closing> {
+        self.state.stuck.take()
     }
 }
 
@@ -418,8 +480,8 @@ impl Dispatch<XdgToplevel, ()> for State {
             xdg_toplevel::Event::Close => {
                 let part = shown.part;
                 state.say(format!("asked to close {part:?}"));
-                if state.closing == Closing::Naps {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
+                if matches!(state.closing, Closing::Naps | Closing::Hangs) {
+                    state.stuck = Some(state.closing);
                     return;
                 }
                 if state.closing == Closing::AsksLate && part == Part::Window {
@@ -427,14 +489,6 @@ impl Dispatch<XdgToplevel, ()> for State {
                     connection.flush().unwrap();
                     std::thread::sleep(std::time::Duration::from_millis(1000));
                     return state.open(handle, Part::Another, (300, 200));
-                }
-                if state.closing == Closing::Hangs {
-                    // Until whoever started us is gone.
-                    let parent = std::os::unix::process::parent_id();
-                    while std::os::unix::process::parent_id() == parent {
-                        std::thread::sleep(std::time::Duration::from_millis(200));
-                    }
-                    std::process::exit(0);
                 }
                 if part == Part::Dialog {
                     state.close(Part::Dialog);

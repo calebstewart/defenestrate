@@ -4,6 +4,8 @@
 //! mouse motion, which looking around depends on. Once a Smithay release has
 //! https://github.com/Smithay/smithay/pull/2354 this can probably go.
 
+#![expect(clippy::disallowed_methods, reason = "the desktop has real time")]
+
 use super::Event;
 use crate::{app::App, displays::DisplayId, files::titled};
 use anyhow::{Context, Result, bail};

@@ -5,6 +5,8 @@
 //! All those windows come from the satellite's process. Which app one really
 //! belongs to only the X server knows, so we ask that, on a connection of our own.
 
+#![expect(clippy::disallowed_methods, reason = "the X server has real time")]
+
 use crate::{
     app::{App, Id},
     launcher::{app_id, descends},

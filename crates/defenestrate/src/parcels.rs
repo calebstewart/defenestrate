@@ -9,6 +9,7 @@ use crate::{
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
     sound::Noise,
+    ticks,
     trash::ON_FIRE,
 };
 use defenestrate_world::{
@@ -460,7 +461,7 @@ impl App {
         parcel.work = Some(Work {
             job,
             control,
-            since: Instant::now(),
+            since: ticks::now(),
         });
         self.stale = true;
     }
@@ -640,7 +641,7 @@ impl App {
         self.check_folder();
         let slow = |id| {
             let work = self.parcels.get(id).and_then(|p| p.work.as_ref());
-            work.is_some_and(|work| work.since.elapsed() > SLOW)
+            work.is_some_and(|work| ticks::since(work.since) > SLOW)
         };
         if self.walking() && self.file_in_hand().is_some_and(slow) {
             self.take_next_file();
@@ -720,7 +721,8 @@ impl App {
                 Job::Trash => return None,
             };
             // What is over at once needs no words.
-            return (work.since.elapsed() > SLOW).then(|| format!("{doing}. Right-click to stop"));
+            return (ticks::since(work.since) > SLOW)
+                .then(|| format!("{doing}. Right-click to stop"));
         }
         Some(match aimed {
             Some(Aimed::Trash) if self.trash.burns() => ON_FIRE.into(),

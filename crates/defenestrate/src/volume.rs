@@ -5,6 +5,8 @@
 //!
 //! `pulse.rs` has the connection.
 
+#![expect(clippy::disallowed_methods, reason = "the sound server has real time")]
+
 use crate::pulse::Line;
 use anyhow::{Context as _, Result, anyhow};
 use defenestrate_world::walkman::{Level, Press};

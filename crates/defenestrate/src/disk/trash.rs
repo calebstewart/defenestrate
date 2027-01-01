@@ -16,6 +16,8 @@
 //! - A note without a file is left alone, since whoever puts something in the trash
 //!   writes the note first.
 
+#![expect(clippy::disallowed_methods, reason = "disks have real time")]
+
 use super::{
     Control, DIRECTORY, Identity, Original, Outcome, REGULAR, SYMLINK, Trouble, crosses,
     home_trash, identity, is, move_across, rename_new_at, stat_at, stat_open,

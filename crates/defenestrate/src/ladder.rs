@@ -8,6 +8,7 @@ use crate::{
     app::{App, Subject},
     render::{Contents, cozy, ladder as draw},
     sound::{Noise, passed},
+    ticks,
     timedate::{Keeper, News, Why, Wish},
 };
 use defenestrate_world::{
@@ -364,7 +365,7 @@ impl App {
             at: self
                 .clock
                 .moved(SignedDuration::from_mins(self.ladder.wound)),
-            since: Instant::now(),
+            since: ticks::now(),
         });
         match &self.ladder.keeper {
             Some(keeper) => keeper.ask(wish),
@@ -376,7 +377,7 @@ impl App {
 /// What the computer says.
 impl App {
     fn look_at_plug(&mut self) {
-        self.ladder.looked = Some(Instant::now());
+        self.ladder.looked = Some(ticks::now());
         if let Some(keeper) = &self.ladder.keeper {
             keeper.look();
         }
@@ -385,7 +386,7 @@ impl App {
     /// See to it that the plug is as it should be. This goes by the clock, as there may be
     /// no pictures.
     pub fn mind_plug(&mut self) {
-        let due = |since: Instant| since.elapsed() >= LOOKS;
+        let due = |since: Instant| ticks::since(since) >= LOOKS;
         if self.on_ladder() && !self.outside() && self.ladder.looked.is_none_or(due) {
             self.look_at_plug();
         }

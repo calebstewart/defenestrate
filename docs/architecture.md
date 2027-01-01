@@ -8,6 +8,8 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Choices](#choices)
 - [Layout](#layout)
 - [A frame](#a-frame)
+- [The clock that tests stop](#the-clock-that-tests-stop)
+- [Worlds to test in](#worlds-to-test-in)
 - [Sharp text](#sharp-text)
 - [Fullscreen](#fullscreen)
 - [Day and night](#day-and-night)
@@ -85,6 +87,7 @@ that changes files.
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
+- `ticks.rs`: how long ago something was, and what is to happen in a moment
 - `ladder.rs`: you up at the clock on the wall, turning its hands and pulling its plug
 - `timedate.rs`: what the world knows of the computer's time and network time
 - `lamps.rs`: what light there is, and the cord on the lamp
@@ -120,6 +123,7 @@ that changes files.
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
+- `stage.rs` and `stage/`: worlds to test in, only built for tests
 
 ## A frame
 
@@ -128,10 +132,13 @@ that changes files.
    texture, which then gets mipmaps (`render/surface.rs`). This costs a copy.
    In return distant text does not shimmer, and the scene never sees the
    different kinds of buffer apps send.
-3. The room and windows are drawn to an offscreen picture with depth and
+3. `App::seen` says what there is to see and from where: a `Camera` and `Contents`. For
+   another display that is a `Show`. Nothing else tells the renderer what to draw, but for the
+   room, and that is left out if `Contents` say that you are outside.
+4. The room and windows are drawn to an offscreen picture with depth and
    four-sample antialiasing (`render/mod.rs`).
-4. The backend copies that to its window, to the screen, or to a PNG.
-5. Apps are told they may draw again.
+5. The backend copies that to its window, to the screen, or to a PNG.
+6. Apps are told they may draw again.
 
 Nothing is drawn while nothing changes. The gun's portal always turns, so
 pictures keep coming while one is in view.
@@ -140,6 +147,37 @@ Menus get textures of their own, since they reach outside their window. Each is
 drawn slightly nearer the eye and smaller to match (`Place::nearer`), so it
 clears the window's frame yet stays pixel for pixel, and the mouse can be
 treated as moving on the window's own plane.
+
+## The clock that tests stop
+
+The world goes by `ticks.rs` rather than by `Instant`. Usually that is the computer's clock. A test, or
+a headless run with `--clock steps`, stops it before there is a world. Then each step moves it on by
+a sixtieth of a second, as fast as the computer can, and rings what has come due. Nothing is drawn
+meanwhile. Threads of our own that the world waits for, such as the one that goes through the trash,
+get to finish before the clock moves (`App::working`). If one takes longer than 20 seconds, the clock
+goes by itself from then on.
+
+Other programs cannot be told to hurry. So a headless run sets the clock going again, from what it
+shows, once it starts one. With a bus or an X server it never stops.
+
+Whoever deals with other programs or with threads keeps to real time: sound, films, the sound server,
+X11, D-Bus and everything in `backend/tty/`. Clippy refuses `Instant::now` and calloop's timers
+elsewhere (`clippy.toml`).
+
+## Worlds to test in
+
+Most of what used to take a run of the whole program is tested in `stage.rs`: the same world
+with the same `start`, in the test's process, by a stopped clock. Each test runs in a process of its own with
+a home of its own, as some of what it needs, like `HOME`, belongs to a whole process.
+
+Apps are the little one from `tests/little_app`, in the same process too (`stage/troupe.rs`). When the
+world would start a program, one of those opens instead. After every step the world and the apps
+talk until nobody has anything left to say. So an app that draws whenever it may draws exactly one
+picture for each of ours, and one that hangs is one that nobody lets talk.
+
+These tests never draw. What the world looks like is a promise in two halves: a test on the stage checks what
+is in `Contents`, and `render/tests.rs` that the renderer draws what is in there, and nothing else
+of the room when you are outside.
 
 ## Sharp text
 

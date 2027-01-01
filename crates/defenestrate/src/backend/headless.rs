@@ -1,6 +1,11 @@
 //! Running with no display, driven by a list of steps. For tests, and for
 //! seeing what a change looks like.
 
+#![expect(
+    clippy::disallowed_methods,
+    reason = "this may have to keep to real time"
+)]
+
 use super::Event;
 use crate::{
     app::App,
@@ -11,6 +16,7 @@ use crate::{
     microphone,
     power::{Deed, Leave, Machine, News},
     render::png,
+    ticks,
     timedate::{self, Keeper as _, Why, Wish},
     volume::Output,
 };
@@ -38,11 +44,12 @@ use std::{
     rc::Rc,
     str::FromStr,
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
 const FRAME: Duration = Duration::from_micros(16_667);
+/// How long a stopped clock waits for our own threads.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 pub fn open() -> Result<GlowRenderer> {
     unsafe {
@@ -207,8 +214,7 @@ impl Checker for Rc<Keeper> {
         };
         let answers = self.answers.clone();
         if let Mood::Slow(time) = *self.mood.borrow() {
-            thread::spawn(move || {
-                thread::sleep(time);
+            ticks::pretend_to_take(time, move || {
                 let _ = answers.send((number, verdict));
             });
             return true;
@@ -352,10 +358,7 @@ impl timedate::Keeper for Rc<Timekeeper> {
             }
         };
         if let Pace::Slow(time) = pace {
-            thread::spawn(move || {
-                thread::sleep(time);
-                tell();
-            });
+            ticks::pretend_to_take(time, tell);
         } else {
             tell();
         }
@@ -590,16 +593,35 @@ pub fn parse(steps: &str) -> Result<Vec<Step>> {
         .collect()
 }
 
-struct Stage<'a> {
-    cast: Cast,
-    events: EventLoop<'static, App>,
-    app: &'a mut App,
+/// A world with no display, and what it takes to run it.
+pub struct Stage {
+    pub cast: Cast,
+    pub events: EventLoop<'static, App>,
+    pub app: App,
     /// The main display, which the world follows a little later.
     monitor: Monitor,
+    /// Those who play the apps in a test.
+    #[cfg(test)]
+    pub troupe: crate::stage::Troupe,
 }
 
-impl Stage<'_> {
-    fn frame(&mut self) -> Result<()> {
+impl Stage {
+    pub fn new(events: EventLoop<'static, App>, app: App, cast: Cast) -> Stage {
+        Stage {
+            cast,
+            events,
+            monitor: app.monitor,
+            app,
+            #[cfg(test)]
+            troupe: Default::default(),
+        }
+    }
+
+    /// Move on by one picture.
+    pub fn frame(&mut self) -> Result<()> {
+        if ticks::is_stopped() {
+            return self.beat();
+        }
         let next = Instant::now() + FRAME;
         self.app.settle(Some(self.monitor));
         self.app.doze();
@@ -618,12 +640,54 @@ impl Stage<'_> {
         self.app.flush();
         loop {
             let left = next.saturating_duration_since(Instant::now());
-            self.events.dispatch(left, self.app)?;
+            self.events.dispatch(left, &mut self.app)?;
             self.app.flush();
             if left.is_zero() {
                 return self.app.catch_up();
             }
         }
+    }
+
+    /// Move a stopped clock on by one picture, which nobody draws.
+    fn beat(&mut self) -> Result<()> {
+        self.app.settle(Some(self.monitor));
+        self.app.doze();
+        self.app.skip()?;
+        self.app.frame_done();
+        for id in self.app.displays.ids() {
+            if self.app.display_waits(id) {
+                self.app.skip_display(id)?;
+                self.app.display_done(id);
+            }
+        }
+        if self.app.doze.darkened() {
+            self.app.gone_dark();
+        }
+        ticks::pass(FRAME);
+        ticks::ring(&mut self.app);
+        self.listen()
+    }
+
+    /// Hear what has happened by now. Our own threads are as slow as the disk, so the
+    /// clock waits for them. If that takes too long it goes by itself from then on, as they
+    /// may take forever.
+    pub fn listen(&mut self) -> Result<()> {
+        self.app.flush();
+        self.events.dispatch(Duration::ZERO, &mut self.app)?;
+        let end = Instant::now() + PATIENCE;
+        while self.app.working() {
+            if Instant::now() > end {
+                tracing::warn!("still at work after {PATIENCE:?}, so the clock goes on");
+                ticks::resume(&self.app.events);
+                break;
+            }
+            let nap = Duration::from_millis(5);
+            self.events.dispatch(nap, &mut self.app)?;
+        }
+        #[cfg(test)]
+        self.troupe.play(&mut self.app, &mut self.events)?;
+        self.app.flush();
+        Ok(())
     }
 
     fn pretence(&mut self) -> Result<&mut microphone::Pretence> {
@@ -635,18 +699,18 @@ impl Stage<'_> {
         id.with_context(|| format!("no display {number}"))
     }
 
-    fn run_for(&mut self, time: Duration) -> Result<()> {
-        let end = Instant::now() + time;
-        while Instant::now() < end {
+    pub fn run_for(&mut self, time: Duration) -> Result<()> {
+        let end = ticks::now() + time;
+        while ticks::now() < end {
             self.frame()?;
         }
         Ok(())
     }
 
     fn arrive(&mut self, room: &RoomId) -> Result<()> {
-        let end = Instant::now() + Duration::from_secs(5);
+        let end = ticks::now() + Duration::from_secs(5);
         while self.app.room.id != *room || self.app.trip.is_some() {
-            if Instant::now() > end {
+            if ticks::now() > end {
                 bail!("still in {}", called(&self.app.room.id));
             }
             self.frame()?;
@@ -654,7 +718,7 @@ impl Stage<'_> {
         Ok(())
     }
 
-    fn press(&mut self, code: u32, time: Duration) -> Result<()> {
+    pub fn press(&mut self, code: u32, time: Duration) -> Result<()> {
         self.app.input(Event::Key {
             code,
             pressed: true,
@@ -682,31 +746,31 @@ impl Stage<'_> {
         Ok(())
     }
 
-    fn step(&mut self, step: &Step) -> Result<()> {
+    pub fn step(&mut self, step: &Step) -> Result<()> {
         match step {
             Step::Wait(time) => self.run_for(*time)?,
             Step::Windows(count) => {
-                let end = Instant::now() + Duration::from_secs(20);
+                let end = ticks::now() + Duration::from_secs(20);
                 while self.app.windows_shown() != *count {
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("waited 20 seconds for {count} windows");
                     }
                     self.frame()?;
                 }
             }
             Step::Menus(count) => {
-                let end = Instant::now() + Duration::from_secs(20);
+                let end = ticks::now() + Duration::from_secs(20);
                 while self.app.menus_shown() != *count {
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("waited 20 seconds for {count} menus");
                     }
                     self.frame()?;
                 }
             }
             Step::Messages(count) => {
-                let end = Instant::now() + Duration::from_secs(20);
+                let end = ticks::now() + Duration::from_secs(20);
                 while self.app.messages() != *count {
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("waited 20 seconds for {count} messages");
                     }
                     self.frame()?;
@@ -770,9 +834,9 @@ impl Stage<'_> {
                 self.app.ladder.forget_hands();
             }
             Step::LoggedOut => {
-                let end = Instant::now() + Duration::from_secs(10);
+                let end = ticks::now() + Duration::from_secs(10);
                 while !self.app.quit {
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("still logged in after 10 seconds");
                     }
                     self.frame()?;
@@ -807,9 +871,9 @@ impl Stage<'_> {
             Step::Hush(muted) => self.pretence()?.change(|all| all.muted = *muted),
             Step::Mic(mood) => self.pretence()?.mood = *mood,
             Step::MicIs(muted) => {
-                let end = Instant::now() + Duration::from_secs(5);
+                let end = ticks::now() + Duration::from_secs(5);
                 while self.app.boom.muted() != *muted {
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("it is not after 5 seconds");
                     }
                     self.frame()?;
@@ -817,13 +881,13 @@ impl Stage<'_> {
             }
             Step::Battery(charge) => self.app.battery_is(*charge),
             Step::VolumeIs(level) => {
-                let end = Instant::now() + Duration::from_secs(5);
+                let end = ticks::now() + Duration::from_secs(5);
                 loop {
                     let is = self.app.walkman.output().map(|output| output.level);
                     if is == Some(*level) {
                         break;
                     }
-                    if Instant::now() > end {
+                    if ticks::now() > end {
                         bail!("it is {is:?}");
                     }
                     self.frame()?;
@@ -890,18 +954,7 @@ pub struct Cast {
     pub timekeeper: Option<Rc<Timekeeper>>,
 }
 
-pub fn run(
-    events: EventLoop<'static, App>,
-    app: &mut App,
-    cast: Cast,
-    steps: &[Step],
-) -> Result<()> {
-    let mut stage = Stage {
-        cast,
-        events,
-        monitor: app.monitor,
-        app,
-    };
+pub fn run(mut stage: Stage, steps: &[Step]) -> Result<()> {
     for step in steps {
         if stage.app.quit && !matches!(step, Step::Screenshot(_) | Step::Shot(..)) {
             bail!("logged out before {step:?}");

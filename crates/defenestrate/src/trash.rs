@@ -24,6 +24,7 @@ use crate::{
         trash::{self as draw, Burnt, Button, Kind, MOTH, Sheet, button_at},
     },
     sound::{Noise, passed},
+    ticks,
 };
 use defenestrate_world::{
     aim::onto,
@@ -39,9 +40,7 @@ use glam::{Vec3, vec2, vec3};
 use jiff::{ZonedDateTime, civil::DateTime};
 use rustix::fs::inotify::{self, CreateFlags};
 use smithay::reexports::calloop::{
-    Interest, LoopHandle, Mode, PostAction, channel,
-    generic::Generic,
-    timer::{TimeoutAction, Timer},
+    Interest, LoopHandle, Mode, PostAction, channel, generic::Generic,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -168,6 +167,8 @@ pub struct Trash {
     /// Counts the looks at the disks. What was seen before a change counts no more.
     looks: u64,
     since: u64,
+    /// The last one that there was an answer to.
+    answered: u64,
     listed: bool,
     pending: bool,
     /// What was trashed last comes first.
@@ -379,6 +380,7 @@ impl Trash {
             scanner,
             looks: 0,
             since: 0,
+            answered: 0,
             listed: false,
             pending: false,
             things: Vec::new(),
@@ -407,16 +409,21 @@ impl Trash {
         self.scanner.look(self.looks);
     }
 
+    /// Whether something in it is still being looked at.
+    pub fn looking(&self) -> bool {
+        self.answered < self.looks || self.weights.values().any(Option::is_none)
+    }
+
     /// The same, but only once whoever changes it pauses.
     fn soon(&mut self, events: &LoopHandle<'static, App>) {
         // While we empty it we know what goes on, and look when that is done.
         if self.pending || self.emptying().is_some() {
             return;
         }
-        let set = events.insert_source(Timer::from_duration(SETTLE), |_, _, app| {
+        let set = ticks::after(events, SETTLE, |app| {
             app.trash.pending = false;
             app.trash.look();
-            TimeoutAction::Drop
+            None
         });
         self.pending = set.is_ok();
     }
@@ -810,6 +817,7 @@ impl App {
     /// What there is in the trash now.
     fn found(&mut self, listing: Listing) {
         let trash = &mut self.trash;
+        trash.answered = trash.answered.max(listing.asked);
         if listing.asked < trash.since {
             return;
         }

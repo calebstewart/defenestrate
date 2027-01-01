@@ -9,7 +9,7 @@ use crate::{
     luggage::Place as Placing,
     render::{FRAME, HANG, Leaf, leaf_edge, surface},
     sound::Noise,
-    tablet,
+    tablet, ticks,
     x11::Behind,
 };
 use defenestrate_world::{
@@ -531,9 +531,9 @@ impl App {
             prompt: false,
             menus: Vec::new(),
             changed: false,
-            opened: Instant::now(),
+            opened: ticks::now(),
             seen: false,
-            used: Instant::now(),
+            used: ticks::now(),
             asked,
             from: from.filter(|from| *from != here),
             thrown: None,
@@ -896,7 +896,7 @@ impl App {
         }
         if let Some(window) = self.window_mut(id) {
             window.toplevel().send_close();
-            window.thrown = Some(Instant::now());
+            window.thrown = Some(ticks::now());
         }
     }
 
@@ -918,7 +918,7 @@ impl App {
             // Then they get longer.
             return;
         }
-        let late = |w: &&AppWindow| w.thrown.is_some_and(|at| at.elapsed() > PATIENCE);
+        let late = |w: &&AppWindow| w.thrown.is_some_and(|at| ticks::since(at) > PATIENCE);
         let late: Vec<Id> = self.windows.iter().filter(late).map(|w| w.id).collect();
         for id in late {
             self.not_thrown(id);

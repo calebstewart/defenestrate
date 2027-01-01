@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "std::time::Instant::now", reason = "the world goes by `ticks::now`, which a test can stop" },
+    { path = "std::time::Instant::elapsed", reason = "the world goes by `ticks::since`, which a test can stop" },
+    { path = "calloop::timer::Timer::from_duration", reason = "the world goes by `ticks::after`, which a test can stop" },
+]

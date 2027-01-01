@@ -12,6 +12,7 @@ use crate::{
         mesh::Colour,
         surface::Flat,
     },
+    ticks,
     windows::{AppWindow, Spot},
 };
 use anyhow::Result;
@@ -107,10 +108,16 @@ impl Displays {
         self.get(id).map(|display| (display.view, display.outlook))
     }
 
+    /// What the last picture showed.
+    #[cfg(test)]
+    pub fn shown(&self, id: DisplayId) -> Option<&Show> {
+        self.get(id)?.shown.as_ref()
+    }
+
     /// Whether this one sets the pace of its window by itself.
     fn awake(&self, id: DisplayId) -> bool {
         let drawn = self.get(id).and_then(|display| display.drawn);
-        drawn.is_some_and(|at| at.elapsed() < AWAKE)
+        drawn.is_some_and(|at| ticks::since(at) < AWAKE)
     }
 
     /// Put the monitors on the desk.
@@ -223,7 +230,7 @@ impl App {
         if monitor == display.monitor {
             display.moving = None;
         } else if display.moving.is_none_or(|(to, _)| to != monitor) {
-            display.moving = Some((monitor, Instant::now()));
+            display.moving = Some((monitor, ticks::now()));
         }
     }
 
@@ -231,7 +238,7 @@ impl App {
     pub fn settle_displays(&mut self) {
         let mut changed = false;
         for display in &mut self.displays.all {
-            let done = |(_, since): &mut (Monitor, Instant)| since.elapsed() >= CHANGED;
+            let done = |(_, since): &mut (Monitor, Instant)| ticks::since(*since) >= CHANGED;
             if let Some((monitor, _)) = display.moving.take_if(done) {
                 display.monitor = monitor;
                 changed = true;
@@ -286,6 +293,15 @@ impl App {
     }
 
     pub fn draw_display(&mut self, id: DisplayId) -> Result<()> {
+        self.frame_display(id, true)
+    }
+
+    /// The same without the drawing, for when nobody looks.
+    pub fn skip_display(&mut self, id: DisplayId) -> Result<()> {
+        self.frame_display(id, false)
+    }
+
+    fn frame_display(&mut self, id: DisplayId, draws: bool) -> Result<()> {
         self.fit_windows();
         self.picture_windows()?;
         let Some(display) = self.displays.get(id) else {
@@ -293,11 +309,13 @@ impl App {
         };
         let show = self.show(display);
         self.plain = self.outside();
-        let gl = self.renderer.with_context(Arc::clone)?;
-        self.scene.show(&gl, id, &show)?;
+        if draws {
+            let gl = self.renderer.with_context(Arc::clone)?;
+            self.scene.show(&gl, id, &show)?;
+        }
         if let Some(display) = self.displays.all.iter_mut().find(|d| d.id == id) {
             display.shown = Some(show);
-            display.drawn = Some(Instant::now());
+            display.drawn = Some(ticks::now());
         }
         Ok(())
     }

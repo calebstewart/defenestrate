@@ -39,6 +39,7 @@ use crate::{
     shutdown::Shutdown,
     sound::{Noise, Sounds},
     tablet::Tablet,
+    ticks,
     trash::Trash,
     walkman::Walkman,
     wayland::Protocols,
@@ -68,6 +69,7 @@ use smithay::{
     desktop::{PopupGrab, PopupManager, utils::with_surfaces_surface_tree},
     input::{keyboard::KeyboardHandle, pointer::PointerHandle},
     output::Output,
+    reexports::calloop::LoopHandle,
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
     utils::Transform,
     wayland::{compositor::send_surface_state, fractional_scale::with_fractional_scale},
@@ -113,6 +115,7 @@ pub enum Subject {
 }
 
 /// What the crosshair is on.
+#[derive(Debug)]
 pub enum Aimed {
     Window(Id, Hit),
     Exit(Exit),
@@ -156,6 +159,7 @@ const TAB_DENSITY: f32 = 900.0;
 
 pub struct App {
     pub display: DisplayHandle,
+    pub events: LoopHandle<'static, App>,
     pub protocols: Protocols,
     pub keyboard: KeyboardHandle<App>,
     pub pointer: PointerHandle<App>,
@@ -262,6 +266,9 @@ pub struct App {
     pub opener: Vec<String>,
     /// What we started, and in which room.
     pub children: Vec<(Child, RoomId)>,
+    /// In a test that plays the apps itself: the programs it has yet to play.
+    #[cfg(test)]
+    pub understudy: Option<std::rc::Rc<std::cell::RefCell<Vec<Command>>>>,
 
     pub started: Instant,
     pub last_frame: Instant,
@@ -285,7 +292,7 @@ pub fn capital(text: &str) -> String {
 
 impl App {
     pub fn time(&self) -> Duration {
-        self.started.elapsed()
+        ticks::since(self.started)
     }
 
     pub fn view_size(&self) -> Vec2 {
@@ -295,7 +302,7 @@ impl App {
     pub fn resize(&mut self, view: (i32, i32)) {
         if view != self.view {
             self.view = view;
-            self.resized = Some(Instant::now());
+            self.resized = Some(ticks::now());
             self.keep_snapped();
             self.stale = true;
         }
@@ -307,18 +314,18 @@ impl App {
         match monitor.filter(|monitor| *monitor != self.monitor) {
             Some(monitor) => match self.moving {
                 Some((to, since)) if to == monitor => {
-                    if since.elapsed() >= MOVED {
+                    if ticks::since(since) >= MOVED {
                         self.moving = None;
                         self.monitor = monitor;
                         self.stop_filling();
                         self.rescale();
                     }
                 }
-                _ => self.moving = Some((monitor, Instant::now())),
+                _ => self.moving = Some((monitor, ticks::now())),
             },
             None => self.moving = None,
         }
-        if self.resized.is_some_and(|at| at.elapsed() >= RESIZED) {
+        if self.resized.is_some_and(|at| ticks::since(at) >= RESIZED) {
             self.rescale();
         }
         self.settle_displays();
@@ -539,7 +546,7 @@ impl App {
             let moving = self.porch.moving() || self.walkman_moving() || self.boom_moving();
             return self.stale || moving || turned;
         }
-        let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
+        let expired = |(_, until): &(String, Instant)| ticks::now() >= *until;
         self.stale
             || self.clock.turned()
             || self.doze.lids().is_some()
@@ -572,9 +579,20 @@ impl App {
 
     /// Draw a frame, moving you along by the time since the last one.
     pub fn draw(&mut self) -> Result<()> {
+        self.frame(true)
+    }
+
+    /// The same without the drawing, for when nobody looks.
+    pub fn skip(&mut self) -> Result<()> {
+        self.frame(false)
+    }
+
+    fn frame(&mut self, draws: bool) -> Result<()> {
         // After a rest the last frame is long gone, but you only just set off.
-        let dt = self.last_frame.elapsed().min(LONGEST_FRAME).as_secs_f32();
-        self.last_frame = Instant::now();
+        let dt = ticks::since(self.last_frame)
+            .min(LONGEST_FRAME)
+            .as_secs_f32();
+        self.last_frame = ticks::now();
         self.stale = false;
         self.clock.shown();
         self.watch_filling();
@@ -583,10 +601,9 @@ impl App {
         if self.plain {
             // Apps may come and go, but nothing else happens in there.
             self.picture_windows()?;
-            let contents = self.porch_contents();
-            let gl = self.renderer.with_context(Arc::clone)?;
-            let view = self.porch_view();
-            self.scene.draw(&gl, self.view, &view, &contents, None)?;
+            if draws {
+                self.paint()?;
+            }
             self.doze.drawn();
             // Only now, so that the first picture is plain dark.
             self.wait_outside(dt);
@@ -594,27 +611,52 @@ impl App {
         }
         self.advance(dt)?;
         self.picture_windows()?;
-
         let gl = self.renderer.with_context(Arc::clone)?;
         self.develop(&gl)?;
-        self.letter_tape();
-        let light = self.light();
-        self.scene.relight(&gl, &self.room, light);
+        if draws {
+            self.letter_tape();
+            self.paint()?;
+        }
+        Ok(())
+    }
+
+    /// Draw what there is to see.
+    fn paint(&mut self) -> Result<()> {
+        let gl = self.renderer.with_context(Arc::clone)?;
+        let (view, contents) = self.seen();
+        if contents.outside {
+            return self.scene.draw(&gl, self.view, &view, &contents, None);
+        }
+        self.scene.relight(&gl, &self.room, contents.light);
+        // Nothing is ever filmed but this.
+        let film = self.optics.reel();
+        self.scene.draw(&gl, self.view, &view, &contents, film)
+    }
+
+    /// All there is to see on the main display, and from where. The next picture is made
+    /// of this and nothing else, but for the room around it. And if it says that you are
+    /// outside, that is not in it either.
+    pub fn seen(&self) -> (Camera, Contents) {
+        if self.outside() {
+            return (self.porch_view(), self.porch_contents());
+        }
         let contents = if self.nothing_else() {
             self.screen_contents()
         } else {
             self.contents(false)
         };
-        // Nothing is ever filmed but this.
-        let film = self.optics.reel();
-        self.scene
-            .draw(&gl, self.view, &self.camera, &contents, film)
+        (self.camera, contents)
+    }
+
+    /// Whether threads of ours are still at work on something that the world waits for.
+    pub fn working(&self) -> bool {
+        self.trash.looking() || self.unfinished().is_some()
     }
 
     /// Move on by all the time that has passed since the last picture, without
     /// drawing. For steps that go by the clock, on a machine too busy to keep up.
     pub fn catch_up(&mut self) -> Result<()> {
-        while self.last_frame.elapsed() > LONGEST_FRAME {
+        while ticks::since(self.last_frame) > LONGEST_FRAME {
             self.last_frame += LONGEST_FRAME;
             let dt = LONGEST_FRAME.as_secs_f32();
             if self.outside() {
@@ -691,7 +733,7 @@ impl App {
 
     /// Move for `dt` seconds: along a glide or a trip, or by walking.
     fn move_along(&mut self, dt: f32) -> Result<()> {
-        let now = Instant::now();
+        let now = ticks::now();
         self.notice.take_if(|(_, until)| now >= *until);
 
         self.repeat_key();
@@ -1334,6 +1376,13 @@ impl App {
                 None => command.env_remove(name),
             };
         }
+        #[cfg(test)]
+        if let Some(understudy) = &self.understudy {
+            understudy.borrow_mut().push(command);
+            return Some(std::process::id());
+        }
+        // It will not wait for anybody who stops the clock.
+        ticks::resume(&self.events);
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id();

@@ -122,6 +122,7 @@ pub enum Mark {
 }
 
 /// An app window to draw.
+#[derive(Debug, PartialEq)]
 pub struct Pane {
     pub place: Place,
     /// Missing until the app has drawn something.
@@ -130,6 +131,7 @@ pub struct Pane {
 }
 
 /// The view of the lawn on a monitor.
+#[derive(Debug, PartialEq)]
 pub struct Lawn {
     pub display: DisplayId,
     /// That of the display, in pixels.
@@ -139,6 +141,7 @@ pub struct Lawn {
 }
 
 /// An app's picture that hangs on no wall, and may be partly see-through.
+#[derive(Debug, PartialEq)]
 pub struct Leaf {
     pub quad: Quad,
     pub texture: Option<glow::Texture>,
@@ -146,6 +149,7 @@ pub struct Leaf {
 }
 
 /// The picture on a photo.
+#[derive(Debug, PartialEq)]
 pub struct Print {
     pub quad: Quad,
     pub texture: glow::Texture,
@@ -174,6 +178,7 @@ impl Drop for Kept {
 }
 
 /// A label in the world, or on the screen.
+#[derive(Debug, PartialEq)]
 pub struct Sign {
     pub text: Text,
     pub centre: Vec3,
@@ -211,7 +216,7 @@ impl Sign {
 }
 
 /// Everything in a picture that is not the room itself.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 pub struct Contents {
     /// You are not in the room at all, so leave it out.
     pub outside: bool,
@@ -261,7 +266,7 @@ pub struct Contents {
 }
 
 /// What you still see when the lights are low.
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq)]
 pub struct Night {
     pub shade: Colour,
     pub props: Mesh,
@@ -1333,3 +1338,6 @@ fn crosshair(at: Vec2) -> Mesh {
     ring(4.5, 7.5, rgb(0xffffff));
     m
 }
+
+#[cfg(test)]
+mod tests;

@@ -18,6 +18,7 @@ use crate::{
         mesh::{Colour, Mesh},
     },
     sound::{Noise, passed},
+    ticks,
 };
 use anyhow::{Context as _, Result};
 use defenestrate_world::{
@@ -132,7 +133,7 @@ impl Doze {
             suspend_after,
             leaving: None,
             shaken: false,
-            rested: Instant::now(),
+            rested: ticks::now(),
             eyes: Eyes::Open,
             present: true,
             awake: Vec::new(),
@@ -164,16 +165,16 @@ impl Doze {
     /// Whether it cannot wait any longer.
     pub fn overdue(&self) -> bool {
         let leaving = self.leaving.as_ref();
-        leaving.is_some_and(|leaving| leaving.since.elapsed() >= BLIND)
+        leaving.is_some_and(|leaving| ticks::since(leaving.since) >= BLIND)
     }
 
     /// How open your eyes are, if not all the way.
     pub fn lids(&self) -> Option<f32> {
         match self.eyes {
             Eyes::Open => None,
-            Eyes::Nodding(since) => Some(nodding(since.elapsed().as_secs_f32())),
-            Eyes::Closing(since) => Some(closing(since.elapsed().as_secs_f32())),
-            Eyes::Opening(from, since) => Some(jarred(from, since.elapsed().as_secs_f32())),
+            Eyes::Nodding(since) => Some(nodding(ticks::since(since).as_secs_f32())),
+            Eyes::Closing(since) => Some(closing(ticks::since(since).as_secs_f32())),
+            Eyes::Opening(from, since) => Some(jarred(from, ticks::since(since).as_secs_f32())),
         }
     }
 
@@ -185,7 +186,7 @@ impl Doze {
     /// For how many seconds you have nodded off.
     pub fn nodding_for(&self) -> Option<f32> {
         match self.eyes {
-            Eyes::Nodding(since) => Some(since.elapsed().as_secs_f32()),
+            Eyes::Nodding(since) => Some(ticks::since(since).as_secs_f32()),
             _ => None,
         }
     }
@@ -194,7 +195,7 @@ impl Doze {
     pub fn warning(&self) -> Option<Option<&'static str>> {
         match self.eyes {
             Eyes::Nodding(since) => {
-                let late = since.elapsed().as_secs_f32() >= WARNED;
+                let late = ticks::since(since).as_secs_f32() >= WARNED;
                 Some(late.then_some("Nodding off. Move to stay awake"))
             }
             Eyes::Closing(_) => Some(None),
@@ -203,8 +204,8 @@ impl Doze {
     }
 
     pub fn open(&mut self, from: f32) {
-        self.eyes = Eyes::Opening(from, Instant::now());
-        self.rested = Instant::now();
+        self.eyes = Eyes::Opening(from, ticks::now());
+        self.rested = ticks::now();
     }
 
     /// An app wants the screen to stay on for this surface, or no longer.
@@ -260,7 +261,7 @@ impl Slumber {
     fn new(in_bed: bool) -> Slumber {
         Slumber {
             tired: false,
-            left_alone: Instant::now(),
+            left_alone: ticks::now(),
             asked: Asked::Not(None),
             excuse: None,
             in_bed,
@@ -286,8 +287,8 @@ impl Slumber {
     /// Bring the clock out of the dark, or keep it there.
     fn touch(&mut self) {
         let time = self.clock.map_or(0.0, |(time, _)| time);
-        self.clock = Some((time, Instant::now()));
-        self.left_alone = Instant::now();
+        self.clock = Some((time, ticks::now()));
+        self.left_alone = ticks::now();
     }
 
     /// Into the dark again. What was typed has to go too.
@@ -309,7 +310,7 @@ impl Slumber {
         self.excuse = Some(why);
         self.tired = false;
         self.asked = Asked::Not(None);
-        self.left_alone = Instant::now();
+        self.left_alone = ticks::now();
     }
 
     /// Whether the clock has yet to find out if that is the password.
@@ -525,7 +526,7 @@ impl App {
     }
 
     fn watch_eyes(&mut self) {
-        let now = Instant::now();
+        let now = ticks::now();
         self.doze.awake.retain(Resource::is_alive);
         if self.coffee.wears_off() {
             self.doze.rested = now;
@@ -538,7 +539,7 @@ impl App {
             self.doze.rested = now;
             if let Some(Stage::Asleep(slumber)) = &mut self.porch.stage
                 && matches!(slumber.part, Part::Asleep(_))
-                && (slumber.clock).is_some_and(|(_, touched)| touched.elapsed() >= SHOWN)
+                && (slumber.clock).is_some_and(|(_, touched)| ticks::since(touched) >= SHOWN)
             {
                 slumber.hide();
                 self.forget_typed();
@@ -559,12 +560,12 @@ impl App {
         match self.doze.eyes {
             Eyes::Open => {
                 let after = self.doze.after;
-                if after.is_some_and(|after| self.doze.rested.elapsed() >= after) {
+                if after.is_some_and(|after| ticks::since(self.doze.rested) >= after) {
                     self.nod(Duration::ZERO);
                 }
             }
             Eyes::Nodding(_) if self.busy() => self.jar(),
-            Eyes::Nodding(since) if since.elapsed().as_secs_f32() >= NODDING => {
+            Eyes::Nodding(since) if ticks::since(since).as_secs_f32() >= NODDING => {
                 let in_bed = self.focus.on() == Some(&Subject::Bed);
                 let fell = self.fall_off_ladder();
                 self.fall_asleep(in_bed);
@@ -573,13 +574,13 @@ impl App {
                     self.sounds.play(Noise::Clatter);
                 }
             }
-            Eyes::Closing(since) if since.elapsed().as_secs_f32() >= CLOSING => {
+            Eyes::Closing(since) if ticks::since(since).as_secs_f32() >= CLOSING => {
                 self.fall_asleep(true);
                 if let Some(slumber) = self.slumber() {
                     slumber.tired = true;
                 }
             }
-            Eyes::Opening(_, since) if since.elapsed().as_secs_f32() >= JARRED => {
+            Eyes::Opening(_, since) if ticks::since(since).as_secs_f32() >= JARRED => {
                 self.doze.eyes = Eyes::Open;
                 self.stale = true;
             }
@@ -592,14 +593,14 @@ impl App {
         if self.outside() || self.asleep() || self.ending() {
             return;
         }
-        let now = Instant::now();
+        let now = ticks::now();
         self.doze.eyes = Eyes::Nodding(now.checked_sub(ago).unwrap_or(now));
         self.stale = true;
     }
 
     /// Something was touched. True if that did no more than wake you.
     pub fn stirred(&mut self) -> bool {
-        self.doze.rested = Instant::now();
+        self.doze.rested = ticks::now();
         let nodding = matches!(self.doze.eyes, Eyes::Nodding(_));
         if nodding {
             self.jar();
@@ -625,7 +626,7 @@ impl App {
 
     /// You have chosen to sleep. Until your eyes are shut you can still get up.
     pub fn close_eyes(&mut self) {
-        self.doze.eyes = Eyes::Closing(Instant::now());
+        self.doze.eyes = Eyes::Closing(ticks::now());
         self.stale = true;
     }
 
@@ -666,27 +667,27 @@ impl App {
             return;
         };
         match slumber.asked {
-            Asked::Whether(since) if since.elapsed() > power::PATIENCE => {
+            Asked::Whether(since) if ticks::since(since) > power::PATIENCE => {
                 slumber.wide_awake(power::nothing(Deed::Sleep).into());
             }
-            Asked::To(since) if since.elapsed() > SLOW => {
+            Asked::To(since) if ticks::since(since) > SLOW => {
                 slumber.wide_awake("The computer would not go to sleep".into());
             }
             Asked::Whether(_) | Asked::To(_) => {}
             Asked::Not(_) if wait => {
                 if !slumber.tired {
-                    slumber.left_alone = Instant::now();
+                    slumber.left_alone = ticks::now();
                 }
             }
             Asked::Not(from) => {
-                let alone = slumber.left_alone.elapsed();
+                let alone = ticks::since(slumber.left_alone);
                 let due = if slumber.tired {
                     alone >= SNORED
                 } else {
                     after.is_some_and(|after| alone >= after)
                 };
-                if due && slumber.sound() && from.is_none_or(|from| Instant::now() >= from) {
-                    slumber.asked = Asked::Whether(Instant::now());
+                if due && slumber.sound() && from.is_none_or(|from| ticks::now() >= from) {
+                    slumber.asked = Asked::Whether(ticks::now());
                     self.power.ask(Deed::Sleep);
                 }
             }
@@ -708,10 +709,10 @@ impl App {
         match leave {
             Leave::No(why) => slumber.wide_awake(why),
             Leave::Yes { unasked, .. } if slumber.tired || unasked => {
-                slumber.asked = Asked::To(Instant::now());
+                slumber.asked = Asked::To(ticks::now());
                 self.power.tell(Deed::Sleep);
             }
-            Leave::Yes { .. } => slumber.asked = Asked::Not(Some(Instant::now() + AGAIN)),
+            Leave::Yes { .. } => slumber.asked = Asked::Not(Some(ticks::now() + AGAIN)),
         }
     }
 
@@ -729,7 +730,7 @@ impl App {
     /// Everything that has to happen before it sleeps goes here.
     pub fn before_sleep(&mut self) {
         self.doze.leaving = Some(Leaving {
-            since: Instant::now(),
+            since: ticks::now(),
             drawn: false,
         });
         self.lock_up();
@@ -768,7 +769,7 @@ impl App {
 
     /// From here on only a password gets you in, whatever you were doing.
     fn lock_up(&mut self) {
-        let now = Instant::now();
+        let now = ticks::now();
         // Or it would go on when the lid is opened.
         self.think_again();
         self.porch.lock.shut();
@@ -817,13 +818,13 @@ impl App {
         if matches!(slumber.part, Part::Asleep(_)) {
             // You have snored enough.
             slumber.part = Part::Asleep(SNORES[1] + 1.0);
-            slumber.clock = Some((0.0, Instant::now()));
+            slumber.clock = Some((0.0, ticks::now()));
         }
         if slept {
             slumber.excuse = None;
             slumber.tired = false;
             slumber.asked = Asked::Not(None);
-            slumber.left_alone = Instant::now();
+            slumber.left_alone = ticks::now();
         } else {
             slumber.wide_awake("The computer would not go to sleep".into());
         }

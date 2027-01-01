@@ -6,6 +6,7 @@ use crate::{
     app::{App, Subject},
     render::{Contents, rolodex::Face, walkman as draw},
     sound::Noise,
+    ticks,
     volume::{News, Order, Output, Volume},
 };
 use anyhow::{Result, anyhow};
@@ -17,9 +18,8 @@ use defenestrate_world::{
 };
 use glam::{Vec2, vec2};
 use smithay::reexports::calloop::{
-    LoopHandle, RegistrationToken,
+    LoopHandle,
     channel::{self, Event},
-    timer::{TimeoutAction, Timer},
 };
 use std::time::Duration;
 
@@ -57,7 +57,7 @@ pub struct Walkman {
     output: Option<Output>,
     timers: LoopHandle<'static, App>,
     /// The key that is held, and what will repeat it.
-    turning: Option<(u32, RegistrationToken)>,
+    turning: Option<(u32, ticks::Alarm)>,
     /// It is looking for a sound server while you hold it up.
     seeking: bool,
     peek: Peek,
@@ -142,14 +142,13 @@ impl App {
         if self.walkman.seeking || !wanted(self) {
             return;
         }
-        let timer = Timer::from_duration(SEEK);
-        let set = self.walkman.timers.insert_source(timer, move |_, _, app| {
+        let set = ticks::after(&self.walkman.timers, SEEK, move |app| {
             app.walkman.seeking = wanted(app);
             if !app.walkman.seeking {
-                return TimeoutAction::Drop;
+                return None;
             }
             app.ask_volume(Order::LookAgain);
-            TimeoutAction::ToDuration(SEEK)
+            Some(SEEK)
         });
         self.walkman.seeking = set.is_ok();
     }
@@ -189,26 +188,25 @@ impl App {
         if press == Press::Mute {
             return;
         }
-        let timer = Timer::from_duration(DELAY);
-        let set = self.walkman.timers.insert_source(timer, move |_, _, app| {
+        let set = ticks::after(&self.walkman.timers, DELAY, move |app| {
             // The arrows are only for this while you hold it up.
             if volume_key(code).is_none() && !app.holds_walkman() {
                 app.walkman.turning = None;
-                return TimeoutAction::Drop;
+                return None;
             }
             app.turn(press);
-            TimeoutAction::ToDuration(REPEAT)
+            Some(REPEAT)
         });
         match set {
-            Ok(token) => self.walkman.turning = Some((code, token)),
+            Ok(alarm) => self.walkman.turning = Some((code, alarm)),
             Err(error) => tracing::warn!("the volume keys do not repeat: {error}"),
         }
     }
 
     /// The key is up, or nobody will tell when it is.
     pub fn stop_turning(&mut self) {
-        if let Some((_, token)) = self.walkman.turning.take() {
-            self.walkman.timers.remove(token);
+        if let Some((_, alarm)) = self.walkman.turning.take() {
+            ticks::cancel(&self.walkman.timers, alarm);
         }
     }
 

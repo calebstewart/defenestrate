@@ -19,6 +19,22 @@ Inside `nix develop` (or direnv):
 - `nix build .#login-test`: the same from a login screen. Run it after touching
   `nix/module.nix`, or how a session starts and ends
 
+## Which kind of test
+
+- Something you do and what comes of it: a world in the same process, in
+  `crates/defenestrate/src/stage/`. Start there, and read `a_hung_app_is_left_behind_the_second_time`.
+  It takes a tenth of a second, and a busy computer changes nothing. Aim by name
+  (`world.click_on(Target::Bed)`), let time pass with `world.pass(..)` or `world.until(..)`, and
+  look at the world itself (`world.stage.app`) or at what it has drawn (`world.seen()`). There are
+  no screenshots. Add a `Target` if yours is missing. Everything goes inside `alone(|| ..)`, which
+  gives the test a process and a home of its own.
+- Whether something that is in `Contents` is drawn: `src/render/tests.rs`
+- What needs a real program, such as foot, a real bus or X11, or the options of a run:
+  `tests/headless.rs`, with the steps of `--do`
+
+Whatever asks how long ago something was does so with `ticks::now` and `ticks::since`, and sets a
+timer with `ticks::after`. Clippy refuses the others, unless the module keeps to real time and says why.
+
 ## Seeing a change
 
 Look at a picture rather than guessing:
@@ -40,6 +56,10 @@ A second `--display WxH[@SCALE]` puts a monitor on the desk at home, and
 `screenshot 2 FILE` shows that display. `plug WxH[@SCALE]`, `unplug 2` and
 `display 2 WxH[@SCALE]` change them on the way. `display 1 WxH[@SCALE]` changes the main one,
 and `size WxH` the picture.
+
+`--clock steps` has only the steps move the clock: `wait 60000` takes no time, and nothing is
+drawn but screenshots. The clock goes by itself again once the run starts a program, and always does
+with a bus or X11. The tests in `tests/headless.rs` all use it.
 
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.

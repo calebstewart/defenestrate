@@ -19,6 +19,7 @@ use crate::{
         porch::{self as draw, Porch as View},
     },
     sound::{Noise, passed},
+    ticks,
     windows::Spot,
 };
 use defenestrate_world::{
@@ -357,7 +358,7 @@ impl App {
             // Dialogs go with their windows.
             if !matches!(window.spot, Spot::Over(_)) {
                 window.toplevel().send_close();
-                window.thrown = Some(Instant::now());
+                window.thrown = Some(ticks::now());
             }
             window.silent = true;
         }
@@ -498,13 +499,13 @@ impl App {
             Some(Stage::Leaving { time }) => {
                 *time += dt;
                 if *time >= LOCKING {
-                    let asked = Instant::now();
+                    let asked = ticks::now();
                     porch.stage = Some(Stage::Packing { asked });
                     self.ask_to_close();
                 }
             }
             Some(Stage::Packing { asked }) => {
-                let late = asked.elapsed() > PATIENCE;
+                let late = ticks::since(*asked) > PATIENCE;
                 match self.windows.first().map(|w| w.id) {
                     None if let Some(saying) = &unfinished => {
                         // A file is no different from unsaved work.

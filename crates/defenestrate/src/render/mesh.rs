@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 
 /// Position, normal, colour: ten floats.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub at: Vec3,
     pub normal: Vec3,
@@ -51,13 +51,13 @@ impl Colour {
         Colour(channel(16) | channel(8) | channel(0), self.1)
     }
 
-    fn array(self) -> [f32; 4] {
+    pub fn array(self) -> [f32; 4] {
         let channel = |shift: u32| (self.0 >> shift & 0xff) as f32 / 255.0;
         [channel(16), channel(8), channel(0), self.1]
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
 }

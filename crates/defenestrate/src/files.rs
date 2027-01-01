@@ -4,6 +4,7 @@ use crate::{
     app::{Aimed, App, Subject},
     lift::look_in,
     sound::Noise,
+    ticks,
     windows::Spot,
 };
 use defenestrate_world::{
@@ -15,17 +16,13 @@ use defenestrate_world::{
 };
 use glam::Vec3;
 use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
-use smithay::reexports::calloop::{
-    Interest, LoopHandle, Mode, PostAction,
-    generic::Generic,
-    timer::{TimeoutAction, Timer},
-};
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
 use std::{
     env, io,
     os::fd::{AsFd, OwnedFd},
     path::Path,
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Changes come in bursts; wait for the end of one before looking.
@@ -96,11 +93,10 @@ impl Watch {
         if self.pending {
             return;
         }
-        let timer = Timer::from_duration(SETTLE);
-        let set = self.timer.insert_source(timer, |_, _, app| {
+        let set = ticks::after(&self.timer, SETTLE, |app| {
             app.watch.pending = false;
             app.refresh();
-            TimeoutAction::Drop
+            None
         });
         self.pending = set.is_ok();
     }
@@ -138,7 +134,7 @@ impl App {
     }
 
     pub fn notice_for(&mut self, text: impl Into<String>, time: Duration) {
-        self.notice = Some((text.into(), Instant::now() + time));
+        self.notice = Some((text.into(), ticks::now() + time));
         self.stale = true;
     }
 

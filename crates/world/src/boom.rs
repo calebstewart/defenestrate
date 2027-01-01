@@ -359,7 +359,7 @@ const AWAY: f32 = 0.6;
 
 /// The boom mic as you see it. Its own lengths are pixels of a picture 1600 wide, from the
 /// middle of its windscreen: to the right, up, and towards you.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sight {
     camera: Camera,
     view: Vec2,

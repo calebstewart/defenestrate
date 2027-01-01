@@ -14,6 +14,7 @@ use crate::{
     power::{self, Deed, Leave},
     render::{Contents, Night, home as draw, mesh::Colour},
     sound::{Noise, passed},
+    ticks,
     windows::Spot,
 };
 use defenestrate_world::{
@@ -156,7 +157,7 @@ impl App {
         self.power.ask(Deed::Off);
         self.shutdown.trying = Some(Trying {
             way,
-            since: Instant::now(),
+            since: ticks::now(),
             closing: false,
         });
     }
@@ -166,7 +167,7 @@ impl App {
             match &leave {
                 Leave::Yes { .. } => {
                     trying.closing = true;
-                    trying.since = Instant::now();
+                    trying.since = ticks::now();
                     self.ask_to_close();
                 }
                 Leave::No(why) => {
@@ -232,7 +233,7 @@ impl App {
             self.shutdown = Shutdown::default();
             self.wake_up(why);
         } else if let Some(ending) = &mut self.shutdown.ending {
-            ending.told = Some(Instant::now());
+            ending.told = Some(ticks::now());
             self.power.tell(Deed::Off);
         }
     }
@@ -264,9 +265,9 @@ impl App {
         let Some(trying) = &self.shutdown.trying else {
             return;
         };
-        let (way, late) = (trying.way, trying.since.elapsed() > PATIENCE);
+        let (way, late) = (trying.way, ticks::since(trying.since) > PATIENCE);
         if !trying.closing {
-            if trying.since.elapsed() > power::PATIENCE {
+            if ticks::since(trying.since) > power::PATIENCE {
                 self.stay_on(power::nothing(Deed::Off).into(), None);
             }
             return;
@@ -315,14 +316,14 @@ impl App {
     pub fn climb_out(&mut self) {
         let view = on_sill(&self.room.outside);
         self.focus.snap(Subject::Sill, &self.camera, view);
-        self.shutdown.climbed = Some(Instant::now());
+        self.shutdown.climbed = Some(ticks::now());
         self.consider();
     }
 
     /// Clicked again, up at the window.
     pub fn jump(&mut self) {
         let climbed = self.shutdown.climbed;
-        let sure = climbed.is_some_and(|at| at.elapsed() >= DOUBLE_CLICK);
+        let sure = climbed.is_some_and(|at| ticks::since(at) >= DOUBLE_CLICK);
         if sure && !self.focus.gliding() && !self.ending() {
             self.set_off(Way::Window(self.room.outside));
         }
@@ -337,13 +338,13 @@ impl App {
             None => {
                 self.sounds.play(Noise::RedCover);
                 self.shutdown.lifted = Some(Lifted {
-                    since: Instant::now(),
+                    since: ticks::now(),
                     from: self.camera.at.distance(home.button.centre),
                     astray: 0.0,
                 });
                 self.consider();
             }
-            Some(lifted) if lifted.since.elapsed() >= DOUBLE_CLICK => {
+            Some(lifted) if ticks::since(lifted.since) >= DOUBLE_CLICK => {
                 self.set_off(Way::Button);
             }
             Some(_) => {}
@@ -367,7 +368,7 @@ impl App {
                 let told = ending.told;
                 match told {
                     None => self.turn_off(),
-                    Some(told) if told.elapsed() > STILL_ON => {
+                    Some(told) if ticks::since(told) > STILL_ON => {
                         self.still_on("The computer is still on");
                     }
                     Some(_) => {}

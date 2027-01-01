@@ -11,6 +11,7 @@ use crate::{
     launcher::descends,
     render::{Contents, Leaf, backing, hands as draw, leaf_edge, surface::Flat},
     sound::{Noise, passed},
+    ticks,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
@@ -93,7 +94,7 @@ impl Program {
     pub fn new(pid: u32) -> Program {
         Program {
             pid,
-            since: Instant::now(),
+            since: ticks::now(),
             started: start_of(pid),
         }
     }
@@ -113,7 +114,7 @@ impl Program {
         let older = start_of(pid).zip(self.started);
         let asked =
             older.is_none_or(|(theirs, ours)| theirs < ours) || !descends(pid, std::process::id());
-        asked && self.since.elapsed() < SHARED
+        asked && ticks::since(self.since) < SHARED
     }
 }
 
@@ -409,7 +410,7 @@ impl App {
     }
 
     fn forget_late(&mut self) {
-        let late = |asked: &mut Asked| asked.program.since.elapsed() > PROMPT;
+        let late = |asked: &mut Asked| ticks::since(asked.program.since) > PROMPT;
         for asked in self.luggage.asked.extract_if(.., late) {
             self.protocols.forget(&asked.token);
         }
@@ -468,7 +469,7 @@ impl App {
     /// Whether you wait for this window with your hands free.
     fn can_hand_over(&self, id: Id) -> bool {
         let asked = self.window(id).and_then(|w| w.asked);
-        asked.is_some_and(|since| since.elapsed() < PROMPT)
+        asked.is_some_and(|since| ticks::since(since) < PROMPT)
             && !self.hands_full()
             && self.focus.on().is_none()
             && self.trip.is_none()
@@ -509,7 +510,7 @@ impl App {
         }
         self.fall_in(Item::Window(id));
 
-        let now = Instant::now();
+        let now = ticks::now();
         let before = self.luggage.news.take_if(|news| news.until > now);
         let mut about = before.map_or(Vec::new(), |news| news.about);
         // A prompt is not in there.
@@ -525,7 +526,7 @@ impl App {
         self.luggage.news = Some(News {
             about,
             text,
-            until: Instant::now() + NEWS,
+            until: ticks::now() + NEWS,
         });
     }
 

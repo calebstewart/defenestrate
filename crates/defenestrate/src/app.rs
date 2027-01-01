@@ -24,6 +24,7 @@ use crate::{
     lift::Holding,
     lock::Porch,
     luggage::Luggage,
+    matches::Matches,
     parcels::Parcels,
     power::Power,
     render::{
@@ -119,6 +120,9 @@ pub enum Aimed {
     Rack(Workspace),
     /// The camera's or the camcorder's place on the dresser.
     Lens(Lens),
+    /// The matchbox's place on the nightstand.
+    Matches,
+    Candle,
     Cabinet,
     /// The real window: with something in your hands to throw out of it, or at
     /// home to climb out of.
@@ -220,6 +224,7 @@ pub struct App {
     pub optics: Optics,
     pub buds: Buds,
     pub coffee: Coffee,
+    pub matches: Matches,
     pub lamps: Lamps,
     pub ladder: Ladder,
     pub trash: Trash,
@@ -446,15 +451,23 @@ impl App {
                     let hit = home.stand(lens).hit(at, way);
                     found.extend(hit.map(|distance| (distance, Aimed::Lens(lens))));
                 }
+                let hit = home.candle().hit(at, way);
+                found.extend(hit.map(|distance| (distance, Aimed::Candle)));
             }
             let hit = self.room.cord().hit(at, way);
             found.extend(hit.map(|distance| (distance, Aimed::Cord)));
             let clock = self.clock_in_reach().then(|| self.room.clock());
             let hit = aim(&self.camera, clock);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Clock)));
-            let bed = self.room.home.as_ref().map(|home| home.bed());
-            let hit = bed.and_then(|bed| bed.hit(at, way));
-            found.extend(hit.map(|distance| (distance, Aimed::Bed)));
+            if let Some(home) = &self.room.home {
+                if let Some(distance) = home.sees_matchbox(at, way) {
+                    // Also over the bed.
+                    found.push((distance, Aimed::Matches));
+                } else {
+                    let hit = home.bed().hit(at, way);
+                    found.extend(hit.map(|distance| (distance, Aimed::Bed)));
+                }
+            }
         }
         let nearest = found.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
         // A wall that hides the nearest hides everything beyond it too.
@@ -550,6 +563,7 @@ impl App {
             || self.walkman_moving()
             || self.boom_moving()
             || self.coffee_moving()
+            || self.matches_moving()
             || self.ladder_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
@@ -666,6 +680,7 @@ impl App {
         self.work_trash(dt);
         self.work_beeper(dt);
         self.work_coffee(dt);
+        self.work_matches(dt);
         self.work_ladder(dt);
 
         self.fly(dt);
@@ -810,10 +825,12 @@ impl App {
             self.luggage_contents(&mut contents);
         }
         self.lens_contents(&mut contents, &aimed);
+        self.matches_contents(&mut contents, &aimed, photo);
         self.buds_contents(&mut contents);
         self.keepsake_contents(&mut contents);
         self.parcel_contents(&mut contents);
         self.trash_contents(&mut contents);
+        self.smoke_contents(&mut contents, photo);
         self.bag_contents(&mut contents);
         if looking.is_none() {
             self.beeper_contents(&mut contents);
@@ -941,10 +958,14 @@ impl App {
             caption = caption.or(hint.map(str::to_owned));
         } else if let Some(hint) = self.keepsake_hint(&aimed) {
             caption = caption.or(Some(hint));
+        } else if self.matches.burns() && matches!(aimed, Some(Aimed::Trash)) {
+            // Whatever there is to say, you have to know this first.
+            caption = self.matches_hint(&aimed);
         } else {
             caption = self.shutdown_hint(&aimed, caption);
             caption = caption.or_else(|| self.rack_hint(&aimed));
             caption = caption.or_else(|| self.dresser_hint(&aimed));
+            caption = caption.or_else(|| self.matches_hint(&aimed));
             caption = caption.or_else(|| self.file_hint(&aimed));
         }
         caption = caption.or_else(|| self.desk_hint(&aimed));

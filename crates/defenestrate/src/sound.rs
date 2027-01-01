@@ -5,6 +5,7 @@
 
 use crate::pulse::cookie;
 use anyhow::{Context as _, Result};
+use defenestrate_world::matches;
 use lewton::inside_ogg::OggStreamReader;
 use pulseaudio::{AsPlaybackSource, Client, PlaybackStream, protocol};
 use std::{
@@ -32,6 +33,10 @@ const BEEP: u32 = 80;
 const APART: u32 = 160;
 /// Quiet enough to miss if you like.
 const LOUD: f32 = 0.06;
+
+/// The smoke alarm chirps higher than that, and is as quiet. Nobody has to sit up: you
+/// did it yourself.
+const SHRILL: u32 = 3100;
 
 /// How many of a hundred things that fly out of a window hit somebody, and how long
 /// everybody keeps clear after that, unless you choose how many.
@@ -100,8 +105,10 @@ macro_rules! noises {
 }
 
 noises! {
-    // This one is made below.
+    // These are made below.
     Beep "beep" [],
+    SmokeAlarm "smoke-alarm" [],
+    Chirp "chirp" [],
     Step "step" ["step-1", "step-2", "step-3", "step-4", "step-5"],
     Hop "hop" ["hop-1", "hop-2", "hop-3"],
     Land "land" ["land"],
@@ -156,6 +163,11 @@ noises! {
     Shutter "shutter" ["shutter"],
     TapeStart "tape-start" ["tape-start"],
     TapeStop "tape-stop" ["tape-stop"],
+    Matchbox "matchbox" ["matchbox"],
+    Strike "strike" ["strike"],
+    Puff "puff" ["puff"],
+    Sizzle "sizzle" ["sizzle"],
+    Burn "burn" ["burn"],
     Ladder "ladder" ["ladder"],
     Plug "plug" ["plug"],
     Tick "tick" ["tick"],
@@ -521,16 +533,28 @@ impl Sounds {
 
 /// One moment of the beeps.
 fn beep(at: u32) -> f32 {
+    tone(at, PITCH, BEEPS, APART, BEEP)
+}
+
+/// One moment of so many chirps of the smoke alarm, as far apart as its light blinks.
+fn chirp(at: u32, count: usize) -> f32 {
+    let ms = |seconds: f32| (seconds * 1000.0) as u32;
+    let (apart, long) = (ms(matches::APART), ms(matches::CHIRP));
+    tone(at, SHRILL, count as u32, apart, long)
+}
+
+/// One moment of so many tones, this far apart and this long in milliseconds.
+fn tone(at: u32, pitch: u32, count: u32, apart: u32, long: u32) -> f32 {
     let ms = at * 1000 / RATE;
-    if ms >= BEEPS * APART || ms % APART >= BEEP {
+    if ms >= count * apart || ms % apart >= long {
         return 0.0;
     }
     // Two overtones give it its edge. A plain square would hiss.
-    let turn = std::f32::consts::TAU * (at * PITCH % RATE) as f32 / RATE as f32;
+    let turn = std::f32::consts::TAU * (at * pitch % RATE) as f32 / RATE as f32;
     let wave = turn.sin() + (turn * 3.0).sin() / 3.0;
     // A short slope at both ends, or it clicks.
-    let into = at % (APART * RATE / 1000);
-    let left = BEEP * RATE / 1000 - into;
+    let into = at % (apart * RATE / 1000);
+    let left = long * RATE / 1000 - into;
     let slope = (into.min(left) as f32 / (RATE as f32 * 0.002)).min(1.0);
     wave * slope * LOUD
 }
@@ -568,6 +592,10 @@ fn library() -> Library {
         all.push(decoded.collect());
     }
     all[Noise::Beep as usize] = vec![(0..BEEPS * APART * RATE / 1000).map(beep).collect()];
+    for (noise, count) in [(Noise::SmokeAlarm, matches::CHIRPS), (Noise::Chirp, 1)] {
+        let long = count as f32 * matches::APART * RATE as f32;
+        all[noise as usize] = vec![(0..long as u32).map(|at| chirp(at, count)).collect()];
+    }
     all
 }
 
@@ -1142,17 +1170,38 @@ mod tests {
         assert_eq!((all[0], all[all.len() - 1]), (0.0, 0.0));
     }
 
+    /// As loud as the beeper, and off when its light is.
+    #[test]
+    fn the_smoke_alarm_chirps_as_it_blinks() {
+        let library = library();
+        for (noise, count) in [(Noise::SmokeAlarm, 3), (Noise::Chirp, 1)] {
+            let all = &library[noise as usize][0];
+            let loud: Vec<bool> = all
+                .chunks(RATE as usize / 100)
+                .map(|part| part.iter().any(|s| s.abs() > 0.015))
+                .collect();
+            let starts = loud.windows(2).filter(|w| !w[0] && w[1]).count();
+            assert_eq!(starts + usize::from(loud[0]), count);
+            let peak = |all: &[f32]| all.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
+            assert!(peak(all) <= peak(&library[Noise::Beep as usize][0]) + 0.001);
+            assert_eq!((all[0], all[all.len() - 1]), (0.0, 0.0));
+        }
+    }
+
     #[test]
     fn every_recording_plays_and_is_accounted_for() {
         let sources = include_str!("../assets/sounds/SOURCES.md");
         for (noise, files) in Noise::ALL.iter().zip(RECORDINGS) {
-            assert_eq!(files.is_empty(), *noise == Noise::Beep);
+            let made = [Noise::Beep, Noise::SmokeAlarm, Noise::Chirp].contains(noise);
+            assert_eq!(files.is_empty(), made);
             for (name, ogg) in *files {
                 let all = decode(ogg).unwrap_or_else(|e| panic!("{name}: {e:#}"));
                 let secs = all.len() as f32 / RATE as f32;
                 // Each yell is over by the time that the next may come.
                 let most = match noise {
                     Noise::Hit => YELLING.as_secs_f32(),
+                    // As long as the flames.
+                    Noise::Burn => 6.5,
                     _ => 4.0,
                 };
                 assert!((0.05..most).contains(&secs), "{name} takes {secs} s");

@@ -46,7 +46,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
-their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
+their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
@@ -67,7 +67,8 @@ that changes files.
 - `prompts.rs`: the names of apps that show nothing but prompts
 - `parcels.rs`: the files you have with you, the open folder, dropping one in the
   trash can, and the copier
-- `trash.rs`: the can in your arms or on the floor, and the papers from it
+- `trash.rs`: the can in your arms, on the floor or on fire, and the papers from it
+- `matches.rs`: the matchbox, the match in your hand, and the candle
 - `lens.rs`: the camera and the camcorder, what you see through them, and starting
   and stopping a tape
 - `film.rs`: the thread that fills a tape, and `ffmpeg` at the end of it
@@ -795,6 +796,8 @@ like, and anyone may write to a disk that you plug in, so it trusts no name:
   and then its contents, by open directory, never through a symlink nor into
   another mount. If something is mounted in it, it stays whole. What a crash left
   in `expunged/` goes the next time you delete something.
+- **Shaking and burning** are two ways to ask for the same: both give what the can holds to
+  `App::erase_all`. The flames are only a show. They neither wait for the worker nor end it.
 - **Restoring** is a rename that refuses a taken name. A file may go to another
   disk, by the same careful copy as above. A directory may not.
 - **`directorysizes`** is replaced as a whole once something was deleted.
@@ -869,7 +872,8 @@ Whether it is time to nod off or to sleep goes by the clock, in the event loop
 `App::stirred` first, which says whether it only woke you. Apps ask to keep the
 screen on with `zwp_idle_inhibit_manager_v1`. `App::busy` is what keeps you awake: those, and
 a cup of coffee (`coffee.rs`), which `App::watch_eyes` takes away once it is an hour old. Its
-steam never asks for a new picture (`App::coffee_moving`). A headless run nods off only if
+steam never asks for a new picture (`App::coffee_moving`). The candle's flame does, but only
+while you can see it (`App::matches_moving`), and neither keeps you awake. A headless run nods off only if
 `--sleep-after` or the step `nod` says so.
 
 Logging out sends every window a normal close request and quits once none are

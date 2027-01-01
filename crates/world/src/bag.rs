@@ -9,6 +9,7 @@ use crate::{
     gun::Gun,
     hands::{Item, basis},
     lens::{Lens, Pose},
+    matches::BOX,
     room::Quad,
 };
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
@@ -110,6 +111,7 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
             let shape = Pose::shape(lens);
             (shape * wide / shape.x, Some(height))
         }
+        Item::Matches => (vec2(BOX.x, BOX.z) * 1.1, Some(0.11)),
     }
 }
 
@@ -446,7 +448,7 @@ mod tests {
             _ => Vec2::ONE,
         };
         let windows: Vec<_> = ids.iter().map(|id| Item::Window(*id)).collect();
-        let items = items(&[], &[], &windows)
+        let items = items(&[], &[], false, &windows)
             .into_iter()
             .map(|item| (item, shape(item)));
         Bag::open(

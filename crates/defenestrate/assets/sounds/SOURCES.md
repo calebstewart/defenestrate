@@ -50,6 +50,12 @@ Editorial Collection", and each one used here states CC0 1.0.
 | R30-38 | R30-38-Small Bird Calling.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
 | R30-40 | R30-40-Western Meadow Lark Calls.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
 | R04-34 | R04-34-Bird Songs.wav | [Red_Library_Animals_Birds](https://archive.org/details/Red_Library_Animals_Birds) |
+| R15-80 | R15-80-Wooden Sticks.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| R16-13 | R16-13-Match Being Struck and Lit.wav | [Red_Library_Foley_Props_1](https://archive.org/details/Red_Library_Foley_Props_1) |
+| R15-52 | R15-52-Man Breathing In and Out.wav | [Red_Library_Voices_Men_1](https://archive.org/details/Red_Library_Voices_Men_1) |
+| FIRESizz | FIRESizz_Fire bomb; lights and hisses; fuse_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
+| FIREWhsh | FIREWhsh_Flare whoosh_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
+| FIREBurn | FIREBurn_Heavy fire crackle_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
 
 From Wikimedia Commons, as stated on its pages on 2026-12-31:
 
@@ -164,6 +170,11 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `shutter.ogg` | shutter.wav at 1.19 s for 0.2 s; R19-49 at 20 s for 1.1 s, sped up by 1.3, after 0.22 s |
 | `tape-start.ogg` | R19-49 at 14.98 s for 0.5 s; made for this: a beep, after 0.47 s |
 | `tape-stop.ogg` | R19-49 at 74.6 s for 0.3 s; made for this: two beeps, after 0.3 s and 0.48 s |
+| `matchbox.ogg` | R15-80 at 0.05 s for 0.92 s, sped up by 1.6 |
+| `strike.ogg` | R16-13 at 3.9 s for 0.85 s |
+| `puff.ogg` | R15-52 at 9.64 s for 0.46 s |
+| `sizzle.ogg` | FIRESizz at 0.2 s for 0.7 s |
+| `burn.ogg` | FIREWhsh at 0.16 s for 0.94 s; FIREBurn at 0.5 s for 5.75 s, after 0.25 s |
 | `ladder.ogg` | R22-42 at 4.6 s for 0.55 s; R18-26 at 3.48 s for 0.24 s, after 0.42 s |
 | `plug.ogg` | R18-26 at 4.82 s for 0.16 s |
 | `tick.ogg` | R18-26 at 9.05 s for 0.08 s |

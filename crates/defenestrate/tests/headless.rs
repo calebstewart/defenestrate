@@ -3634,6 +3634,269 @@ fn the_porch_says_nothing_of_the_trash() {
     }
 }
 
+/// From the entrance of the home room: take the matches, and go and aim at the can.
+const TAKE_MATCHES: &str = "wait 200; look 426 86; wait 60; click; wait 600";
+const MATCHES_TO_CAN: &str = "look -402 -83; wait 60; key w 1500; look 350 88; wait 60; key w 500;
+     look 0 40; wait 60";
+/// Strike one there, and wait until you can let go of it. A busy computer moves the world on
+/// more slowly than the clock.
+const STRIKE: &str = "click; wait 2000";
+/// From there, away from the can and into the air, and from the nightstand to the candle.
+const TO_NOTHING: &str = "look -473 -134; wait 60";
+const TO_CANDLE: &str = "look -954 -25; wait 60";
+
+impl Desk {
+    /// Start at home, where the matches are, with the trash of `with_trash`.
+    fn run_home(&self, extra: &[&str], steps: &str) -> bool {
+        let (home, mounts) = (self.path("home"), self.path("mounts"));
+        let mounts = mounts.display().to_string();
+        let all = [&["--no-terminal", "--mounts", &mounts], extra].concat();
+        let set = [
+            ("XDG_DATA_HOME", self.path("share")),
+            ("XDG_DATA_DIRS", home.clone()),
+        ];
+        run_with(Some(&home), Some(&home), &set, &all, steps)
+    }
+
+    /// The same, and write down what it sounds like.
+    fn listen_home(&self, steps: &str) -> Option<Heard> {
+        let log = self.path("sounds");
+        let ran = self.run_home(&["--sound-log", &log.display().to_string()], steps);
+        ran.then(|| Heard::read(&log))
+    }
+}
+
+#[test]
+fn a_match_burns_what_is_in_the_trash() {
+    let desk = Desk::with_trash("old.md");
+    let steps = format!("{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; click; wait 15000");
+    if let Some(heard) = desk.listen_home(&steps) {
+        assert_eq!(desk.everything(), ["room/a.md: words"]);
+        let wanted = "matchbox strike burn smoke-alarm smoke-alarm smoke-alarm chirp";
+        assert_eq!(heard.names().join(" "), wanted);
+    }
+}
+
+/// Everything that only looks as if it might burn something.
+#[test]
+fn no_other_match_burns_anything() {
+    let cases = [
+        // Without one, and a click too many.
+        ("wait 900", "matchbox"),
+        ("click; click; wait 300; click; wait 900", "matchbox strike"),
+        // Gone out by itself, which takes ten seconds. Another is not lit yet.
+        (
+            "click; wait 13000; click; wait 900",
+            "matchbox strike puff strike",
+        ),
+        // Shaken out, in every way there is.
+        (
+            "click; wait 900; right-click; wait 900",
+            "matchbox strike puff",
+        ),
+        ("click; wait 900; key esc; wait 900", "matchbox strike puff"),
+        ("click; wait 900; key g; wait 900", "matchbox strike puff"),
+        // You need your hands for something else, and then there is none.
+        (
+            "click; wait 900; scroll 1; wait 400; key e; wait 500; key esc; wait 900",
+            "matchbox strike puff can can",
+        ),
+        // Q throws nothing.
+        ("click; wait 900; key q; wait 900", "matchbox strike"),
+    ];
+    each(&cases, |(how, wanted)| {
+        let desk = Desk::with_trash("old.md");
+        let before = desk.everything();
+        let steps = format!("{TAKE_MATCHES}; {MATCHES_TO_CAN}; {how}");
+        if let Some(heard) = desk.listen_home(&steps) {
+            assert_eq!(desk.everything(), before, "{how}");
+            assert_eq!(heard.names().join(" "), *wanted, "{how}");
+        }
+    });
+}
+
+/// Like the shake: nobody who tries something out loses anything.
+#[test]
+fn a_match_burns_nothing_in_a_headless_run_unless_told_where() {
+    let desk = Desk::with_trash("old.md");
+    let before = desk.everything();
+    let home = desk.path("home");
+    let set = [("XDG_DATA_HOME", desk.path("share"))];
+    let steps = format!("{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; click; wait 2000");
+    if run_with(Some(&home), Some(&home), &set, NO_TERMINAL, &steps) {
+        assert_eq!(desk.everything(), before);
+    }
+}
+
+/// While it burns the can does nothing else.
+#[test]
+fn what_gets_there_after_the_match_stays() {
+    let desk = Desk::with_trash("old.md");
+    let trash = desk.path("share/Trash");
+    let late = desk.path("late");
+    // A program in there throws something away while the can burns.
+    let (files, info) = (trash.join("files"), trash.join("info"));
+    let script = format!(
+        "echo new > '{}'; printf '[Trash Info]\\nPath=/late\\nDeletionDate=2026-12-31T10:00:00\\n' > '{}'",
+        files.join("late").display(),
+        info.join("late.trashinfo").display(),
+    );
+    fs::write(&late, script).unwrap();
+    let terminal = format!("sh {}", late.display());
+    let steps = format!(
+        "{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; click; wait 100; key t; wait 1500;
+         click; key e; wait 900; click; wait 500"
+    );
+    if desk.run_home(&["--terminal", &terminal], &steps) {
+        let left = desk.everything();
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left[1].starts_with("share/Trash/files/late: new"));
+        assert!(left[2].starts_with("share/Trash/info/late.trashinfo"));
+    }
+}
+
+/// Only what cannot go is still there.
+#[test]
+fn what_does_not_burn_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::with_trash("old.md");
+    let uid = rustix::process::getuid();
+    let disk = desk.path("disk");
+    let trash = disk.join(format!(".Trash-{}", uid.as_raw()));
+    put_in_trash(&trash, "stuck", "stuck");
+    desk.put_mounts(&format!("{}\n", disk.display()));
+    let may = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(trash.join("files"), mode).unwrap();
+    };
+    may(0o555);
+    let steps = format!("{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; click; wait 2000");
+    let ran = desk.run_home(&[], &steps);
+    may(0o755);
+    // Nothing stops root.
+    if ran && !uid.is_root() {
+        let left = desk.everything();
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left[0].ends_with("files/stuck: old"), "{left:?}");
+        assert_eq!(left[2], "room/a.md: words");
+    }
+}
+
+/// You may go while it burns, and hear what came of it where you get to.
+#[test]
+fn you_hear_of_a_fire_you_left() {
+    let shots = tempfile::tempdir().unwrap();
+    let runs = thread::scope(|scope| {
+        let fire = scope.spawn(|| left_behind(&shots.path().join("fire.png"), "click"));
+        let none = scope.spawn(|| left_behind(&shots.path().join("none.png"), "right-click"));
+        fire.join().unwrap() && none.join().unwrap()
+    });
+    if runs {
+        let shot = |name: &str| shots.path().join(name);
+        assert!(!same(&shot("fire.png"), &shot("none.png")));
+    }
+}
+
+/// With a match lit at the can, do this and go elsewhere.
+fn left_behind(shot: &Path, does: &str) -> bool {
+    let desk = Desk::with_trash("old.md");
+    let next = desk.path("home/next");
+    fs::create_dir_all(&next).unwrap();
+    let steps = format!(
+        "{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; {does}; wait 1000; look -720 -60;
+         wait 60; click; room {}; wait 700; screenshot {}",
+        next.display(),
+        shot.display()
+    );
+    desk.run_home(&[], &steps)
+}
+
+#[test]
+fn a_match_dies_in_an_empty_can() {
+    let desk = Desk::with_file();
+    desk.put_mounts("");
+    let steps = format!("{TAKE_MATCHES}; {MATCHES_TO_CAN}; {STRIKE}; click; wait 4000");
+    if let Some(heard) = desk.listen_home(&steps) {
+        assert_eq!(heard.names().join(" "), "matchbox strike sizzle");
+    }
+}
+
+/// Nor the fire, which goes on all the same.
+#[test]
+fn the_porch_says_nothing_of_matches() {
+    let shots = tempfile::tempdir().unwrap();
+    let run = |name: &str, before: &str| {
+        let desk = Desk::with_trash("old.md");
+        let shot = shots.path().join(name);
+        let steps = format!(
+            "{TAKE_MATCHES}; {MATCHES_TO_CAN}; {before}; {LOCK}; wait 1200; click; wait 4000;
+             screenshot {}",
+            shot.display()
+        );
+        let heard = desk.listen_home(&steps)?;
+        Some((desk, heard, shot))
+    };
+    let runs = thread::scope(|scope| {
+        let quiet = scope.spawn(|| run("quiet.png", "wait 100"));
+        let fire = format!("{STRIKE}; click; wait 700");
+        let fire = scope.spawn(move || run("fire.png", &fire));
+        let held = scope.spawn(|| run("held.png", STRIKE));
+        [quiet, fire, held].map(|run| run.join().unwrap())
+    });
+    if let [Some(quiet), Some(fire), Some(held)] = runs {
+        assert!(same(&quiet.2, &fire.2) && same(&quiet.2, &held.2));
+        assert_eq!(fire.0.everything(), ["room/a.md: words"]);
+        assert_eq!(held.0.everything().len(), 3);
+        for (_, heard, _) in [&fire, &held] {
+            let names = heard.names();
+            let hush = names.iter().position(|name| *name == "hush").unwrap();
+            let after = &names[hush..];
+            let fiery = ["puff", "burn", "smoke-alarm", "chirp"];
+            assert!(!after.iter().any(|name| fiery.contains(name)), "{after:?}");
+        }
+    }
+}
+
+/// It flickers while you see it, until you blow it out.
+/// After dark all the light around it does. By day it is a few pixels from over here.
+#[test]
+fn a_candle_burns_until_you_blow_it_out() {
+    let desk = Desk::with_file();
+    desk.put_mounts("");
+    let shot = |name: &str| desk.path(&format!("{name}.png"));
+    let show = |name: &str| format!("screenshot {}", shot(name).display());
+    let steps = format!(
+        "time 20:00; {TAKE_MATCHES}; {TO_CANDLE}; {STRIKE}; click; wait 300; right-click; wait 4500;
+         {}; wait 400; {}; click; wait 4500; {}; wait 400; {}; click; wait 500",
+        show("lit"),
+        show("later"),
+        show("out"),
+        show("still")
+    );
+    if let Some(heard) = desk.listen_home(&steps) {
+        // The last click strikes another.
+        assert_eq!(heard.names().join(" "), "matchbox strike puff puff strike");
+        assert!(!same(&shot("lit"), &shot("later")), "it does not flicker");
+        assert!(!same(&shot("later"), &shot("out")));
+        assert!(same(&shot("out"), &shot("still")));
+    }
+}
+
+/// The box goes back where it was, with the match out.
+#[test]
+fn the_matches_go_back() {
+    let desk = Desk::with_trash("old.md");
+    let before = desk.everything();
+    let back = "look -473 -134; wait 60; click; wait 900; look 473 134; wait 60; click; wait 600";
+    let steps = format!("{TAKE_MATCHES}; {back}; {TO_NOTHING}; click; wait 300");
+    if let Some(heard) = desk.listen_home(&steps) {
+        let names = heard.names();
+        assert_eq!(names[..4], ["matchbox", "strike", "matchbox", "puff"]);
+        assert!(!names[4..].contains(&"strike"), "{names:?}");
+        assert_eq!(desk.everything(), before);
+    }
+}
+
 /// The lit screen of the beeper.
 fn is_lcd(r: u8, g: u8, b: u8) -> bool {
     r.abs_diff(0x8e) < 6 && g.abs_diff(0xd8) < 6 && b.abs_diff(0xa2) < 6

@@ -9,6 +9,7 @@ use crate::{
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
     sound::Noise,
+    trash::ON_FIRE,
 };
 use defenestrate_world::{
     aim::onto,
@@ -398,6 +399,9 @@ impl App {
         let Some(here) = self.room.id.dir().map(Path::to_owned) else {
             return;
         };
+        if matches!(at, Aimed::Trash) && self.trash.burns() {
+            return self.notice(ON_FIRE);
+        }
         match at {
             Aimed::Cabinet if parcel.copy => self.start(id, Job::Copy(here)),
             Aimed::Cabinet if parcel.from() == here => self.return_file(id),
@@ -719,6 +723,7 @@ impl App {
             return (work.since.elapsed() > SLOW).then(|| format!("{doing}. Right-click to stop"));
         }
         Some(match aimed {
+            Some(Aimed::Trash) if self.trash.burns() => ON_FIRE.into(),
             Some(Aimed::Cabinet) if parcel.copy => format!("Click to copy {name} here"),
             Some(Aimed::Cabinet) if Some(parcel.from()) == here => {
                 format!("Click to return {name}")

@@ -200,10 +200,12 @@ impl App {
         self.leave_files();
         self.arrive_at_clock();
         self.keepsakes.clear_tosses();
-        self.leave_trash();
-        self.camera = travel::arrive(&room, from);
         let news = self.news.take();
         self.notice(news.unwrap_or_else(|| titled(&room.id)));
+        // What came of the trash matters more than where you are, so it has the last word.
+        self.leave_trash();
+        self.matches.leave();
+        self.camera = travel::arrive(&room, from);
         self.watch.follow(room.id.dir());
         self.drawer = 0;
         let below = |from: &&Path| from.parent() == room.id.dir();

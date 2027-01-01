@@ -299,6 +299,10 @@ impl Home {
         self.the(Kind::Bed)
     }
 
+    pub fn dresser(&self) -> &Piece {
+        self.the(Kind::Dresser)
+    }
+
     /// Standing behind the chair, looking down at this screen.
     pub fn behind_chair(&self, screen: &Place) -> Camera {
         let chair = self.the(Kind::Chair).floor;

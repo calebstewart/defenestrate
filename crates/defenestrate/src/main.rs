@@ -31,6 +31,7 @@ mod lift;
 mod lock;
 mod log;
 mod luggage;
+mod matches;
 mod microphone;
 mod notify;
 mod parcels;
@@ -816,6 +817,7 @@ fn start(
         optics,
         buds: setup.buds,
         coffee: Coffee::new(),
+        matches: matches::Matches::default(),
         lamps: setup.lamps,
         ladder: ladder::Ladder::default(),
         trash,

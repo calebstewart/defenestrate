@@ -217,6 +217,8 @@ impl App {
         self.holding = None;
         self.drop_on_ladder();
         self.silence();
+        self.matches.forget();
+        self.end_fire();
         self.stale = true;
     }
 

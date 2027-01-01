@@ -252,6 +252,18 @@ body {
   background: #c4523a;
   box-shadow: 0 4px 0 #7d3022;
 }
+.notice .no {
+  grid-column: 1/-1;
+}
+.notice .no h2 {
+  font-size: clamp(30px, 4.6cqw, 54px);
+}
+.notice h3 {
+  font-weight: 900;
+  font-size: clamp(20px, 2.1cqw, 25px);
+  line-height: 1.2;
+  margin-bottom: 6px;
+}
 .notice li {
   padding: 5px 0;
 }
@@ -420,8 +432,7 @@ body {
   .foot span {
     margin-left: 0;
   }
-  .cloud,
-  .notice .plate.spare {
+  .cloud {
     display: none;
   }
   .pager button {

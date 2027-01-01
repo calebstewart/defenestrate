@@ -164,8 +164,8 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   is in `backend/tty/timedate.rs`, which needs the seat of a real terminal too. Never try it on a
   real computer yourself. Tests have a timedated of their own.
 - Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
-  and tests make a bus of their own with `Bus::start`. Never try a session's bus on a real
-  computer yourself.
+  and tests have one that is none (`bus/fake.rs`), with `world.plug_in()` on the stage. Never try a
+  session's bus on a real computer yourself.
 - Only a session checks your password, in `backend/tty/pam.rs`. Tests never ask the PAM of
   the computer they run on: theirs goes by a directory of its own (`pam/pretend.rs`), which the
   program has no way to name. Never lock a real computer to try it. A password is never logged, nor kept outside of a `Secret`.

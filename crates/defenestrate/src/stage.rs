@@ -9,6 +9,7 @@ mod apps;
 mod cards;
 mod doors;
 mod locks;
+mod messages;
 mod secrets;
 mod session;
 mod sleep;
@@ -23,8 +24,9 @@ use crate::{
     },
     input::TURN,
     rehearse,
-    render::{Contents, clock, display::Show, mesh::rgb},
+    render::{Contents, clock, display::Show, mesh::rgb, surface::Flat},
     ticks,
+    windows::{AppWindow, Spot},
 };
 use clap::Parser;
 use defenestrate_world::{
@@ -418,6 +420,31 @@ impl World {
         let displays = &self.stage.app.displays;
         let id = displays.numbered(number).expect("no such display");
         displays.shown(id).expect("nothing shown yet")
+    }
+
+    /// Whether you have it in your hands, and see it there.
+    fn holds(&self, window: &AppWindow) -> bool {
+        let app = &self.stage.app;
+        let held = app.hands.shown() == Item::Window(window.id);
+        held && app.in_hand() == Some(window.id) && self.shows_leaf(window)
+    }
+
+    /// Whether it sticks out of the bag.
+    fn bags(&self, window: &AppWindow) -> bool {
+        self.stage.app.bagged().contains(&window.id) && self.shows_leaf(window)
+    }
+
+    fn shows_leaf(&self, window: &AppWindow) -> bool {
+        let texture = window.picture.as_ref().and_then(Flat::id);
+        let contents = self.seen().1;
+        texture.is_some() && contents.leaves.iter().any(|leaf| leaf.texture == texture)
+    }
+
+    /// Whether it hangs on a wall of this room.
+    fn hangs(&self, window: &AppWindow) -> bool {
+        let texture = window.picture.as_ref().and_then(Flat::id);
+        let shows = self.seen().1.panes.iter().any(|p| p.texture == texture);
+        matches!(window.spot, Spot::Wall(_)) && texture.is_some() && shows
     }
 
     /// What the computer was told, in one line.

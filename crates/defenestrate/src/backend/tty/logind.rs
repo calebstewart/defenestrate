@@ -341,9 +341,9 @@ async fn wait_for_us(logind: &Proxy<'_>, hold: &Hold) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::Bus;
+    use crate::bus::fake::Fake as Bus;
     use smithay::reexports::calloop::EventLoop;
-    use std::{collections::VecDeque, time::Instant};
+    use std::{cell::Cell, collections::VecDeque, rc::Rc, time::Instant};
     use zbus::{fdo, interface};
 
     const OURS: &str = "/org/freedesktop/login1/session/_1";
@@ -425,22 +425,19 @@ mod tests {
 
     /// A logind on a bus of its own, and what talks to it.
     struct Test {
-        _bus: Bus,
+        bus: Bus,
         theirs: Connection,
         told: Arc<Mutex<Vec<String>>>,
         logind: Logind,
         events: EventLoop<'static, VecDeque<News>>,
         news: VecDeque<News>,
+        /// Nobody is left to say anything.
+        over: Rc<Cell<bool>>,
     }
 
     impl Test {
-        fn new(can: &'static str, locks: &[(&str, &str, &str, &str)]) -> Option<Test> {
-            // Elsewhere than in `nix develop` there may be no dbus-daemon.
-            let bus = match Bus::start() {
-                Ok(bus) => bus,
-                Err(_) if env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return None,
-                Err(error) => panic!("{error:#}"),
-            };
+        fn new(can: &'static str, locks: &[(&str, &str, &str, &str)]) -> Test {
+            let bus = Bus::start();
             let told = Arc::default();
             let own = |text: &str| text.to_owned();
             let locks = locks.iter().map(|(what, who, why, how)| {
@@ -457,24 +454,26 @@ mod tests {
                 let builder = Builder::address(&*address).serve_at(PATH, fake);
                 builder.name(NAME).build().await
             });
+            let over = Rc::new(Cell::new(false));
+            let closed = Rc::clone(&over);
             let (news, inbox) = channel::channel();
             let events = EventLoop::try_new().unwrap();
             let handle: smithay::reexports::calloop::LoopHandle<VecDeque<News>> = events.handle();
             handle
-                .insert_source(inbox, |event, _, all| {
-                    if let channel::Event::Msg(news) = event {
-                        all.push_back(news);
-                    }
+                .insert_source(inbox, move |event, _, all| match event {
+                    channel::Event::Msg(news) => all.push_back(news),
+                    channel::Event::Closed => closed.set(true),
                 })
                 .unwrap();
-            Some(Test {
+            Test {
                 theirs: theirs.unwrap(),
-                _bus: bus,
+                bus,
                 told,
                 logind: Logind::on(move || Builder::address(&*address), news).unwrap(),
                 events,
                 news: VecDeque::new(),
-            })
+                over,
+            }
         }
 
         fn next(&mut self) -> News {
@@ -485,6 +484,18 @@ mod tests {
                 self.events.dispatch(nap, &mut self.news).unwrap();
             }
             self.news.pop_front().unwrap()
+        }
+
+        /// What else it had to say, once the bus is gone.
+        fn rest(mut self) -> Vec<News> {
+            drop((self.bus, self.theirs, self.logind));
+            let end = Instant::now() + Duration::from_secs(10);
+            while !self.over.get() {
+                assert!(Instant::now() < end, "it never ends");
+                let nap = Duration::from_millis(50);
+                self.events.dispatch(nap, &mut self.news).unwrap();
+            }
+            self.news.into()
         }
 
         fn wait_for(&self, what: &str, times: usize) {
@@ -508,9 +519,7 @@ mod tests {
 
     #[test]
     fn it_asks_first_and_then_does_it() {
-        let Some(mut test) = Test::new("yes", &[]) else {
-            return;
-        };
+        let mut test = Test::new("yes", &[]);
         let leave = Leave::Yes {
             others: None,
             unasked: true,
@@ -530,9 +539,7 @@ mod tests {
             ("sleep", "NetworkManager", "Networks", "delay"),
             ("shutdown:sleep", "strata", "Agents working", "block"),
         ];
-        let Some(mut test) = Test::new("inhibited", &locks) else {
-            return;
-        };
+        let mut test = Test::new("inhibited", &locks);
         let why = "The computer has to stay on. strata: Agents working".to_owned();
         test.logind.ask(Deed::Off);
         assert_eq!(test.next(), News::May(Deed::Off, Leave::No(why.clone())));
@@ -544,9 +551,7 @@ mod tests {
     #[test]
     fn it_overrides_nobody() {
         for (how, may) in [("block", false), ("block-weak", true), ("delay", true)] {
-            let Some(mut test) = Test::new("yes", &[("shutdown", "Cook", "A cake", how)]) else {
-                return;
-            };
+            let mut test = Test::new("yes", &[("shutdown", "Cook", "A cake", how)]);
             test.logind.ask(Deed::Off);
             let News::May(Deed::Off, leave) = test.next() else {
                 panic!("not an answer");
@@ -561,9 +566,7 @@ mod tests {
             ("challenge", "You are not allowed to turn this computer off"),
             ("na", nothing(Deed::Off)),
         ] {
-            let Some(mut test) = Test::new(can, &[]) else {
-                return;
-            };
+            let mut test = Test::new(can, &[]);
             test.logind.ask(Deed::Off);
             assert_eq!(test.next(), News::May(Deed::Off, Leave::No(why.into())));
         }
@@ -571,9 +574,7 @@ mod tests {
 
     #[test]
     fn a_suspend_waits_for_us() {
-        let Some(mut test) = Test::new("yes", &[]) else {
-            return;
-        };
+        let mut test = Test::new("yes", &[]);
         let held = |test: &Test| lock(&test.logind.hold).is_some();
         test.wait_for("inhibit sleep delay", 1);
         test.prepare(true);
@@ -592,35 +593,17 @@ mod tests {
     /// Only ours, and only to lock.
     #[test]
     fn it_says_when_to_lock() {
-        let Some(mut test) = Test::new("yes", &[]) else {
-            return;
-        };
-        test.wait_for("session", 1);
+        let mut test = Test::new("yes", &[]);
+        test.bus.wait_for_listener("Lock");
         let send = |test: &Test, path: &str, signal: &str| {
             let sent = (test.theirs).emit_signal(None::<&str>, path, SESSION, signal, &());
             zbus::block_on(sent).unwrap();
         };
-        let nap = Duration::from_millis(100);
-        let end = Instant::now() + Duration::from_secs(10);
-        // It only listens a moment later.
-        while test.news.is_empty() {
-            assert!(Instant::now() < end, "it never says so");
-            send(&test, OURS, "Lock");
-            test.events.dispatch(nap, &mut test.news).unwrap();
-        }
-        // Whatever else was on its way.
-        for _ in 0..3 {
-            test.events.dispatch(nap, &mut test.news).unwrap();
-        }
-        test.news.clear();
         send(&test, "/org/freedesktop/login1/session/_2", "Lock");
         send(&test, OURS, "Unlock");
-        for _ in 0..3 {
-            test.events.dispatch(nap, &mut test.news).unwrap();
-        }
-        assert!(test.news.is_empty());
         send(&test, OURS, "Lock");
         assert_eq!(test.next(), News::Lock);
+        assert_eq!(test.rest(), []);
     }
 
     #[test]

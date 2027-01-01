@@ -3,13 +3,9 @@
 //! These need a working EGL. `nix develop` and the flake's check have that. Elsewhere the tests skip themselves, unless
 //! DEFENESTRATE_REQUIRE_HEADLESS is set.
 
-#![expect(clippy::disallowed_methods, reason = "the program runs by real time")]
-
 mod little_app;
 mod little_x11_app;
-mod notifier;
 
-use notifier::Notifier;
 use std::{
     env,
     fs::{self, File},
@@ -3577,10 +3573,8 @@ fn a_low_battery_warns() {
         battery 5; wait 200; messages 1; battery 4; wait 200; messages 1;
         battery 4 charging; wait 200; messages 0; battery 4; wait 200; messages 1;
         battery 80; wait 200; messages 0";
-    each(&["none", "own"], |bus| {
-        let beeps = beeps("16", &["--bus", bus], down);
-        assert!(beeps.is_none_or(|beeps| beeps == 2), "{bus}: {beeps:?}");
-    });
+    let heard = beeps("16", &[], down);
+    assert!(heard.is_none_or(|beeps| beeps == 2), "{heard:?}");
     // While you read, it waits until you put the beeper away.
     let reading = format!(
         "wait 300; {NEWS}; key r; wait 600; battery 5; messages 2; wait 600; key esc; wait 600"
@@ -4109,123 +4103,6 @@ fn headless_runs_leave_the_microphone_alone() {
             let error = server.accept().unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
         }
-    }
-}
-
-/// The whole protocol, with an app on the bus that the program makes.
-#[test]
-fn apps_hear_what_becomes_of_their_messages() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = std::thread::spawn({
-        let tmp = tmp.path().to_owned();
-        move || {
-            let mut app = Notifier::new(&tmp)?;
-            let closed = |id: u32, why: &str| Some(("NotificationClosed".into(), id, why.into()));
-
-            let first = app.notify(0, ("One", ""), &[], &[], -1);
-            assert_eq!(app.notify(first, ("Two", ""), &[], &[], -1), first);
-            assert!(app.close(first));
-            assert_eq!(app.hear(), closed(first, "3"));
-            assert!(!app.close(first), "it is gone");
-
-            let passing = [("transient", true.into())];
-            let short = app.notify(0, ("Passing", ""), &[], &passing, 50);
-            assert_eq!(app.hear(), closed(short, "1"));
-
-            let actions = ["default", "", "reply", "Reply", "later", "Later"];
-            let ada = app.notify(0, ("Ada", ""), &actions, &[], -1);
-            let bob = app.notify(0, ("Bob", ""), &[], &[], 0);
-            assert!(first < short && short < ada && ada < bob);
-
-            // You delete the newest and choose the first action of the other.
-            assert_eq!(app.hear(), closed(bob, "2"));
-            let (signal, id, token) = app.hear()?;
-            assert_eq!((signal.as_str(), id), ("ActivationToken", ada));
-            assert!(!token.is_empty());
-            let reply = ("ActionInvoked".into(), ada, "reply".into());
-            assert_eq!(app.hear(), Some(reply));
-            assert_eq!(app.hear(), closed(ada, "2"));
-            Some(())
-        }
-    });
-    let steps = "windows 1; messages 2; key r; wait 600; key delete; wait 100;
-                 key down; wait 100; key enter; wait 500";
-    let terminal = notifier::terminal(tmp.path());
-    let extra = ["--bus", "own", "--terminal", &terminal];
-    if run(tmp.path(), &extra, steps) {
-        app.join().unwrap().expect("the program ended too early");
-    }
-}
-
-/// From another room, a message takes you to its app's window, or brings that
-/// to you. That the app has gone by then changes nothing.
-#[test]
-fn a_message_leads_to_its_window() {
-    let (choose_go, choose_fetch) = ("key enter; key enter", "key enter; key down; key enter");
-    for (choose, goes) in [(choose_go, true), (choose_fetch, false)] {
-        let tmp = tempfile::tempdir().unwrap();
-        let other = tmp.path().join("a");
-        fs::create_dir(&other).unwrap();
-        let app = std::thread::spawn({
-            let tmp = tmp.path().to_owned();
-            move || {
-                let app = Notifier::new(&tmp)?;
-                app.notify(
-                    0,
-                    ("Done", ""),
-                    &[],
-                    &[("desktop-entry", "foot".into())],
-                    -1,
-                );
-                Some(())
-            }
-        });
-        let shot = tmp.path().join("shot.png");
-        let steps = format!(
-            "windows 1; messages 1; wait 200; look -191 23; click; room {}; windows 0;
-             key r; wait 700; {choose}; wait 100; room {}; windows 1; wait 1200; screenshot {}",
-            other.display(),
-            if goes { tmp.path() } else { &other }.display(),
-            shot.display(),
-        );
-        let terminal = notifier::terminal(tmp.path());
-        let extra = ["--bus", "own", "--terminal", &terminal];
-        if !run(tmp.path(), &extra, &steps) {
-            return;
-        }
-        app.join().unwrap().expect("the program ended too early");
-        let picture = Picture::open(&shot);
-        // Right in front of you, or only in the corner where you hold it.
-        let ahead = picture.part((0.4, 0.4), (0.6, 0.6), is_red);
-        let held = picture.held(is_red);
-        assert!(held > 0.2, "{held}");
-        assert_eq!(ahead > 0.9, goes, "{ahead}");
-    }
-}
-
-/// Also to a workspace whose gun is back on the rack.
-#[test]
-fn a_message_leads_into_a_workspace() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = std::thread::spawn({
-        let tmp = tmp.path().to_owned();
-        move || {
-            let app = Notifier::new(&tmp)?;
-            let hints = [("desktop-entry", "foot".into())];
-            app.notify(0, ("Done", ""), &[], &hints, -1);
-            Some(())
-        }
-    });
-    let home = tmp.path().display();
-    let steps = format!(
-        "{TAKE_2}; {FIRE}; {INTO_2}; {ASK}; key e; messages 1; wait 700; {WAY_OUT}; room {home};
-         wait 300; {TO_THE_RACK}; click; wait 300; key r; wait 700; key enter; key enter;
-         workspace 2; windows 1; wait 500; {WAY_OUT}; room {home}"
-    );
-    let terminal = notifier::terminal(tmp.path());
-    let extra = ["--bus", "own", "--no-terminal", "--terminal", &terminal];
-    if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
-        app.join().unwrap().expect("the program ended too early");
     }
 }
 
@@ -5134,52 +5011,6 @@ fn windows_swap_places_on_a_monitor() {
     assert!(swapped.held(is_blue) > 0.05 && ahead(&swapped, is_red) > 0.5);
     let both = desk.picture("both.png");
     assert!(both.held(is_blue) > 0.05 || both.held(is_red) > 0.05);
-}
-
-/// The window on a monitor stays there while you are elsewhere. A message
-/// from its app takes you behind the chair, or brings you the window.
-#[test]
-fn a_message_leads_to_a_monitor() {
-    let (go, fetch) = ("key enter; key enter", "key enter; key down; key enter");
-    each(&[(go, true), (fetch, false)], |(choose, goes)| {
-        let tmp = tempfile::tempdir().unwrap();
-        let other = tmp.path().join("a");
-        fs::create_dir(&other).unwrap();
-        let app = std::thread::spawn({
-            let tmp = tmp.path().to_owned();
-            move || {
-                let app = Notifier::new(&tmp)?;
-                let hints = [("desktop-entry", "foot".into())];
-                app.notify(0, ("Done", ""), &[], &hints, -1);
-                Some(())
-            }
-        });
-        let shot = |name: &str| tmp.path().join(name);
-        let then = if *goes { "click; wait 900" } else { "wait 100" };
-        let steps = format!(
-            "{AT_THE_DESK}; key e; wait 700; messages 1; look 502 -28; click; room {}; windows 0;
-             key r; wait 700; {choose}; wait 100; room {}; windows 1; wait 1200; screenshot {};
-             {then}; screenshot {}",
-            other.display(),
-            if *goes { tmp.path() } else { &other }.display(),
-            shot("there.png").display(),
-            shot("then.png").display(),
-        );
-        let terminal = notifier::terminal(tmp.path());
-        let mut extra = vec!["--bus", "own", "--no-terminal", "--terminal", &terminal];
-        extra.extend(MONITOR);
-        if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
-            return;
-        }
-        app.join().unwrap().expect("the program ended too early");
-        let there = Picture::open(&shot("there.png"));
-        assert_eq!(ahead(&there, is_red) > 0.5, *goes);
-        assert_eq!(there.held(is_red) > 0.2, !goes);
-        if *goes {
-            let (w, h) = Picture::open(&shot("then.png")).red_extent();
-            assert_eq!((w, h), WINDOW_SIZE, "a click sits you down");
-        }
-    });
 }
 
 /// Its window comes with you if you unplug it, even while you type, and has its

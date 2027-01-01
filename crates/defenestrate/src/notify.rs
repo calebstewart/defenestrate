@@ -434,12 +434,7 @@ mod tests {
     /// We stop nobody who shows them already, and do it once they have left.
     #[test]
     fn what_a_rival_leaves_is_ours() {
-        // Elsewhere than in `nix develop` there may be no dbus-daemon.
-        let bus = match crate::bus::Bus::start() {
-            Ok(bus) => bus,
-            Err(_) if std::env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return,
-            Err(error) => panic!("{error:#}"),
-        };
+        let bus = crate::bus::fake::Fake::start();
         let connect = || zbus::block_on(Builder::address(&*bus.address).build()).unwrap();
         let (rival, app) = (connect(), connect());
         zbus::block_on(rival.request_name(NAME)).unwrap();

@@ -2,13 +2,7 @@
 //! as a card knows its window by the process it started, and stops that if you throw it out.
 
 use super::*;
-use crate::{
-    render::{
-        rolodex::{Face, Note},
-        surface::Flat,
-    },
-    windows::{AppWindow, Spot},
-};
+use crate::render::rolodex::{Face, Note};
 
 /// Take the Rolodex out with the wheel and open it.
 const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
@@ -63,31 +57,6 @@ impl World {
         let mut windows = self.stage.app.windows.iter().rev();
         let window = windows.find(|window| window.pid == pid);
         window.unwrap_or_else(|| panic!("{name} has no window"))
-    }
-
-    /// Whether you have it in your hands, and see it there.
-    fn holds(&self, window: &AppWindow) -> bool {
-        let app = &self.stage.app;
-        let held = app.hands.shown() == Item::Window(window.id);
-        held && app.in_hand() == Some(window.id) && self.shows_leaf(window)
-    }
-
-    /// Whether it sticks out of the bag.
-    fn bags(&self, window: &AppWindow) -> bool {
-        self.stage.app.bagged().contains(&window.id) && self.shows_leaf(window)
-    }
-
-    fn shows_leaf(&self, window: &AppWindow) -> bool {
-        let texture = window.picture.as_ref().and_then(Flat::id);
-        let contents = self.seen().1;
-        texture.is_some() && contents.leaves.iter().any(|leaf| leaf.texture == texture)
-    }
-
-    /// Whether it hangs on a wall of this room.
-    fn hangs(&self, window: &AppWindow) -> bool {
-        let texture = window.picture.as_ref().and_then(Flat::id);
-        let shows = self.seen().1.panes.iter().any(|p| p.texture == texture);
-        matches!(window.spot, Spot::Wall(_)) && texture.is_some() && shows
     }
 
     /// What is stamped on the one card you see.

@@ -415,7 +415,14 @@ Its body and screen are drawn small and near, like the tablet, with each dot a
 whole number of pixels (`Sight`). `render/dots.rs` has the letters.
 
 A headless run gives apps no bus and makes no sound. The `notify` step stands in
-for an app. With `--bus own` a test gets a real bus. It refuses `--bus user`.
+for an app. With `--bus own` it gets a real bus, and its clock goes by itself. It refuses `--bus user`.
+
+Tests start no `dbus-daemon`. `bus/fake.rs` is a bus in the test's process, made by the specification
+and with `zbus` to read and write messages. It knows names and who waits for them, match rules, calls,
+replies and files, and it starts no services. It is as good as its one test: that has the same
+conversation with it and with the real bus, which also shows that the configuration we give
+the latter does what we need. On the stage `World::plug_in` puts the beeper on such a bus, and
+`World::hear` has threads and the bus say what they have to say while the clock stands still.
 
 ## Sound
 

@@ -33,6 +33,7 @@ mod microphone;
 mod notify;
 mod parcels;
 mod power;
+mod prompts;
 mod properties;
 mod pulse;
 mod rack;

@@ -136,7 +136,7 @@ Click first, to capture the mouse.
 | <kbd>Tab</kbd>, <kbd>7</kbd>, right-click | Put your ear buds in, to stop the background sound |
 | Click the cord of the lamp | By night, choose white light instead of warm. `--night` says when night is |
 | Wheel | Switch what you hold |
-| Right-click | Use what you hold, such as the portal gun |
+| Right-click | Use what you hold, such as the portal gun or a window |
 
 `--help` gives away some of the rest.
 

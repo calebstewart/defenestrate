@@ -217,6 +217,23 @@ pub fn raised(quad: &Quad, middle: Vec3, eye: &Camera, camera: &Camera) -> Quad 
     }
 }
 
+/// Something flat in front of a window that is at `face`, where it is while that is in
+/// your hand instead.
+pub fn held(quad: &Quad, face: &Quad, hand: &Quad) -> Quad {
+    let out = |quad: &Quad| quad.down.cross(quad.across).normalize_or_zero();
+    let smaller = hand.across.length() / face.across.length();
+    let moved = |v: Vec3| {
+        hand.across * (v.dot(face.across) / face.across.length_squared())
+            + hand.down * (v.dot(face.down) / face.down.length_squared())
+            + out(hand) * (v.dot(out(face)) * smaller)
+    };
+    Quad {
+        centre: hand.centre + moved(quad.centre - face.centre),
+        across: moved(quad.across),
+        down: moved(quad.down),
+    }
+}
+
 /// On its way from your hand to in front of you, or back. `t` runs from 0 to 1.
 pub fn between(hand: &Quad, up: &Quad, t: f32) -> Quad {
     if t >= 1.0 {
@@ -340,6 +357,30 @@ mod tests {
             yaw,
             pitch,
         }
+    }
+
+    #[test]
+    fn what_is_in_front_of_a_window_stays_there_in_your_hand() {
+        let wall = Place {
+            centre: vec3(1.0, 1.5, -2.0),
+            angle: 0.7,
+            size: vec2(2.0, 1.0),
+        };
+        let hand = Quad {
+            centre: vec3(0.1, 1.2, 0.3),
+            across: Vec3::X * 0.2,
+            down: Vec3::NEG_Y * 0.1,
+        };
+        let same = held(&wall.quad(), &wall.quad(), &hand);
+        assert!(same.centre.distance(hand.centre) < 1e-5);
+        assert!(same.across.distance(hand.across) < 1e-5);
+        let dialog = Place {
+            size: wall.size / 2.0,
+            ..wall.raised(0.1)
+        };
+        let front = held(&dialog.quad(), &wall.quad(), &hand);
+        assert!(front.centre.distance(hand.centre + Vec3::Z * 0.01) < 1e-5);
+        assert!(front.down.distance(hand.down / 2.0) < 1e-5);
     }
 
     #[test]

@@ -54,7 +54,7 @@ impl App {
             Item::Tablet => self.raise_tablet(),
             Item::Rolodex => self.open_rolodex(),
             Item::Buds => self.use_buds(),
-            Item::Window(_) => {}
+            Item::Window(id) => self.raise_window(id),
             Item::File(id) => self.return_file(id),
             Item::Lens(_) => self.hold_up(),
             Item::Keepsake(id) => self.use_keepsake(id),

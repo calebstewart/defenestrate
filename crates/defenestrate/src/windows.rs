@@ -15,7 +15,6 @@ use crate::{
 use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
-    hands::Item,
     monitor::{metres_per_pixel, shrunk, shrunk_to_fill},
     room::{HEIGHT, Place},
     workspace::RoomId,
@@ -54,7 +53,8 @@ pub enum Spot {
     Wall(usize),
     /// A dialog, in front of the window it belongs to.
     Over(Id),
-    /// In your hands if they hold it, and else in your bag.
+    /// In your hands if they hold it, and else in your bag. A prompt may still be
+    /// on its way to your hands.
     Carried,
     /// On the tablet.
     Tablet,
@@ -81,6 +81,8 @@ pub struct AppWindow {
     /// Its app would like to be fullscreen, and has yet to hear that it is. On a
     /// display of its own it stays so for as long as its app likes.
     pub wishes: bool,
+    /// It only asks something, and is as large as it likes, as dialogs are.
+    pub prompt: bool,
     /// Its menus, the lowest first.
     pub menus: Vec<Menu>,
     /// The app has drawn since the pictures were made.
@@ -104,7 +106,7 @@ pub struct AppWindow {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Told {
-    /// The size we asked for, unless it is a dialog.
+    /// The size we asked for, unless it chooses.
     size: Option<Vec2>,
     /// How densely to draw.
     scale: f32,
@@ -146,15 +148,19 @@ impl AppWindow {
         }
     }
 
-    /// Ask it to be this large, in its own pixels, and say whether that is all of a
-    /// screen.
-    fn ask_size(&self, size: Vec2, fullscreen: bool) {
+    /// Ask it to be this large, in its own pixels, or let it choose, and say whether that
+    /// is all of a screen.
+    fn ask_size(&self, size: Option<Vec2>, fullscreen: bool) {
         let toplevel = self.toplevel();
         toplevel.with_pending_state(|state| {
-            state.size = Some((size.x as i32, size.y as i32).into());
+            state.size = size.map(|size| (size.x as i32, size.y as i32).into());
             // Tiled windows fill their size exactly, with no rounded corners.
             for edge in EDGES {
-                state.states.set(edge);
+                if size.is_some() {
+                    state.states.set(edge);
+                } else {
+                    state.states.unset(edge);
+                }
             }
             if fullscreen {
                 state.states.set(State::Fullscreen);
@@ -338,12 +344,13 @@ impl App {
     fn spot_of(&self, root: &AppWindow) -> Place {
         match root.spot {
             Spot::Wall(slot) => self.slot(slot),
-            Spot::Tablet => tablet::SCREEN,
+            // As you see it once it is raised.
+            Spot::Tablet | Spot::Carried => tablet::SCREEN,
             Spot::Display(id) => match self.displays.place(id) {
                 Some(place) => place.raised(ON_GLASS),
                 None => self.slot(0),
             },
-            Spot::Carried | Spot::Over(_) => self.slot(0),
+            Spot::Over(_) => self.slot(0),
         }
     }
 
@@ -396,6 +403,7 @@ impl App {
         let size = match window.spot {
             // Dialogs choose their own size.
             Spot::Over(_) => None,
+            _ if window.prompt && filled.is_none() => None,
             spot => Some(filled.unwrap_or_else(|| self.usual(spot))),
         };
         let told = Told {
@@ -413,9 +421,7 @@ impl App {
         if denser {
             self.announce_scale(window);
         }
-        if let Some(size) = size
-            && (before.size, before.fullscreen) != (Some(size), fullscreen)
-        {
+        if (before.size, before.fullscreen) != (size, fullscreen) {
             window.ask_size(size, fullscreen);
         } else if denser && window.behind.is_some() {
             window.toplevel().send_configure();
@@ -442,13 +448,14 @@ impl App {
         largest
     }
 
-    /// What you look at while you type in a window. On the tablet, at the desk and
-    /// while it fills the screen that is never a dialog itself, but always the screen.
+    /// What you look at while you type in a window. On the tablet, in your hands, at the
+    /// desk and while it fills the screen that is never a dialog itself, but always what it
+    /// belongs to.
     pub fn faced<'a>(&'a self, window: &'a AppWindow) -> &'a AppWindow {
         let root = self.root(window);
         match root.spot {
             _ if self.fills(root) => root,
-            Spot::Tablet | Spot::Display(_) => root,
+            Spot::Tablet | Spot::Carried | Spot::Display(_) => root,
             _ => window,
         }
     }
@@ -521,6 +528,7 @@ impl App {
                 fullscreen: false,
             },
             wishes: false,
+            prompt: false,
             menus: Vec::new(),
             changed: false,
             opened: Instant::now(),
@@ -535,7 +543,7 @@ impl App {
         let id = window.id;
         self.next_id += 1;
         // The same wherever it goes, but for a display of its own.
-        window.ask_size(self.monitor.window(), false);
+        window.ask_size(Some(self.monitor.window()), false);
         self.windows.push(window);
         if let Some(card) = card {
             self.claim(card, id);
@@ -543,7 +551,7 @@ impl App {
     }
 
     /// A window says it is another's dialog: hang it in front, at whatever size
-    /// it likes.
+    /// it likes. It may say so long after it opened.
     pub fn adopt(&mut self, dialog: &ToplevelSurface) {
         let find = |surface: &WlSurface| {
             let mut windows = self.windows.iter();
@@ -565,21 +573,36 @@ impl App {
         if !self.give_back(own) {
             self.drop_card(own);
         }
+        self.mistook(own);
+        if self.focused().is_some_and(|w| self.root(w).id == own) {
+            // It goes where you may not be.
+            self.release();
+        }
+        // Its own dialogs come along.
+        let family: Vec<Id> = (self.windows.iter())
+            .filter(|w| self.root(w).id == own)
+            .map(|w| w.id)
+            .collect();
+        for window in &mut self.windows {
+            if family.contains(&window.id) {
+                window.room = room.clone();
+            }
+        }
         let window = &mut self.windows[child];
+        let hung = matches!(window.spot, Spot::Wall(_));
+        let late = window.seen && window.picture.is_some();
         window.spot = Spot::Over(id);
-        window.room = room;
         window.told.size = None;
         window.told.fullscreen = false;
         window.wishes = false;
-        dialog.with_pending_state(|state| {
-            state.size = None;
-            for edge in EDGES {
-                state.states.unset(edge);
-            }
-            state.states.unset(State::Fullscreen);
-        });
-        if dialog.is_initial_configure_sent() {
-            dialog.send_pending_configure();
+        window.ask_size(None, false);
+        if hung {
+            self.close_ranks();
+        }
+        self.no_news(own);
+        self.stale = true;
+        if late {
+            self.asks_over(own, id);
         }
     }
 
@@ -673,9 +696,13 @@ impl App {
             }
             return;
         }
-        let Some(Spot::Over(parent)) = self.window(id).map(|w| w.spot) else {
-            return;
-        };
+        if let Some(Spot::Over(parent)) = self.window(id).map(|w| w.spot) {
+            self.asks_over(id, parent);
+        }
+    }
+
+    /// You see this dialog in front of that window from now on.
+    fn asks_over(&mut self, id: Id, parent: Id) {
         if self.window(parent).is_some_and(|w| w.thrown.is_some()) {
             // It would like a word before it goes.
             if self.packing() {
@@ -710,6 +737,7 @@ impl App {
         let held = self.in_hand() == Some(id);
         let window = &self.windows[index];
         let (carried, title) = (window.spot == Spot::Carried, window.title());
+        let coming = self.is_coming_up(id);
         // By now the app may have taken its picture down, and its size with it.
         let from = match window.spot {
             Spot::Wall(_) | Spot::Display(_) => {
@@ -737,7 +765,8 @@ impl App {
                 let quad = if held {
                     Some(self.arms.hold(&self.camera, size))
                 } else {
-                    self.bagged_quad(id, size).filter(|_| window.seen)
+                    self.bagged_quad(id, size)
+                        .filter(|_| window.seen && !coming)
                 };
                 quad.map(|quad| (quad, framed(leaf_edge(&quad))))
             }
@@ -769,7 +798,7 @@ impl App {
                 .push((Flight::new(from, build, &self.room), cargo));
         }
         self.close_ranks();
-        // Dialogs outlive their window only by an app's mistake.
+        // Dialogs outlive their window only by an app's mistake, or if that is another's.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
                 if carried {
@@ -910,16 +939,6 @@ impl App {
         for window in self.hung() {
             leaves.extend(self.menu_leaves(window, self.camera.at));
         }
-        if let Item::Window(id) = self.hands.shown()
-            && let Some(window) = self.window(id).filter(|w| w.spot == Spot::Carried)
-            && !self.has_card(id)
-        {
-            leaves.push(Leaf {
-                quad: self.arms.hold(&self.camera, window.pixels()),
-                texture: window.picture.as_ref().and_then(surface::Flat::id),
-                framed: true,
-            });
-        }
         leaves
     }
 
@@ -1022,7 +1041,7 @@ impl App {
         let seen = self.view_size() * window.pixels() / self.seen_pixels(window);
         let view: Size<i32, Logical> = (seen.x as i32, seen.y as i32).into();
         let middle = self.place(window).centre.y;
-        let (above, below) = if self.root(window).spot == Spot::Tablet {
+        let (above, below) = if matches!(self.root(window).spot, Spot::Tablet | Spot::Carried) {
             // It has the whole picture to itself.
             (view.h, view.h)
         } else {

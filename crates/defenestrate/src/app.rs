@@ -638,8 +638,9 @@ impl App {
         // One Rolodex at a time.
         let away = away || (self.sinking() && !window) || self.trash.in_arms();
         self.arms.lower(away || self.hands.changing(), dt);
-        if self.arms.away() {
+        if self.arms.away() && self.hands.changing() {
             self.hands.swap();
+            self.swapped();
         }
         self.rummage(dt);
         self.work_tablet(dt);
@@ -782,6 +783,7 @@ impl App {
         self.gun_contents(&mut contents);
         self.rack_contents(&mut contents);
         self.tablet_contents(&mut contents);
+        self.held_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
         self.flight_contents(&mut contents);
@@ -908,7 +910,12 @@ impl App {
                         place.size = self.hung_size(place.size, self.shape_of(id));
                     }
                     contents.marks.push((place, Mark::Aimed));
-                    Some("E to hang it here, Q to throw it out")
+                    let usable = self.in_hand().is_some_and(|id| !self.has_card(id));
+                    Some(if usable {
+                        "G to use it, E to hang it, Q to throw out"
+                    } else {
+                        "E to hang it here, Q to throw it out"
+                    })
                 }
             };
             caption = caption.or(hint.map(str::to_owned));

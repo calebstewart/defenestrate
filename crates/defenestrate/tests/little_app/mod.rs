@@ -7,9 +7,20 @@
 //! its window is asked to be. Or it can keep the screen on, like a video player. F asks
 //! for the whole screen and G gives it back, and it can ask as it opens. V hides the mouse.
 //! L asks for the screen too, but a little later.
+//!
+//! X lets other apps hang dialogs on its window: it writes down how to name it. Another
+//! one of these can be such a dialog, red, from the start or only a little later. Or it
+//! is red and nobody's, and calls itself whatever it is told to.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
+use std::{
+    fs,
+    fs::File,
+    io::Write,
+    os::fd::AsFd,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
@@ -29,6 +40,12 @@ use wayland_client::{
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 };
+use wayland_protocols::xdg::foreign::zv2::client::{
+    zxdg_exported_v2::{self, ZxdgExportedV2},
+    zxdg_exporter_v2::ZxdgExporterV2,
+    zxdg_imported_v2::ZxdgImportedV2,
+    zxdg_importer_v2::ZxdgImporterV2,
+};
 use wayland_protocols::xdg::shell::client::{
     xdg_popup::{self, XdgPopup},
     xdg_positioner::{Anchor, ConstraintAdjustment, Gravity, XdgPositioner},
@@ -46,6 +63,7 @@ const KEY_G: u32 = 34;
 const KEY_H: u32 = 35;
 const KEY_L: u32 = 38;
 const KEY_V: u32 = 47;
+const KEY_X: u32 = 45;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Part {
@@ -53,6 +71,8 @@ enum Part {
     Dialog,
     Menu,
     Another,
+    /// All that an app shows which only asks something.
+    Prompt,
 }
 
 struct Shown {
@@ -87,6 +107,10 @@ struct State {
     /// It shows nothing any more.
     hidden: bool,
     done: bool,
+    id: String,
+    exporter: ZxdgExporterV2,
+    /// Where to write down the name that other apps can use for its window.
+    handle: Option<PathBuf>,
 }
 
 /// What it does when asked to close.
@@ -104,16 +128,35 @@ pub enum Closing {
     AsksLate,
 }
 
-/// Once the file `asked` appears it opens another window, and deletes that.
-pub fn run(
-    log: File,
-    closing: Closing,
-    asked: Option<PathBuf>,
-    frames: Option<File>,
-    sizes: Option<File>,
-    plays: bool,
-    fills: bool,
-) {
+/// What it is like, besides.
+#[derive(Default)]
+pub struct Setup {
+    pub closing: Closing,
+    /// Once this file appears it opens another window, and deletes that.
+    pub asked: Option<PathBuf>,
+    pub frames: Option<File>,
+    pub sizes: Option<File>,
+    pub plays: bool,
+    pub fills: bool,
+    pub handle: Option<PathBuf>,
+    /// It only asks something, and calls itself this.
+    pub prompt: Option<String>,
+    /// The name of the window that is a dialog of, and how long after it opens it says so.
+    pub parent: Option<(String, Duration)>,
+}
+
+pub fn run(log: File, setup: Setup) {
+    let Setup {
+        closing,
+        asked,
+        frames,
+        sizes,
+        plays,
+        fills,
+        handle: written,
+        prompt,
+        mut parent,
+    } = setup;
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
     let handle = queue.handle();
@@ -138,8 +181,25 @@ pub fn run(
         entered: 0,
         hidden: false,
         done: false,
+        id: prompt.clone().unwrap_or("little-app".into()),
+        exporter: globals.bind(&handle, 1..=1, ()).unwrap(),
+        handle: written,
     };
-    state.open(&handle, Part::Window, (300, 200));
+    let importer: ZxdgImporterV2 = globals.bind(&handle, 1..=1, ()).unwrap();
+    let adopt = |state: &State, name: String| {
+        let imported = importer.import_toplevel(name, &handle, ());
+        imported.set_parent_of(&state.window().surface);
+    };
+    let part = if prompt.is_some() {
+        Part::Prompt
+    } else {
+        Part::Window
+    };
+    state.open(&handle, part, (300, 200));
+    if let Some((name, _)) = parent.take_if(|(_, late)| late.is_zero()) {
+        adopt(&state, name);
+    }
+    let opened = Instant::now();
     if fills {
         state
             .window()
@@ -153,10 +213,13 @@ pub fn run(
         manager.create_inhibitor(&state.window().surface, &handle, ());
     }
     while !state.done {
-        let Some(asked) = &asked else {
+        if asked.is_none() && parent.is_none() {
             queue.blocking_dispatch(&mut state).unwrap();
             continue;
-        };
+        }
+        if let Some((name, _)) = parent.take_if(|(_, late)| opened.elapsed() >= *late) {
+            adopt(&state, name);
+        }
         queue.flush().unwrap();
         if let Some(guard) = queue.prepare_read() {
             let mut fds = [PollFd::new(&connection, PollFlags::IN)];
@@ -169,7 +232,7 @@ pub fn run(
             }
         }
         queue.dispatch_pending(&mut state).unwrap();
-        if asked.exists() {
+        if let Some(asked) = asked.as_ref().filter(|asked| asked.exists()) {
             fs::remove_file(asked).unwrap();
             state.open(&handle, Part::Another, (300, 200));
         }
@@ -196,7 +259,7 @@ impl State {
         let xdg = self.shell.get_xdg_surface(&surface, handle, ());
         let toplevel = xdg.get_toplevel(handle, ());
         toplevel.set_title(format!("{part:?}"));
-        toplevel.set_app_id("little-app".into());
+        toplevel.set_app_id(self.id.clone());
         if part == Part::Dialog {
             toplevel.set_parent(self.window().toplevel.as_ref());
         }
@@ -271,7 +334,7 @@ impl Dispatch<XdgSurface, ()> for State {
         };
         let colour = match shown.part {
             Part::Window => BLUE,
-            Part::Dialog => RED,
+            Part::Dialog | Part::Prompt => RED,
             Part::Menu | Part::Another => GREEN,
         };
         let (w, h) = shown.size;
@@ -325,6 +388,12 @@ impl Dispatch<XdgToplevel, ()> for State {
             return;
         };
         match event {
+            // It may choose, as dialogs do.
+            xdg_toplevel::Event::Configure {
+                width: 0,
+                height: 0,
+                ..
+            } if shown.part == Part::Prompt => shown.size = (300, 200),
             xdg_toplevel::Event::Configure {
                 width,
                 height,
@@ -492,10 +561,34 @@ impl Dispatch<WlKeyboard, ()> for State {
                         state.window().surface.commit();
                     }
                     (Some(Part::Dialog), KEY_D) => state.close(Part::Dialog),
+                    (Some(Part::Prompt), KEY_D) => state.done = true,
+                    (Some(Part::Window), KEY_X) => {
+                        let surface = &state.window().surface;
+                        state.exporter.export_toplevel(surface, handle, ());
+                    }
                     _ => {}
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl Dispatch<ZxdgExportedV2, ()> for State {
+    fn event(
+        state: &mut State,
+        _: &ZxdgExportedV2,
+        event: zxdg_exported_v2::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+        if let zxdg_exported_v2::Event::Handle { handle } = event {
+            let path = state.handle.as_ref().unwrap();
+            // At once, as somebody waits for it.
+            let draft = path.with_extension("draft");
+            fs::write(&draft, handle).unwrap();
+            fs::rename(draft, path).unwrap();
         }
     }
 }
@@ -536,3 +629,6 @@ delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore XdgPositioner);
 delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ignore ZwpIdleInhibitorV1);
+delegate_noop!(State: ignore ZxdgExporterV2);
+delegate_noop!(State: ignore ZxdgImporterV2);
+delegate_noop!(State: ignore ZxdgImportedV2);

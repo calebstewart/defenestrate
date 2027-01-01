@@ -155,7 +155,7 @@ below it.
 | Tablet | Touches the room | Raises it to type |
 | Rolodex | Touches the room | Opens it to find an app |
 | Ear buds | Touches the room | Puts them in, or takes them out |
-| Window | Hangs it up, or throws it out of the real window | Nothing |
+| Window | Hangs it up, or throws it out of the real window | Raises it to use |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 | Camera, camcorder | Touches the room | Raises it to your eye |
 | Photo, tape | Saves it in the cabinet, or throws it out of the real window; else touches the room | Holds the photo up, or plays the tape |
@@ -186,10 +186,18 @@ below it.
   your hands it picks up the one you aim at, or else takes out the newest. Q does
   not throw out what is in the bag.
 
+**Raising a window** lets you use it from your hands, without hanging it up first.
+
+- Raised, it is as large and as sharp as one you snapped to, but you stay where you
+  stand. The release key lowers it, and you still hold it.
+- Its menus and dialogs open in front of it, as on a wall. A dialog stays there when
+  you lower it, and is the first to get the keyboard when you raise it again.
+- What opens meanwhile waits until you lower it, rather than take its place.
+- A card has nothing to type in until its app has opened its window.
+
 **The tablet** has one terminal in it, which goes where you go.
 
-- Raised, it is as large and as sharp as a window you snapped to, but you stay
-  where you stand. The release key lowers it.
+- It is raised and lowered like a window you hold.
 - The terminal starts the first time you raise it, in the room you are in. After
   that it keeps its shell, wherever you go. What you start from it drops into
   your bag, like any new window.
@@ -230,6 +238,7 @@ A new window drops into your bag. You take it out and hang it where you like.
   over ten seconds.
 - **A window in the bag that closes** flies out of it and out of the room's
   window, and the text says so.
+- **A prompt comes to your hands.** See [below](#prompts).
 - A dialog stays with its window, also in the bag. The tablet's terminal stays on
   the tablet, and the terminal you start with hangs on the wall.
 - On the porch nothing shows. The window is in your bag when you come back.
@@ -237,6 +246,28 @@ A new window drops into your bag. You take it out and hang it where you like.
 Not chosen: hanging in the first free spot, which may be behind you or in another
 room; text alone, which is easy to miss; a number on a tag, which says how many
 but not what; and letting a window vanish from the bag without a word.
+
+#### Prompts
+
+Some windows only ask you something, and do not say about which other window: for your
+password, say, or for a file. In the bag you would miss them, and their app waits.
+
+- **It comes straight to your hands.** What you held goes into the bag, also if that was
+  another prompt. Right-click raises it, and then you can answer.
+- **It never takes the keyboard by itself.** If you type in a window on a wall it is in your
+  hands meanwhile. If you hold something up, or look into the bag or the Rolodex, it waits
+  until you are done. A caption names it either way, also over a window that fills the screen.
+- On the porch nothing shows. You have it in your hands when you come back.
+- It is as large as it likes, as dialogs are.
+- **Which windows these are** we only tell by name, from a list of programs that show nothing
+  else: the windows that ask for your password for the system, for the keyring and for keys,
+  and the file pickers and questions of portals. Any other window goes into the bag.
+- One that does say which window it belongs to is a [dialog](#menus-and-dialogs) of that,
+  also if that is another app's, as with most file pickers.
+
+Not chosen: hanging it on the window you used last, which may have nothing to do with it and
+be behind you; giving it the keyboard, as you may be in the middle of a word, or of another
+password; and taking any small window for one.
 
 ### The Rolodex
 
@@ -921,7 +952,7 @@ Everything looks and works the same, except:
 - [Shutting down](#shutting-down) turns the computer off, and
   [the bed](#falling-asleep) suspends it.
 - Apps use your D-Bus bus, as in any desktop. An app that asks for a file gets a file
-  picker, which drops into your bag like any new window, and passwords come from your
+  picker, which hangs on its window or [comes to your hands](#prompts), and passwords come from your
   keyring. What belongs to your other desktops, such as their bar and their lock, does
   not start in here.
 - If another desktop of yours is running on another terminal, that keeps the bus. Apps
@@ -1189,7 +1220,10 @@ too, which rearranges the desktop around it.
 - Menus may spill over the frame and onto the wall, but not into the floor.
 - A dialog hangs just in front of its window, in a frame of its own. It takes
   the keyboard only if its window had it, and gives it back on closing. Click
-  either one to switch.
+  either one to switch. Your view never jumps to a dialog of another window.
+- Its window may be another app's, and it may say so only after it opened. Then it leaves
+  your bag or your hands for that window.
+- A question that belongs to no window is a [prompt](#prompts).
 - A dialog chooses its own size. Its text is as large as that of its window,
   unless it has to be made smaller to fit the spot.
 

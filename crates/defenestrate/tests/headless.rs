@@ -8,7 +8,7 @@ mod little_app;
 mod little_x11_app;
 mod notifier;
 
-use little_app::Closing;
+use little_app::{Closing, Setup};
 use notifier::Notifier;
 use std::{
     env,
@@ -18,6 +18,7 @@ use std::{
     process::Command,
     sync::{Condvar, Mutex},
     thread,
+    time::Duration,
 };
 
 const SIZE: (u32, u32) = (800, 500);
@@ -546,20 +547,25 @@ fn little_app() {
             Ok("asks late") => Closing::AsksLate,
             Ok(other) => panic!("{other}?"),
         };
-        let asked = env::var_os("LITTLE_APP_ASKED").map(Into::into);
-        let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
-        let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
-        let plays = env::var_os("LITTLE_APP_PLAYS").is_some();
-        let fills = env::var_os("LITTLE_APP_FILLS").is_some();
-        little_app::run(
-            File::create(log).unwrap(),
+        let path = |name| env::var_os(name).map(std::path::PathBuf::from);
+        let file = |name| path(name).map(|path| File::create(path).unwrap());
+        let late = env::var("LITTLE_APP_LATE").map_or(0, |ms| ms.parse().unwrap());
+        let parent = path("LITTLE_APP_PARENT").map(|parent| {
+            let name = fs::read_to_string(parent).unwrap();
+            (name, Duration::from_millis(late))
+        });
+        let setup = Setup {
             closing,
-            asked,
-            frames,
-            sizes,
-            plays,
-            fills,
-        );
+            asked: path("LITTLE_APP_ASKED"),
+            frames: file("LITTLE_APP_FRAMES"),
+            sizes: file("LITTLE_APP_SIZES"),
+            plays: path("LITTLE_APP_PLAYS").is_some(),
+            fills: path("LITTLE_APP_FILLS").is_some(),
+            handle: path("LITTLE_APP_HANDLE"),
+            prompt: env::var("LITTLE_APP_PROMPT").ok(),
+            parent,
+        };
+        little_app::run(File::create(log).unwrap(), setup);
     }
 }
 
@@ -727,6 +733,236 @@ fn dialogs_take_the_keyboard_and_give_it_back() {
             "key 48 on Some(Window)",
             "key 32 on Some(Dialog)",
             "key 46 on Some(Window)",
+        ]
+    );
+}
+
+/// The little app on the wall, and another that is like `set` says. That waits until X
+/// in the first one lets it name its window if it wants to, and for two seconds if not.
+fn with_another(desk: &Desk, set: &str) -> String {
+    let handle = desk.path("handle").display().to_string();
+    let wait = if set.contains("LITTLE_APP_PARENT") {
+        format!("until [ -e '{handle}' ]; do sleep 0.05; done")
+    } else {
+        "sleep 2".into()
+    };
+    let script = format!(
+        "({wait}; {}) &\n{}",
+        little("other", desk, set),
+        little("log", desk, &format!("LITTLE_APP_HANDLE='{handle}'")),
+    );
+    desk.terminal("both", &script)
+}
+
+/// What runs the little app in a script.
+fn little(log: &str, desk: &Desk, set: &str) -> String {
+    format!(
+        "export LITTLE_APP_LOG='{}' {set}; exec '{}' --exact --ignored little_app",
+        desk.path(log).display(),
+        env::current_exe().unwrap().display(),
+    )
+}
+
+/// The keys that one of them got.
+fn keys(desk: &Desk, log: &str) -> Vec<String> {
+    let mut lines = desk.lines(log);
+    lines.retain(|line| line.starts_with("key"));
+    lines
+}
+
+/// A dialog can be of another app's window, as file pickers are. It hangs on that and
+/// has the keyboard if you type there, also if it only says so later.
+#[test]
+fn a_dialog_hangs_on_another_apps_window() {
+    // The last one is in your hands until then, and the one before it in your bag.
+    let cases = [
+        ("picker", "0"),
+        ("picker", "1500"),
+        ("gcr-prompter", "1500"),
+    ];
+    each(&cases, |(name, late)| {
+        let desk = Desk::new();
+        let of = format!(
+            "LITTLE_APP_PROMPT={name} LITTLE_APP_LATE={late} LITTLE_APP_PARENT='{}'",
+            desk.path("handle").display()
+        );
+        let terminal = with_another(&desk, &of);
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; click; wait 500; type x; windows 2; type a;
+             wait 2500; screenshot {}; type b; type d; windows 1; type c; wait 200",
+            desk.path("dialog.png").display(),
+        );
+        if !desk.run(&["--terminal", &terminal], &steps) {
+            return;
+        }
+        let picture = desk.picture("dialog.png");
+        let dialog = picture.red() * SCREEN;
+        assert!((59_500.0..=60_000.0).contains(&dialog), "{dialog} pixels");
+        // Below the window, whose frame looks alike.
+        assert_eq!(picture.part((0.0, 0.93), (0.2, 1.0), is_leather), 0.0);
+        assert_eq!(picture.part((0.93, 0.5), (1.0, 1.0), is_red), 0.0);
+        let early = if *late == "0" {
+            "key 30 on Some(Prompt)"
+        } else {
+            "key 30 on Some(Window)"
+        };
+        let mut keys = [keys(&desk, "log"), keys(&desk, "other")].concat();
+        keys.sort();
+        let mut wanted = [
+            "key 45 on Some(Window)",
+            early,
+            "key 48 on Some(Prompt)",
+            "key 32 on Some(Prompt)",
+            "key 46 on Some(Window)",
+        ];
+        wanted.sort();
+        assert_eq!(keys, wanted, "{name} {late}");
+    });
+}
+
+const PROMPT: &str = "LITTLE_APP_PROMPT=gcr-prompter";
+/// Of what you hold, the window itself is this much of the lower right at least.
+const IN_HAND: f32 = 0.05;
+
+/// A prompt that says nothing of a window comes to your hands, and what you held goes
+/// into the bag. It gets no keys before you raise it.
+#[test]
+fn a_prompt_comes_to_your_hands() {
+    let desk = Desk::new();
+    let terminal = with_another(&desk, PROMPT);
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; windows 2; wait 700; screenshot {};
+         type b; key g; wait 600; screenshot {}; type a; type d; windows 1; wait 2500;
+         screenshot {}",
+        shot("held.png"),
+        shot("raised.png"),
+        shot("after.png"),
+    );
+    if !desk.run(&["--terminal", &terminal], &steps) {
+        return;
+    }
+    let held = desk.picture("held.png");
+    assert!(held.held(is_red) > IN_HAND && held.held(is_blue) == 0.0);
+    assert!(held.corner(is_blue) > 0.01 && held.corner(is_red) == 0.0);
+    // As sharp as on a wall, and as large as it likes.
+    assert_eq!(desk.picture("raised.png").red_extent(), (300, 200));
+    assert_eq!(
+        keys(&desk, "other"),
+        ["key 30 on Some(Prompt)", "key 32 on Some(Prompt)"]
+    );
+    let after = desk.picture("after.png");
+    assert!(after.red() == 0.0 && after.corner(is_blue) > 0.01);
+}
+
+/// It waits if you hold up something else, and never types over you.
+#[test]
+fn a_prompt_leaves_you_typing() {
+    each(&["click", "key e; wait 300; key g"], |begin| {
+        let desk = Desk::new();
+        let terminal = with_another(&desk, PROMPT);
+        let shot = |name| desk.path(name).display().to_string();
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; {begin}; windows 2; wait 500; type a;
+             screenshot {}; key right-ctrl; wait 900; screenshot {};
+             right-click; wait 500; type b; wait 200",
+            shot("typing.png"),
+            shot("held.png"),
+        );
+        if !desk.run(&["--terminal", &terminal], &steps) {
+            return;
+        }
+        assert!(desk.picture("typing.png").share(is_blue) > 0.3, "{begin}");
+        let held = desk.picture("held.png");
+        assert!(held.held(is_red) > IN_HAND, "{begin}");
+        assert_eq!(held.corner(is_red), 0.0, "{begin}");
+        assert_eq!(keys(&desk, "log")[0], "key 30 on Some(Window)", "{begin}");
+        assert_eq!(keys(&desk, "other"), ["key 48 on Some(Prompt)"], "{begin}");
+    });
+}
+
+/// Nobody sees it from the porch. You have it in your hands once you are back.
+#[test]
+fn a_prompt_waits_while_you_are_locked_out() {
+    let desk = Desk::new();
+    let terminal = with_another(&desk, &format!("{PROMPT}; sleep 2"));
+    let shot = |name| desk.path(name).display().to_string();
+    let steps = format!(
+        "windows 1; {LOCK}; wait 1000; screenshot {}; windows 2; wait 300; screenshot {};
+         {UNLOCK}; wait 700; screenshot {}",
+        shot("before.png"),
+        shot("opened.png"),
+        shot("back.png"),
+    );
+    if !desk.run(&["--terminal", &terminal], &steps) {
+        return;
+    }
+    assert!(same(&desk.path("before.png"), &desk.path("opened.png")));
+    assert!(desk.picture("back.png").held(is_red) > IN_HAND);
+}
+
+/// One that is there before your first terminal does not take that one's place.
+#[test]
+fn a_prompt_is_not_taken_for_a_terminal() {
+    let desk = Desk::new();
+    // On its own, as if the bus had started it.
+    let script = format!(
+        "( ({}) & )\nsleep 2\n{}",
+        little("other", &desk, PROMPT),
+        little("log", &desk, ""),
+    );
+    let terminal = desk.terminal("late", &script);
+    let steps = format!(
+        "windows 1; wait 500; windows 2; wait 700; screenshot {}",
+        desk.path("shot.png").display()
+    );
+    if !desk.run(&["--terminal", &terminal], &steps) {
+        return;
+    }
+    let picture = desk.picture("shot.png");
+    assert!(picture.held(is_red) > IN_HAND && picture.share(is_blue) > 0.005);
+    assert_eq!(picture.corner(is_leather), 0.0);
+}
+
+/// Any window can be used from your hands, with its menus and dialogs. Those stay in
+/// front of it when you lower it.
+#[test]
+fn a_window_is_raised_in_your_hands() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 300; look 167 90; right-click; wait 600;
+         click; menus 1; screenshot {}; look 100 60; click; menus 0; look -60 -60;
+         type d; windows 2; wait 500; screenshot {}; type a;
+         look 220 0; click; wait 300; type b; key right-ctrl; wait 600; screenshot {};
+         key g; wait 500; type c; key right-ctrl; wait 500; look -167 -90; key e; wait 500;
+         screenshot {}",
+        shot("menu.png").display(),
+        shot("dialog.png").display(),
+        shot("lowered.png").display(),
+        shot("hung.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
+    assert!((29_800.0..=30_000.0).contains(&menu), "{menu} of menu");
+    let dialog = Picture::open(&shot("dialog.png")).red() * SCREEN;
+    assert!((59_500.0..=60_000.0).contains(&dialog), "{dialog} pixels");
+    let lowered = Picture::open(&shot("lowered.png"));
+    assert!(lowered.held(is_blue) > 0.03 && lowered.held(is_red) > 0.01);
+    let hung = Picture::open(&shot("hung.png"));
+    assert!(hung.red() > 0.0 && hung.held(is_red) == 0.0);
+    let keys: Vec<_> = log.iter().filter(|l| l.starts_with("key")).collect();
+    assert_eq!(
+        keys,
+        [
+            "key 32 on Some(Window)",
+            "key 30 on Some(Dialog)",
+            "key 48 on Some(Window)",
+            "key 97 on Some(Window)",
+            "key 46 on Some(Dialog)",
+            "key 97 on Some(Dialog)",
         ]
     );
 }

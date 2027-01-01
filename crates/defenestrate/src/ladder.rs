@@ -108,6 +108,11 @@ impl Ladder {
         std::mem::take(&mut self.untold)
     }
 
+    /// Whether the clock waits for the computer to do something.
+    pub fn asks(&self) -> bool {
+        self.asking.is_some()
+    }
+
     /// The clock was put at another time, which nobody has to see.
     pub fn forget_hands(&mut self) {
         self.seen = None;

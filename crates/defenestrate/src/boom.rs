@@ -95,7 +95,7 @@ impl Boom {
 }
 
 /// The program that a process runs, if we may know.
-fn program(pid: u32) -> Option<PathBuf> {
+pub fn program(pid: u32) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
@@ -249,6 +249,25 @@ impl App {
         }
     }
 
+    /// How much room there is beside the window you type in, in pixels: to the left and
+    /// below, and to the right and above.
+    pub fn room_around_window(&self) -> Option<(Vec2, Vec2)> {
+        let window = self.focused()?;
+        // Where it will be, if you are on your way.
+        let eye = if self.focus.snapped() {
+            self.facing(window)
+        } else {
+            self.eye()
+        };
+        let (place, view) = (self.face(window), self.view_size());
+        let seen = eye.view_projection(view);
+        let corners = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE];
+        let corners = corners.map(|uv| seen.project_point3(place.point(uv)).truncate());
+        let least = corners.into_iter().fold(Vec2::MAX, Vec2::min);
+        let most = corners.into_iter().fold(Vec2::MIN, Vec2::max);
+        Some(((1.0 + least) * view / 2.0, (1.0 - most) * view / 2.0))
+    }
+
     fn boom_spot(&self) -> Spot {
         if self.outside() {
             return Spot::Corner;
@@ -256,21 +275,8 @@ impl App {
         if self.filling().is_some() {
             return Spot::Tip;
         }
-        if let Some(window) = self.focused() {
-            // Where it will be, if you are on your way.
-            let eye = if self.focus.snapped() {
-                self.facing(window)
-            } else {
-                self.eye()
-            };
-            let place = self.face(window);
-            let view = self.view_size();
-            let seen = eye.view_projection(view);
-            let corners = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE];
-            let corners = corners.map(|uv| seen.project_point3(place.point(uv)));
-            let right = corners.iter().map(|at| at.x).fold(f32::MIN, f32::max);
-            let top = corners.iter().map(|at| at.y).fold(f32::MIN, f32::max);
-            let room = (1.0 - vec2(right, top)) * view / 2.0 * WIDE / view.x;
+        if let Some((_, above)) = self.room_around_window() {
+            let room = above * WIDE / self.view_size().x;
             return if room.cmpge(Spot::ROOM).any() {
                 Spot::Corner
             } else {

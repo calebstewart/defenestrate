@@ -2,7 +2,7 @@
 //! can turn into a window and look the same on the way.
 
 use super::{
-    beeper, boom,
+    beeper, boom, clerk,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder, lens,
     mesh::{Colour, Mesh, rgb},
@@ -103,6 +103,8 @@ pub enum Face {
         muted: bool,
         high: u16,
     },
+    /// What Pam has for you to sign.
+    Slip(clerk::Page),
     /// A paper out of the trash, smoothed out.
     Sheet(trash::Sheet),
     /// The paper of a photo: where it was taken, and when.
@@ -317,6 +319,7 @@ impl Painter {
             Face::Beeper(lines) => beeper::screen(writer, lines),
             Face::Output(name) => walkman::label(writer, name),
             Face::Listening { says, muted, high } => boom::tag(writer, says, *muted, *high),
+            Face::Slip(page) => clerk::page(writer, page),
             Face::Sheet(sheet) => trash::sheet(writer, sheet),
             Face::Photo { place, date } => lens::photo(writer, place, date),
             Face::Tape {
@@ -453,10 +456,26 @@ fn stamp(card: &mut Canvas, writer: &mut Writer, note: Note) {
         _ => ("NO WINDOW", FADED),
     };
     let width = card.pixels.width() as f32 / DENSITY;
-    let line = letters(writer, says, 36.0_f32.min(width * 0.09), width, None);
-    let size = vec2(line.width as f32 / DENSITY, 58.0);
+    let high = 36.0_f32.min(width * 0.09);
+    let middle = vec2(width * 0.5, 148.0);
+    rubber(card, writer, says, colour, PAPER, high, middle);
+}
+
+/// What a rubber stamp leaves on paper of this colour, at an angle.
+pub(super) fn rubber(
+    card: &mut Canvas,
+    writer: &mut Writer,
+    says: &str,
+    colour: Colour,
+    paper: Colour,
+    high: f32,
+    middle: Vec2,
+) {
+    let width = card.pixels.width() as f32 / DENSITY;
+    let line = letters(writer, says, high, width, None);
+    let size = vec2(line.width as f32 / DENSITY, 58.0_f32.max(high * 1.45));
     let mut stamp = Canvas::new(size + 5.0);
-    stamp.rect(Vec2::ZERO, size + 5.0, PAPER);
+    stamp.rect(Vec2::ZERO, size + 5.0, paper);
     let edge = Rect::from_xywh(2.5, 2.5, size.x, size.y).map(PathBuilder::from_rect);
     if let Some(edge) = edge {
         let stroke = Stroke {
@@ -468,8 +487,8 @@ fn stamp(card: &mut Canvas, writer: &mut Writer, note: Note) {
             .pixels
             .stroke_path(&edge, &paint(colour), &stroke, scale, None);
     }
-    stamp.write(&line, size / 2.0 + 2.5, 0.5, colour, PAPER);
-    let middle = vec2(width * 0.5, 148.0) * DENSITY;
+    stamp.write(&line, size / 2.0 + 2.5, 0.5, colour, paper);
+    let middle = middle * DENSITY;
     let place = Transform::from_translate(middle.x, middle.y).pre_rotate(-7.0);
     let half = vec2(stamp.pixels.width() as f32, stamp.pixels.height() as f32) / 2.0;
     let place = place.pre_translate(-half.x, -half.y);

@@ -9,6 +9,7 @@
 use super::Event;
 use crate::{
     app::App,
+    clerk::{self, Request, Turn, Who},
     display,
     displays::DisplayId,
     files::called,
@@ -133,6 +134,34 @@ pub enum Step {
     Timedate(Pace),
     /// Have the program that calls itself this do something, with `--cues`.
     Cue(String, String),
+    /// Somebody needs your signature: who, for what, and the action.
+    Asks(Who, String, String),
+    /// What the office that `--signature` opens is like from now on.
+    Office(Habit),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Habit {
+    /// It asks for the word and answers at once, as to begin with.
+    Fine,
+    /// It thinks for this long.
+    Slow(Duration),
+    /// It never asks for anything.
+    Mute,
+    /// It cannot tell.
+    Broken,
+    /// It says this besides if it is wrong.
+    Says(String),
+    /// It wants a finger, and no word.
+    Finger,
+    /// After the word it asks for this code, which anybody may see.
+    Code(String),
+    /// So many may sign, and you first.
+    Signers(usize),
+    /// Now whoever asked first does not need it any more.
+    Withdraws,
+    /// Now it closes for good.
+    Closes,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -388,6 +417,144 @@ pub fn time_with(
     given.context("no timekeeper")
 }
 
+/// An office whose signature is a word. It signs nothing, but remembers what it was told.
+pub struct Office {
+    word: String,
+    habit: RefCell<Habit>,
+    signers: Cell<usize>,
+    /// Those that wait, the oldest first.
+    waiting: RefCell<Vec<u64>>,
+    requests: Cell<u64>,
+    /// The request of the try that is under way, its number, and whether it wants the code.
+    trying: Cell<(u64, u64, bool)>,
+    told: RefCell<Vec<String>>,
+    news: Sender<clerk::News>,
+}
+
+impl Office {
+    fn say(&self, news: clerk::News) {
+        let _ = self.news.send(news);
+    }
+
+    fn done(&self, what: &str, request: u64) {
+        self.told.borrow_mut().push(format!("{what} {request}"));
+        self.waiting.borrow_mut().retain(|id| *id != request);
+    }
+
+    /// What it was told, and what came of it.
+    #[cfg(test)]
+    pub fn told(&self) -> String {
+        self.told.borrow().join(", ")
+    }
+
+    fn ask(&self, who: Who, message: String, action: String) {
+        let id = self.requests.get() + 1;
+        self.requests.set(id);
+        self.waiting.borrow_mut().push(id);
+        let names = ["you", "robin", "root"].into_iter().map(str::to_owned);
+        self.say(clerk::News::Asks(Request {
+            id,
+            message,
+            action,
+            subject: Some(who),
+            caller: Some(Who::Called("systemd".into())),
+            signers: names.take(self.signers.get()).collect(),
+        }));
+    }
+}
+
+impl clerk::Office for Rc<Office> {
+    fn begin(&self, request: u64, try_: u64, signer: &str) {
+        self.told.borrow_mut().push(format!("{signer} {request}"));
+        self.trying.set((request, try_, false));
+        self.say(clerk::News::Tried(
+            try_,
+            match &*self.habit.borrow() {
+                Habit::Mute => return,
+                Habit::Finger => Turn::Says("Put your finger on the reader".into()),
+                _ => Turn::Asks {
+                    says: "Password: ".into(),
+                    hidden: true,
+                },
+            },
+        ));
+    }
+
+    fn answer(&self, try_: u64, secret: Secret) {
+        let (request, trying, second) = self.trying.get();
+        assert_eq!(trying, try_, "that try is over");
+        let habit = self.habit.borrow().clone();
+        let wanted = match &habit {
+            Habit::Code(code) if second => code,
+            _ => &self.word,
+        };
+        let mut turns = Vec::new();
+        if habit == Habit::Broken {
+            turns.push(Turn::Broken);
+        } else if secret.bytes() != Some(wanted.as_bytes()) {
+            if let Habit::Says(says) = &habit {
+                turns.push(Turn::Says(says.clone()));
+            }
+            turns.push(Turn::Wrong);
+        } else if matches!(habit, Habit::Code(_)) && !second {
+            self.trying.set((request, try_, true));
+            turns.push(Turn::Asks {
+                says: "Code: ".into(),
+                hidden: false,
+            });
+        } else {
+            self.done("signed", request);
+            turns.push(Turn::Right);
+        }
+        let signed = turns.contains(&Turn::Right);
+        let news = self.news.clone();
+        let tell = move || {
+            for turn in turns {
+                let _ = news.send(clerk::News::Tried(try_, turn));
+            }
+            if signed {
+                let _ = news.send(clerk::News::Withdrawn(request));
+            }
+        };
+        match habit {
+            Habit::Slow(time) => ticks::pretend_to_take(time, tell),
+            _ => tell(),
+        }
+    }
+
+    fn give_up(&self, _: u64) {
+        self.told.borrow_mut().push("gave up".into());
+    }
+
+    fn refuse(&self, request: u64) {
+        self.done("refused", request);
+    }
+}
+
+/// Have something need your signature, which is this word.
+pub fn sign_with(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    word: String,
+) -> Result<Rc<Office>> {
+    let mut given = None;
+    app.open_office(&events.handle(), |news| {
+        let office = Rc::new(Office {
+            word,
+            habit: RefCell::new(Habit::Fine),
+            signers: Cell::new(1),
+            waiting: RefCell::default(),
+            requests: Cell::new(0),
+            trying: Cell::new((0, 0, false)),
+            told: RefCell::default(),
+            news,
+        });
+        given = Some(office.clone());
+        Ok(Box::new(office))
+    })?;
+    given.context("no office")
+}
+
 const SHIFT: u32 = 42;
 const TAP: Duration = Duration::from_millis(20);
 /// Unshifted and shifted characters by key code, on a US keyboard.
@@ -413,6 +580,7 @@ fn named_key(name: &str) -> Result<u32> {
         "enter" => 28,
         "backspace" => 14,
         "delete" => 111,
+        "page-up" => 104,
         "page-down" => 109,
         "esc" => 1,
         "tab" => 15,
@@ -564,6 +732,36 @@ impl FromStr for Step {
                     _ => bail!("what sets the time cannot be {rest:?}"),
                 })
             }
+            ("asks", ["clock"]) => Step::Asks(
+                Who::Process(std::process::id()),
+                "Authentication is required to set the system time.".into(),
+                "org.freedesktop.timedate1.set-time".into(),
+            ),
+            ("asks", [_, ..]) => {
+                let parts: Vec<&str> = rest.split('|').map(str::trim).collect();
+                let (who, message, action) = match parts[..] {
+                    [who, message] => (who, message, "org.example.do"),
+                    [who, message, action] => (who, message, action),
+                    _ => bail!("expected WHO | MESSAGE [| ACTION]"),
+                };
+                Step::Asks(Who::Called(who.into()), message.into(), action.into())
+            }
+            ("office", [habit, words @ ..]) => {
+                let words = words.join(" ");
+                Step::Office(match (*habit, &*words) {
+                    ("fine", "") => Habit::Fine,
+                    ("slow", time) => Habit::Slow(ms(time)?),
+                    ("mute", "") => Habit::Mute,
+                    ("broken", "") => Habit::Broken,
+                    ("says", said) if !said.is_empty() => Habit::Says(said.into()),
+                    ("finger", "") => Habit::Finger,
+                    ("code", code) if !code.is_empty() => Habit::Code(code.into()),
+                    ("signers", count) => Habit::Signers(count.parse()?),
+                    ("withdraws", "") => Habit::Withdraws,
+                    ("closes", "") => Habit::Closes,
+                    _ => bail!("an office cannot be {rest:?}"),
+                })
+            }
             ("lock", [mood, words @ ..]) => {
                 let words = words.join(" ");
                 Step::Lock(match (*mood, &*words) {
@@ -705,6 +903,11 @@ impl Stage {
 
     fn pretence(&mut self) -> Result<&mut microphone::Pretence> {
         self.app.boom.pretence().context("there is no --mic")
+    }
+
+    pub fn office(&self) -> Result<&Rc<Office>> {
+        let office = self.cast.office.as_ref();
+        office.context("there is no --signature")
     }
 
     fn numbered(&self, number: usize) -> Result<DisplayId> {
@@ -951,6 +1154,26 @@ impl Stage {
                 let cues = self.app.cues.clone().context("there are no --cues")?;
                 cues.cue(&mut self.app, &mut self.events, name, what)?;
             }
+            Step::Asks(who, message, action) => {
+                self.office()?
+                    .ask(who.clone(), message.clone(), action.clone());
+            }
+            Step::Office(habit) => {
+                let office = self.office()?;
+                match habit {
+                    Habit::Signers(count) => office.signers.set(*count),
+                    Habit::Closes => {
+                        office.say(clerk::News::Closed("Pam has gone home. The log says why"));
+                    }
+                    Habit::Withdraws => {
+                        let first = office.waiting.borrow().first().copied();
+                        let first = first.context("nobody asks for anything")?;
+                        office.done("withdrawn", first);
+                        office.say(clerk::News::Withdrawn(first));
+                    }
+                    habit => *office.habit.borrow_mut() = habit.clone(),
+                }
+            }
             Step::Power(whim) => {
                 let computer = self.cast.computer.as_ref();
                 let computer = computer.context("there is no --power-log")?;
@@ -969,6 +1192,7 @@ pub struct Cast {
     pub computer: Option<Rc<Computer>>,
     pub keeper: Option<Rc<Keeper>>,
     pub timekeeper: Option<Rc<Timekeeper>>,
+    pub office: Option<Rc<Office>>,
 }
 
 pub fn run(mut stage: Stage, steps: &[Step]) -> Result<()> {
@@ -1039,6 +1263,18 @@ mod tests {
             ]
         );
         assert!(parse("timedate sync maybe").is_err());
+        let asks = |who, what: &str, action: &str| Step::Asks(who, what.into(), action.into());
+        assert_eq!(
+            parse("asks foot | Do it; asks foot | Do it | org.a.b; office code 12; office closes")
+                .unwrap(),
+            [
+                asks(Who::Called("foot".into()), "Do it", "org.example.do"),
+                asks(Who::Called("foot".into()), "Do it", "org.a.b"),
+                Step::Office(Habit::Code("12".into())),
+                Step::Office(Habit::Closes),
+            ]
+        );
+        assert!(parse("asks foot").is_err() && parse("office party").is_err());
         let time = jiff::civil::time(17, 5, 0, 0);
         assert_eq!(parse("time 17:05").unwrap(), [Step::Time(time)]);
         assert!(parse("time 25:00").is_err());

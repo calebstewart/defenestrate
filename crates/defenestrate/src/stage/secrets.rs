@@ -7,8 +7,12 @@ use crate::{
         headless::key_for,
         tty::pam::pretend::{SCRAMBLE, Service},
     },
+    clerk::{News, Office, Request, Turn},
+    guard::Secret,
     lock,
+    render::clerk::Stamp,
 };
+use smithay::reexports::calloop::channel::Sender;
 use std::{
     fs::File,
     io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
@@ -101,6 +105,12 @@ fn in_memory(scrambled: &[u8]) -> usize {
 
 /// As fingers would.
 fn type_it(world: &mut World, scrambled: &[u8]) {
+    press_all(world, scrambled);
+    key(world, ENTER, true);
+    key(world, ENTER, false);
+}
+
+fn press_all(world: &mut World, scrambled: &[u8]) {
     for byte in scrambled {
         let (code, shift) = key_for(char::from(byte ^ SCRAMBLE)).unwrap();
         if shift {
@@ -113,8 +123,6 @@ fn type_it(world: &mut World, scrambled: &[u8]) {
         }
         world.frame();
     }
-    key(world, ENTER, true);
-    key(world, ENTER, false);
 }
 
 fn key(world: &mut World, code: u32, pressed: bool) {
@@ -147,19 +155,45 @@ fn with_pam(service: &Service) -> World {
     world
 }
 
+/// Like one that is right, but for its last letter.
+fn nearly(word: &[u8]) -> Vec<u8> {
+    let mut wrong = word.to_vec();
+    let last = wrong.last_mut().unwrap();
+    *last = if *last == b'x' ^ SCRAMBLE { b'y' } else { b'x' } ^ SCRAMBLE;
+    wrong
+}
+
+/// Have the log say everything there is to say, and write that down here.
+fn write_everything_down() -> PathBuf {
+    let log = place().join("log");
+    let terminal = File::from(rustix::io::dup(rustix::stdio::stderr()).unwrap());
+    rustix::stdio::dup2_stderr(File::create(&log).unwrap()).unwrap();
+    // Or nobody would see why it failed.
+    std::panic::set_hook(Box::new(move |panic| {
+        let _ = writeln!(&terminal, "{panic}");
+    }));
+    crate::trace("trace", false);
+    log
+}
+
+fn assert_nothing_left(word: &[u8], log: &Path) {
+    assert_eq!(in_memory(word), 0, "it is still in our memory");
+    let log = fs::read(log).unwrap();
+    let said = String::from_utf8_lossy(&log);
+    assert!(
+        said.contains("TRACE") && said.contains("DEBUG"),
+        "it says little"
+    );
+    assert_eq!(count(&log, word), 0, "it is in the log");
+    assert!(!said.contains("Calling input filter"));
+}
+
 /// Neither of the right one nor of one that is nearly right, once you are in: not in our
 /// memory, nor in the log if that has everything there is to say.
 #[test]
 fn nothing_is_left_of_a_password() {
     alone(|| {
-        let log = place().join("log");
-        let terminal = File::from(rustix::io::dup(rustix::stdio::stderr()).unwrap());
-        rustix::stdio::dup2_stderr(File::create(&log).unwrap()).unwrap();
-        // Or nobody would see why it failed.
-        std::panic::set_hook(Box::new(move |panic| {
-            let _ = writeln!(&terminal, "{panic}");
-        }));
-        crate::trace("trace", false);
+        let log = write_everything_down();
 
         // To know that it would be found, wherever it starts.
         let decoy = invent();
@@ -174,11 +208,7 @@ fn nothing_is_left_of_a_password() {
         let service = Service::new("plain", &word);
         let mut world = with_pam(&service);
         assert!(world.stage.app.locked());
-        let mut wrong = word.clone();
-        // Only the last letter is another.
-        let last = wrong.last_mut().unwrap();
-        *last = if *last == b'x' ^ SCRAMBLE { b'y' } else { b'x' } ^ SCRAMBLE;
-        type_it(&mut world, &wrong);
+        type_it(&mut world, &nearly(&word));
         hear(&mut world);
         world.pass(ms(1500));
         assert!(world.stage.app.locked(), "that was wrong");
@@ -186,16 +216,81 @@ fn nothing_is_left_of_a_password() {
         hear(&mut world);
         world.pass(ms(5000));
         assert!(!world.stage.app.outside(), "that was right");
+        assert_nothing_left(&word, &log);
+    });
+}
 
-        assert_eq!(in_memory(&word), 0, "it is still in our memory");
-        let log = fs::read(log).unwrap();
-        let said = String::from_utf8_lossy(&log);
-        assert!(
-            said.contains("TRACE") && said.contains("DEBUG"),
-            "it says little"
-        );
-        assert_eq!(count(&log, &word), 0, "it is in the log");
-        assert!(!said.contains("Calling input filter"));
+/// It takes a signature, and knows only a scrambled one.
+struct Strict {
+    word: Vec<u8>,
+    news: Sender<News>,
+}
+
+impl Strict {
+    fn say(&self, try_: u64, turn: Turn) {
+        self.news.send(News::Tried(try_, turn)).unwrap();
+    }
+}
+
+impl Office for Strict {
+    fn begin(&self, _: u64, try_: u64, _: &str) {
+        let says = "Password: ".into();
+        self.say(try_, Turn::Asks { says, hidden: true });
+    }
+
+    fn answer(&self, try_: u64, secret: Secret) {
+        let bytes = secret.bytes().unwrap().iter();
+        let right = bytes
+            .map(|byte| byte ^ SCRAMBLE)
+            .eq(self.word.iter().copied());
+        self.say(try_, if right { Turn::Right } else { Turn::Wrong });
+    }
+
+    fn give_up(&self, _: u64) {}
+
+    fn refuse(&self, _: u64) {}
+}
+
+/// The same of a signature, also of one that you began and put away.
+#[test]
+fn nothing_is_left_of_a_signature() {
+    alone(|| {
+        let log = write_everything_down();
+        let word = invent();
+        let mut world = World::at_home().open();
+        let events = world.stage.events.handle();
+        let strict = |news: Sender<News>| {
+            news.send(News::Asks(Request {
+                id: 1,
+                message: "Do it".into(),
+                action: "org.example.do".into(),
+                subject: None,
+                caller: None,
+                signers: vec!["you".into()],
+            }))?;
+            Ok(Box::new(Strict {
+                word: word.clone(),
+                news,
+            }) as Box<dyn Office>)
+        };
+        world.stage.app.open_office(&events, strict).unwrap();
+        world.steps("wait 800; key p; wait 700");
+        assert!(world.stage.app.slip_up());
+        type_it(&mut world, &nearly(&word));
+        world.pass(ms(500));
+        let stamp = |world: &World| world.seen().1.slip.unwrap().page.stamp;
+        assert_eq!(stamp(&world), Some(Stamp::Void));
+
+        press_all(&mut world, &word);
+        world.steps("key esc; key esc; wait 700");
+        assert!(!world.stage.app.slip_up());
+        world.steps("key p; wait 700");
+        type_it(&mut world, &word);
+        world.pass(ms(100));
+        assert_eq!(stamp(&world), Some(Stamp::Approved));
+        world.pass(ms(3000));
+        assert!(!world.stage.app.slip_up());
+        assert_nothing_left(&word, &log);
     });
 }
 

@@ -7,6 +7,7 @@ mod beeper;
 mod boom;
 mod buds;
 mod bus;
+mod clerk;
 mod clock;
 mod coffee;
 mod cues;
@@ -76,6 +77,7 @@ use backend::{
 use buds::Buds;
 use bus::Which;
 use clap::Parser;
+use clerk::Clerk;
 use clock::Clock;
 use coffee::Coffee;
 use cues::Cues;
@@ -104,6 +106,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     rc::Rc,
+    str::FromStr,
     sync::Arc,
     time::Duration,
 };
@@ -144,6 +147,10 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// the keyboard's microphone key mutes.
 /// The ear buds in your bag stop the background sound.
 /// Coffee from the thermos in there keeps you from nodding off for an hour.
+///
+/// In a session, when something needs your password to change the system, Pam from the front
+/// office holds out a slip for you to sign. P brings it up, and Super+P anywhere. An app can
+/// draw something that looks like it, but never gets that key.
 ///
 /// Click the clock on the wall from near by to climb up to it. Pull its plug and turn
 /// its hands, and its red middle sets the computer's time. Only a session of its own can.
@@ -244,11 +251,16 @@ struct Args {
     #[arg(long, requires = "session")]
     login_screen: bool,
 
-    /// The program that asks for your password when something wants to change the system,
-    /// such as its time: a polkit agent. It runs for as long as the session
-    /// [default: none]
-    #[arg(long, value_name = "COMMAND", requires = "session")]
-    agent: Option<String>,
+    /// Who asks for your password when something wants to change the system, such as its
+    /// time: own for a slip that you sign in here, none, or the command of another polkit
+    /// agent, which runs for as long as the session
+    #[arg(
+        long,
+        value_name = "own|none|COMMAND",
+        default_value = "own",
+        requires = "session"
+    )]
+    agent: Agent,
 
     /// Quit the session by itself after this long, such as 60s or 5m. For a first
     /// try on a computer
@@ -259,6 +271,11 @@ struct Args {
     /// to do with yours
     #[arg(long, value_name = "WORD", requires = "headless")]
     password_is: Option<String>,
+
+    /// Let a headless run have slips to sign, for which this word is the signature. It has
+    /// nothing to do with yours
+    #[arg(long, value_name = "WORD", requires = "headless")]
+    signature: Option<String>,
 
     /// Run without a display, as --do says
     #[arg(long)]
@@ -371,6 +388,30 @@ struct Args {
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
     screenshot: Option<PathBuf>,
+}
+
+/// Who asks for your password on behalf of polkit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Agent {
+    Own,
+    None,
+    Command(Vec<String>),
+}
+
+impl FromStr for Agent {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> Result<Agent> {
+        let words: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        Ok(
+            match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [] => bail!("expected own, none or a command"),
+                ["own"] => Agent::Own,
+                ["none"] => Agent::None,
+                _ => Agent::Command(words),
+            },
+        )
+    }
 }
 
 /// What a headless run has to turn up.
@@ -657,10 +698,15 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
         Some(log) => Some(backend::headless::time_with(&events, &mut app, &log)?),
         None => None,
     };
+    let office = match args.signature {
+        Some(word) => Some(backend::headless::sign_with(&events, &mut app, word)?),
+        None => None,
+    };
     let cast = backend::headless::Cast {
         computer,
         keeper,
         timekeeper,
+        office,
     };
     Ok(backend::headless::Stage::new(events, app, cast))
 }
@@ -692,11 +738,14 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
             host.checker(answers)
         })?;
         app.keep_time(&events.handle(), |news| host.timekeeper(news))?;
-        if let Some(command) = args.agent {
-            let words = command.split_whitespace().map(str::to_owned).collect();
-            if let Err(error) = host.ask_with(words, &app) {
-                tracing::warn!("nothing asks for your password: {error:#}");
-            }
+        let asking = match args.agent {
+            Agent::Own => app.open_office(&events.handle(), |news| host.office(news)),
+            Agent::None => Ok(()),
+            Agent::Command(words) => host.ask_with(words, &app),
+        };
+        if let Err(error) = asking {
+            tracing::warn!("nothing asks for your password: {error:#}");
+            app.notice("Nothing can ask for your password here. The log says why");
         }
         backend::tty::run(events, host, &mut app)
     } else {
@@ -894,6 +943,7 @@ fn start(
         walkman,
         boom,
         battery: battery::Battery::default(),
+        clerk: Clerk::default(),
         flights: Vec::new(),
         gate: None,
         bolt: None,

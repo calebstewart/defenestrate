@@ -5,6 +5,7 @@ use crate::{
     backend::Event,
     beeper::KEY_R,
     boom::{KEY_M, mic_key},
+    clerk::KEY_P,
     coffee::KEY_C,
     hands::{KEY_1, KEY_5},
     sound::Noise,
@@ -111,9 +112,10 @@ impl Held {
         self.keys.iter().any(|code| self.release_key.matches(*code))
     }
 
-    /// Forget the keys that walk.
+    /// Forget the keys that walk. If the release key is down it still is, or the next key
+    /// would go to an app that has no business with it.
     pub fn let_go(&mut self) {
-        self.keys.clear();
+        self.keys.retain(|code| self.release_key.matches(*code));
     }
 
     /// Ahead and right, each -1, 0 or 1. By position, so WASD works on any
@@ -164,16 +166,23 @@ impl App {
                     // Keycodes are the kernel's plus 8, by X11 tradition.
                     self.key(key.raw() - 8, false);
                 }
-                self.stop_turning();
+                self.forget_held();
                 self.held.keys.clear();
-                self.refused = None;
-                self.held.tapping = false;
-                self.holding = None;
-                self.drop_on_ladder();
                 // Somebody else may sit down before you are back.
                 self.forget_typed();
+                self.forget_signature();
             }
         }
+    }
+
+    /// Whatever you hold down counts no more.
+    pub fn forget_held(&mut self) {
+        self.stop_turning();
+        self.held.let_go();
+        self.refused = None;
+        self.held.tapping = false;
+        self.holding = None;
+        self.drop_on_ladder();
     }
 
     fn key(&mut self, code: u32, pressed: bool) {
@@ -191,18 +200,24 @@ impl App {
         let woken = self.stirred() && pressed;
         let outside = self.outside();
         // Apps leave Super to the desktop. Right Ctrl+F they want for themselves.
-        let ours = pressed
-            && self.held.release_key == ReleaseKey::Super
-            && self.held.releasing()
-            && self.focused().is_some();
+        let releasing = pressed && self.held.releasing();
+        let desktop = releasing && self.held.release_key == ReleaseKey::Super;
+        let ours = desktop && self.focused().is_some();
         let (fills, mutes) = (ours && code == KEY_F, ours && code == KEY_M);
-        let kept = if pressed && (outside || woken || closing || fills || mutes) {
+        // That one is ours wherever you are, or an app could pretend to be a slip.
+        let signing = self.slip_up();
+        let calls = desktop && code == KEY_P;
+        let kept = if pressed && (outside || woken || closing || signing || fills || mutes || calls)
+        {
             self.held.kept.insert(code);
             true
         } else {
             self.held.kept.remove(&code)
         };
-        let forward = self.focused().is_some() && !outside && !kept;
+        // What an app heard go down it may hear come up, or Smithay thinks that you hold it
+        // for good. Nobody has the keyboard meanwhile.
+        let away = pressed && (outside || signing);
+        let forward = self.focused().is_some() && !away && !kept;
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
         // The board and the Rolodex are both for typing in.
         let searching = matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex));
@@ -232,6 +247,18 @@ impl App {
             if closing && (code == KEY_ESC || self.held.release_key.matches(code)) {
                 self.stay_up();
             }
+            return;
+        }
+        if signing {
+            if tapped {
+                self.put_slip_away();
+            } else if pressed {
+                self.slip_key(code, typed.flatten());
+            }
+            return;
+        }
+        if calls && !outside && !self.asleep() && !self.ending() {
+            self.call_pam();
             return;
         }
         if fills && !outside {
@@ -280,6 +307,9 @@ impl App {
         } else if pressed && code == KEY_M && self.focus.on().is_none() && self.trip.is_none() {
             // Also while you still glide back, and whatever you hold.
             self.press_mic();
+        } else if pressed && code == KEY_P && self.focus.on().is_none() {
+            // The same, also on your way through a door.
+            self.call_pam();
         } else if searching {
             let typed = typed.flatten().and_then(Keysym::key_char);
             self.search_key(code, typed, pressed);
@@ -400,7 +430,7 @@ impl App {
     }
 
     fn motion(&mut self, x: f64, y: f64) {
-        if self.nudged() || self.doze.closing() || self.outside() {
+        if self.nudged() || self.doze.closing() || self.outside() || self.slip_up() {
             // There is nothing to point at.
         } else if let Some(window) = self.focused() {
             let pixels = self.seen_pixels(window);
@@ -449,7 +479,8 @@ impl App {
 
     /// Tell the focused window where the mouse is.
     pub fn point(&mut self) {
-        let Some(window) = self.focused().filter(|_| !self.outside()) else {
+        let away = self.outside() || self.slip_up();
+        let Some(window) = self.focused().filter(|_| !away) else {
             return;
         };
         let geometry = window.window.geometry().to_f64();
@@ -492,7 +523,7 @@ impl App {
     fn button(&mut self, code: u32, pressed: bool) {
         self.held.tapping = false;
         let woken = self.nudged() || self.doze.closing();
-        if pressed && (woken || self.outside()) {
+        if pressed && (woken || self.outside() || self.slip_up()) {
             return;
         }
         // Between a window and its dialogs, a click moves the keyboard too.
@@ -617,7 +648,7 @@ impl App {
     }
 
     fn scroll(&mut self, x: f64, y: f64) {
-        if self.nudged() || self.doze.closing() || self.outside() {
+        if self.nudged() || self.doze.closing() || self.outside() || self.slip_up() {
             return;
         }
         if self.focus.on() == Some(&Subject::Cabinet) {
@@ -681,8 +712,8 @@ impl App {
             self.focus.snap(Subject::Window(id), &self.camera, view);
         }
         self.cursor = uv.min(Vec2::splat(0.9999));
-        if self.outside() {
-            // It gets them when you come back in.
+        if self.outside() || self.slip_up() {
+            // It gets them when you come back in, or have signed.
             return;
         }
         let keyboard = self.keyboard.clone();

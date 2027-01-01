@@ -175,6 +175,8 @@ noises! {
     Tick "tick" ["tick"],
     Whirl "whirl" ["whirl"],
     Clatter "clatter" ["clatter"],
+    Pen "pen" ["pen"],
+    Stamp "stamp" ["stamp"],
 }
 
 /// What goes on behind all that, wherever you are.

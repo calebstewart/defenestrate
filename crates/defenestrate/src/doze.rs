@@ -522,6 +522,7 @@ impl App {
     pub fn doze(&mut self) {
         self.watch_eyes();
         self.mind_plug();
+        self.mind_slip();
         self.listen();
     }
 

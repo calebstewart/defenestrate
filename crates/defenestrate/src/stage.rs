@@ -13,6 +13,7 @@ mod messages;
 mod secrets;
 mod session;
 mod sleep;
+mod slips;
 mod troupe;
 mod x11;
 

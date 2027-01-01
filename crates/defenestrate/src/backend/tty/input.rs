@@ -1,12 +1,14 @@
 //! Keyboards, mice and touchpads, straight from libinput. The keys that must work
 //! whatever else does not are taken out here, before anything else sees them.
 
+use super::round::Happening;
 use crate::backend::Event;
 use smithay::{
     backend::{
         input::{
             Axis, AxisSource, ButtonState, InputEvent, KeyState, KeyboardKeyEvent,
-            PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+            PointerAxisEvent, PointerButtonEvent, PointerMotionEvent, Switch, SwitchState,
+            SwitchToggleEvent,
         },
         libinput::LibinputInputBackend,
     },
@@ -72,38 +74,47 @@ impl Keys {
         self.down.clear();
         self.passed.clear();
     }
+}
 
-    pub fn act(&mut self, event: &InputEvent<LibinputInputBackend>, locked: bool) -> Option<Act> {
-        Some(Act::Event(match event {
-            InputEvent::Keyboard { event } => {
+/// What an input device says, in our own words.
+pub fn translate(event: &InputEvent<LibinputInputBackend>) -> Option<Happening> {
+    Some(Happening::Touched(match event {
+        InputEvent::Keyboard { event } => {
+            return Some(Happening::Key {
                 // By X11 tradition, the kernel's plus 8.
-                let code = event.key_code().raw() - 8;
-                return self.key(code, event.state() == KeyState::Pressed, locked);
+                code: event.key_code().raw() - 8,
+                pressed: event.state() == KeyState::Pressed,
+            });
+        }
+        InputEvent::SwitchToggle { event } => {
+            let lid = SwitchToggleEvent::switch(event) == Some(Switch::Lid);
+            return lid.then(|| Happening::Lid {
+                shut: SwitchToggleEvent::state(event) == SwitchState::On,
+            });
+        }
+        InputEvent::PointerMotion { event } => Event::Motion {
+            x: event.delta_x(),
+            y: event.delta_y(),
+        },
+        InputEvent::PointerButton { event } => Event::Button {
+            code: event.button_code(),
+            pressed: event.state() == ButtonState::Pressed,
+        },
+        InputEvent::PointerAxis { event } => {
+            let notches = |axis| match event.source() {
+                AxisSource::Wheel => event.amount_v120(axis).map(|amount| amount / 120.0),
+                _ => event.amount(axis).map(|amount| amount / NOTCH),
+            };
+            let (x, y) = (notches(Axis::Horizontal), notches(Axis::Vertical));
+            let (x, y) = (x.unwrap_or(0.0), y.unwrap_or(0.0));
+            if (x, y) == (0.0, 0.0) {
+                // Only says that the fingers are gone.
+                return None;
             }
-            InputEvent::PointerMotion { event } => Event::Motion {
-                x: event.delta_x(),
-                y: event.delta_y(),
-            },
-            InputEvent::PointerButton { event } => Event::Button {
-                code: event.button_code(),
-                pressed: event.state() == ButtonState::Pressed,
-            },
-            InputEvent::PointerAxis { event } => {
-                let notches = |axis| match event.source() {
-                    AxisSource::Wheel => event.amount_v120(axis).map(|amount| amount / 120.0),
-                    _ => event.amount(axis).map(|amount| amount / NOTCH),
-                };
-                let (x, y) = (notches(Axis::Horizontal), notches(Axis::Vertical));
-                let (x, y) = (x.unwrap_or(0.0), y.unwrap_or(0.0));
-                if (x, y) == (0.0, 0.0) {
-                    // Only says that the fingers are gone.
-                    return None;
-                }
-                Event::Scroll { x, y }
-            }
-            _ => return None,
-        }))
-    }
+            Event::Scroll { x, y }
+        }
+        _ => return None,
+    }))
 }
 
 /// Set a new device up. True if it is a touchpad that would rest while you type.

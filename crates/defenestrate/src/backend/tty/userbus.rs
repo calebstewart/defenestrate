@@ -630,6 +630,140 @@ mod tests {
         );
     }
 
+    /// For the processes below: what one of them is to do, on which bus, and where its
+    /// files go.
+    const PART: &str = "DEFENESTRATE_PART";
+    const ADDRESS: &str = "DEFENESTRATE_ADDRESS";
+    const PLACE: &str = "DEFENESTRATE_PLACE";
+    /// How long a second is for the watchdog of one that hangs.
+    const SECOND: Duration = Duration::from_millis(50);
+
+    /// Start the function `play` below in a process of its own.
+    fn player(part: &str) -> Command {
+        let mut command = Command::new(env::current_exe().unwrap());
+        let (_, here) = module_path!().split_once("::").unwrap();
+        command.args(["--exact", &format!("{here}::play"), "--nocapture"]);
+        command.env(PART, part);
+        command
+    }
+
+    /// Does nothing in a usual run of the tests.
+    #[test]
+    fn play() {
+        match env::var(PART).as_deref() {
+            Err(_) => {}
+            Ok("broom") => sweep().unwrap(),
+            Ok(part) => be_a_session(part),
+        }
+    }
+
+    /// What a session has to do with the bus and its log, without the screens. It can quit,
+    /// hang, or go on until somebody kills it.
+    fn be_a_session(part: &str) {
+        let place = PathBuf::from(env::var_os(PLACE).unwrap());
+        // SAFETY: that is a plain system call. It is going to crash, and nobody wants to
+        // know where.
+        unsafe {
+            let none = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            libc::setrlimit(libc::RLIMIT_CORE, &none);
+        }
+        let log = crate::log::Log::keep().unwrap();
+        crate::trace("info", false);
+        let dog = log.watch_by(SECOND).unwrap();
+        let claim = Claim {
+            address: env::var(ADDRESS).unwrap(),
+            broom: Broom::run(&mut player("broom")).unwrap(),
+        };
+        let broom = claim.broom.process.id().to_string();
+        fs::write(place.join("broom"), broom).unwrap();
+        let Answer::Yes(mut claimed) = claim.settle("wayland-77").unwrap() else {
+            panic!("there is nobody else");
+        };
+        claimed.open("wayland-77").unwrap();
+        // Longer than it would take the watchdog.
+        let end = Instant::now() + SECOND * 30;
+        while part == "lives" || Instant::now() < end {
+            dog.fed();
+            sleep(SECOND / 10);
+        }
+        if part == "hangs" {
+            fs::write(place.join("hangs"), "").unwrap();
+            sleep(Duration::from_secs(100));
+        }
+        drop(claimed);
+        log.close(&Ok(()));
+    }
+
+    /// Whatever ends a session, the bus forgets it, and the broom is not left standing. One
+    /// that hangs is ended by its watchdog.
+    #[test]
+    fn nothing_is_left_of_a_session_however_it_ends() {
+        use std::os::unix::process::ExitStatusExt;
+        for (part, signal) in [
+            ("quits", None),
+            ("lives", Some(libc::SIGKILL)),
+            ("hangs", Some(libc::SIGABRT)),
+        ] {
+            let Some(test) = Test::new(&[("LANG", "de")], false) else {
+                return;
+            };
+            let tmp = tempfile::tempdir().unwrap();
+            let mut session = player(part)
+                .env(ADDRESS, &test.bus.address)
+                .env(PLACE, tmp.path())
+                .env("HOME", tmp.path())
+                .env("XDG_STATE_HOME", tmp.path())
+                // There is no portal in there, nor another desktop.
+                .env("XDG_DATA_HOME", tmp.path())
+                .env("XDG_DATA_DIRS", tmp.path())
+                .env("XDG_RUNTIME_DIR", tmp.path())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let wait_for = |what: &str, is: &dyn Fn() -> bool| {
+                let end = Instant::now() + Duration::from_secs(20);
+                while !is() {
+                    assert!(Instant::now() < end, "{part}: waited for {what}");
+                    sleep(NAP);
+                }
+            };
+            let told = || test.state().environment.contains_key("WAYLAND_DISPLAY");
+            wait_for("the bus to be told", &told);
+            if part == "lives" {
+                // Only that one, and not the broom.
+                session.kill().unwrap();
+            }
+            let status = session.wait().unwrap();
+            if part == "quits" {
+                // It waits for that itself.
+                assert!(!told());
+            }
+            wait_for("the bus to forget", &|| !told());
+            let left = Variables::from([("LANG".into(), "de".into())]);
+            assert_eq!(test.state().environment, left, "{part}");
+            assert_eq!(status.signal(), signal, "{part}");
+            assert!(signal.is_some() || status.success());
+            let broom = fs::read_to_string(tmp.path().join("broom")).unwrap();
+            wait_for("the broom to end", &|| {
+                let stat = fs::read_to_string(format!("/proc/{broom}/stat"));
+                // Nobody may have noticed yet that it has.
+                stat.map_or(true, |stat| stat.contains(") Z "))
+            });
+
+            let mut said = String::new();
+            session.stderr.unwrap().read_to_string(&mut said).unwrap();
+            let log = fs::read_to_string(tmp.path().join("defenestrate/session.log")).unwrap();
+            let hung = part == "hangs";
+            assert_eq!(tmp.path().join("hangs").exists(), hung, "{part}: {log}");
+            assert_eq!(said.contains("Defenestrate hung"), hung, "{said}");
+            assert_eq!(log.contains("nothing moved"), hung, "{log}");
+            assert_eq!(log.contains("the end"), part == "quits", "{log}");
+        }
+    }
+
     #[test]
     fn knows_a_desktop_from_a_shell() {
         assert!(is_desktop("user", "wayland", "online"));

@@ -161,7 +161,8 @@ Other programs cannot be told to hurry. So a headless run sets the clock going a
 shows, once it starts one. With a bus or an X server it never stops.
 
 Whoever deals with other programs or with threads keeps to real time: sound, films, the sound server,
-X11, D-Bus and everything in `backend/tty/`. Clippy refuses `Instant::now` and calloop's timers
+X11, D-Bus and what has the devices of a session in `backend/tty/`. What that decides about its
+screens and terminals goes by `ticks` too. Clippy refuses `Instant::now` and calloop's timers
 elsewhere (`clippy.toml`).
 
 ## Worlds to test in
@@ -602,7 +603,7 @@ and logind asks polkit whether we may switch terminals. Only one graphics card i
   Touchpads take taps. While you walk they do not rest when a key is down, or you
   could not look around with W held. While something has the keyboard they do.
 - **Order.** Sources in the event loop only note what happened (`Happening`), and
-  `Host::go_round` acts on it, in order. Devices are let go before the session is.
+  `Round::turn` acts on it, in order. Devices are let go before the session is.
 - **Another terminal.** Input and drawing stop until you are back, and every key counts
   as released. Then the screen is set up from scratch, whatever state it is in.
 
@@ -660,8 +661,26 @@ before it removes them there.
 If another desktop starts while we run, it tells systemd about its own display, and we do
 not fight over that.
 
-`nix build .#session-test` runs it on a virtual computer and leaves pictures of the
-screen. It needs KVM, so it is not among the checks.
+### Testing a session
+
+What a session decides is apart from its devices, so that tests can play those:
+
+- `round.rs` has what happens each time it goes round, and `screen.rs` what is on which screen. They
+  know the devices only by what they ask of them: `Seat`, and `Gpu` with a `Surface` for each display.
+- `Host` has the real ones: the terminal and its input devices (`Console`), and the card (`drm.rs`).
+  Only `Host` gives out a `Logind`, `Timedate`, `Claim` or `Pam`, for which it needs its
+  `LibSeatSession`. A `Round` has none of them, so one that pretends is no way around that.
+
+`stage/session.rs` has a world with a `Round`, and a card that keeps what the world had drawn for each
+picture it was handed. The clock only moves when the test says so. To see that nothing of the room gets
+out while it is locked, the same happens in an empty home and in one that is lived in, and each picture
+has to be the same.
+
+What a session leaves behind is tested with ordinary processes. One of them has a `Claim` to a bus of the
+test's own and a watchdog with short seconds. It quits, is killed or hangs (`userbus.rs`).
+
+No test opens the real devices, translates what libinput says, or sees whether logind, polkit, the card and
+we get along. `CLAUDE.md` says what a person should try after a change to that.
 
 ### From a login screen
 
@@ -686,8 +705,8 @@ screen. It needs KVM, so it is not among the checks.
   starts it for sessions it does not know, with SDDM, LightDM and ly.
   `X-NIXOS-SYSTEMD-AWARE` in the entry's `DesktopNames` prevents that.
 
-`nix/module-test.nix` is among the checks. `nix build .#login-test` logs in with greetd
-and ReGreet on a virtual computer, and needs KVM.
+`nix/module-test.nix` is among the checks: it looks at the configuration, and runs the script of the
+entry. Nothing logs in with a real login manager.
 
 ## Turning the computer off
 
@@ -748,7 +767,7 @@ asks systemd's timedated on the system bus. The other writes down what it is tol
 On the ladder the focus is `Subject::Ladder`, and `world/src/ladder.rs` says where the camera
 is. A window you raise there takes the focus, and `App::release` gives it back to the ladder.
 
-`session-test` sets the time of a virtual computer, with and without leave and a password.
+The tests have a timedated of their own, on a bus of their own.
 
 ## The lock
 
@@ -773,11 +792,13 @@ word after `--password-is`. So no test can ask the computer's own PAM.
 - **Late answers.** Every try has a number, and `Lock::shut` forgets it. A suspend calls
   that, and so does logind's `Lock` signal unless you are locked out already. logind's
   `Unlock` is ignored, as any program of yours can send it.
-- **Suspended without a word**, say as logind was not there: `Host::go_round` sees the
+- **Suspended without a word**, say as logind was not there: `Round::turn` sees the
   clocks drift apart and calls `App::has_slept`, which locks and forgets a try from before.
 
-`session-test` and `login-test` ask a real PAM, on a virtual computer. The first also looks
-for the password in the program's memory and in the logs.
+The tests run the real PAM and the real helper by a directory of their own, with a module that is made for
+it (`tests/pam_module`) and can also ask for more, crash or hang. Linux-PAM has `pam_start_confdir` for
+that, which only tests are linked with. One of them looks for a password in its own memory and in the
+log, once it has opened the lock (`stage/secrets.rs`).
 
 ## Rooms and the disk
 

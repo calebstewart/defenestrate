@@ -397,7 +397,7 @@ const ROWS: [(u32, &str, &str); 5] = [
     (57, " ", ""),
 ];
 
-fn key_for(wanted: char) -> Option<(u32, bool)> {
+pub fn key_for(wanted: char) -> Option<(u32, bool)> {
     ROWS.iter().find_map(|(first, plain, shifted)| {
         let find = |row: &str| row.chars().position(|c| c == wanted);
         find(plain)

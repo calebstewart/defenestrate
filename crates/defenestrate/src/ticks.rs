@@ -6,7 +6,7 @@
 //! is started has to be waited for, so that sets it going again.
 //!
 //! Whoever deals with other programs or with threads goes by the computer's clock whatever
-//! happens here: sound, films, the sound server, X11, D-Bus and the session.
+//! happens here: sound, films, the sound server, X11, D-Bus and the devices of a session.
 
 use crate::app::App;
 use anyhow::{Result, anyhow};

@@ -431,6 +431,45 @@ mod tests {
         assert_eq!(name(""), None);
     }
 
+    /// We stop nobody who shows them already, and do it once they have left.
+    #[test]
+    fn what_a_rival_leaves_is_ours() {
+        // Elsewhere than in `nix develop` there may be no dbus-daemon.
+        let bus = match crate::bus::Bus::start() {
+            Ok(bus) => bus,
+            Err(_) if std::env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return,
+            Err(error) => panic!("{error:#}"),
+        };
+        let connect = || zbus::block_on(Builder::address(&*bus.address).build()).unwrap();
+        let (rival, app) = (connect(), connect());
+        zbus::block_on(rival.request_name(NAME)).unwrap();
+        let owner = || {
+            let owner = zbus::block_on(async {
+                let bus = DBusProxy::new(&app).await?;
+                bus.get_name_owner(NAME.try_into()?).await
+            });
+            owner.map(|owner| owner.to_string()).ok()
+        };
+        let theirs = rival.unique_name().unwrap().to_string();
+
+        let (news, _inbox) = channel::channel();
+        let service = Service::start(&bus.address, news).unwrap();
+        assert!(service.rival.is_some());
+        assert_eq!(owner(), Some(theirs.clone()));
+
+        zbus::block_on(rival.release_name(NAME)).unwrap();
+        let ours = owner().expect("nobody has it");
+        assert_ne!(ours, theirs);
+        // And it is we who answer.
+        let call = app.call_method(Some(NAME), PATH, Some(NAME), "GetServerInformation", &());
+        let reply = zbus::block_on(call).unwrap();
+        let (name, ..): (String, String, String, String) = reply.body().deserialize().unwrap();
+        assert_eq!(name, "Defenestrate");
+        // Nobody takes it from us.
+        zbus::block_on(rival.request_name(NAME)).unwrap_err();
+        assert_eq!(owner(), Some(ours));
+    }
+
     #[test]
     fn numbers_are_never_nought_nor_taken() {
         let mut waiting = Waiting::default();

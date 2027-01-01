@@ -14,10 +14,16 @@ Inside `nix develop` (or direnv):
 - `nix flake check`: all of the above in a sandbox. Run it before a PR. New
   files must be known to git (`git add -N`) or the flake does not see them.
 
-- `nix build .#session-test`: runs `--session` on a virtual computer, with pictures of
-  its screen in `result/`. Needs KVM. Run it after touching `backend/tty/`, `guard.rs` or `log.rs`
-- `nix build .#login-test`: the same from a login screen. Run it after touching
-  `nix/module.nix`, or how a session starts and ends
+No test runs `--session` with real devices. Ask the user to try it on a real computer after a new
+Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to how you log in
+(`nix/module.nix`). Never do that yourself. What to try, from a login screen and from a terminal:
+
+- It shows a picture, and the keyboard, the mouse and a touchpad work.
+- Ctrl+Alt+F2 and back. Plug in a display and unplug it, also the one you look through.
+- Lock it. A wrong password does not open it, and the right one does, also after another terminal.
+- Suspend it, and wake it up. Every screen is back, and it is locked.
+- The clock on the wall and the button that turns the computer off.
+- Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
 
@@ -28,6 +34,8 @@ Inside `nix develop` (or direnv):
   look at the world itself (`world.stage.app`) or at what it has drawn (`world.seen()`). There are
   no screenshots. Add a `Target` if yours is missing. Everything goes inside `alone(|| ..)`, which
   gives the test a process and a home of its own.
+- What a session does with its screens, terminals and keys that always work: the same, in
+  `src/stage/session.rs`. It has the real `Round` and `Card`, and a card and a terminal that pretend.
 - Whether something that is in `Contents` is drawn: `src/render/tests.rs`
 - What needs a real program, such as foot, a real bus or X11, or the options of a run:
   `tests/headless.rs`, with the steps of `--do`
@@ -129,16 +137,16 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   its own before you do.
 - Only a session turns off or suspends the computer. The code for it is in
   `backend/tty/logind.rs`, which needs the seat of a real terminal. Do not add another
-  way to make one. Never try it on a real computer yourself, only in `session-test`.
+  way to make one. Never try it on a real computer yourself.
 - Only a session sets the computer's time, or whether it comes from the network. The code for it
   is in `backend/tty/timedate.rs`, which needs the seat of a real terminal too. Never try it on a
-  real computer yourself, only in `session-test`. Tests have a timedated of their own.
+  real computer yourself. Tests have a timedated of their own.
 - Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
-  and tests make a bus of their own with `Bus::start`. Do not try a session's bus on a real
-  computer yourself, only in `session-test` and `login-test`.
+  and tests make a bus of their own with `Bus::start`. Never try a session's bus on a real
+  computer yourself.
 - Only a session checks your password, in `backend/tty/pam.rs`. Tests never ask the PAM of
-  the computer they run on. Never lock a real computer to try it, only in `session-test`
-  and `login-test`. A password is never logged, nor kept outside of a `Secret`.
+  the computer they run on: theirs goes by a directory of its own (`pam/pretend.rs`), which the
+  program has no way to name. Never lock a real computer to try it. A password is never logged, nor kept outside of a `Secret`.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

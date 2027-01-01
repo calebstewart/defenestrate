@@ -21,6 +21,7 @@ const EDGE: f32 = 3.0;
 
 /// All there is to see on a display. One that equals the last needs no drawing.
 #[derive(Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Show {
     /// In pixels, as everything here.
     pub size: (i32, i32),
@@ -43,6 +44,7 @@ impl Show {
 }
 
 #[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Clone))]
 pub struct Sheet {
     pub quad: Quad,
     pub texture: glow::Texture,

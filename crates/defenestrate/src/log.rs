@@ -22,6 +22,7 @@ const KEPT: usize = 9;
 /// How many seconds nothing may move before we give up. Not too few, as a slow
 /// network disk holds us up as well.
 const PATIENCE: u32 = 20;
+const SECOND: Duration = Duration::from_secs(1);
 
 /// What everything written to standard output and error goes to by now, also by
 /// apps and by the libraries that draw.
@@ -97,6 +98,11 @@ impl Log {
     /// Give up if [`Watchdog::fed`] is not called for too long. When we go, the
     /// system gives the keyboard and the screen back.
     pub fn watchdog(&self) -> Result<Watchdog> {
+        self.watch_by(SECOND)
+    }
+
+    /// The same with seconds that are this long.
+    pub(crate) fn watch_by(&self, second: Duration) -> Result<Watchdog> {
         let fed = Arc::new(AtomicU64::new(0));
         let dog = Watchdog(fed.clone());
         let mut terminal = self.terminal.try_clone()?;
@@ -104,7 +110,7 @@ impl Log {
             let (mut last, mut hungry) = (0, 0);
             // Counted in naps, so that a suspended computer is no reason.
             while hungry < PATIENCE {
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(second);
                 let now = fed.load(Ordering::Relaxed);
                 hungry = if now == last { hungry + 1 } else { 0 };
                 last = now;

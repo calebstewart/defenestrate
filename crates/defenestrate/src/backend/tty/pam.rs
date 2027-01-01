@@ -1,12 +1,16 @@
 //! Whether something is your password, by way of PAM.
 //!
 //! This is the only code that asks. It takes the seat of a real terminal to make a
-//! [`Pam`], so nothing nested or headless can have one, nor can a test.
+//! [`Pam`], so nothing nested or headless can have one. Tests have one that goes by a
+//! directory of their own, and never by what the computer has (`pam/pretend.rs`).
 //!
 //! PAM loads modules that others wrote, may take seconds, and leaves copies of the
 //! password behind. So for every try we start ourselves once more, as a helper that
 //! gets the password through a pipe, asks PAM and is gone. If a module crashes or
 //! hangs, only the helper does.
+
+#[cfg(test)]
+pub mod pretend;
 
 use crate::guard::{Answer, Checker, Secret, Verdict, plain};
 use anyhow::{Context, Result, bail};
@@ -19,7 +23,7 @@ use std::{
     ffi::{CStr, c_char, c_int, c_void},
     io::Write,
     os::{fd::AsFd, unix::process::ExitStatusExt},
-    path::Path,
+    path::PathBuf,
     process::{Child, Command, Stdio},
     ptr::null_mut,
     sync::mpsc,
@@ -43,18 +47,47 @@ const BROKEN: u8 = 12;
 /// How long the helper may take. PAM itself waits some seconds after a wrong one.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// Where to ask. There is one way for the program, and another for tests.
+struct Way {
+    /// Starts the helper.
+    helper: Box<dyn Fn() -> Command + Send>,
+    /// Where the service may be.
+    directories: Vec<PathBuf>,
+    patience: Duration,
+}
+
+impl Way {
+    fn usual() -> Way {
+        Way {
+            helper: Box::new(|| {
+                let mut command = Command::new("/proc/self/exe");
+                command.arg(HELPER);
+                command
+            }),
+            directories: DIRECTORIES.map(PathBuf::from).to_vec(),
+            patience: PATIENCE,
+        }
+    }
+}
+
 pub struct Pam {
     tries: mpsc::Sender<(u64, Secret)>,
+    directories: Vec<PathBuf>,
 }
 
 impl Pam {
     /// The session is proof that this is one.
     pub fn new(_: &LibSeatSession, answers: channel::Sender<Answer>) -> Result<Pam> {
+        Pam::by(Way::usual(), answers)
+    }
+
+    fn by(way: Way, answers: channel::Sender<Answer>) -> Result<Pam> {
+        let directories = way.directories.clone();
         let (tries, inbox) = mpsc::channel::<(u64, Secret)>();
         // One at a time, so that nobody gets around PAM's delays.
         thread::Builder::new().name("lock".into()).spawn(move || {
             while let Ok((number, secret)) = inbox.recv() {
-                let verdict = ask(secret).unwrap_or_else(|error| {
+                let verdict = ask(&way, secret).unwrap_or_else(|error| {
                     tracing::error!("the password could not be checked: {error:#}");
                     Verdict::Broken
                 });
@@ -63,7 +96,7 @@ impl Pam {
                 }
             }
         })?;
-        let pam = Pam { tries };
+        let pam = Pam { tries, directories };
         if !pam.ready() {
             tracing::warn!(
                 "the lock only pretends: there is no {} in {}",
@@ -78,8 +111,8 @@ impl Pam {
 impl Checker for Pam {
     fn ready(&self) -> bool {
         let service = SERVICE.to_str().unwrap_or_default();
-        let mut directories = DIRECTORIES.iter();
-        directories.any(|directory| Path::new(directory).join(service).is_file())
+        let mut directories = self.directories.iter();
+        directories.any(|directory| directory.join(service).is_file())
     }
 
     fn check(&self, number: u64, secret: Secret) -> bool {
@@ -88,9 +121,8 @@ impl Checker for Pam {
 }
 
 /// Have a helper ask.
-fn ask(secret: Secret) -> Result<Verdict> {
-    let mut helper = Command::new("/proc/self/exe")
-        .arg(HELPER)
+fn ask(way: &Way, secret: Secret) -> Result<Verdict> {
+    let mut helper = (way.helper)()
         .env_clear()
         .current_dir("/")
         .stdin(Stdio::piped())
@@ -98,14 +130,14 @@ fn ask(secret: Secret) -> Result<Verdict> {
         .stderr(Stdio::null())
         .spawn()
         .context("starting the helper")?;
-    let verdict = converse(&mut helper, secret);
+    let verdict = converse(&mut helper, secret, way.patience);
     // Whatever went wrong, none is left.
     let _ = helper.kill();
     let _ = helper.wait();
     verdict
 }
 
-fn converse(helper: &mut Child, secret: Secret) -> Result<Verdict> {
+fn converse(helper: &mut Child, secret: Secret, patience: Duration) -> Result<Verdict> {
     let mut pipe = helper.stdin.take().context("no way to tell the helper")?;
     // A pipe has room for all of it, so this does not wait.
     let sent = pipe.write_all(secret.bytes().context("it is too long")?);
@@ -114,8 +146,8 @@ fn converse(helper: &mut Child, secret: Secret) -> Result<Verdict> {
 
     let pid = Pid::from_child(helper);
     let ended = pidfd_open(pid, PidfdFlags::empty()).context("watching the helper")?;
-    if !readable(&ended, PATIENCE)? {
-        bail!("PAM did not answer for {PATIENCE:?}");
+    if !readable(&ended, patience)? {
+        bail!("PAM did not answer for {patience:?}");
     }
     let status = helper.wait()?;
     let verdict = match status.code().and_then(|code| u8::try_from(code).ok()) {
@@ -204,6 +236,19 @@ unsafe extern "C" {
     ) -> c_int;
     fn pam_authenticate(handle: *mut c_void, flags: c_int) -> c_int;
     fn pam_end(handle: *mut c_void, status: c_int) -> c_int;
+}
+
+/// Begins a conversation with PAM: with whom, how, and what to call it from then on.
+type Start = fn(*const c_char, *const Conversation, *mut *mut c_void) -> c_int;
+
+/// By the files of the computer.
+fn start(
+    user: *const c_char,
+    conversation: *const Conversation,
+    handle: *mut *mut c_void,
+) -> c_int {
+    // SAFETY: `authenticate` says what these are.
+    unsafe { pam_start(SERVICE.as_ptr(), user, conversation, handle) }
 }
 
 /// Our side of the conversation with PAM.
@@ -312,7 +357,7 @@ fn verdict(status: c_int, more: bool) -> u8 {
 /// Ask PAM whether what comes in is the password of whoever runs this.
 ///
 /// Only that: it does not matter here whether the account has expired since.
-fn authenticate() -> Result<(u8, String)> {
+fn authenticate(start: Start) -> Result<(u8, String)> {
     let secret = Secret::read(std::io::stdin()).context("reading the password")?;
     // SAFETY: nothing else runs here that could change what this points to.
     let user = unsafe {
@@ -331,7 +376,7 @@ fn authenticate() -> Result<(u8, String)> {
     let mut handle = null_mut();
     // SAFETY: all of it outlives the handle, and PAM copies the names.
     let status = unsafe {
-        let mut status = pam_start(SERVICE.as_ptr(), user, &conversation, &mut handle);
+        let mut status = start(user, &conversation, &mut handle);
         if status == PAM_SUCCESS {
             status = pam_authenticate(handle, 0);
             pam_end(handle, status);
@@ -349,11 +394,15 @@ fn authenticate() -> Result<(u8, String)> {
 
 /// Be the helper, and nothing else.
 pub fn help() -> u8 {
+    help_by(start)
+}
+
+fn help_by(start: Start) -> u8 {
     // Nobody looks into this one, not even with a debugger.
     if set_dumpable_behavior(DumpableBehavior::NotDumpable).is_err() {
         return BROKEN;
     }
-    let (code, said) = authenticate().unwrap_or_else(|error| (BROKEN, format!("{error:#}")));
+    let (code, said) = authenticate(start).unwrap_or_else(|error| (BROKEN, format!("{error:#}")));
     print!("{}", plain(&said));
     let _ = std::io::stdout().flush();
     code

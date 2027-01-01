@@ -71,7 +71,7 @@ take() {
 
 declare -A pictures=(
   [home]="windows 1; wait 900; look -180 -70; wait 500"
-  [throw]="windows 1; wait 900; look -90 0; key q; look 350 0; wait 500"
+  [throw]="windows 1; wait 900; look -90 0; key q; look 350 0; wait 270"
   [portal]="windows 1; wait 900; look 60 0; right-click; wait 900; look -40 0; wait 200"
   [bag]="windows 1; wait 900; look -90 0; key e; wait 700; key tab; wait 900"
   [rolodex]="wait 300; scroll -1; scroll -1; wait 500; right-click; wait 900; type s; wait 500"

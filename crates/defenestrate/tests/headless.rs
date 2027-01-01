@@ -5556,16 +5556,22 @@ fn f_fills_the_screen_and_the_release_key_ends_it() {
     let steps = format!(
         "windows 1; wait 3500; look -90 0; wait 300; screenshot {}; key f; wait 1200; screenshot {};
          wait 2500; screenshot {}; type a; key right-ctrl; wait 800; screenshot {};
-         click; wait 600; key right-ctrl; key f; {FILLED}; screenshot {}",
+         click; wait 600; key right-ctrl; wait 100; key f; {FILLED}; screenshot {};
+         key right-ctrl; wait 800; screenshot {}",
         shot("before.png").display(),
         shot("caption.png").display(),
         shot("full.png").display(),
         shot("back.png").display(),
         shot("again.png").display(),
+        shot("end.png").display(),
     );
     let Some(log) = with_little_app(tmp.path(), false, &steps) else {
         return;
     };
+    assert!(
+        same_above(&shot("before.png"), &shot("end.png")),
+        "you moved on the second time"
+    );
     assert!(is_filled(&Picture::open(&shot("full.png")), is_blue));
     assert!(is_filled(&Picture::open(&shot("again.png")), is_blue));
     let caption = Picture::open(&shot("caption.png"));
@@ -5579,7 +5585,8 @@ fn f_fills_the_screen_and_the_release_key_ends_it() {
         [
             "fullscreen at 800x500",
             "no longer fullscreen",
-            "fullscreen at 800x500"
+            "fullscreen at 800x500",
+            "no longer fullscreen"
         ]
     );
     assert!(log.contains(&"key 30 on Some(Window)".into()), "{log:?}");
@@ -5686,15 +5693,21 @@ fn an_app_cannot_take_the_screen() {
 fn an_app_on_the_desk_is_fullscreen_there() {
     let tmp = tempfile::tempdir().unwrap();
     fs::write(tmp.path().join("set"), "export LITTLE_APP_FILLS=1").unwrap();
-    let shot = tmp.path().join("shot.png");
+    let (shot, later) = (tmp.path().join("shot.png"), tmp.path().join("later.png"));
     let steps = format!(
-        "{AT_THE_DESK}; key e; wait 900; key f; wait 900; screenshot {}; key e; wait 900",
-        shot.display()
+        "{AT_THE_DESK}; key e; wait 900; key f; wait 900; screenshot {}; key e; wait 900;
+         look 640 -45; key e; wait 900; click; wait 900; screenshot {}",
+        shot.display(),
+        later.display()
     );
     let Some(log) = little_app_at_desk(tmp.path(), false, &steps) else {
         return;
     };
     assert!(Picture::open(&shot).share(is_blue) < 0.5);
+    // Back on a wall, a click only selects it.
+    let usual = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
+    let snapped = Picture::open(&later).share(is_blue) * SCREEN;
+    assert!((usual - 260.0..=usual).contains(&snapped), "{snapped}");
     let states = states(&log);
     assert_eq!(states.len(), 2, "{log:?}");
     assert!(states[0].starts_with("fullscreen at"), "{log:?}");
@@ -5910,4 +5923,45 @@ fn an_x11_app_fills_the_screen() {
         assert!(log.iter().any(|l| l == "click on Window"), "{log:?}");
         assert!(log.iter().any(|l| l == "key 30 on Window"), "{log:?}");
     });
+}
+
+/// An app that asks while you are locked out gets the screen once you are back.
+#[test]
+fn a_wish_from_behind_the_lock_is_granted_after_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; click; wait 600; type l; wait 100; {LOCK}; wait 2000;
+         screenshot {}; {UNLOCK}; {FILLED}; screenshot {}",
+        shot("locked.png").display(),
+        shot("full.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert_eq!(Picture::open(&shot("locked.png")).share(is_blue), 0.0);
+    assert!(is_filled(&Picture::open(&shot("full.png")), is_blue));
+    assert_eq!(states(&log), ["fullscreen at 800x500"]);
+}
+
+/// A tape films a whole screen too, so its red dot and counter stay.
+#[test]
+fn a_whole_screen_shows_that_a_tape_runs() {
+    let steps = format!(
+        "{TAKE_CAMCORDER}; {RAISE}; click; wait 1000; {RAISE}; key t; windows 1; wait 1200;
+         key e; wait 900; look -77 -17; key f; {FILLED}; screenshot TMP/full.png"
+    );
+    let Some((tmp, _)) = with_lens(&steps) else {
+        return;
+    };
+    let full = Picture::open(&tmp.path().join("full.png"));
+    let wood = full.share(|r, g, b| r > 140 && r > g && g > b);
+    assert!(
+        wood < 0.01,
+        "{wood} of it is wood: nothing fills the screen"
+    );
+    let corner = full.part((0.0, 0.0), (0.25, 0.12), |r, g, b| {
+        r > 200 && g > 200 && b > 200
+    });
+    assert!(corner > 0.005, "no counter: {corner}");
 }

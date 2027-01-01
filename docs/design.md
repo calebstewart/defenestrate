@@ -1076,7 +1076,7 @@ because you or its app asked for that.
   that size sits in the middle. If it hides the mouse, as a video does, ours goes too.
 - **Menus and dialogs** open in front of it as at the desk, and do not end it.
 - **Only some things show over it:** the Walkman's strip when you press a volume key, a
-  critical message for ten seconds, captions and your eyelids. Other messages beep, and
+  critical message for ten seconds, the counter of a tape that runs, captions and your eyelids. Other messages beep, and
   the beeper comes up once for all of them when you are out. A new window goes into
   the bag unseen, and a caption names it.
 - **Locking and sleep** hide it like everything else. Then it fills the screen again.

@@ -156,7 +156,7 @@ impl App {
         self.notice_for(self.way_back(), HINT);
     }
 
-    fn way_back(&self) -> String {
+    pub fn way_back(&self) -> String {
         format!("{} takes you back", self.held.release_key().name())
     }
 

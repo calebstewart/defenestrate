@@ -6,6 +6,7 @@
 //! often as it is let, which it notes in a file of its own, as it does every size
 //! its window is asked to be. Or it can keep the screen on, like a video player. F asks
 //! for the whole screen and G gives it back, and it can ask as it opens. V hides the mouse.
+//! L asks for the screen too, but a little later.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
@@ -43,6 +44,7 @@ const KEY_D: u32 = 32;
 const KEY_F: u32 = 33;
 const KEY_G: u32 = 34;
 const KEY_H: u32 = 35;
+const KEY_L: u32 = 38;
 const KEY_V: u32 = 47;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -462,6 +464,15 @@ impl Dispatch<WlKeyboard, ()> for State {
                 match (on, key) {
                     (Some(Part::Window), KEY_D) => state.open(handle, Part::Dialog, (300, 200)),
                     (Some(Part::Window), KEY_F) => {
+                        state
+                            .window()
+                            .toplevel
+                            .as_ref()
+                            .unwrap()
+                            .set_fullscreen(None);
+                    }
+                    (Some(Part::Window), KEY_L) => {
+                        std::thread::sleep(std::time::Duration::from_millis(1500));
                         state
                             .window()
                             .toplevel

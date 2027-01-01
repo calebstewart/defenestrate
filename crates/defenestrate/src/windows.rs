@@ -796,10 +796,6 @@ impl App {
         let root = self.root(window).id;
         if let Some(window) = self.window_mut(root) {
             window.seen = true;
-            if matches!(window.spot, Spot::Display(_)) {
-                // That was for the display.
-                window.wishes = false;
-            }
             self.sounds.play(Noise::PickUp);
             self.grab(root);
             self.close_ranks();

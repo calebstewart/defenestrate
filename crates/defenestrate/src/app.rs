@@ -958,6 +958,8 @@ impl App {
     fn screen_contents(&self) -> Contents {
         let mut contents = self.filling_contents();
         contents.pointer = self.focused().and_then(|window| self.mouse_over(window));
+        // A tape that runs films this too.
+        self.finder_contents(&mut contents);
         let caption = self.notice.as_ref().map(|(text, _)| text.clone());
         self.write_on(&mut contents, caption);
         contents

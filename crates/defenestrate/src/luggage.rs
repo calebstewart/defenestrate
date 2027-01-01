@@ -240,6 +240,10 @@ impl App {
         self.luggage.order.push(item);
         self.touched(id);
         if let Some(window) = self.window_mut(id) {
+            if matches!(window.spot, Spot::Display(_)) {
+                // It was fullscreen there, and that was for the display.
+                window.wishes = false;
+            }
             window.spot = Spot::Carried;
         }
     }

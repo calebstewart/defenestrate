@@ -248,16 +248,21 @@ impl App {
         // Keys from before or from out here do not walk you.
         self.held.let_go();
         if let Some(window) = self.focused() {
-            let surface = window.toplevel().wl_surface().clone();
+            let (id, surface) = (window.id, window.toplevel().wl_surface().clone());
             let keyboard = self.keyboard.clone();
             keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
             self.point();
+            // Its app may have asked while you were away.
+            self.grant_wish(id);
         }
         let mut told: Vec<String> = self.untold().into_iter().collect();
         told.extend(self.displays.news());
         self.trash.look();
         self.check_beeper();
-        let words = saying.into_iter().chain(told).collect::<Vec<_>>();
+        let mut words = saying.into_iter().chain(told).collect::<Vec<_>>();
+        if !words.is_empty() && self.filling().is_some() {
+            words.push(self.way_back());
+        }
         if !words.is_empty() {
             self.notice(words.join(". "));
         }

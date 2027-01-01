@@ -10,12 +10,13 @@
 
 use crate::app::App;
 use anyhow::{Result, anyhow};
+use rustix::time::{ClockId, clock_gettime};
 use smithay::reexports::calloop::{
     LoopHandle, RegistrationToken,
     timer::{TimeoutAction, Timer},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     time::{Duration, Instant},
 };
 
@@ -50,6 +51,8 @@ thread_local! {
     /// Only for the thread that the world is on.
     static STOPPED: RefCell<Option<Stopped>> = const { RefCell::new(None) };
     static RESUMED: RefCell<Resumed> = RefCell::default();
+    /// What `now` and `since_boot` were when it was stopped.
+    static BOOT: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
 }
 
 fn stopped<T>(with: impl FnOnce(&mut Stopped) -> T) -> Option<T> {
@@ -71,10 +74,21 @@ pub fn since(then: Instant) -> Duration {
     now().saturating_duration_since(then)
 }
 
+/// How long ago the computer started, suspended or not. An `Instant` stands still while it
+/// sleeps, and nested in another desktop nobody tells us that it did.
+pub fn since_boot() -> Duration {
+    match BOOT.get() {
+        // That of a stopped clock moves along with it, also once it goes again.
+        Some((then, was)) => was + since(then),
+        None => Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default(),
+    }
+}
+
 /// From now on time only passes with `pass`. Before there is a world, as that remembers
 /// when it began.
 pub fn stop() {
-    let now = now();
+    let (now, boot) = (now(), since_boot());
+    BOOT.set(Some((now, boot)));
     STOPPED.set(Some(Stopped {
         now,
         next: 0,
@@ -209,7 +223,9 @@ mod tests {
         assert!(then >= start);
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(now(), then);
+        let boot = since_boot();
         pass(Duration::from_secs(3600));
+        assert_eq!(since_boot() - boot, Duration::from_secs(3600));
         assert_eq!(since(then), Duration::from_secs(3600));
         // What is yet to come was no time ago.
         assert_eq!(since(now() + Duration::from_secs(1)), Duration::ZERO);

@@ -279,6 +279,8 @@ impl App {
             return Ok(());
         }
         let contents = self.contents(true);
+        // Perhaps nobody has drawn the room since its light changed.
+        self.scene.relight(gl, &self.room, contents.light);
         self.scene
             .draw(gl, self.view, &self.camera, &contents, None)?;
         if let Some((w, h, rows)) = self.scene.read(gl) {

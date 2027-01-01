@@ -409,8 +409,7 @@ impl Trash {
         self.scanner.look(self.looks);
     }
 
-    /// Whether something in it is still being looked at. A disk that hangs counts until
-    /// the scanner gives up on it.
+    /// Whether something in it is still being looked at.
     pub fn looking(&self) -> bool {
         self.answered < self.looks || self.weights.values().any(Option::is_none)
     }

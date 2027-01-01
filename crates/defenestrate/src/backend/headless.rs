@@ -669,14 +669,17 @@ impl Stage {
     }
 
     /// Hear what has happened by now. Our own threads are as slow as the disk, so the
-    /// clock waits for them.
+    /// clock waits for them. If that takes too long it goes by itself from then on, as they
+    /// may take forever.
     pub fn listen(&mut self) -> Result<()> {
         self.app.flush();
         self.events.dispatch(Duration::ZERO, &mut self.app)?;
         let end = Instant::now() + PATIENCE;
         while self.app.working() {
             if Instant::now() > end {
-                bail!("still at work after {PATIENCE:?}");
+                tracing::warn!("still at work after {PATIENCE:?}, so the clock goes on");
+                ticks::resume(&self.app.events);
+                break;
             }
             let nap = Duration::from_millis(5);
             self.events.dispatch(nap, &mut self.app)?;

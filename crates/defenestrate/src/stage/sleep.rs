@@ -92,6 +92,9 @@ fn coffee_keeps_you_awake() {
         // There is nothing to throw.
         ("5m", format!("key c; {NOD}"), true),
         ("1s", "coffee 1; wait 14500".into(), false),
+        // Also when nobody says how old it is.
+        ("1s", "coffee 59; wait 59000".into(), false),
+        ("1s", "coffee 59; wait 75000".into(), true),
         // It wears off, and only then does the time begin.
         (
             "2s",

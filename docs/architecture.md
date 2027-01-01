@@ -154,7 +154,8 @@ The world goes by `ticks.rs` rather than by `Instant`. Usually that is the compu
 a headless run with `--clock steps`, stops it before there is a world. Then each step moves it on by
 a sixtieth of a second, as fast as the computer can, and rings what has come due. Nothing is drawn
 meanwhile. Threads of our own that the world waits for, such as the one that goes through the trash,
-get to finish before the clock moves (`App::working`).
+get to finish before the clock moves (`App::working`). If one takes longer than 20 seconds, the clock
+goes by itself from then on.
 
 Other programs cannot be told to hurry. So a headless run sets the clock going again, from what it
 shows, once it starts one. With a bus or an X server it never stops.

@@ -10,6 +10,7 @@ use crate::{
     launcher::Cargo,
     render::{Contents, coffee as draw},
     sound::{Noise, passed},
+    ticks,
 };
 use defenestrate_world::{
     carry::{Build, Flight},
@@ -20,7 +21,6 @@ use defenestrate_world::{
 };
 use glam::{Vec2, vec2};
 use jiff::SignedDuration;
-use rustix::time::{ClockId, clock_gettime};
 use std::time::Duration;
 
 pub const KEY_C: u32 = 46;
@@ -35,14 +35,8 @@ pub struct Coffee {
     curled: f32,
 }
 
-/// How long ago the computer started, suspended or not. Coffee gets cold while it sleeps,
-/// but an `Instant` stands still then, and nested in another desktop nobody tells us.
-fn since_boot() -> Duration {
-    Duration::try_from(clock_gettime(ClockId::Boottime)).unwrap_or_default()
-}
-
 struct Cup {
-    /// By [`since_boot`].
+    /// By `ticks::since_boot`, as coffee also gets cold while the computer sleeps.
     poured: Duration,
     /// How old it was then, for tests.
     older: Duration,
@@ -50,7 +44,7 @@ struct Cup {
 
 impl Cup {
     fn age(&self) -> Duration {
-        since_boot().saturating_sub(self.poured) + self.older
+        ticks::since_boot().saturating_sub(self.poured) + self.older
     }
 }
 
@@ -117,7 +111,7 @@ impl App {
     /// Have a cup that is this old already.
     pub fn brew(&mut self, age: Duration) {
         self.coffee.cup = Some(Cup {
-            poured: since_boot(),
+            poured: ticks::since_boot(),
             older: age,
         });
         self.stale = true;

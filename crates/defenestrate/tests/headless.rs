@@ -5593,6 +5593,31 @@ fn files_in(tmp: &tempfile::TempDir, dir: &str) -> Vec<std::path::PathBuf> {
     paths.filter(|path| path.is_file()).collect()
 }
 
+/// A photo has the light of when you took it, also if nobody has looked since that changed.
+#[test]
+fn a_photo_is_as_light_as_it_was() {
+    let taken = |extra: &[&str], before: &str| {
+        let steps = format!(
+            "{before}; {TAKE_CAMERA}; {RAISE}; click; wait 1500; {RAISE}; {TO_CABINET};
+             {KEEPSAKE}; click; wait 1500"
+        );
+        with_lens_and(extra, &steps).map(|(tmp, _)| {
+            let files = files_in(&tmp, "home");
+            let [photo] = &files[..] else {
+                panic!("{files:?}");
+            };
+            Picture::open(photo).0
+        })
+    };
+    let Some(all_night) = taken(&NIGHT, "wait 100") else {
+        return;
+    };
+    let day = taken(&[], "wait 100").unwrap();
+    let fallen = taken(&[], "wait 100; time 22:00").unwrap();
+    assert!(day != all_night);
+    assert!(fallen == all_night);
+}
+
 /// It is what you saw, without the marks of the finder, and nowhere on disk
 /// until you drop it into a cabinet.
 #[test]

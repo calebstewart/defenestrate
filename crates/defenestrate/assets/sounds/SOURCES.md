@@ -164,6 +164,11 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `shutter.ogg` | shutter.wav at 1.19 s for 0.2 s; R19-49 at 20 s for 1.1 s, sped up by 1.3, after 0.22 s |
 | `tape-start.ogg` | R19-49 at 14.98 s for 0.5 s; made for this: a beep, after 0.47 s |
 | `tape-stop.ogg` | R19-49 at 74.6 s for 0.3 s; made for this: two beeps, after 0.3 s and 0.48 s |
+| `ladder.ogg` | R22-42 at 4.6 s for 0.55 s; R18-26 at 3.48 s for 0.24 s, after 0.42 s |
+| `plug.ogg` | R18-26 at 4.82 s for 0.16 s |
+| `tick.ogg` | R18-26 at 9.05 s for 0.08 s |
+| `whirl.ogg` | made for this: a ratchet of 49 clicks that slows down; R18-26 at 21.38 s for 0.28 s, slowed to 80 %, after 2.2 s |
+| `clatter.ogg` | R22-42 at 13.2 s for 0.95 s; G26-08 at 0.1 s for 0.4 s, after 0.12 s; R16-44 at 12.22 s for 1.4 s, after 0.45 s; R22-42 at 24.1 s for 0.7 s, after 0.8 s; R18-26 at 7.14 s for 0.14 s, after 1.35 s |
 
 In `hit-*.ogg` the whoosh is `throw.ogg` for 0.72 s, and the thud is `land.ogg`, muffled
 above 1500 Hz, after 2.3 s. "From the street" is without what is below 250 Hz or above 2600 Hz, and

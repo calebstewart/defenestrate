@@ -6751,3 +6751,201 @@ fn a_whole_screen_shows_that_a_tape_runs() {
     });
     assert!(corner > 0.005, "no counter: {corner}");
 }
+
+/// Up to the clock, from wherever in a room you came in. The wall stops you.
+const CLIMB: &str = "key w 2600; look 0 -600; wait 200; click; wait 1800";
+/// From where your glove is then to the red middle, and to the plug in its socket.
+const TO_MIDDLE: &str = "look -184 -122";
+const TO_PLUG: &str = "look 146 -122";
+
+fn is_glove(r: u8, g: u8, b: u8) -> bool {
+    (60..=90).contains(&r) && (110..=150).contains(&g) && (95..=130).contains(&b)
+}
+
+/// Run `steps` in an empty room with something that could set the time. Returns what it
+/// was told, every sound, and the last picture.
+fn at_clock(extra: &[&str], steps: &str) -> Option<(Vec<String>, String, Picture)> {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = |name: &str| tmp.path().join(name).display().to_string();
+    let (log, sounds, shot) = (path("time"), path("sounds"), path("shot.png"));
+    let room = tmp.path().join("room");
+    fs::create_dir(&room).unwrap();
+    let all = [
+        &["--no-terminal", "--time-log", &log, "--sound-log", &sounds],
+        extra,
+    ]
+    .concat();
+    run(&room, &all, &format!("{steps}; screenshot {shot}")).then(|| {
+        let told = fs::read_to_string(&log).unwrap();
+        (
+            told.lines().map(str::to_owned).collect(),
+            fs::read_to_string(&sounds).unwrap(),
+            Picture::open(Path::new(&shot)),
+        )
+    })
+}
+
+/// Winding sets nothing before you say so. Then it is by as much as you wound, however
+/// you did that.
+#[test]
+fn the_clock_sets_the_time() {
+    let quarter = "press; look 90 0; look 0 90; let-go";
+    let cases = [
+        ("key enter", vec![]),
+        ("key up; key right; key right; key esc; wait 900", vec![]),
+        ("key up; key right; key right; key enter", vec!["move 62"]),
+        ("key down; key enter", vec!["move -60"]),
+        ("scroll -3; scroll 1; key enter", vec!["move 2"]),
+        // Past midnight.
+        ("key left 20; scroll -900; key enter", vec!["move 899"]),
+        ("key up; look -184 -122; wait 100; click", vec!["move 60"]),
+        // The minute hand, from twelve to three.
+        (
+            &*format!("look -184 -212; {quarter}; key enter"),
+            vec!["move 15"],
+        ),
+        // What it is asked once it is not asked again.
+        (
+            "timedate slow 1500; key up; key enter; key up; key enter; wait 1800",
+            vec!["move 60"],
+        ),
+    ];
+    each(&cases, |(steps, told)| {
+        let steps = format!("timedate sync off; {CLIMB}; {steps}; wait 300");
+        if let Some((log, sounds, _)) = at_clock(&[], &steps) {
+            assert_eq!(log, *told, "{steps}");
+            assert_eq!(sounds.contains("tick"), !told.is_empty(), "{steps}");
+            assert!(sounds.contains("ladder"), "{steps}");
+        }
+    });
+}
+
+/// While it is plugged in the hands stay. The plug can be out or in again, if whoever
+/// it is up to lets you.
+#[test]
+fn the_plug_holds_the_hands() {
+    let cases = [
+        ("key up; key enter", vec![], false),
+        (
+            &*format!("{TO_MIDDLE}; look 0 -90; press; look 90 90; let-go; key enter"),
+            vec![],
+            false,
+        ),
+        (
+            &*format!("{TO_PLUG}; click; wait 300; key up; key enter"),
+            vec!["sync off", "move 60"],
+            true,
+        ),
+        (
+            &*format!(
+                "{TO_PLUG}; press; look -60 0; wait 100; let-go; wait 300; key left; key enter"
+            ),
+            vec!["sync off", "move -1"],
+            true,
+        ),
+        (
+            &*format!(
+                "{TO_PLUG}; click; wait 400; look -50 15; click; wait 400; key up; key enter"
+            ),
+            vec!["sync off", "sync on"],
+            true,
+        ),
+        (
+            &*format!("timedate refuses; {TO_PLUG}; click; wait 300; key up; key enter"),
+            vec!["sync off"],
+            false,
+        ),
+        // There is no such thing, so nothing holds them, and there is nothing to pull.
+        (
+            &*format!(
+                "timedate sync none; wait 100; {TO_PLUG}; click; wait 300; key up; key enter"
+            ),
+            vec!["move 60"],
+            false,
+        ),
+    ];
+    each(&cases, |(steps, told, plugs)| {
+        let steps = format!("{CLIMB}; {steps}; wait 300");
+        if let Some((log, sounds, _)) = at_clock(&[], &steps) {
+            assert_eq!(log, *told, "{steps}");
+            assert_eq!(sounds.contains("plug"), *plugs, "{steps}");
+        }
+    });
+}
+
+/// If it does not work out, the hands whirl, and you can try again. You are never told
+/// that it is another time.
+#[test]
+fn hands_that_may_not_move_whirl_back() {
+    each(&["refuses", "no agent"], |pace| {
+        let steps = format!(
+            "timedate sync off; timedate {pace}; {CLIMB}; key up; key enter; wait 2600;
+             timedate fine; key right; key enter; wait 200"
+        );
+        if let Some((log, sounds, _)) = at_clock(&[], &steps) {
+            assert_eq!(log, ["move 60", "move 1"], "{pace}");
+            assert!(sounds.contains("whirl") && sounds.contains("tick"));
+        }
+    });
+    // Nothing could set it here at all.
+    let tmp = tempfile::tempdir().unwrap();
+    let log = tmp.path().join("sounds");
+    let extra = ["--no-terminal", "--sound-log", log.to_str().unwrap()];
+    if run(
+        tmp.path(),
+        &extra,
+        &format!("{CLIMB}; key up; key enter; wait 300"),
+    ) {
+        let sounds = fs::read_to_string(&log).unwrap();
+        assert!(sounds.contains("whirl") && !sounds.contains("tick"));
+    }
+}
+
+/// Nodding off up there ends on the floor. Being locked out does not.
+#[test]
+fn you_fall_off_the_ladder_in_your_sleep() {
+    let up = "key a; key enter; wait 2500";
+    let cases = [
+        (format!("nod 11500; wait 900; {up}"), true),
+        ("nod 9000; wait 300; key a; wait 600".into(), false),
+        (format!("lock now; wait 300; {up}"), false),
+    ];
+    each(&cases, |(steps, falls)| {
+        let steps = format!("{CLIMB}; {steps}");
+        if let Some((_, sounds, picture)) = at_clock(&[], &steps) {
+            assert_eq!(sounds.contains("clatter"), *falls, "{steps}");
+            assert_eq!(picture.share(is_glove) < 0.005, *falls, "{steps}");
+        }
+    });
+}
+
+/// What asks for your password comes to your hands up there. When it is done, so are
+/// they, and you are still at the clock.
+#[test]
+fn a_prompt_does_not_bring_you_down() {
+    each(
+        &["type d; windows 1; wait 500", "key right-ctrl; wait 500"],
+        |done| {
+            let desk = Desk::new();
+            let terminal = with_another(&desk, &format!("{PROMPT}; sleep 6"));
+            let shot = |name| desk.path(name).display().to_string();
+            let log = desk.path("time").display().to_string();
+            let steps = format!(
+                "windows 1; timedate sync off; {CLIMB}; windows 2; wait 700; screenshot {};
+             right-click; wait 500; type a; {done}; screenshot {}; key up; key enter; wait 300;
+             key esc; wait 900; screenshot {}",
+                shot("held.png"),
+                shot("after.png"),
+                shot("down.png"),
+            );
+            if !desk.run(&["--terminal", &terminal, "--time-log", &log], &steps) {
+                return;
+            }
+            assert!(desk.picture("held.png").held(is_red) > IN_HAND, "{done}");
+            assert_eq!(keys(&desk, "other")[0], "key 30 on Some(Prompt)", "{done}");
+            assert!(desk.picture("after.png").share(is_glove) > 0.005, "{done}");
+            assert_eq!(fs::read_to_string(&log).unwrap(), "move 60\n", "{done}");
+            assert!(desk.picture("down.png").share(is_glove) < 0.005, "{done}");
+        },
+    );
+}

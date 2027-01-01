@@ -73,7 +73,7 @@ runCommand "defenestrate-module" { } ''
     printf '<%s>' "$@"
   }
   try() { (. ./login); }
-  args="<--session><--login-screen><--terminal><foot --title=it's>"
+  args="<--session><--login-screen><--agent><${lib.getExe pkgs.soteria}><--terminal><foot --title=it's>"
   test "$(WAYLAND_DISPLAY=wayland-1 try)" = "none de neo caps:escape /keyboards"$'\n'"$args"
   test "$(XKB_DEFAULT_LAYOUT=fr try)" = "none fr none caps:escape /keyboards"$'\n'"$args"
   test "$(XKB_DEFAULT_OPTIONS=compose:ralt try)" = "none de neo compose:ralt /keyboards"$'\n'"$args"

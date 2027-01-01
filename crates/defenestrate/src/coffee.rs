@@ -6,6 +6,7 @@
 
 use crate::{
     app::{App, Subject},
+    clock::Clock,
     launcher::Cargo,
     render::{Contents, coffee as draw},
     sound::{Noise, passed},
@@ -18,7 +19,7 @@ use defenestrate_world::{
     room::Quad,
 };
 use glam::{Vec2, vec2};
-use jiff::{SignedDuration, civil::DateTime};
+use jiff::SignedDuration;
 use rustix::time::{ClockId, clock_gettime};
 use std::time::Duration;
 
@@ -45,8 +46,6 @@ struct Cup {
     poured: Duration,
     /// How old it was then, for tests.
     older: Duration,
-    /// When it wears off, by the clock in here.
-    until: DateTime,
 }
 
 impl Cup {
@@ -80,9 +79,12 @@ impl Coffee {
         self.cup.take_if(|cup| cup.age() >= LASTS).is_some()
     }
 
-    fn until(&self) -> Option<String> {
-        let cup = self.cup.as_ref()?;
-        Some(cup.until.strftime("%H:%M").to_string())
+    /// When it wears off, by this clock, which somebody may have put right since.
+    fn until(&self, clock: &Clock) -> Option<String> {
+        let left = LASTS.saturating_sub(self.cup.as_ref()?.age());
+        // To the nearest minute, as some of it is always gone by the time you ask.
+        let left = SignedDuration::from_secs(left.as_secs_f64().round() as i64);
+        Some(clock.moved(left).strftime("%H:%M").to_string())
     }
 
     /// How full the mug looks.
@@ -107,19 +109,16 @@ impl App {
         let had = self.coffee.works().then(|| self.coffee.full());
         self.brew(Duration::ZERO);
         self.coffee.pour = Some(Pour::new(had));
-        if let Some(until) = self.coffee.until() {
+        if let Some(until) = self.coffee.until(&self.clock) {
             self.notice(format!("Awake until {until}. C throws the coffee out"));
         }
     }
 
     /// Have a cup that is this old already.
     pub fn brew(&mut self, age: Duration) {
-        let more = SignedDuration::try_from(LASTS.saturating_sub(age)).unwrap_or_default();
-        let now = self.clock.now();
         self.coffee.cup = Some(Cup {
             poured: since_boot(),
             older: age,
-            until: now.checked_add(more).unwrap_or(now),
         });
         self.stale = true;
     }
@@ -147,7 +146,7 @@ impl App {
 
     /// What it is called in the bag.
     pub fn thermos_name(&self) -> String {
-        match self.coffee.until() {
+        match self.coffee.until(&self.clock) {
             Some(until) => format!("Thermos, awake until {until}"),
             None => "Thermos".into(),
         }
@@ -166,7 +165,10 @@ impl App {
             || self.looking_through().is_some()
             || self.filling().is_some()
             // The button that jiggles is there.
-            || matches!(self.focus.on(), Some(Subject::Bag | Subject::Floor));
+            || matches!(
+                self.focus.on(),
+                Some(Subject::Bag | Subject::Floor | Subject::Ladder)
+            );
         if nowhere || !self.coffee.works() {
             return HIDDEN;
         }

@@ -12,6 +12,13 @@ let
   cfg = config.programs.defenestrate;
   inherit (config.services.xserver) xkb;
 
+  arguments =
+    lib.optionals (cfg.polkitAgent != null) [
+      "--agent"
+      cfg.polkitAgent
+    ]
+    ++ cfg.extraArgs;
+
   # What the login screen runs. A shell would be left if it did not `exec`.
   login = pkgs.writeShellScript "defenestrate-login" ''
     # A login manager may pass on what an earlier desktop told systemd.
@@ -25,7 +32,7 @@ let
     [ -v XKB_DEFAULT_MODEL ] || export XKB_DEFAULT_MODEL=${lib.escapeShellArg xkb.model}
     [ -v XKB_DEFAULT_OPTIONS ] || export XKB_DEFAULT_OPTIONS=${lib.escapeShellArg xkb.options}
     [ -v XKB_CONFIG_ROOT ] || export XKB_CONFIG_ROOT=${lib.escapeShellArg "${xkb.dir}"}
-    exec ${lib.getExe cfg.package} --session --login-screen ${lib.escapeShellArgs cfg.extraArgs}
+    exec ${lib.getExe cfg.package} --session --login-screen ${lib.escapeShellArgs arguments}
   '';
 
   # The second name keeps the wrapper that NixOS puts around sessions, with SDDM
@@ -64,6 +71,18 @@ in
       default = (mkPackages pkgs).defenestrate;
       defaultText = lib.literalMD "Defenestrate, built with the system's nixpkgs";
       description = "The Defenestrate package to use.";
+    };
+
+    polkitAgent = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = lib.getExe pkgs.soteria;
+      defaultText = lib.literalExpression "lib.getExe pkgs.soteria";
+      description = ''
+        The command that asks for your password when polkit wants it, such as to set
+        the computer's time from the clock on the wall. It runs for as long as the
+        session, with its arguments separated by spaces. With `null` there is none,
+        and whatever takes a password fails.
+      '';
     };
 
     extraArgs = lib.mkOption {

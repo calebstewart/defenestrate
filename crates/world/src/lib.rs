@@ -25,6 +25,7 @@ pub mod hands;
 pub mod home;
 pub mod hop;
 pub mod jump;
+pub mod ladder;
 pub mod lamp;
 pub mod lens;
 pub mod lift;

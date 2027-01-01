@@ -5,13 +5,10 @@
 //! That must not outlive us, however we end, so a second process, the broom, takes
 //! it back. A desktop of yours that is already running keeps the bus to itself.
 
+use super::helper::Helper;
 use crate::bus::{escaped, with_us};
 use anyhow::{Context, Result};
 use defenestrate_world::apps::data_dirs;
-use rustix::{
-    io::Errno,
-    process::{Pid, WaitId, WaitIdOptions, waitid},
-};
 use smithay::backend::session::libseat::LibSeatSession;
 use std::{
     collections::HashMap,
@@ -20,8 +17,7 @@ use std::{
     os::unix::{net::UnixStream, process::CommandExt},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
-    thread::{self, sleep},
+    thread::sleep,
     time::{Duration, Instant},
 };
 use zbus::{Connection, OwnedObjectPath, Proxy, connection::Builder};
@@ -59,8 +55,6 @@ const STOPPING: Duration = Duration::from_secs(5);
 const SWEEPING: Duration = Duration::from_secs(2);
 /// How long the bus may take to pass on to systemd what we tell it.
 const PASSING_ON: Duration = Duration::from_millis(300);
-/// How often the portal may end before we leave it at that.
-const RETRIES: u32 = 4;
 const NAP: Duration = Duration::from_millis(20);
 
 /// A process that waits until we are gone, and then cleans up.
@@ -228,7 +222,7 @@ pub struct Claimed {
     pub address: String,
     connection: Connection,
     // Fields drop in order: the portal goes before the traces.
-    portal: Option<Portal>,
+    portal: Option<Helper>,
     broom: Broom,
 }
 
@@ -284,7 +278,7 @@ impl Claimed {
             Some(words) => {
                 let (address, socket) = (self.address.clone(), socket.to_owned());
                 let command = move || portal(&words, &address, &socket);
-                self.portal = Some(Portal::start(command)?);
+                self.portal = Some(Helper::start("the portal", command)?);
             }
             None => tracing::info!("no portals are installed"),
         }
@@ -398,67 +392,6 @@ fn is_desktop(class: &str, kind: &str, state: &str) -> bool {
 /// xdg-desktop-portal. Its systemd unit only starts where `graphical-session.target`
 /// is active, and with that would come the bar, the lock and the rest of your other
 /// desktop. So we run it ourselves. While it has its name, the bus starts no other.
-struct Portal {
-    /// None once it should run no more.
-    running: Arc<Mutex<Option<Child>>>,
-}
-
-impl Portal {
-    /// It starts again if it crashes, as the bus could not do that.
-    fn start(command: impl Fn() -> Command + Send + 'static) -> Result<Portal> {
-        let running = Arc::new(Mutex::new(None));
-        let theirs = running.clone();
-        let (tell, started) = mpsc::channel();
-        // It ends with the thread that started it, so that one stays.
-        thread::Builder::new()
-            .name("portal".into())
-            .spawn(move || {
-                let first = command().spawn();
-                let pid = first.as_ref().ok().map(|child| child.id());
-                let began = first.map(|child| *lock(&theirs) = Some(child));
-                // Nobody listens if we quit already.
-                let _ = tell.send(began);
-                if let Some(pid) = pid {
-                    keep(&theirs, pid, command);
-                }
-            })?;
-        started.recv()?.context("starting the portal")?;
-        Ok(Portal { running })
-    }
-}
-
-/// Start it again when it ends, but not for ever.
-fn keep(running: &Mutex<Option<Child>>, mut pid: u32, command: impl Fn() -> Command) {
-    for left in (0..RETRIES).rev() {
-        // Without the lock, as this lasts. It keeps its number until we take note below.
-        let id = Pid::from_raw(pid as i32).map(WaitId::Pid);
-        let over = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
-        while let Some(Err(Errno::INTR)) = id.as_ref().map(|id| waitid(id.clone(), over)) {}
-        let mut running = lock(running);
-        let Some(child) = running.as_mut() else {
-            // We did that.
-            return;
-        };
-        let how = child.wait().map_or("unknown".into(), |how| how.to_string());
-        if left == 0 {
-            tracing::warn!("the portal ended again ({how}), so there are no more file pickers");
-            return;
-        }
-        tracing::warn!("the portal ended ({how}), and starts again");
-        match command().spawn() {
-            Ok(child) => {
-                pid = child.id();
-                *running = Some(child);
-            }
-            Err(error) => return tracing::warn!("the portal does not start: {error}"),
-        }
-    }
-}
-
-fn lock(running: &Mutex<Option<Child>>) -> MutexGuard<'_, Option<Child>> {
-    running.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn portal(words: &[String], address: &str, socket: &str) -> Command {
     let mut command = Command::new(&words[0]);
     command
@@ -472,15 +405,6 @@ fn portal(words: &[String], address: &str, socket: &str) -> Command {
         .stdin(Stdio::null());
     with_us(&mut command);
     command
-}
-
-impl Drop for Portal {
-    fn drop(&mut self) {
-        if let Some(mut child) = lock(&self.running).take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
 }
 
 /// How the bus would start it.
@@ -501,7 +425,10 @@ fn portal_command(dirs: &[PathBuf]) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use crate::bus::Bus;
-    use std::os::unix::net::UnixListener;
+    use std::{
+        os::unix::net::UnixListener,
+        sync::{Arc, Mutex, MutexGuard},
+    };
     use zbus::{fdo, interface};
 
     #[derive(Default)]
@@ -683,35 +610,6 @@ mod tests {
             tmp.path(),
         );
         assert!(lives);
-    }
-
-    #[test]
-    fn the_portal_starts_again_until_we_quit() {
-        let tmp = tempfile::tempdir().unwrap();
-        let log = tmp.path().join("log");
-        let count = || fs::read_to_string(&log).map_or(0, |log| log.lines().count());
-        let wait_for = |runs| {
-            let end = Instant::now() + Duration::from_secs(20);
-            while count() < runs && Instant::now() < end {
-                sleep(NAP);
-            }
-            assert_eq!(count(), runs);
-        };
-        // The first one crashes, and the second stays.
-        let script = format!(
-            "echo >> '{0}'; [ $(wc -l < '{0}') = 1 ] || exec sleep 100",
-            log.display()
-        );
-        let portal = Portal::start(move || {
-            let mut command = Command::new("sh");
-            command.args(["-c", &script]);
-            command
-        });
-        let portal = portal.unwrap();
-        wait_for(2);
-        drop(portal);
-        sleep(NAP * 10);
-        assert_eq!(count(), 2);
     }
 
     #[test]

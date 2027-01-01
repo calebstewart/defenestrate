@@ -181,7 +181,8 @@ pub fn page(writer: &mut Writer, page: &Page) -> Pixmap {
     let (line, long) = LINE;
     let says = format!("Signature of {}", page.signer);
     put(&mut canvas, &says, 20.0, LEFT, line.y - 72.0, 300.0, INK);
-    if let Some((this, all)) = page.signers {
+    // A stamp goes where that is.
+    if let Some((this, all)) = page.signers.filter(|_| page.stamp.is_none()) {
         let says = format!("{this} of {all}: Up, Down");
         let x = LEFT + long - 150.0;
         put(&mut canvas, &says, 18.0, x, line.y - 72.0, 150.0, FAINT);

@@ -38,6 +38,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 - [Windows](#windows)
   - [Focus](#focus)
   - [Readable text](#readable-text)
+  - [Fullscreen](#fullscreen)
   - [Staying, carrying and closing](#staying-carrying-and-closing)
   - [Menus and dialogs](#menus-and-dialogs)
 - [Sounds](#sounds)
@@ -994,7 +995,7 @@ Styles not chosen:
 ### Focus
 
 While you walk, the keyboard moves you. Once a window is selected, every key
-goes to the app except the release key.
+goes to the app except the release key, and Super+F where that is Super.
 
 | Action | Result |
 | --- | --- |
@@ -1002,6 +1003,8 @@ goes to the app except the release key.
 | Click | The camera glides square to the window (the default) |
 | Shift+click | The camera stays where it is and you type from there |
 | Tap Super, or Right Ctrl when nested | Releases the window; after a snap, the camera returns to where you stood |
+| F, aiming at a window or just after releasing one | It [fills the screen](#fullscreen) |
+| Super+F while you type, if Super is the release key | The same, and back |
 
 - A solid outline marks the window that has the keyboard.
 - Esc does not release, because vim and most dialogs need it.
@@ -1018,8 +1021,9 @@ Every app is told the same size for its windows: two thirds of the real display'
 width and height, in the pixels apps count in. That is 1280×720 on a 1920×1080
 monitor, and 1704×960 on one of 3840×2160 at a scale of 1.5. We scale the picture
 to wherever it is shown, so hanging a window elsewhere never makes its app lay
-itself out again. The one exception is a window on
-[a display of its own](#the-monitors-on-the-desk), which it fills.
+itself out again. The exceptions are a window on
+[a display of its own](#the-monitors-on-the-desk) and one that is
+[fullscreen](#fullscreen), which fill theirs.
 
 - **The real display** is the monitor Defenestrate is on, also when it runs in a
   window there. Making that window smaller changes nothing for apps. Moving it to
@@ -1052,6 +1056,47 @@ less; three quarters or all of it; snapping until the window fills the
 screen, which leaves no room for the bag and the beeper; keeping text its size
 when a window does not fit, with the view following the mouse; and two equal
 windows or one big one on the front wall, instead of a main and a side one.
+
+### Fullscreen
+
+Chosen from a design with mock-ups on 2026-12-31. A window can fill the whole screen,
+because you or its app asked for that.
+
+- **You walk right up to it.** The camera glides on until the window covers the picture,
+  one of its pixels to one of the screen's. Once you are there, all around it is black.
+  There is no frame and no outline.
+- **F** does it, for the window you aim at. From one you type in, tap the release key and
+  then F, also while you still glide back. Where Super is the release key, Super+F does it
+  in one go and undoes it.
+- **The release key** takes you straight back to where you stood. If the app ends it, as a
+  browser does on Esc, you are in front of its window and still type in it.
+- **A caption says so** for three seconds, every time. An app that fills the screen can look
+  like anything, also like the lock.
+- **The app hears** that it is fullscreen, and the size of the screen. One that will not be
+  that size sits in the middle. If it hides the mouse, as a video does, ours goes too.
+- **Menus and dialogs** open in front of it as at the desk, and do not end it.
+- **Only some things show over it:** the Walkman's strip when you press a volume key, a
+  critical message for ten seconds, captions and your eyelids. Other messages beep, and
+  the beeper comes up once for all of them when you are out. A new window goes into
+  the bag unseen, and a caption names it.
+- **Locking and sleep** hide it like everything else. Then it fills the screen again.
+- It ends when the window closes, or when the main display becomes another.
+
+| Where the window is that asks for it | What its app gets |
+| --- | --- |
+| You type in it, or in a dialog of it | The screen |
+| On a wall, in your hands or in the bag | Nothing yet. It gets the screen once it hangs and you click it |
+| On a monitor on the desk | It fills that display already, and now hears that it is fullscreen |
+| On the tablet | Nothing |
+
+Nested in another desktop it fills Defenestrate's window and follows its size. To
+fill the monitor, make that window fullscreen with the desktop's own key.
+
+Not chosen: Right Ctrl+F, which is Find for the right hand; F11, which belongs to apps;
+releasing to the usual view first, which takes two taps to get free of something that covers
+everything; every message, or none, which hides an empty battery; an app that takes
+the screen while you are busy elsewhere; and making Defenestrate's own window fullscreen
+too, which rearranges the desktop around it.
 
 ### Staying, carrying and closing
 

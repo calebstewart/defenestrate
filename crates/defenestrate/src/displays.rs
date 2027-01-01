@@ -199,6 +199,7 @@ impl App {
                 window.room = here.clone();
                 window.changed = true;
                 window.seen = true;
+                window.wishes = false;
             }
         }
         self.carry(id);

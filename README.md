@@ -124,6 +124,7 @@ Click first, to capture the mouse.
 | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> | Walk, or run with <kbd>Shift</kbd> |
 | Click | Go through a door, open the cabinet, type in a window |
 | Tap <kbd>Right Ctrl</kbd> | Stop typing. Tap again to get the mouse back |
+| <kbd>F</kbd> | Fill the screen with a window, also just after you stop typing in it |
 | <kbd>T</kbd> | Open a terminal |
 | <kbd>E</kbd> | Pick up a window, or hang it up |
 | <kbd>Q</kbd> | Throw a window out |

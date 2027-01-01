@@ -16,6 +16,7 @@ use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     battery::Charge,
     beeper::{Message, Urgency},
+    monitor::Monitor,
     walkman::Level,
     workspace::{RoomId, Workspace},
 };
@@ -98,7 +99,10 @@ pub enum Step {
     /// Another display, of this size and scale.
     Plug((i32, i32), f32),
     Unplug(usize),
-    /// This display becomes another size or scale.
+    /// The picture becomes this large, as when somebody resizes our window.
+    Size((i32, i32)),
+    /// This display becomes another size or scale. The main one is 1, whose picture
+    /// stays as it is.
     Display(usize, (i32, i32), f32),
     /// What the lock that `--password-is` makes real is like from now on.
     Lock(Mood),
@@ -393,6 +397,7 @@ impl FromStr for Step {
                 let (_, path) = rest.trim().split_once(' ').context("no file")?;
                 Step::Shot(number, path.trim().into())
             }
+            ("size", [new]) => Step::Size(display(new)?.0),
             ("plug", [new]) => {
                 let (view, scale) = display(new)?;
                 Step::Plug(view, scale)
@@ -452,12 +457,14 @@ struct Stage<'a> {
     keeper: Option<Rc<Keeper>>,
     events: EventLoop<'static, App>,
     app: &'a mut App,
+    /// The main display, which the world follows a little later.
+    monitor: Monitor,
 }
 
 impl Stage<'_> {
     fn frame(&mut self) -> Result<()> {
         let next = Instant::now() + FRAME;
-        self.app.settle_displays();
+        self.app.settle(Some(self.monitor));
         self.app.doze();
         self.app.draw()?;
         self.app.frame_done();
@@ -667,6 +674,8 @@ impl Stage<'_> {
                 self.app.plug(*view, *scale);
             }
             Step::Unplug(number) => self.app.unplug(self.numbered(*number)?),
+            Step::Size(view) => self.app.resize(*view),
+            Step::Display(1, view, scale) => self.monitor = Monitor::new(*view, *scale),
             Step::Display(number, view, scale) => {
                 let id = self.numbered(*number)?;
                 self.app.display_is(id, *view, *scale);
@@ -703,6 +712,7 @@ pub fn run(
         computer,
         keeper,
         events,
+        monitor: app.monitor,
         app,
     };
     for step in steps {

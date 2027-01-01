@@ -310,6 +310,9 @@ impl App {
         if shakes && !quiet {
             self.sounds.play(Noise::Beep);
         }
+        if shakes {
+            self.miss_message();
+        }
         if shakes && self.walking() && self.notice.is_none() {
             self.notice_for("R to read", Duration::from_secs(4));
         }
@@ -345,12 +348,19 @@ impl App {
         let now = self.time();
         if self.belt.beeper.back(now) {
             self.sounds.play(Noise::Beep);
+            self.miss_message();
         }
     }
 }
 
 /// Holding it up.
 impl App {
+    /// It comes up for what came while a window filled the screen.
+    pub fn raise_beeper(&mut self) {
+        let now = self.time();
+        self.belt.beeper.raise(now);
+    }
+
     /// You see it again, after you did not since then.
     pub fn beeper_again(&mut self, since: Duration) {
         let now = self.time();
@@ -652,6 +662,7 @@ impl App {
         match self.focus.on() {
             None => Space::Full,
             Some(Subject::Beeper) => Space::None,
+            Some(Subject::Window(_)) if self.filling().is_some() => Space::Covered,
             Some(Subject::Window(_)) => {
                 let view = self.view_size();
                 let dot = belt_dot(view);
@@ -693,7 +704,7 @@ impl App {
         let (now, open) = (self.time(), self.belt.beeper.is_open());
         let to = self.beeper_level();
         if to > TIP {
-            self.belt.lines = self.belt.beeper.arrival();
+            self.belt.lines = self.belt.beeper.arrival(self.beeper_space());
         }
         // Out of the way faster if you are waiting for it.
         let hurry = if open { 2.0 } else { 1.0 };

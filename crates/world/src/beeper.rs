@@ -101,6 +101,8 @@ pub enum Choice {
 pub enum Space {
     /// Nothing.
     None,
+    /// You type in a window that fills the screen. Only what is critical shows.
+    Covered,
     /// You type, and it would cover what you type in.
     Tight,
     /// You type, and there is room for its tip below that, but no more.
@@ -480,8 +482,9 @@ impl Beeper {
 /// On your belt.
 impl Beeper {
     /// What its screen says as it comes up.
-    pub fn arrival(&self) -> [String; ROWS] {
-        let unread = |m: &&Message| !m.read;
+    pub fn arrival(&self, space: Space) -> [String; ROWS] {
+        let all = space != Space::Covered;
+        let unread = |m: &&Message| !m.read && (all || m.urgency == Urgency::Critical);
         let latest = self.latest.and_then(|id| self.message(id)).filter(unread);
         let Some(message) = latest.or(self.messages.iter().find(unread)) else {
             return Default::default();
@@ -501,6 +504,14 @@ impl Beeper {
         if space == Space::None || self.reading.is_some() {
             return HIDDEN;
         }
+        if space == Space::Covered {
+            let urges = self.urged.is_some_and(|at| now < at + URGES);
+            return if urges && self.urgent() {
+                TWO_LINES
+            } else {
+                HIDDEN
+            };
+        }
         let rest = if space == Space::Tight { HIDDEN } else { TIP };
         if self.unread() == 0 {
             return rest;
@@ -515,6 +526,13 @@ impl Beeper {
             };
         }
         if self.urgent() { TIP } else { rest }
+    }
+
+    /// It comes up now, if there is anything to read.
+    pub fn raise(&mut self, now: Duration) {
+        if self.unread() > 0 {
+            self.raised = Some((now, now));
+        }
     }
 
     /// You see it again after you did not since then. What came meanwhile raises
@@ -877,12 +895,33 @@ mod tests {
     }
 
     #[test]
+    fn only_what_is_critical_comes_up_over_a_whole_screen() {
+        let mut beeper = with(1);
+        assert_eq!(beeper.level(secs(1), Space::Covered), HIDDEN);
+        let urgent = Message {
+            urgency: Urgency::Critical,
+            ..message(2, "Nearly empty")
+        };
+        beeper.receive(urgent, secs(10), true);
+        // Another one does not take its place on the screen.
+        beeper.receive(message(3, "Dinner?"), secs(11), true);
+        assert_eq!(beeper.level(secs(12), Space::Covered), TWO_LINES);
+        let lines = beeper.arrival(Space::Covered);
+        assert!(lines[2].starts_with("Nearly empty"), "{lines:?}");
+        assert_eq!(beeper.level(secs(20), Space::Covered), HIDDEN);
+
+        let mut beeper = with(1);
+        beeper.raise(secs(60));
+        assert_eq!(beeper.level(secs(61), FULL), ALL_LINES, "once you are out");
+    }
+
+    #[test]
     fn many_at_once_are_one_arrival_that_ends() {
         let mut beeper = Beeper::default();
         for time in 0..15 {
             beeper.receive(message(time + 1, ""), secs(time.into()), true);
         }
-        assert_eq!(beeper.arrival()[0], "15 NEW Signal  11:42");
+        assert_eq!(beeper.arrival(FULL)[0], "15 NEW Signal  11:42");
         assert_eq!(beeper.level(secs(14), FULL), ALL_LINES);
         assert_eq!(beeper.level(secs(15), FULL), TIP);
     }
@@ -918,7 +957,7 @@ mod tests {
         }
         assert_eq!(shakes, 3);
         assert_eq!(beeper.messages.len(), 1);
-        assert_eq!(beeper.arrival()[2].trim(), "24%");
+        assert_eq!(beeper.arrival(FULL)[2].trim(), "24%");
     }
 
     #[test]
@@ -930,7 +969,7 @@ mod tests {
         assert_eq!(beeper.level(secs(20), FULL), TIP);
         assert!(beeper.back(secs(30)));
         assert_eq!(beeper.level(secs(31), FULL), ALL_LINES);
-        assert_eq!(beeper.arrival()[0], "4 NEW Signal   11:42");
+        assert_eq!(beeper.arrival(FULL)[0], "4 NEW Signal   11:42");
         // Coming back again brings no news.
         assert!(!beeper.back(secs(60)));
         assert_eq!(beeper.level(secs(60), FULL), TIP);
@@ -1097,7 +1136,7 @@ mod tests {
                 ..message(id as u32 + 1, text)
             };
             beeper.receive(new, secs(0), true);
-            for line in beeper.arrival() {
+            for line in beeper.arrival(FULL) {
                 assert_eq!(width(&line), COLUMNS, "{line:?}");
             }
             beeper.open();

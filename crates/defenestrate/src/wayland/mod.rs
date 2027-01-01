@@ -28,7 +28,9 @@ use smithay::{
         wayland_server::{
             Client, DisplayHandle, Resource,
             backend::{ClientData, InvalidId},
-            protocol::{wl_buffer::WlBuffer, wl_seat::WlSeat, wl_surface::WlSurface},
+            protocol::{
+                wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
+            },
         },
     },
     utils::Serial,
@@ -238,6 +240,14 @@ impl XdgShellHandler for App {
         }
     }
 
+    fn fullscreen_request(&mut self, toplevel: ToplevelSurface, _: Option<WlOutput>) {
+        self.wish_fullscreen(&toplevel);
+    }
+
+    fn unfullscreen_request(&mut self, toplevel: ToplevelSurface) {
+        self.unwish_fullscreen(&toplevel);
+    }
+
     fn app_id_changed(&mut self, toplevel: ToplevelSurface) {
         self.named(toplevel.wl_surface());
     }
@@ -379,7 +389,11 @@ impl SeatHandler for App {
         set_primary_focus(&self.display, seat, client);
     }
 
-    fn cursor_image(&mut self, _: &Seat<App>, _: CursorImageStatus) {}
+    /// We draw the mouse ourselves. But a video may do without.
+    fn cursor_image(&mut self, _: &Seat<App>, image: CursorImageStatus) {
+        self.fullscreen.no_mouse = image == CursorImageStatus::Hidden;
+        self.stale |= self.filling().is_some();
+    }
 }
 
 impl DmabufHandler for App {

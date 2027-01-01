@@ -4,7 +4,8 @@
 //! happens to it to a log, a line each. Like some browsers it can be asked for
 //! another window while it runs, a green one. And it can be told to draw as
 //! often as it is let, which it notes in a file of its own, as it does every size
-//! its window is asked to be. Or it can keep the screen on, like a video player.
+//! its window is asked to be. Or it can keep the screen on, like a video player. F asks
+//! for the whole screen and G gives it back, and it can ask as it opens. V hides the mouse.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{fs, fs::File, io::Write, os::fd::AsFd, path::PathBuf};
@@ -39,7 +40,10 @@ const BLUE: u32 = 0xff0000ff;
 const GREEN: u32 = 0xff00ff00;
 const RED: u32 = 0xffff0000;
 const KEY_D: u32 = 32;
+const KEY_F: u32 = 33;
+const KEY_G: u32 = 34;
 const KEY_H: u32 = 35;
+const KEY_V: u32 = 47;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Part {
@@ -73,6 +77,11 @@ struct State {
     frames: Option<File>,
     /// Gets a line for each size it is asked to be.
     sizes: Option<File>,
+    /// Whether it was told last that its window is fullscreen.
+    fullscreen: bool,
+    /// The mouse, and when that came to it.
+    pointer: WlPointer,
+    entered: u32,
     /// It shows nothing any more.
     hidden: bool,
     done: bool,
@@ -101,12 +110,13 @@ pub fn run(
     frames: Option<File>,
     sizes: Option<File>,
     plays: bool,
+    fills: bool,
 ) {
     let connection = Connection::connect_to_env().unwrap();
     let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
     let handle = queue.handle();
     let seat: WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
-    seat.get_pointer(&handle, ());
+    let pointer = seat.get_pointer(&handle, ());
     seat.get_keyboard(&handle, ());
     let mut state = State {
         compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
@@ -121,10 +131,21 @@ pub fn run(
         closing,
         frames,
         sizes,
+        fullscreen: false,
+        pointer,
+        entered: 0,
         hidden: false,
         done: false,
     };
     state.open(&handle, Part::Window, (300, 200));
+    if fills {
+        state
+            .window()
+            .toplevel
+            .as_ref()
+            .unwrap()
+            .set_fullscreen(None);
+    }
     if plays {
         let manager: ZwpIdleInhibitManagerV1 = globals.bind(&handle, 1..=1, ()).unwrap();
         manager.create_inhibitor(&state.window().surface, &handle, ());
@@ -302,9 +323,24 @@ impl Dispatch<XdgToplevel, ()> for State {
             return;
         };
         match event {
-            xdg_toplevel::Event::Configure { width, height, .. } if width > 0 && height > 0 => {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } if width > 0 && height > 0 => {
                 shown.size = (width, height);
-                if let Some(sizes) = state.sizes.as_mut().filter(|_| shown.part == Part::Window) {
+                let part = shown.part;
+                let (all, _) = states.as_chunks::<4>();
+                let full = xdg_toplevel::State::Fullscreen as u32;
+                let fullscreen = all.iter().any(|s| u32::from_ne_bytes(*s) == full);
+                if part == Part::Window && fullscreen != state.fullscreen {
+                    state.fullscreen = fullscreen;
+                    state.say(match fullscreen {
+                        true => format!("fullscreen at {width}x{height}"),
+                        false => "no longer fullscreen".into(),
+                    });
+                }
+                if let Some(sizes) = state.sizes.as_mut().filter(|_| part == Part::Window) {
                     writeln!(sizes, "{width}x{height}").unwrap();
                 }
             }
@@ -369,11 +405,12 @@ impl Dispatch<WlPointer, ()> for State {
     ) {
         match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface,
                 surface_x,
                 surface_y,
-                ..
             } => {
+                state.entered = serial;
                 state.pointer_on = Some(surface);
                 state.pointer_at = (surface_x, surface_y);
             }
@@ -424,6 +461,20 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.say(format!("key {key} on {on:?}"));
                 match (on, key) {
                     (Some(Part::Window), KEY_D) => state.open(handle, Part::Dialog, (300, 200)),
+                    (Some(Part::Window), KEY_F) => {
+                        state
+                            .window()
+                            .toplevel
+                            .as_ref()
+                            .unwrap()
+                            .set_fullscreen(None);
+                    }
+                    (Some(Part::Window), KEY_G) => {
+                        state.window().toplevel.as_ref().unwrap().unset_fullscreen();
+                    }
+                    (Some(Part::Window), KEY_V) => {
+                        state.pointer.set_cursor(state.entered, None, 0, 0);
+                    }
                     (Some(Part::Window), KEY_H) => {
                         state.hidden = true;
                         state.window().surface.attach(None, 0, 0);

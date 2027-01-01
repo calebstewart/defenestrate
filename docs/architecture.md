@@ -9,6 +9,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Layout](#layout)
 - [A frame](#a-frame)
 - [Sharp text](#sharp-text)
+- [Fullscreen](#fullscreen)
 - [Day and night](#day-and-night)
 - [The tablet](#the-tablet)
 - [Displays](#displays)
@@ -54,6 +55,7 @@ that changes files.
 - `app.rs`: the state, and one frame from start to finish
 - `input.rs`: whether input walks or goes to the focused window
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
+- `fullscreen.rs`: the window that fills the screen, and apps that ask for it
 - `hands.rs`: switching what you hold, using it, and looking into the bag
 - `luggage.rs`: the windows you have with you, and new ones dropping into the bag
 - `parcels.rs`: the files you have with you, the open folder, dropping one in the
@@ -143,6 +145,26 @@ does shrink, and so does that of an app that only knows whole scales.
 
 Both follow a change only once it has lasted a moment (`App::settle`), since every
 app has to draw anew for it.
+
+## Fullscreen
+
+A window that fills the screen stays in its spot on the wall. Only the camera moves, to where
+the window's picture covers the view (`Camera::filled`). So the mouse, menus and dialogs
+work as ever, and as on the desk you always face the window and never a dialog of it
+(`App::faced`).
+
+`App::filling` is that window. It is one only while it or its dialog has the
+keyboard, so whatever takes that away ends it, and nobody has to remember to.
+`App::watch_filling` notices before the next picture. Locking does not take it away.
+
+`App::fit_windows` tells the app, as it does about any size or scale. Nothing jumps
+meanwhile, as a picture of any size fits the window's spot, and the camera follows
+when the new one is there.
+From then on `App::nothing_else` holds and the room is not drawn. What is to show over the
+window has to be in `App::filling_contents`, or in `App::write_on` with the captions.
+
+`AppWindow::wishes` is for an app that asked and does not have the screen: until you
+click its window, or for as long as that is on a display.
 
 ## Day and night
 

@@ -8,6 +8,7 @@ use crate::{
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
+    fullscreen::Fullscreen,
     guard::Guard,
     gun::{Bolt, Gate, Left},
     hands::OpenBag,
@@ -188,6 +189,8 @@ pub struct App {
     pub cursor: Vec2,
     pub held: Held,
     pub windows: Vec<AppWindow>,
+    /// The one that fills the screen.
+    pub fullscreen: Fullscreen,
     pub next_id: Id,
     pub popups: PopupManager,
     /// The open menu, if it asked for all clicks and keys.
@@ -289,6 +292,7 @@ impl App {
                     if since.elapsed() >= MOVED {
                         self.moving = None;
                         self.monitor = monitor;
+                        self.stop_filling();
                         self.rescale();
                     }
                 }
@@ -313,6 +317,7 @@ impl App {
     fn rescale(&mut self) {
         self.resized = None;
         self.scale = self.monitor.density(self.view_size());
+        self.refill();
         self.announce_output();
         for window in &mut self.windows {
             window.changed = true;
@@ -456,6 +461,11 @@ impl App {
     /// The view square in front of a window.
     pub fn facing(&self, window: &AppWindow) -> Camera {
         let faced = self.faced(window);
+        if self.fills(faced) {
+            let (place, scale) = (self.face(faced), self.scale_of(faced));
+            let view = self.view_size();
+            return Camera::filled(&self.room, &place, faced.pixels(), scale, view);
+        }
         self.facing_place(self.face(faced), faced.pixels(), self.scale_of(faced))
     }
 
@@ -500,6 +510,7 @@ impl App {
             || self.clock.turned()
             || self.doze.lids().is_some()
             || self.focus.gliding()
+            || self.arriving()
             || self.trip.is_some()
             || self.hop.in_air()
             || self.holding.is_some()
@@ -528,6 +539,7 @@ impl App {
         self.last_frame = Instant::now();
         self.stale = false;
         self.clock.shown();
+        self.watch_filling();
         self.fit_windows();
         self.plain = self.outside();
         if self.plain {
@@ -550,7 +562,11 @@ impl App {
         self.letter_tape();
         let light = self.light();
         self.scene.relight(&gl, &self.room, light);
-        let contents = self.contents(false);
+        let contents = if self.nothing_else() {
+            self.screen_contents()
+        } else {
+            self.contents(false)
+        };
         // Nothing is ever filmed but this.
         let film = self.optics.reel();
         self.scene
@@ -742,6 +758,8 @@ impl App {
         contents.panes = self
             .hung()
             .filter(|window| !self.has_card(window.id) && self.display_of(window).is_none())
+            // Those dialogs are among the leaves.
+            .filter(|window| !self.fills(window) || self.root(window).id == window.id)
             .map(|window| Pane {
                 place: self.place(window),
                 texture: window.picture.as_ref().and_then(surface::Flat::id),
@@ -895,9 +913,7 @@ impl App {
             caption = caption.or_else(|| Some(self.cord_hint()));
         }
         if let Some(window) = self.focused() {
-            let at = self.face(window).point(self.cursor);
-            let ndc = self.eye().view_projection(size).project_point3(at);
-            contents.pointer = Some(vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * size);
+            contents.pointer = self.mouse_over(window);
         } else if self.focus.on() == Some(&Subject::Cabinet) {
             contents.pointer = Some(self.cursor * size);
             let picked = self.fill_drawer(&mut contents, 1.0);
@@ -934,6 +950,33 @@ impl App {
             // It would cover the board, which speaks for itself.
             caption = None;
         }
+        self.write_on(&mut contents, caption);
+        contents
+    }
+
+    /// All of it while a window fills the screen.
+    fn screen_contents(&self) -> Contents {
+        let mut contents = self.filling_contents();
+        contents.pointer = self.focused().and_then(|window| self.mouse_over(window));
+        let caption = self.notice.as_ref().map(|(text, _)| text.clone());
+        self.write_on(&mut contents, caption);
+        contents
+    }
+
+    /// Where the mouse is in the picture, unless the app would rather not have it on
+    /// a whole screen.
+    fn mouse_over(&self, window: &AppWindow) -> Option<Vec2> {
+        if self.fullscreen.no_mouse && self.filling().is_some() {
+            return None;
+        }
+        let size = self.view_size();
+        let at = self.face(window).point(self.cursor);
+        let ndc = self.eye().view_projection(size).project_point3(at);
+        Some(vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0 * size)
+    }
+
+    /// The last of it: your eyes, and something to say.
+    fn write_on(&self, contents: &mut Contents, mut caption: Option<String>) {
         if let Some(light) = self.dazzled() {
             contents.veil = Some(light);
         }
@@ -949,12 +992,14 @@ impl App {
         if let Some(caption) = caption {
             contents.captions.push(self.caption_over_belt(caption));
         }
-        contents
     }
 
     /// How a window, or the card in its place, stands out.
     pub fn mark(&self, id: Id, aimed: &Option<Aimed>) -> Mark {
         if self.focus.on() == Some(&Subject::Window(id)) {
+            if self.filling().is_some() {
+                return Mark::None;
+            }
             Mark::Focused
         } else if matches!(aimed, Some(Aimed::Window(aimed, _)) if *aimed == id) {
             Mark::Aimed

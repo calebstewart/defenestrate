@@ -550,6 +550,7 @@ fn little_app() {
         let file = |name| env::var_os(name).map(|path| File::create(path).unwrap());
         let (frames, sizes) = (file("LITTLE_APP_FRAMES"), file("LITTLE_APP_SIZES"));
         let plays = env::var_os("LITTLE_APP_PLAYS").is_some();
+        let fills = env::var_os("LITTLE_APP_FILLS").is_some();
         little_app::run(
             File::create(log).unwrap(),
             closing,
@@ -557,6 +558,7 @@ fn little_app() {
             frames,
             sizes,
             plays,
+            fills,
         );
     }
 }
@@ -5524,4 +5526,388 @@ fn x11_apps_fill_a_display_of_another_scale() {
         held[0] > 0.05 && (held[0] - held[1]).abs() < 0.005,
         "{held:?}"
     );
+}
+
+/// Long enough for a window to fill the screen, and for the caption about it to go.
+const FILLED: &str = "wait 3700";
+
+/// All of the picture, less the mouse.
+fn is_filled(picture: &Picture, matches: impl Fn(u8, u8, u8) -> bool) -> bool {
+    picture.share(matches) * SCREEN > SCREEN - 260.0
+}
+
+/// Whether both show the same above your hands, which may still swing.
+fn same_above(a: &Path, b: &Path) -> bool {
+    let above = SIZE.0 as usize * 300 * 4;
+    Picture::open(a).0[..above] == Picture::open(b).0[..above]
+}
+
+fn states(log: &[String]) -> Vec<&str> {
+    let all = log.iter().map(String::as_str);
+    all.filter(|l| l.contains("fullscreen")).collect()
+}
+
+/// F fills the screen with the window you aim at, and with the one you just let go of.
+/// The release key takes you back to where you stood.
+#[test]
+fn f_fills_the_screen_and_the_release_key_ends_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 3500; look -90 0; wait 300; screenshot {}; key f; wait 1200; screenshot {};
+         wait 2500; screenshot {}; type a; key right-ctrl; wait 800; screenshot {};
+         click; wait 600; key right-ctrl; key f; {FILLED}; screenshot {}",
+        shot("before.png").display(),
+        shot("caption.png").display(),
+        shot("full.png").display(),
+        shot("back.png").display(),
+        shot("again.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert!(is_filled(&Picture::open(&shot("full.png")), is_blue));
+    assert!(is_filled(&Picture::open(&shot("again.png")), is_blue));
+    let caption = Picture::open(&shot("caption.png"));
+    assert!(!is_filled(&caption, is_blue), "no word on how to get back");
+    assert!(
+        same_above(&shot("before.png"), &shot("back.png")),
+        "you moved"
+    );
+    assert_eq!(
+        states(&log),
+        [
+            "fullscreen at 800x500",
+            "no longer fullscreen",
+            "fullscreen at 800x500"
+        ]
+    );
+    assert!(log.contains(&"key 30 on Some(Window)".into()), "{log:?}");
+    assert!(!log.contains(&"key 33 on Some(Window)".into()), "{log:?}");
+}
+
+/// Super+F does it while you type, and undoes it, where Super is the release key. With
+/// another one that stays the app's.
+#[test]
+fn super_f_goes_there_and_back() {
+    each(&[true, false], |is_release| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let (key, name) = if *is_release {
+            ("super", "super")
+        } else {
+            ("right-ctrl", "right-ctrl")
+        };
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; click; wait 600; chord {key} v; chord {key} f;
+             {FILLED}; screenshot {}; chord {key} f; wait 900; screenshot {}; type a; wait 200",
+            shot("full.png").display(),
+            shot("snapped.png").display(),
+        );
+        let extra = ["--release-key", name];
+        let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+            return;
+        };
+        let app_got_it = log.contains(&"key 33 on Some(Window)".into());
+        assert_eq!(app_got_it, !is_release, "{log:?}");
+        assert!(log.contains(&"key 30 on Some(Window)".into()), "{log:?}");
+        if *is_release {
+            let share = |name| Picture::open(&shot(name)).share(is_blue) * SCREEN;
+            let usual = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
+            assert!(share("full.png") > SCREEN - 260.0);
+            assert!((usual - 260.0..=usual).contains(&share("snapped.png")));
+        }
+    });
+}
+
+/// An app you type in gets the screen when it asks, also if you type from afar, and
+/// leaves you in front of its window.
+#[test]
+fn an_app_fills_the_screen_and_gives_it_back() {
+    each(&["click", "shift-click"], |click| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let steps = format!(
+            "windows 1; wait 3500; look -90 0; wait 300; screenshot {}; {click}; wait 600; type f;
+             {FILLED}; screenshot {}; type g; wait 900; screenshot {}; type a;
+             key right-ctrl; wait 800; screenshot {}",
+            shot("before.png").display(),
+            shot("full.png").display(),
+            shot("snapped.png").display(),
+            shot("back.png").display(),
+        );
+        let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+            return;
+        };
+        assert!(is_filled(&Picture::open(&shot("full.png")), is_blue));
+        let snapped = Picture::open(&shot("snapped.png")).share(is_blue) * SCREEN;
+        let usual = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
+        assert!((usual - 260.0..=usual).contains(&snapped), "{snapped}");
+        assert!(
+            same_above(&shot("before.png"), &shot("back.png")),
+            "you moved"
+        );
+        assert!(log.contains(&"key 30 on Some(Window)".into()), "{log:?}");
+        assert_eq!(
+            states(&log),
+            ["fullscreen at 800x500", "no longer fullscreen"]
+        );
+    });
+}
+
+/// An app that asks while you do not type in it has to wait for a click.
+#[test]
+fn an_app_cannot_take_the_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("set"), "export LITTLE_APP_FILLS=1").unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    // Off the wall and back up first.
+    let steps = format!(
+        "windows 1; wait 1000; look -90 0; key e; wait 500; key e; wait 500; screenshot {};
+         click; {FILLED}; screenshot {}; key right-ctrl; wait 800; click; wait 900; screenshot {}",
+        shot("before.png").display(),
+        shot("full.png").display(),
+        shot("once.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert!(Picture::open(&shot("before.png")).share(is_blue) < 0.3);
+    assert!(is_filled(&Picture::open(&shot("full.png")), is_blue));
+    assert!(Picture::open(&shot("once.png")).share(is_blue) < 0.7);
+    assert_eq!(
+        states(&log),
+        ["fullscreen at 800x500", "no longer fullscreen"]
+    );
+}
+
+/// On a monitor at home an app gets what it asks for, and your own view stays.
+#[test]
+fn an_app_on_the_desk_is_fullscreen_there() {
+    let tmp = tempfile::tempdir().unwrap();
+    fs::write(tmp.path().join("set"), "export LITTLE_APP_FILLS=1").unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "{AT_THE_DESK}; key e; wait 900; key f; wait 900; screenshot {}; key e; wait 900",
+        shot.display()
+    );
+    let Some(log) = little_app_at_desk(tmp.path(), false, &steps) else {
+        return;
+    };
+    assert!(Picture::open(&shot).share(is_blue) < 0.5);
+    let states = states(&log);
+    assert_eq!(states.len(), 2, "{log:?}");
+    assert!(states[0].starts_with("fullscreen at"), "{log:?}");
+    assert_eq!(states[1], "no longer fullscreen");
+}
+
+/// Dialogs and menus of a window that fills the screen are as sharp as it is, all of
+/// them shows, and clicks land where the mouse is.
+#[test]
+fn menus_and_dialogs_open_on_a_whole_screen() {
+    each(
+        &[("990x630", 1.0), ("1485x945@1.5", 1.5)],
+        |(display, scale)| {
+            let tmp = tempfile::tempdir().unwrap();
+            let shot = |name: &str| tmp.path().join(name);
+            let steps = format!(
+                "windows 1; wait 300; look -90 0; click; wait 500; type f; {FILLED}; screenshot {};
+             look 380 230; click; menus 1; wait 300; screenshot {}; look -60 -60; click; menus 0;
+             type d; windows 2; wait 500; screenshot {}; type a; look -700 -400; click; wait 500;
+             type b; wait 200; screenshot {}",
+                shot("full.png").display(),
+                shot("menu.png").display(),
+                shot("dialog.png").display(),
+                shot("window.png").display(),
+            );
+            let extra = ["--display", display];
+            let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+                return;
+            };
+            assert!(
+                is_filled(&Picture::open(&shot("full.png")), is_blue),
+                "{display}"
+            );
+            let menu = Picture::open(&shot("menu.png")).share(is_green) * SCREEN;
+            let all = 200.0 * 150.0 * scale * scale;
+            assert!(
+                (all - 260.0..=all + 1.0).contains(&menu),
+                "{display}: {menu} of {all}"
+            );
+            let all = 300.0 * 200.0 * scale * scale;
+            for name in ["dialog.png", "window.png"] {
+                let dialog = Picture::open(&shot(name)).red() * SCREEN;
+                assert!(
+                    (all - 260.0..=all + 1.0).contains(&dialog),
+                    "{display}: {dialog} of {all}"
+                );
+            }
+            for line in [
+                "click on Some(Menu)",
+                "key 30 on Some(Dialog)",
+                "key 48 on Some(Window)",
+            ] {
+                assert!(
+                    log.iter().any(|l| l == line),
+                    "{display}: no {line}: {log:?}"
+                );
+            }
+            assert_eq!(states(&log).len(), 1, "{log:?}");
+        },
+    );
+}
+
+/// Only what is critical comes up over it. The rest does once you are out.
+#[test]
+fn messages_wait_until_you_are_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; {FILLED}; screenshot {};
+         notify Signal | Lunch? | At noon; wait 800; screenshot {};
+         notify Power | Nearly empty | Plug it in | critical; wait 800; screenshot {};
+         wait 10500; screenshot {}; key right-ctrl; wait 1500; screenshot {}",
+        shot("full.png").display(),
+        shot("normal.png").display(),
+        shot("critical.png").display(),
+        shot("later.png").display(),
+        shot("out.png").display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    assert!(same(&shot("full.png"), &shot("normal.png")), "it came up");
+    assert!(!same(&shot("full.png"), &shot("critical.png")));
+    assert!(same(&shot("full.png"), &shot("later.png")), "it stayed up");
+    assert!(Picture::open(&shot("out.png")).share(is_top) > 0.003);
+}
+
+/// Locked there is nothing of it to see, and then it fills the screen again.
+#[test]
+fn locks_over_a_whole_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; {FILLED}; screenshot {}; {LOCK}; screenshot {};
+         wait 600; click; wait 300; screenshot {}; {UNLOCK}; screenshot {}; type b; wait 200",
+        shot("before.png").display(),
+        shot("first.png").display(),
+        shot("locked.png").display(),
+        shot("after.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    for name in ["first.png", "locked.png"] {
+        assert_eq!(Picture::open(&shot(name)).share(is_blue), 0.0, "{name}");
+    }
+    assert!(same(&shot("before.png"), &shot("after.png")));
+    assert!(log.contains(&"key 48 on Some(Window)".into()), "{log:?}");
+    assert_eq!(states(&log), ["fullscreen at 800x500"]);
+}
+
+/// A window that closes leaves you in the room, and a video still keeps you awake.
+#[test]
+fn closing_or_playing_on_a_whole_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = tmp.path().join("shot.png");
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; wait 900; type exit; key enter; windows 0;
+         wait 1500; screenshot {}",
+        shot.display()
+    );
+    if !run(
+        tmp.path(),
+        &["--terminal", "foot --config=/dev/null"],
+        &steps,
+    ) {
+        return;
+    }
+    let wood = Picture::open(&shot).share(|r, g, b| r > 140 && r > g && g > b);
+    assert!(wood > 0.4, "only {wood} of it is wood");
+
+    fs::write(tmp.path().join("set"), "export LITTLE_APP_PLAYS=1").unwrap();
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; {FILLED}; nod 11000; wait 1500; screenshot {}",
+        shot.display()
+    );
+    if with_little_app(tmp.path(), false, &steps).is_some() {
+        assert!(is_filled(&Picture::open(&shot), is_blue));
+    }
+}
+
+/// It follows the picture's size. But on another display you start over.
+#[test]
+fn a_whole_screen_follows_the_picture_but_not_the_display() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; {FILLED}; size 640x400; wait 1200; screenshot {};
+         size 800x500; wait 1200; display 1 870x540; wait 1500; screenshot {}; type a; wait 200",
+        shot("small.png").display(),
+        shot("other.png").display(),
+    );
+    let Some(log) = with_little_app(tmp.path(), false, &steps) else {
+        return;
+    };
+    let (small, size) = Picture::sized(&shot("small.png"));
+    assert_eq!(size, (640, 400));
+    assert!(small.share(is_blue) > 0.998);
+    assert!(Picture::open(&shot("other.png")).share(is_blue) < 0.7);
+    assert!(log.contains(&"key 30 on Some(Window)".into()), "{log:?}");
+    assert_eq!(states(&log).last(), Some(&"no longer fullscreen"));
+}
+
+/// An app that hides the mouse hides ours, but only on a whole screen.
+#[test]
+fn a_video_can_do_without_the_mouse() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key f; {FILLED}; look 5 5; type v; wait 300;
+         screenshot {}; type g; wait 900; screenshot {}",
+        shot("full.png").display(),
+        shot("snapped.png").display(),
+    );
+    if with_little_app(tmp.path(), false, &steps).is_some() {
+        assert_eq!(Picture::open(&shot("full.png")).share(is_blue), 1.0);
+        let snapped = Picture::open(&shot("snapped.png")).share(is_blue) * SCREEN;
+        assert!(snapped < (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32);
+    }
+}
+
+/// An app that needs X11 may ask too. What it draws then is as sharp as any other.
+#[test]
+fn an_x11_app_fills_the_screen() {
+    if !has_x11() {
+        return;
+    }
+    each(&[DISPLAY, "1485x945@1.5"], |display| {
+        let desk = Desk::new();
+        let terminal = desk.terminal("terminal", &desk.little_x11("log", ""));
+        let shot = |name: &str| desk.path(name);
+        let steps = format!(
+            "windows 1; wait 1000; look -90 0; click; wait 800; type f; {FILLED}; screenshot {};
+             look 90 60; click; wait 500; type g; wait 1200; screenshot {}; type a; wait 300",
+            shot("full.png").display(),
+            shot("snapped.png").display(),
+        );
+        let extra = [
+            "--x11",
+            "own",
+            "--terminal",
+            &terminal,
+            "--display",
+            display,
+        ];
+        if !desk.run(&extra, &steps) {
+            return;
+        }
+        let full = Picture::open(&shot("full.png"));
+        assert!(is_filled(&full, is_blue), "{display}");
+        assert!(Picture::open(&shot("snapped.png")).share(is_blue) < 0.9);
+        let log = desk.lines("log");
+        assert!(log.iter().any(|l| l == "click on Window"), "{log:?}");
+        assert!(log.iter().any(|l| l == "key 30 on Window"), "{log:?}");
+    });
 }

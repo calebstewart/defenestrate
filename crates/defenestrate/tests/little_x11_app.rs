@@ -1,6 +1,6 @@
 //! The little app again, as one that needs X11: a blue window, a green menu
-//! wherever you click it, and a red dialog when you press D. It writes what
-//! happens to it to a log, a line each.
+//! wherever you click it, and a red dialog when you press D. F asks for the
+//! whole screen and G gives it back. It writes what happens to it to a log, a line each.
 
 use rustix::process::{Pid, Signal, kill_process};
 use std::{
@@ -15,8 +15,8 @@ use x11rb::{
     protocol::{
         Event,
         xproto::{
-            AtomEnum, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, PropMode,
-            Rectangle, WindowClass,
+            AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux,
+            EventMask, PropMode, Rectangle, WindowClass,
         },
     },
     rust_connection::RustConnection,
@@ -28,6 +28,8 @@ const GREEN: u32 = 0x00ff00;
 const RED: u32 = 0xff0000;
 /// That of the kernel plus 8.
 const KEY_D: u8 = 40;
+const KEY_F: u8 = 41;
+const KEY_G: u8 = 42;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -35,6 +37,8 @@ x11rb::atom_manager! {
         WM_PROTOCOLS,
         _NET_WM_PING,
         _NET_WM_NAME,
+        _NET_WM_STATE,
+        _NET_WM_STATE_FULLSCREEN,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DIALOG,
         UTF8_STRING,
@@ -138,6 +142,15 @@ impl Little {
         }
     }
 
+    /// Ask for the whole screen, or give it back.
+    fn fill(&self, window: u32, on: bool) {
+        let what = [on.into(), self.atoms._NET_WM_STATE_FULLSCREEN, 0, 1, 0];
+        let event = ClientMessageEvent::new(32, window, self.atoms._NET_WM_STATE, what);
+        let mask = EventMask::SUBSTRUCTURE_NOTIFY | EventMask::SUBSTRUCTURE_REDIRECT;
+        let x = &self.connection;
+        x.send_event(false, self.root, mask, event).unwrap();
+    }
+
     /// Every other column red, from edge to edge.
     fn stripe(&self, window: u32) {
         let x = &self.connection;
@@ -227,6 +240,8 @@ pub fn run(mut log: File) {
                 say(format!("key {} on {on:?}", event.detail - 8));
                 match (on, event.detail) {
                     (Part::Window, KEY_D) => little.open(Part::Dialog, (0, 0), (300, 200)),
+                    (Part::Window, KEY_F) => little.fill(event.event, true),
+                    (Part::Window, KEY_G) => little.fill(event.event, false),
                     (Part::Dialog, KEY_D) => little.close(Part::Dialog),
                     _ => {}
                 }

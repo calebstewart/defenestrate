@@ -5059,12 +5059,15 @@ fn x11_apps_know_where_they_came_from() {
     each(&["own", "none"], |which| {
         let desk = Desk::new();
         let told = desk.path("told");
+        // It opens once you are in the other room, and there is a picture of that.
+        let cue = desk.path("cue.png");
         // A shell that forgets its token, as in a terminal.
         let little = format!("unset XDG_ACTIVATION_TOKEN\n{}", desk.little_x11("log", ""));
         let script = desk.terminal("little", &little);
         let start = format!(
-            "echo \"$DISPLAY $XAUTHORITY\" > '{}'; sleep 1.5; {script} & exec foot --config=/dev/null",
-            told.display()
+            "echo \"$DISPLAY $XAUTHORITY\" > '{}'; (until [ -e '{}' ]; do sleep 0.1; done; {script}) & exec foot --config=/dev/null",
+            told.display(),
+            cue.display()
         );
         let terminal = desk.terminal("terminal", &start);
         let shot = desk.path("shot.png");
@@ -5074,8 +5077,9 @@ fn x11_apps_know_where_they_came_from() {
             "wait 3000; windows 0"
         };
         let steps = format!(
-            "windows 1; {AT_A}; click; room {}; {comes}; wait 600; screenshot {}",
+            "windows 1; {AT_A}; click; room {}; screenshot {}; {comes}; wait 600; screenshot {}",
             desk.path("room/a").display(),
+            cue.display(),
             shot.display()
         );
         let set = [
@@ -5224,9 +5228,10 @@ fn x11_apps_are_pixel_for_pixel() {
             return;
         }
         let picture = Picture::open(&shot);
-        // One column blue and the next one red. Blurred, neither is left.
+        // One column blue and the next one red. Blurred, both are purple. Drawn
+        // without a GPU each has a little of the other.
         let pure = picture.part((0.4, 0.4), (0.6, 0.6), |r, g, b| {
-            is_blue(r, g, b) || (r > 190 && g < 30 && b < 30)
+            g < 30 && r.max(b) > 190 && r.min(b) < 60
         });
         assert!(pure > 0.99, "{display}: {pure}");
     });

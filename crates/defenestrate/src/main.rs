@@ -9,6 +9,7 @@ mod buds;
 mod bus;
 mod clock;
 mod coffee;
+mod cues;
 mod desk;
 mod disk;
 mod displays;
@@ -77,6 +78,7 @@ use bus::Which;
 use clap::Parser;
 use clock::Clock;
 use coffee::Coffee;
+use cues::Cues;
 use defenestrate_world::{
     battery::Charge, board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands,
     hop::Hop, monitor::Monitor, night::Nights, room::Room, scan::scan, walkman::Level,
@@ -100,6 +102,7 @@ use sound::{Sounds, Yells};
 use std::{
     env,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -319,9 +322,14 @@ struct Args {
 
     /// What moves the clock of a headless run: the computer's own, or only the steps.
     /// Then `wait 5000` takes no time, and nothing is drawn but screenshots. It goes by
-    /// itself once the run starts another program, which would not keep up
+    /// itself once the run starts another program, which would not keep up, but not with --cues
     #[arg(long, value_enum, default_value_t, requires = "headless")]
     clock: Moves,
+
+    /// The programs that a headless run starts say when they are done, as the little app in
+    /// the tests does. So the clock stands still for them. Any other program has to end
+    #[arg(long, requires = "headless")]
+    cues: bool,
 
     /// Have something stand in for what sets the computer's time in a headless run, and
     /// write down here what it was told: move by so many minutes, and sync on or off.
@@ -614,6 +622,7 @@ fn set_up(args: &mut Args) -> Result<(Setup, Option<Broom>)> {
         opener,
         held: Held::new(release_key(args)),
         walk_in,
+        cues: args.cues.then(Cues::open).transpose()?,
     };
 
     Ok((setup, broom))
@@ -744,6 +753,7 @@ struct Setup {
     buds: Buds,
     lamps: Lamps,
     clock: Clock,
+    cues: Option<Cues>,
 }
 
 /// Start listening for apps, hang the first terminal, and open the room.
@@ -895,6 +905,7 @@ fn start(
         socket: socket_name,
         #[cfg(test)]
         understudy: None,
+        cues: setup.cues.map(Rc::new),
         children: Vec::new(),
         started: ticks::now(),
         last_frame: ticks::now(),

@@ -131,6 +131,8 @@ pub enum Step {
     Power(Whim),
     /// What `--time-log` has stand in for what sets the time is like from now on.
     Timedate(Pace),
+    /// Have the program that calls itself this do something, with `--cues`.
+    Cue(String, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -577,6 +579,10 @@ impl FromStr for Step {
                     _ => bail!("a lock cannot be {rest:?}"),
                 })
             }
+            ("cue", [name, _, ..]) => {
+                let what = rest.trim_start().strip_prefix(name).unwrap_or_default();
+                Step::Cue((*name).into(), what.trim().into())
+            }
             ("screenshot", [_, ..]) => Step::Screenshot(rest.trim_end().into()),
             _ => bail!("unknown step {step:?}"),
         })
@@ -683,6 +689,9 @@ impl Stage {
             }
             let nap = Duration::from_millis(5);
             self.events.dispatch(nap, &mut self.app)?;
+        }
+        if let Some(cues) = self.app.cues.clone() {
+            cues.settle(&mut self.app, &mut self.events)?;
         }
         #[cfg(test)]
         self.troupe.play(&mut self.app, &mut self.events)?;
@@ -933,6 +942,10 @@ impl Stage {
                     }
                     pace => *keeper.pace.borrow_mut() = pace.clone(),
                 }
+            }
+            Step::Cue(name, what) => {
+                let cues = self.app.cues.clone().context("there are no --cues")?;
+                cues.cue(&mut self.app, &mut self.events, name, what)?;
             }
             Step::Power(whim) => {
                 let computer = self.cast.computer.as_ref();

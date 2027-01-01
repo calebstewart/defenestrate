@@ -5,7 +5,7 @@
 use super::wait_for;
 use crate::{
     app::App,
-    little_app::{Closing, LittleApp, NAP, Setup},
+    little_app::{Closing, LittleApp, Setup},
     ticks, wayland,
 };
 use anyhow::{Result, ensure};
@@ -22,6 +22,9 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::Connection;
+
+/// How long one hangs that comes to its senses.
+const NAP: Duration = Duration::from_secs(5);
 
 /// What an app is like.
 #[derive(Debug, Clone, Copy, Default)]

@@ -7,6 +7,7 @@ use crate::{
     buds::Buds,
     clock::Clock,
     coffee::Coffee,
+    cues::Cues,
     displays::{DisplayId, Displays},
     doze::{Bedroom, Doze},
     files::Watch,
@@ -77,6 +78,7 @@ use smithay::{
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -268,7 +270,10 @@ pub struct App {
     pub children: Vec<(Child, RoomId)>,
     /// In a test that plays the apps itself: the programs it has yet to play.
     #[cfg(test)]
-    pub understudy: Option<std::rc::Rc<std::cell::RefCell<Vec<Command>>>>,
+    pub understudy: Option<Rc<std::cell::RefCell<Vec<Command>>>>,
+
+    /// How the programs we start say when they are done, if they do.
+    pub cues: Option<Rc<Cues>>,
 
     pub started: Instant,
     pub last_frame: Instant,
@@ -1381,11 +1386,17 @@ impl App {
             understudy.borrow_mut().push(command);
             return Some(std::process::id());
         }
-        // It will not wait for anybody who stops the clock.
-        ticks::resume(&self.events);
+        match &self.cues {
+            Some(cues) => cues.connect(&mut command),
+            // It will not wait for anybody who stops the clock.
+            None => ticks::resume(&self.events),
+        }
         match command.spawn() {
             Ok(child) => {
                 let pid = child.id();
+                if let Some(cues) = &self.cues {
+                    cues.expect(pid);
+                }
                 self.children.push((child, self.room.id.clone()));
                 Some(pid)
             }

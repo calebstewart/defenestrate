@@ -1,29 +1,40 @@
 //! An app with just enough in it to test with: a blue window, a green menu
 //! wherever you click it, and a red dialog when you press D. H takes its picture
 //! down, as apps do on closing. It writes what
-//! happens to it to a log, a line each. Like some browsers it can be asked for
-//! another window while it runs, a green one. And it can be told to draw as
+//! happens to it to a log, a line each. It can be told to draw as
 //! often as it is let, which it notes in a file of its own, as it does every size
 //! its window is asked to be. Or it can keep the screen on, like a video player. F asks
 //! for the whole screen and G gives it back, and it can ask as it opens. V hides the mouse.
-//! L asks for the screen too, but a little later.
 //!
 //! X lets other apps hang dialogs on its window: it writes down how to name it. Another
-//! one of these can be such a dialog, red, from the start or only a little later. Or it
-//! is red and nobody's, and calls itself whatever it is told to.
+//! one of these can be such a dialog, red. Or it is red and nobody's, and calls itself
+//! whatever it is told to. Its window can have another colour.
+//!
+//! What it does by itself it does on cue, see `LittleApp::cue`. As a program it gets those
+//! from the run that started it, over a socket (`src/cues.rs`), and says when it is done.
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
+    env,
+    ffi::OsString,
     fs,
     fs::File,
-    io::Write,
-    os::fd::AsFd,
-    path::PathBuf,
-    time::{Duration, Instant},
+    io::{BufRead, BufReader, Write},
+    os::{
+        fd::AsFd,
+        linux::net::SocketAddrExt,
+        unix::{
+            ffi::OsStrExt,
+            net::{SocketAddr, UnixStream},
+        },
+    },
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
 };
 use wayland_client::{
     Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop,
-    globals::{GlobalListContents, registry_queue_init},
+    globals::{GlobalList, GlobalListContents, registry_queue_init},
     protocol::{
         wl_buffer::WlBuffer,
         wl_callback::{self, WlCallback},
@@ -61,12 +72,8 @@ const KEY_D: u32 = 32;
 const KEY_F: u32 = 33;
 const KEY_G: u32 = 34;
 const KEY_H: u32 = 35;
-const KEY_L: u32 = 38;
 const KEY_V: u32 = 47;
 const KEY_X: u32 = 45;
-
-/// How long it hangs if it comes to its senses.
-pub const NAP: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Part {
@@ -113,6 +120,9 @@ struct State {
     hidden: bool,
     done: bool,
     id: String,
+    /// It only asks something.
+    asks: bool,
+    colour: u32,
     exporter: ZxdgExporterV2,
     /// Where to write down the name that other apps can use for its window.
     handle: Option<PathBuf>,
@@ -127,27 +137,29 @@ pub enum Closing {
     Asks,
     /// Hang for good.
     Hangs,
-    /// Hang for a `NAP`, and stay open.
+    /// Hang until somebody wakes it, and stay open.
     Naps,
-    /// Close the window, and open another a little later.
-    AsksLate,
+    /// Close the window, but stay for a cue.
+    Lingers,
 }
 
 /// What it is like, besides.
 #[derive(Default)]
 pub struct Setup {
     pub closing: Closing,
-    /// Once this file appears it opens another window, and deletes that.
-    pub asked: Option<PathBuf>,
+    /// It opens no window before it gets the cue.
+    pub waits: bool,
     pub frames: Option<File>,
     pub sizes: Option<File>,
     pub plays: bool,
     pub fills: bool,
     pub handle: Option<PathBuf>,
+    /// Of its window, if that is not blue.
+    pub colour: Option<u32>,
     /// It only asks something, and calls itself this.
     pub prompt: Option<String>,
-    /// The name of the window that is a dialog of, and how long after it opens it says so.
-    pub parent: Option<(String, Duration)>,
+    /// Where the name is of the window that it is a dialog of.
+    pub parent: Option<PathBuf>,
 }
 
 /// One of these while it runs.
@@ -155,40 +167,106 @@ pub struct LittleApp {
     connection: Connection,
     queue: EventQueue<State>,
     state: State,
-    asked: Option<PathBuf>,
-    parent: Option<(String, Duration)>,
-    importer: ZxdgImporterV2,
-    opened: Instant,
+    globals: GlobalList,
+    parent: Option<PathBuf>,
+    plays: bool,
+    fills: bool,
 }
 
-/// Run one until it is done.
-pub fn run(log: File, setup: Setup) {
-    let connection = Connection::connect_to_env().unwrap();
-    let mut app = LittleApp::open(connection, log, setup);
+/// Run one as a program, which is like its environment says, until it is done.
+pub fn play() {
+    let path = |name| env::var_os(name).map(PathBuf::from);
+    let file = |name| path(name).map(|path| File::create(path).unwrap());
+    let name = env::var("LITTLE_APP_NAME").unwrap_or("app".into());
+    // First of all, as somebody waits for that.
+    let mut cues = Cues::connect(&name);
+    let setup = Setup {
+        closing: match env::var("LITTLE_APP_CLOSING").as_deref() {
+            Err(_) => Closing::Quits,
+            Ok("asks") => Closing::Asks,
+            Ok("hangs") => Closing::Hangs,
+            Ok("naps") => Closing::Naps,
+            Ok("lingers") => Closing::Lingers,
+            Ok(other) => panic!("{other}?"),
+        },
+        waits: path("LITTLE_APP_WAITS").is_some(),
+        frames: None,
+        sizes: file("LITTLE_APP_SIZES"),
+        plays: path("LITTLE_APP_PLAYS").is_some(),
+        fills: path("LITTLE_APP_FILLS").is_some(),
+        handle: path("LITTLE_APP_HANDLE"),
+        colour: env::var("LITTLE_APP_COLOUR")
+            .ok()
+            .map(|hex| 0xff000000 | u32::from_str_radix(&hex, 16).unwrap()),
+        prompt: env::var("LITTLE_APP_PROMPT").ok(),
+        parent: path("LITTLE_APP_PARENT"),
+    };
+    let log = file("LITTLE_APP_LOG").expect("it needs a log");
+    let mut app = LittleApp::open(Connection::connect_to_env().unwrap(), log, setup);
+    let (mut heard, mut hung) = (0, false);
     while !app.done() {
-        app.adopt();
-        if app.asked.is_none() && app.parent.is_none() {
-            app.queue.blocking_dispatch(&mut app.state).unwrap();
-        } else {
-            app.hear(Duration::from_millis(50));
+        let (ours, world) = app.wait(&cues, hung);
+        if world && !hung {
+            heard += app.hear(Duration::ZERO);
+            hung |= app.stuck().is_some();
         }
-        if let Some(asked) = app.asked.as_ref().filter(|asked| asked.exists()) {
-            fs::remove_file(asked).unwrap();
-            let handle = app.queue.handle();
-            app.state.open(&handle, Part::Another, (300, 200));
+        if !ours {
+            continue;
         }
-        match app.stuck() {
-            Some(Closing::Naps) => std::thread::sleep(NAP),
-            Some(_) => {
-                // Until whoever started us is gone.
-                let parent = std::os::unix::process::parent_id();
-                while std::os::unix::process::parent_id() == parent {
-                    std::thread::sleep(Duration::from_millis(200));
-                }
-                std::process::exit(0);
+        let Some(line) = cues.next() else {
+            // Whoever started us is gone.
+            return;
+        };
+        let answer = match line.strip_prefix("cue ") {
+            None if hung => "hung".into(),
+            None => {
+                heard += app.queue.roundtrip(&mut app.state).unwrap();
+                hung |= app.stuck().is_some();
+                format!("done {}", std::mem::take(&mut heard))
             }
-            None => {}
-        }
+            Some("hang") => {
+                hung = true;
+                "ok".into()
+            }
+            Some("wake") => {
+                hung = false;
+                "ok".into()
+            }
+            Some(what) => app.cue(what),
+        };
+        cues.say(&answer);
+    }
+    // What it took down should be down before it ends.
+    let _ = app.queue.flush();
+}
+
+/// The line to whoever gives the cues.
+struct Cues {
+    lines: BufReader<UnixStream>,
+}
+
+impl Cues {
+    fn connect(name: &str) -> Cues {
+        let address = env::var("DEFENESTRATE_CUES").expect("a run with --cues");
+        let address = SocketAddr::from_abstract_name(address).unwrap();
+        let stream = UnixStream::connect_addr(&address).unwrap();
+        let mut cues = Cues {
+            lines: BufReader::new(stream),
+        };
+        cues.say(&format!("hello {name}"));
+        cues
+    }
+
+    fn say(&mut self, what: &str) {
+        // If nobody listens any more, the next line says so.
+        let _ = writeln!(self.lines.get_mut(), "{what}");
+    }
+
+    /// None once the run has ended. They come one at a time, so none is left in the buffer.
+    fn next(&mut self) -> Option<String> {
+        let mut line = String::new();
+        let count = self.lines.read_line(&mut line).unwrap_or(0);
+        (count > 0).then(|| line.trim_end().to_owned())
     }
 }
 
@@ -197,12 +275,13 @@ impl LittleApp {
     pub fn open(connection: Connection, log: File, setup: Setup) -> LittleApp {
         let Setup {
             closing,
-            asked,
+            waits,
             frames,
             sizes,
             plays,
             fills,
             handle: written,
+            colour,
             prompt,
             parent,
         } = setup;
@@ -211,7 +290,7 @@ impl LittleApp {
         let seat: WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
         let pointer = seat.get_pointer(&handle, ());
         seat.get_keyboard(&handle, ());
-        let mut state = State {
+        let state = State {
             compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
             shell: globals.bind(&handle, 1..=3, ()).unwrap(),
             shm: globals.bind(&handle, 1..=1, ()).unwrap(),
@@ -231,46 +310,111 @@ impl LittleApp {
             hidden: false,
             done: false,
             id: prompt.clone().unwrap_or("little-app".into()),
+            asks: prompt.is_some(),
+            colour: colour.unwrap_or(BLUE),
             exporter: globals.bind(&handle, 1..=1, ()).unwrap(),
             handle: written,
         };
-        let importer = globals.bind(&handle, 1..=1, ()).unwrap();
-        let part = if prompt.is_some() {
-            Part::Prompt
-        } else {
-            Part::Window
-        };
-        state.open(&handle, part, (300, 200));
         let mut app = LittleApp {
             connection,
             queue,
             state,
-            asked,
+            globals,
             parent,
-            importer,
-            opened: Instant::now(),
+            plays,
+            fills,
         };
-        app.adopt();
-        let window = app.state.window();
-        if fills {
-            window.toplevel.as_ref().unwrap().set_fullscreen(None);
-        }
-        if plays {
-            let manager: ZwpIdleInhibitManagerV1 = globals.bind(&handle, 1..=1, ()).unwrap();
-            manager.create_inhibitor(&window.surface, &handle, ());
+        if !waits {
+            app.show();
         }
         app
     }
 
-    /// Say whose dialog it is, once it is time to.
-    fn adopt(&mut self) {
-        let opened = self.opened;
-        let due = |(_, late): &mut (String, Duration)| opened.elapsed() >= *late;
-        if let Some((name, _)) = self.parent.take_if(due) {
-            let handle = self.queue.handle();
-            let imported = self.importer.import_toplevel(name, &handle, ());
-            imported.set_parent_of(&self.state.window().surface);
+    /// Open its window.
+    fn show(&mut self) {
+        let handle = self.queue.handle();
+        let part = if self.state.asks {
+            Part::Prompt
+        } else {
+            Part::Window
+        };
+        self.state.open(&handle, part, (300, 200));
+        if let Some(parent) = self.parent.take() {
+            self.adopt(&parent);
         }
+        if self.fills {
+            self.state.fill();
+        }
+        if self.plays {
+            let manager: ZwpIdleInhibitManagerV1 = self.globals.bind(&handle, 1..=1, ()).unwrap();
+            manager.create_inhibitor(&self.state.window().surface, &handle, ());
+        }
+    }
+
+    /// Say whose dialog it is: of the window whose name is in this file.
+    fn adopt(&mut self, parent: &Path) {
+        let handle = self.queue.handle();
+        let name = fs::read_to_string(parent).unwrap();
+        let importer: ZxdgImporterV2 = self.globals.bind(&handle, 1..=1, ()).unwrap();
+        let imported = importer.import_toplevel(name, &handle, ());
+        imported.set_parent_of(&self.state.window().surface);
+    }
+
+    /// Do something by itself, and say how that went:
+    ///
+    /// - `open`: the window, if it waits with that
+    /// - `another`: a green window, as some browsers are asked for while they run
+    /// - `adopt FILE`: say whose dialog it is, by the name of a window in this file
+    /// - `fill`: ask for the whole screen
+    /// - `start NAME [SET=TO]...`: another one of these, which is called that and has its log
+    ///   beside ours
+    /// - `exit CODE`
+    ///
+    /// Programs can also `hang` and `wake`.
+    pub fn cue(&mut self, what: &str) -> String {
+        let handle = self.queue.handle();
+        let words: Vec<&str> = what.split(' ').collect();
+        match words[..] {
+            ["open"] => self.show(),
+            ["another"] => self.state.open(&handle, Part::Another, (300, 200)),
+            ["adopt", parent] => self.adopt(Path::new(parent)),
+            ["fill"] => self.state.fill(),
+            ["start", name, ref set @ ..] => {
+                let log = env::var_os("LITTLE_APP_LOG").map(PathBuf::from);
+                let log = log.unwrap().with_file_name(format!("{name}.log"));
+                let mut command = Command::new(env::current_exe().unwrap());
+                let all = env::vars_os().map(|(name, _)| name);
+                let ours = |name: &OsString| name.as_bytes().starts_with(b"LITTLE_APP_");
+                for name in all.filter(ours) {
+                    command.env_remove(name);
+                }
+                command
+                    .args(env::args_os().skip(1))
+                    .env("LITTLE_APP_NAME", name)
+                    .env("LITTLE_APP_LOG", log)
+                    .envs(set.iter().map(|set| set.split_once('=').unwrap()));
+                return format!("ok {}", command.spawn().unwrap().id());
+            }
+            ["exit", code] => std::process::exit(code.parse().unwrap()),
+            _ => return format!("no, what is {what:?}?"),
+        }
+        "ok".into()
+    }
+
+    /// Wait for a cue, or if it does not hang for the world too. Says which there is.
+    fn wait(&mut self, cues: &Cues, hung: bool) -> (bool, bool) {
+        self.queue.flush().unwrap();
+        if !hung && self.queue.dispatch_pending(&mut self.state).unwrap() > 0 {
+            return (false, true);
+        }
+        let cues = PollFd::new(cues.lines.get_ref(), PollFlags::IN);
+        let mut fds = vec![cues];
+        if !hung {
+            fds.push(PollFd::new(&self.connection, PollFlags::IN));
+        }
+        poll(&mut fds, None).unwrap();
+        let ready = |fd: Option<&PollFd>| fd.is_some_and(|fd| !fd.revents().is_empty());
+        (ready(fds.first()), ready(fds.get(1)))
     }
 
     /// Send what it has to say, and do what it is told within so much time. Returns how
@@ -314,6 +458,12 @@ impl State {
 
     fn window(&self) -> &Shown {
         &self.shown[0]
+    }
+
+    /// Ask for the whole screen.
+    fn fill(&self) {
+        let window = self.window().toplevel.as_ref();
+        window.unwrap().set_fullscreen(None);
     }
 
     fn open(&mut self, handle: &QueueHandle<State>, part: Part, size: (i32, i32)) {
@@ -395,7 +545,7 @@ impl Dispatch<XdgSurface, ()> for State {
             return;
         };
         let colour = match shown.part {
-            Part::Window => BLUE,
+            Part::Window => state.colour,
             Part::Dialog | Part::Prompt => RED,
             Part::Menu | Part::Another => GREEN,
         };
@@ -442,7 +592,7 @@ impl Dispatch<XdgToplevel, ()> for State {
         toplevel: &XdgToplevel,
         event: xdg_toplevel::Event,
         _: &(),
-        connection: &Connection,
+        _: &Connection,
         handle: &QueueHandle<State>,
     ) {
         let mut all = state.shown.iter_mut();
@@ -484,11 +634,8 @@ impl Dispatch<XdgToplevel, ()> for State {
                     state.stuck = Some(state.closing);
                     return;
                 }
-                if state.closing == Closing::AsksLate && part == Part::Window {
-                    state.close(part);
-                    connection.flush().unwrap();
-                    std::thread::sleep(std::time::Duration::from_millis(1000));
-                    return state.open(handle, Part::Another, (300, 200));
+                if state.closing == Closing::Lingers && part == Part::Window {
+                    return state.close(part);
                 }
                 if part == Part::Dialog {
                     state.close(Part::Dialog);
@@ -586,23 +733,7 @@ impl Dispatch<WlKeyboard, ()> for State {
                 state.say(format!("key {key} on {on:?}"));
                 match (on, key) {
                     (Some(Part::Window), KEY_D) => state.open(handle, Part::Dialog, (300, 200)),
-                    (Some(Part::Window), KEY_F) => {
-                        state
-                            .window()
-                            .toplevel
-                            .as_ref()
-                            .unwrap()
-                            .set_fullscreen(None);
-                    }
-                    (Some(Part::Window), KEY_L) => {
-                        std::thread::sleep(std::time::Duration::from_millis(1500));
-                        state
-                            .window()
-                            .toplevel
-                            .as_ref()
-                            .unwrap()
-                            .set_fullscreen(None);
-                    }
+                    (Some(Part::Window), KEY_F) => state.fill(),
                     (Some(Part::Window), KEY_G) => {
                         state.window().toplevel.as_ref().unwrap().unset_fullscreen();
                     }

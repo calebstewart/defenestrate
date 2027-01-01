@@ -34,11 +34,25 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   look at the world itself (`world.stage.app`) or at what it has drawn (`world.seen()`). There are
   no screenshots. Add a `Target` if yours is missing. Everything goes inside `alone(|| ..)`, which
   gives the test a process and a home of its own.
+  The apps in there are little ones in the same process. `World::with_real_apps` starts them as
+  programs instead. That is for what depends on the process: who owns a window, where it starts,
+  how it exits, being killed. Read `src/stage/cards.rs`
 - What a session does with its screens, terminals and keys that always work: the same, in
   `src/stage/session.rs`. It has the real `Round` and `Card`, and a card and a terminal that pretend.
 - Whether something that is in `Contents` is drawn: `src/render/tests.rs`
-- What needs a real program, such as foot, a real bus or X11, or the options of a run:
-  `tests/headless.rs`, with the steps of `--do`
+- What a finished picture looks like, or the options of a run: `tests/headless.rs`, with the
+  steps of `--do`
+
+What is not ours stays out of these:
+
+- Something with a published spec (D-Bus, Wayland, the X11 protocol): a fake that follows the
+  spec, and no real program
+- Something whose behaviour we only observed (`xwayland-satellite`): one real test for each thing
+  we rely on, without a world
+- What we pass to another program (the arguments of `ffmpeg`): a small test that runs just that
+  program and looks at what comes out, without a world or a virtual machine
+
+Wait for something to happen, never for a time. A time limit is only for when something is broken.
 
 Whatever asks how long ago something was does so with `ticks::now` and `ticks::since`, and sets a
 timer with `ticks::after`. Clippy refuses the others, unless the module keeps to real time and says why.
@@ -68,6 +82,11 @@ and `size WxH` the picture.
 `--clock steps` has only the steps move the clock: `wait 60000` takes no time, and nothing is
 drawn but screenshots. The clock goes by itself again once the run starts a program, and always does
 with a bus or X11. The tests in `tests/headless.rs` all use it.
+
+`--cues` has the clock stand still for programs too. They have to say when they are done, as the
+little app in `tests/little_app` does, or end. The step `cue NAME WORDS` has the one with that
+name do something: `cue log open`, `another`, `hang`, `wake`, `exit 3` or `start other
+LITTLE_APP_WAITS=1`. They are listed at `LittleApp::cue`.
 
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.

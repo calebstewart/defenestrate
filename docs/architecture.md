@@ -121,6 +121,7 @@ that changes files.
   password, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
+- `cues.rs`: how the programs in a headless run say when they are done
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
 - `stage.rs` and `stage/`: worlds to test in, only built for tests
@@ -160,6 +161,13 @@ goes by itself from then on.
 Other programs cannot be told to hurry. So a headless run sets the clock going again, from what it
 shows, once it starts one. With a bus or an X server it never stops.
 
+With `--cues` the programs say when they are done (`cues.rs`), and the clock stands still for them.
+Each gets the name of a socket. After every step the world asks there whether the program is done, and
+serves it meanwhile. It deals with all it has received, makes a round trip to the compositor, and
+says how much that was. Once nobody had anything to do, the clock moves. One that hangs says so, and
+nobody waits for it. One that was killed or exits is waited for until it is gone. A program that
+neither listens nor ends within a minute ends the run.
+
 Whoever deals with other programs or with threads keeps to real time: sound, films, the sound server,
 X11, D-Bus and what has the devices of a session in `backend/tty/`. What that decides about its
 screens and terminals goes by `ticks` too. Clippy refuses `Instant::now` and calloop's timers
@@ -175,6 +183,9 @@ Apps are the little one from `tests/little_app`, in the same process too (`stage
 world would start a program, one of those opens instead. After every step the world and the apps
 talk until nobody has anything left to say. So an app that draws whenever it may draws exactly one
 picture for each of ours, and one that hangs is one that nobody lets talk.
+
+Where it matters that an app is a process, the test has the world start it (`World::with_real_apps`).
+It is the same little app, run by the test's own program, and answers as above.
 
 These tests never draw. What the world looks like is a promise in two halves: a test on the stage checks what
 is in `Contents`, and `render/tests.rs` that the renderer draws what is in there, and nothing else

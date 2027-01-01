@@ -424,7 +424,7 @@ fn portal_command(dirs: &[PathBuf]) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::Bus;
+    use crate::bus::fake::Fake as Bus;
     use std::{
         os::unix::net::UnixListener,
         sync::{Arc, Mutex, MutexGuard},
@@ -495,13 +495,8 @@ mod tests {
     }
 
     impl Test {
-        fn new(environment: &[(&str, &str)], active: bool) -> Option<Test> {
-            // Elsewhere than in `nix develop` there may be no dbus-daemon.
-            let bus = match Bus::start() {
-                Ok(bus) => bus,
-                Err(_) if env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return None,
-                Err(error) => panic!("{error:#}"),
-            };
+        fn new(environment: &[(&str, &str)], active: bool) -> Test {
+            let bus = Bus::start();
             let pairs = environment.iter();
             let state = Shared::new(Mutex::new(State {
                 environment: pairs.map(|(a, b)| ((*a).into(), (*b).into())).collect(),
@@ -514,11 +509,11 @@ mod tests {
                 let builder = builder.serve_at("/unit", Unit(state.clone()));
                 builder.name(SYSTEMD).build().await
             });
-            Some(Test {
+            Test {
                 bus,
                 _systemd: systemd.unwrap(),
                 state,
-            })
+            }
         }
 
         fn state(&self) -> MutexGuard<'_, State> {
@@ -540,9 +535,7 @@ mod tests {
 
     #[test]
     fn tells_them_and_takes_it_back() {
-        let Some(test) = Test::new(&[("DISPLAY", ":9"), ("LANG", "de")], false) else {
-            return;
-        };
+        let test = Test::new(&[("DISPLAY", ":9"), ("LANG", "de")], false);
         let connection = test.connection();
         zbus::block_on(tell(&connection, "wayland-77")).unwrap();
         {
@@ -551,9 +544,14 @@ mod tests {
             assert_eq!(all["XDG_CURRENT_DESKTOP"], DESKTOP);
             assert!(!all.contains_key("DISPLAY"));
         }
+        // What the bus starts without systemd finds it too.
+        let bus = test.bus.environment();
+        assert_eq!(bus["WAYLAND_DISPLAY"], "wayland-77");
+        assert_eq!(bus["XDG_CURRENT_DESKTOP"], DESKTOP);
         zbus::block_on(take_back(&connection, "wayland-77")).unwrap();
         let left = Variables::from([("LANG".into(), "de".into())]);
         assert_eq!(test.state().environment, left);
+        assert!(test.bus.environment().values().all(String::is_empty));
     }
 
     #[test]
@@ -561,11 +559,10 @@ mod tests {
         // Not all of them say what they are called.
         for (display, name) in [("wayland-77", "Other"), ("wayland-1", DESKTOP)] {
             let next = [("WAYLAND_DISPLAY", display), ("XDG_CURRENT_DESKTOP", name)];
-            let Some(test) = Test::new(&next, false) else {
-                return;
-            };
+            let test = Test::new(&next, false);
             zbus::block_on(take_back(&test.connection(), "wayland-77")).unwrap();
             assert_eq!(test.state().environment.len(), 2);
+            assert!(test.bus.environment().is_empty(), "the bus was told");
         }
     }
 
@@ -573,9 +570,7 @@ mod tests {
     fn stops_what_a_dead_desktop_left() {
         // One had the name that is ours now.
         for display in ["wayland-dead", "wayland-77"] {
-            let Some(test) = Test::new(&[("WAYLAND_DISPLAY", display)], true) else {
-                return;
-            };
+            let test = Test::new(&[("WAYLAND_DISPLAY", display)], true);
             assert!(matches!(test.settle().unwrap(), Answer::Yes(_)));
             assert!(test.state().stopped);
         }
@@ -588,9 +583,7 @@ mod tests {
         let socket = tmp.path().join("wayland-1");
         let _desktop = UnixListener::bind(&socket).unwrap();
         let display = [("WAYLAND_DISPLAY", socket.to_str().unwrap())];
-        let Some(test) = Test::new(&display, true) else {
-            return;
-        };
+        let test = Test::new(&display, true);
         assert!(matches!(test.settle().unwrap(), Answer::Taken));
         assert!(!test.state().stopped);
     }
@@ -707,9 +700,7 @@ mod tests {
             ("lives", Some(libc::SIGKILL)),
             ("hangs", Some(libc::SIGABRT)),
         ] {
-            let Some(test) = Test::new(&[("LANG", "de")], false) else {
-                return;
-            };
+            let test = Test::new(&[("LANG", "de")], false);
             let tmp = tempfile::tempdir().unwrap();
             let mut session = player(part)
                 .env(ADDRESS, &test.bus.address)

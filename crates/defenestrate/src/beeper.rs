@@ -232,6 +232,19 @@ impl Belt {
         self.line.connect(command);
     }
 
+    /// Have the messages on this bus.
+    #[cfg(test)]
+    pub fn answer_on(&mut self, address: &str) {
+        self.line.listen(address, &self.timers.clone()).unwrap();
+        assert!(self.line.service.is_some(), "nobody answers on {address}");
+    }
+
+    /// Whether its app waits for nothing any more.
+    #[cfg(test)]
+    pub fn is_over(&self, id: u32) -> bool {
+        self.beeper.message(id).is_some_and(|message| message.over)
+    }
+
     fn close(&mut self, id: u32, why: Reason) {
         if let Some(service) = &self.line.service {
             service.close(id, why);
@@ -779,5 +792,35 @@ impl App {
             };
             contents.faces.push((quad, Face::Beeper(lines)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::reexports::calloop::EventLoop;
+
+    /// With the real bus, as far as an app's first look at it.
+    #[test]
+    fn apps_find_the_beeper_on_a_bus_of_their_own() {
+        let events = EventLoop::<App>::try_new().unwrap();
+        let line = Line::open(Which::Own, None, Which::None, "", &events.handle()).unwrap();
+        let must = std::env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_some();
+        if line.which == Which::None && !must {
+            // Elsewhere than in `nix develop` there may be no dbus-daemon.
+            return;
+        }
+        let mut command = Command::new("app");
+        line.connect(&mut command);
+        let (name, address) = command.get_envs().next().unwrap();
+        assert_eq!(name, "DBUS_SESSION_BUS_ADDRESS");
+        let address = address.unwrap().to_str().unwrap();
+        let has_name = zbus::block_on(async {
+            let app = zbus::connection::Builder::address(address).build().await?;
+            let bus = zbus::fdo::DBusProxy::new(&app).await?;
+            let name = "org.freedesktop.Notifications".try_into()?;
+            zbus::Result::Ok(bus.name_has_owner(name).await?)
+        });
+        assert!(has_name.unwrap());
     }
 }

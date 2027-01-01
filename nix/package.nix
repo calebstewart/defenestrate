@@ -86,10 +86,10 @@ let
       checked // { cargoClippyExtraArgs = "--workspace --all-targets -- -D warnings"; }
     );
 
-    # tests/headless.rs draws with Mesa's software renderer and types into a real
-    # terminal, neither of which the sandbox has by default. dbus has the bus for
-    # notifications, ffmpeg makes the tapes, util-linux has setsid, and
-    # xwayland-satellite brings Xwayland for the app that needs X11.
+    # tests/headless.rs draws with Mesa's software renderer, which the sandbox does not
+    # have by default. What we rely on of other programs has small tests of its own: dbus has
+    # the bus, ffmpeg makes the tapes, and xwayland-satellite brings Xwayland. util-linux has
+    # unshare, for a test that mounts a disk.
     tests = craneLib.cargoTest (
       checked
       // {
@@ -97,7 +97,6 @@ let
         nativeCheckInputs = [
           dbus
           ffmpeg-headless
-          foot
           util-linux
           xwayland-satellite
         ];

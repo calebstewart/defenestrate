@@ -557,7 +557,7 @@ async fn register(connection: &Connection, session: &str) -> zbus::Result<Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::Bus;
+    use crate::bus::fake::Fake as Bus;
     use smithay::reexports::calloop::EventLoop;
     use std::{
         collections::VecDeque,
@@ -571,6 +571,8 @@ mod tests {
     struct Book {
         registered: Vec<(String, String, String)>,
         taken: bool,
+        /// How often it refused an agent because of that.
+        refused: usize,
     }
 
     /// The second is whether it has an agent.
@@ -595,6 +597,7 @@ mod tests {
         ) -> Result<(), No> {
             let mut book = lock(&self.0);
             if book.taken || self.1.swap(true, Ordering::Relaxed) {
+                book.refused += 1;
                 let why = "An authentication agent already exists for the given subject";
                 return Err(No::Failed(why.into()));
             }
@@ -653,13 +656,8 @@ mod tests {
     }
 
     impl Test {
-        /// None where there is no dbus-daemon.
-        fn new(taken: bool) -> Option<Test> {
-            let bus = match Bus::start() {
-                Ok(bus) => bus,
-                Err(_) if env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return None,
-                Err(error) => panic!("{error:#}"),
-            };
+        fn new(taken: bool) -> Test {
+            let bus = Bus::start();
             let tmp = tempfile::tempdir().unwrap();
             let socket = tmp.path().join("helper");
             let helper = UnixListener::bind(&socket).unwrap();
@@ -699,7 +697,7 @@ mod tests {
             if !taken {
                 test.registered(1);
             }
-            Some(test)
+            test
         }
 
         fn listen(&mut self) {
@@ -709,7 +707,7 @@ mod tests {
 
         /// Wait until it has registered this often.
         fn registered(&mut self, times: usize) {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + SOON;
             while lock(&self.book).registered.len() < times {
                 assert!(Instant::now() < end, "it never registers");
                 self.listen();
@@ -717,7 +715,7 @@ mod tests {
         }
 
         fn next(&mut self) -> News {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + SOON;
             while self.news.is_empty() {
                 assert!(Instant::now() < end, "it never says anything");
                 self.listen();
@@ -794,9 +792,7 @@ mod tests {
 
         fn helped(&self) -> Helped {
             let (stream, _) = self.helper.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(10)))
-                .unwrap();
+            stream.set_read_timeout(Some(SOON)).unwrap();
             Helped(BufReader::new(stream))
         }
     }
@@ -816,7 +812,8 @@ mod tests {
         }
     }
 
-    const SOON: Duration = Duration::from_secs(10);
+    /// Only for when something is broken.
+    const SOON: Duration = Duration::from_secs(30);
 
     fn secret(text: &str) -> Secret {
         let (theirs, ours) = rustix::pipe::pipe().unwrap();
@@ -834,9 +831,7 @@ mod tests {
 
     #[test]
     fn a_wrong_signature_and_then_the_right_one() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let registered = lock(&test.book).registered[0].clone();
         let id = env::var("XDG_SESSION_ID").unwrap_or("c7".into());
         assert_eq!(registered.1, format!("unix-session {id}"));
@@ -878,9 +873,7 @@ mod tests {
     /// polkit does not wait any more, so neither may the slip.
     #[test]
     fn put_away_just_as_it_was_right() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let (request, answer) = test.asked("c");
         test.office.begin(request.id, 1, "root");
         let mut helper = test.helped();
@@ -897,9 +890,7 @@ mod tests {
 
     #[test]
     fn several_questions_and_a_helper_that_hangs_up() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let (request, answer) = test.asked("c");
         test.office.begin(request.id, 1, "root");
         let mut helper = test.helped();
@@ -939,9 +930,7 @@ mod tests {
 
     #[test]
     fn polkit_changes_its_mind() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let (first, one) = test.asked("one");
         let (_, two) = test.asked("two");
         let theirs = test.theirs.clone().unwrap();
@@ -955,9 +944,7 @@ mod tests {
 
     #[test]
     fn nobody_else_may_ask() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let address = test.bus.address.clone();
         let stranger = zbus::block_on(async { Builder::address(&*address).build().await });
         let stranger = stranger.unwrap();
@@ -977,9 +964,7 @@ mod tests {
 
     #[test]
     fn it_registers_again_when_polkit_starts_again() {
-        let Some(mut test) = Test::new(false) else {
-            return;
-        };
+        let mut test = Test::new(false);
         let (_, answer) = test.asked("one");
         let old = test.theirs.take().unwrap();
         zbus::block_on(old.close()).unwrap();
@@ -987,6 +972,8 @@ mod tests {
         drop(answer);
         test.theirs = Some(polkit(&test.bus.address, &test.book));
         test.registered(2);
+        // It said so before it registered.
+        test.listen();
         while !test.news.is_empty() {
             assert_eq!(test.next(), News::Forgotten);
         }
@@ -995,9 +982,7 @@ mod tests {
 
     #[test]
     fn it_waits_for_its_turn() {
-        let Some(mut test) = Test::new(true) else {
-            return;
-        };
+        let mut test = Test::new(true);
         assert_eq!(test.next(), News::Closed(TAKEN));
         let change = |test: &Test| {
             let theirs = test.theirs.clone().unwrap();
@@ -1008,7 +993,11 @@ mod tests {
         };
         // Still somebody else, which is no news.
         change(&test);
-        thread::sleep(Duration::from_millis(200));
+        let end = Instant::now() + SOON;
+        while lock(&test.book).refused < 2 {
+            assert!(Instant::now() < end, "it does not try again");
+            test.listen();
+        }
         lock(&test.book).taken = false;
         change(&test);
         test.registered(1);

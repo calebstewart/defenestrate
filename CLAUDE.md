@@ -36,11 +36,25 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   look at the world itself (`world.stage.app`) or at what it has drawn (`world.seen()`). There are
   no screenshots. Add a `Target` if yours is missing. Everything goes inside `alone(|| ..)`, which
   gives the test a process and a home of its own.
+  The apps in there are little ones in the same process. `World::with_real_apps` starts them as
+  programs instead. That is for what depends on the process: who owns a window, where it starts,
+  how it exits, being killed. Read `src/stage/cards.rs`
 - What a session does with its screens, terminals and keys that always work: the same, in
   `src/stage/session.rs`. It has the real `Round` and `Card`, and a card and a terminal that pretend.
 - Whether something that is in `Contents` is drawn: `src/render/tests.rs`
-- What needs a real program, such as foot, a real bus or X11, or the options of a run:
-  `tests/headless.rs`, with the steps of `--do`
+- What a finished picture looks like, or the options of a run: `tests/headless.rs`, with the
+  steps of `--do`
+
+What is not ours stays out of these:
+
+- Something with a published spec (D-Bus, Wayland, the X11 protocol): a fake that follows the
+  spec, and no real program
+- Something whose behaviour we only observed (`xwayland-satellite`): one real test for each thing
+  we rely on, without a world
+- What we pass to another program (the arguments of `ffmpeg`): a small test that runs just that
+  program and looks at what comes out, without a world or a virtual machine
+
+Wait for something to happen, never for a time. A time limit is only for when something is broken.
 
 Whatever asks how long ago something was does so with `ticks::now` and `ticks::since`, and sets a
 timer with `ticks::after`. Clippy refuses the others, unless the module keeps to real time and says why.
@@ -70,6 +84,14 @@ and `size WxH` the picture.
 `--clock steps` has only the steps move the clock: `wait 60000` takes no time, and nothing is
 drawn but screenshots. The clock goes by itself again once the run starts a program, and always does
 with a bus or X11. The tests in `tests/headless.rs` all use it.
+
+`--cues` has the clock stand still for programs too. They have to say when they are done, as the
+little app in `tests/little_app` does, or end. The step `cue NAME WORDS` has the one with that
+name do something: `cue log open`, `another`, `hang`, `wake`, `exit 3` or `start other
+LITTLE_APP_WAITS=1`. They are listed at `LittleApp::cue`.
+
+`--tapes raw` makes tapes without `ffmpeg`: the pictures and the sounds as they are, on the clock that
+stands still. `Tape::open` in `tests/headless.rs` reads one.
 
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.
@@ -104,8 +126,10 @@ look 0 -600; click; wait 1800` takes you up to the clock in an empty room. `pres
 are the left button, for turning its hands.
 
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
-tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
-server for it without `--x11 own`.
+tests that need one. `little_x11_app.rs` is one that needs X11, for the tests of the real
+`xwayland-satellite` in `src/x11/satellite.rs`. What the world does with such windows is tested in
+`src/stage/x11.rs`, without one: `world.with_x11()`. A headless run has no X server without
+`--x11 own`.
 
 `--signature WORD` gives a headless run somebody who needs your signature, which is that word:
 it only pretends. `asks clock` and `asks foot | Do it | org.example.do` (who, for what and the
@@ -151,8 +175,8 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   is in `backend/tty/timedate.rs`, which needs the seat of a real terminal too. Never try it on a
   real computer yourself. Tests have a timedated of their own.
 - Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
-  and tests make a bus of their own with `Bus::start`. Never try a session's bus on a real
-  computer yourself.
+  and tests have one that is none (`bus/fake.rs`), with `world.plug_in()` on the stage. Never try a
+  session's bus on a real computer yourself.
 - Only a session checks your password, in `backend/tty/pam.rs`. Tests never ask the PAM of
   the computer they run on: theirs goes by a directory of its own (`pam/pretend.rs`), which the
   program has no way to name. Never lock a real computer to try it. A password is never logged, nor kept outside of a `Secret`.

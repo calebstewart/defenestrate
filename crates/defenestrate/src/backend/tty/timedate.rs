@@ -300,14 +300,13 @@ fn why(error: &zbus::Error) -> Why {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::Bus;
+    use crate::bus::fake::Fake as Bus;
     use jiff::SignedDuration;
     use smithay::reexports::calloop::EventLoop;
     use std::{
         collections::VecDeque,
-        env,
         sync::{Arc, Mutex},
-        task::Poll,
+        task::{Poll, Waker},
     };
     use zbus::{DBusError, interface};
 
@@ -330,11 +329,11 @@ mod tests {
     #[derive(Clone, Copy, PartialEq)]
     enum Mood {
         Fine,
-        /// After somebody has typed a password for this long.
-        Slow(Duration),
+        /// Once somebody has typed a password.
+        Asks,
         NoAgent,
         Denies,
-        /// It stops a moment later, but says that it failed.
+        /// It says that it failed, and has done it the next time you look but one.
         Half,
     }
 
@@ -342,26 +341,28 @@ mod tests {
         mood: Mood,
         can: bool,
         ntp: Arc<Mutex<bool>>,
+        /// What that will be once somebody has looked.
+        soon: Mutex<Option<bool>>,
+        typed: Typed,
         told: Arc<Mutex<Vec<String>>>,
     }
+
+    /// Whether somebody has typed a password, and who waits for that.
+    type Typed = Arc<Mutex<(bool, Option<Waker>)>>;
 
     impl Fake {
         async fn asked(&self) -> Result<(), Refusal> {
             match self.mood {
                 Mood::NoAgent => Err(Refusal::Challenge("Interactive".into())),
                 Mood::Denies => Err(Refusal::Denied("no".into())),
-                Mood::Slow(time) => {
-                    // It answers others meanwhile.
-                    let end = Instant::now() + time;
+                // It answers others meanwhile.
+                Mood::Asks => {
                     poll_fn(|cx| {
-                        if Instant::now() >= end {
+                        let mut typed = self.typed.lock().unwrap();
+                        if typed.0 {
                             return Poll::Ready(());
                         }
-                        let waker = cx.waker().clone();
-                        thread::spawn(move || {
-                            sleep(end.saturating_duration_since(Instant::now()));
-                            waker.wake();
-                        });
+                        typed.1 = Some(cx.waker().clone());
                         Poll::Pending
                     })
                     .await;
@@ -394,11 +395,7 @@ mod tests {
             self.told.lock().unwrap().push(told);
             self.asked().await?;
             if self.mood == Mood::Half {
-                let ntp = self.ntp.clone();
-                thread::spawn(move || {
-                    sleep(Duration::from_millis(300));
-                    *ntp.lock().unwrap() = on;
-                });
+                *self.soon.lock().unwrap() = Some(on);
                 return Err(Refusal::ReadOnly("Read-only file system".into()));
             }
             *self.ntp.lock().unwrap() = on;
@@ -412,7 +409,10 @@ mod tests {
 
         #[zbus(property, name = "NTP")]
         fn ntp(&self) -> bool {
-            *self.ntp.lock().unwrap()
+            let mut ntp = self.ntp.lock().unwrap();
+            let is = *ntp;
+            *ntp = self.soon.lock().unwrap().take().unwrap_or(is);
+            is
         }
     }
 
@@ -482,6 +482,7 @@ mod tests {
         _bus: Bus,
         theirs: Option<Connection>,
         ntp: Arc<Mutex<bool>>,
+        typed: Typed,
         told: Arc<Mutex<Vec<String>>>,
         timedate: Timedate,
         events: EventLoop<'static, VecDeque<News>>,
@@ -490,25 +491,23 @@ mod tests {
 
     impl Test {
         /// None for a computer without any such service.
-        fn new(mood: Option<Mood>, can: bool, ntp: bool) -> Option<Test> {
+        fn new(mood: Option<Mood>, can: bool, ntp: bool) -> Test {
             Test::with(mood, can, ntp, false)
         }
 
         /// On one whose services are `fixed`.
-        fn with(mood: Option<Mood>, can: bool, ntp: bool, fixed: bool) -> Option<Test> {
-            // Elsewhere than in `nix develop` there may be no dbus-daemon.
-            let bus = match Bus::start() {
-                Ok(bus) => bus,
-                Err(_) if env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return None,
-                Err(error) => panic!("{error:#}"),
-            };
+        fn with(mood: Option<Mood>, can: bool, ntp: bool, fixed: bool) -> Test {
+            let bus = Bus::start();
             let (ntp, told) = (Arc::new(Mutex::new(ntp)), Arc::default());
+            let typed = Typed::default();
             let address = bus.address.clone();
             let theirs = mood.map(|mood| {
                 let fake = Fake {
                     mood,
                     can,
                     ntp: Arc::clone(&ntp),
+                    soon: Mutex::default(),
+                    typed: Arc::clone(&typed),
                     told: Arc::clone(&told),
                 };
                 zbus::block_on(async {
@@ -529,19 +528,38 @@ mod tests {
                     }
                 })
                 .unwrap();
-            Some(Test {
+            Test {
                 _bus: bus,
                 theirs,
                 ntp,
+                typed,
                 told,
                 timedate: Timedate::on(move || Builder::address(&*address), news, fixed).unwrap(),
                 events,
                 news: VecDeque::new(),
-            })
+            }
+        }
+
+        /// Say that network time changed until somebody hears it. zbus listens only a moment after
+        /// the bus says that it does, and what comes in between is lost.
+        fn announce(&mut self) -> News {
+            let end = Instant::now() + LONG;
+            while self.news.is_empty() {
+                assert!(Instant::now() < end, "nobody listens");
+                zbus::block_on(async {
+                    let server = self.theirs.as_ref().unwrap().object_server();
+                    let fake = server.interface::<_, Fake>(PATH).await.unwrap();
+                    let changed = fake.get().await;
+                    changed.n_t_p_changed(fake.signal_emitter()).await.unwrap();
+                });
+                let nap = Duration::from_millis(50);
+                self.events.dispatch(nap, &mut self.news).unwrap();
+            }
+            self.news.pop_front().unwrap()
         }
 
         fn next(&mut self) -> News {
-            let end = Instant::now() + Duration::from_secs(10);
+            let end = Instant::now() + LONG;
             while self.news.is_empty() {
                 assert!(Instant::now() < end, "it never answers");
                 let nap = Duration::from_millis(50);
@@ -555,18 +573,23 @@ mod tests {
         }
     }
 
+    /// How long something may take, if nothing is broken.
+    const LONG: Duration = Duration::from_secs(30);
     const QUARTER: Wish = Wish::Move(SignedDuration::from_mins(-15));
 
     #[test]
     fn it_moves_the_time_and_lets_polkit_ask() {
-        let typed = Mood::Slow(Duration::from_millis(300));
-        let Some(mut test) = Test::new(Some(typed), true, false) else {
-            return;
-        };
+        let mut test = Test::new(Some(Mood::Asks), true, false);
         test.timedate.ask(QUARTER);
         // Somebody is typing, and it still answers.
         test.timedate.look();
         assert_eq!(test.next(), News::Synced(Some(false)));
+        let waker = {
+            let mut typed = test.typed.lock().unwrap();
+            typed.0 = true;
+            typed.1.take()
+        };
+        waker.into_iter().for_each(Waker::wake);
         let done = News::Done {
             wish: QUARTER,
             lasts: true,
@@ -583,9 +606,7 @@ mod tests {
             (Some(Mood::Fine), true, Why::Synced),
             (None, false, Why::Nothing),
         ] {
-            let Some(mut test) = Test::new(mood, true, ntp) else {
-                return;
-            };
+            let mut test = Test::new(mood, true, ntp);
             test.timedate.ask(QUARTER);
             assert_eq!(test.next(), News::Failed(QUARTER, why));
         }
@@ -615,9 +636,7 @@ mod tests {
                 News::Failed(plug, Why::NobodyAsks),
             ),
         ] {
-            let Some(mut test) = Test::new(Some(mood), true, was) else {
-                return;
-            };
+            let mut test = Test::new(Some(mood), true, was);
             test.timedate.ask(wish);
             assert_eq!(test.next(), News::Synced(Some(is)));
             assert_eq!(test.next(), answer);
@@ -626,9 +645,7 @@ mod tests {
 
     #[test]
     fn where_services_are_fixed_it_only_stops_one() {
-        let Some(mut test) = Test::with(Some(Mood::Fine), true, true, true) else {
-            return;
-        };
+        let mut test = Test::with(Some(Mood::Fine), true, true, true);
         for (on, lasts) in [(false, false), (true, true)] {
             let wish = Wish::Sync(on);
             test.timedate.ask(wish);
@@ -645,35 +662,17 @@ mod tests {
 
     #[test]
     fn it_hears_of_what_others_do() {
-        let Some(mut test) = Test::new(Some(Mood::Fine), true, true) else {
-            return;
-        };
+        let mut test = Test::new(Some(Mood::Fine), true, true);
         test.timedate.look();
         assert_eq!(test.next(), News::Synced(Some(true)));
         *test.ntp.lock().unwrap() = false;
-        let theirs = test.theirs.clone().unwrap();
-        let end = Instant::now() + Duration::from_secs(10);
-        // It only listens a moment later.
-        while test.news.is_empty() {
-            assert!(Instant::now() < end, "it never says so");
-            zbus::block_on(async {
-                let fake = theirs.object_server().interface::<_, Fake>(PATH).await;
-                let fake = fake.unwrap();
-                let changed = fake.get().await;
-                changed.n_t_p_changed(fake.signal_emitter()).await.unwrap();
-            });
-            let nap = Duration::from_millis(100);
-            test.events.dispatch(nap, &mut test.news).unwrap();
-        }
-        assert_eq!(test.next(), News::Synced(Some(false)));
+        assert_eq!(test.announce(), News::Synced(Some(false)));
     }
 
     #[test]
     fn without_such_a_service_there_is_no_plug() {
         for (mood, can) in [(Some(Mood::Fine), false), (None, true)] {
-            let Some(mut test) = Test::new(mood, can, true) else {
-                return;
-            };
+            let mut test = Test::new(mood, can, true);
             test.timedate.look();
             assert_eq!(test.next(), News::Synced(None));
         }

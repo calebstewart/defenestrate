@@ -18,7 +18,7 @@ use zbus::{
     Connection, OwnedVariant,
     connection::Builder,
     export::futures_core::Stream,
-    fdo::{self, DBusProxy, RequestNameFlags, RequestNameReply},
+    fdo::{self, DBusProxy, NameOwnerChangedStream, RequestNameFlags, RequestNameReply},
     interface,
     message::Header,
 };
@@ -124,30 +124,33 @@ impl Service {
             waiting: waiting.clone(),
             news: news.clone(),
         };
-        let (connection, rival) = zbus::block_on(async {
+        let (connection, rival, departures) = zbus::block_on(async {
             let connection = Builder::address(address)
                 .serve_at(PATH, desk)
                 // Or a message could overtake the one it replaces.
                 .serve_calls_sequentially(true)
                 .build()
                 .await?;
+            // Before anybody can send us anything, or one that leaves at once is missed.
+            let bus = DBusProxy::new(&connection).await?;
+            let departures = bus.receive_name_owner_changed().await?;
             // Wait in line for the name, and let nobody take it from us.
             let flags = RequestNameFlags::empty();
             let rival = match connection.request_name_with_flags(NAME, flags).await? {
                 RequestNameReply::InQueue => Some(owner(&connection).await),
                 _ => None,
             };
-            zbus::Result::Ok((connection, rival))
+            zbus::Result::Ok((connection, rival, departures))
         })?;
         let (signals, inbox) = mpsc::channel();
-        let (theirs, ours) = (connection.clone(), waiting.clone());
+        let ours = waiting.clone();
         thread::Builder::new()
             .name("notified".into())
             .spawn(move || zbus::block_on(tell(connection, inbox)))?;
         thread::Builder::new()
             .name("departures".into())
             .spawn(move || {
-                if let Err(error) = zbus::block_on(watch(theirs, ours, news)) {
+                if let Err(error) = zbus::block_on(watch(departures, ours, news)) {
                     tracing::warn!("not watching who leaves the bus: {error}");
                 }
             })?;
@@ -234,12 +237,10 @@ async fn tell(connection: Connection, inbox: mpsc::Receiver<Signal>) {
 
 /// Notice when apps that wait for an answer leave.
 async fn watch(
-    connection: Connection,
+    mut changes: NameOwnerChangedStream,
     waiting: Shared,
     news: channel::Sender<News>,
 ) -> zbus::Result<()> {
-    let bus = DBusProxy::new(&connection).await?;
-    let mut changes = bus.receive_name_owner_changed().await?;
     while let Some(change) = poll_fn(|cx| Pin::new(&mut changes).poll_next(cx)).await {
         let change = change.args()?;
         if change.new_owner.is_some() {
@@ -434,12 +435,7 @@ mod tests {
     /// We stop nobody who shows them already, and do it once they have left.
     #[test]
     fn what_a_rival_leaves_is_ours() {
-        // Elsewhere than in `nix develop` there may be no dbus-daemon.
-        let bus = match crate::bus::Bus::start() {
-            Ok(bus) => bus,
-            Err(_) if std::env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() => return,
-            Err(error) => panic!("{error:#}"),
-        };
+        let bus = crate::bus::fake::Fake::start();
         let connect = || zbus::block_on(Builder::address(&*bus.address).build()).unwrap();
         let (rival, app) = (connect(), connect());
         zbus::block_on(rival.request_name(NAME)).unwrap();

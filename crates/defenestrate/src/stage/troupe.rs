@@ -5,7 +5,7 @@
 use super::wait_for;
 use crate::{
     app::App,
-    little_app::{Closing, LittleApp, NAP, Setup},
+    little_app::{Closing, LittleApp, Setup},
     ticks, wayland,
 };
 use anyhow::{Result, ensure};
@@ -23,12 +23,17 @@ use std::{
 };
 use wayland_client::Connection;
 
+/// How long one hangs that comes to its senses.
+const NAP: Duration = Duration::from_secs(5);
+
 /// What an app is like.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Manner {
     pub closing: Closing,
     /// It draws as often as it is let.
     pub draws: bool,
+    /// It notes down what it is told to be like.
+    pub noted: bool,
 }
 
 #[derive(Default)]
@@ -45,17 +50,27 @@ pub struct Played {
     app: Option<LittleApp>,
     log: File,
     frames: Option<File>,
+    orders: Option<File>,
     /// It hangs until then, or for good.
     hangs: Option<Option<Instant>>,
 }
 
+fn lines(mut file: &File) -> Vec<String> {
+    let mut all = String::new();
+    file.rewind().unwrap();
+    file.read_to_string(&mut all).unwrap();
+    all.lines().map(str::to_owned).collect()
+}
+
 impl Played {
     /// What happened to it, a line each.
-    pub fn log(&mut self) -> Vec<String> {
-        let mut all = String::new();
-        self.log.rewind().unwrap();
-        self.log.read_to_string(&mut all).unwrap();
-        all.lines().map(str::to_owned).collect()
+    pub fn log(&self) -> Vec<String> {
+        lines(&self.log)
+    }
+
+    /// The scales and sizes that it was told.
+    pub fn orders(&self) -> Vec<String> {
+        lines(self.orders.as_ref().expect("it does not note them"))
     }
 
     /// How often it was let draw.
@@ -116,9 +131,11 @@ impl Troupe {
         app.display.insert_client(ours, state).unwrap();
         let log = tempfile::tempfile().unwrap();
         let frames = self.manner.draws.then(|| tempfile::tempfile().unwrap());
+        let orders = self.manner.noted.then(|| tempfile::tempfile().unwrap());
         let setup = Setup {
             closing: self.manner.closing,
             frames: frames.as_ref().map(|frames| frames.try_clone().unwrap()),
+            orders: orders.as_ref().map(|orders| orders.try_clone().unwrap()),
             ..Setup::default()
         };
         let writes = log.try_clone().unwrap();
@@ -136,6 +153,7 @@ impl Troupe {
             app: Some(opening.join().unwrap()),
             log,
             frames,
+            orders,
             hangs: None,
         });
     }

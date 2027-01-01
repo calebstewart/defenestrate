@@ -4,15 +4,19 @@
 //! The world only hands over copies of what it draws anyway, and never waits.
 //! Where nothing moved, or a picture came too late, the last one is shown for
 //! longer. So the tape is as long as the time it ran, whatever happens.
+//!
+//! What is on it when is up to the `Reeler`. In a test there is no `ffmpeg`, and the world
+//! itself asks that, by its own clock.
 
 #![expect(
     clippy::disallowed_methods,
-    reason = "a tape runs by real time, as its sound does"
+    reason = "ffmpeg gets a tape by real time, as its sound comes"
 )]
 
 use crate::{
     render::reel::Still,
     sound::{Recorded, Soundtrack},
+    ticks,
 };
 use anyhow::{Context, Result};
 use rustix::{
@@ -20,6 +24,7 @@ use rustix::{
     io::{FdFlags, fcntl_setfd},
 };
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fs::File,
     io::{PipeReader, PipeWriter, Write},
@@ -66,23 +71,51 @@ pub struct Take {
     pub trouble: Option<Trouble>,
 }
 
+/// What makes a tape of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum Tapes {
+    /// A video.
+    #[default]
+    Ffmpeg,
+    /// The pictures and the sounds as they are, see `Raw`.
+    Raw,
+}
+
 /// A tape that runs. It stops when this is dropped, too.
 pub struct Film {
-    stills: SyncSender<Still>,
     pub began: Instant,
-    ended: Arc<OnceLock<Instant>>,
+    way: Way,
+}
+
+enum Way {
+    /// On a thread, by the computer's clock.
+    Thread {
+        stills: SyncSender<Still>,
+        ended: Arc<OnceLock<Instant>>,
+    },
+    /// Right here, whenever there is a picture for it.
+    Raw(Option<Box<Raw>>),
 }
 
 impl Film {
-    /// Record pictures of this size in this file. `tell` gets it back, on
+    /// Record pictures of this size in this file. `tell` gets it back, perhaps on
     /// another thread.
     pub fn start(
+        tapes: Tapes,
         file: File,
         size: (i32, i32),
         sounds: Recorded,
         tell: impl FnOnce(Take) + Send + 'static,
     ) -> Result<Film> {
-        Film::with("ffmpeg", file, size, sounds, ROOM, tell)
+        match tapes {
+            Tapes::Ffmpeg => Film::with("ffmpeg", file, size, sounds, ROOM, tell),
+            Tapes::Raw => {
+                let began = ticks::now();
+                let raw = Raw::new(file, Reeler::new(began, size, sounds), Box::new(tell))?;
+                let way = Way::Raw(Some(Box::new(raw)));
+                Ok(Film { began, way })
+            }
+        }
     }
 
     fn with(
@@ -94,56 +127,169 @@ impl Film {
         tell: impl FnOnce(Take) + Send + 'static,
     ) -> Result<Film> {
         let (stills, coming) = mpsc::sync_channel(QUEUE);
-        let (began, ended) = (Instant::now(), Arc::new(OnceLock::new()));
+        // All that it gets is stamped by the world's clock, which goes by itself by now. The
+        // thread has none of its own, so it goes on from here.
+        let (began, then) = (ticks::now(), Instant::now());
+        let now = move || began + then.elapsed();
+        let ended = Arc::new(OnceLock::new());
         let end = ended.clone();
         thread::Builder::new().name("film".into()).spawn(move || {
             let file = Arc::new(file);
-            let clock = Clock { began, end };
-            let (ticks, trouble) = match run(program, &file, size, clock, coming, sounds, room) {
+            let reeler = Reeler::new(began, size, sounds);
+            let (ticks, trouble) = match run(program, &file, reeler, (&now, &end), coming, room) {
                 Ok(done) => done,
                 Err(error) => {
                     tracing::warn!("the camcorder: {error:#}");
                     (0, Some(Trouble::Broken))
                 }
             };
-            let empty = ticks == 0 || file.metadata().is_ok_and(|data| data.len() == 0);
-            tell(Take {
-                file,
-                length: (!empty).then_some(ticks as f32 / PACE as f32),
-                trouble,
-            });
+            tell(Take::new(file, ticks, trouble));
         })?;
         Ok(Film {
-            stills,
             began,
-            ended,
+            way: Way::Thread { stills, ended },
         })
     }
 
     /// A picture for it. If it cannot keep up, it does without this one.
-    pub fn show(&self, still: Still) {
-        let _ = self.stills.try_send(still);
+    pub fn show(&mut self, still: Still) {
+        match &mut self.way {
+            Way::Thread { stills, .. } => {
+                let _ = stills.try_send(still);
+            }
+            Way::Raw(raw) => {
+                if let Some(raw) = raw {
+                    raw.reeler.waiting.push_back(still);
+                    raw.wind(ticks::now().checked_sub(BEHIND));
+                }
+            }
+        }
     }
 
     /// What comes later than now is not on the tape.
-    pub fn stop(self) {
-        let _ = self.ended.set(Instant::now());
+    pub fn stop(mut self) {
+        match &mut self.way {
+            Way::Thread { ended, .. } => {
+                let _ = ended.set(ticks::now());
+            }
+            Way::Raw(raw) => {
+                if let Some(raw) = raw.take() {
+                    raw.finish(ticks::now());
+                }
+            }
+        }
     }
 }
 
-struct Clock {
+impl Take {
+    fn new(file: Arc<File>, ticks: u32, trouble: Option<Trouble>) -> Take {
+        let empty = ticks == 0 || file.metadata().is_ok_and(|data| data.len() == 0);
+        Take {
+            file,
+            length: (!empty).then_some(ticks as f32 / PACE as f32),
+            trouble,
+        }
+    }
+}
+
+/// Knows what is on the tape when: which picture, and how it sounds. What time it is you
+/// have to say.
+struct Reeler {
     began: Instant,
-    end: Arc<OnceLock<Instant>>,
+    size: (i32, i32),
+    sounds: Soundtrack,
+    /// Pictures that are yet to come, the oldest first.
+    waiting: VecDeque<Still>,
+    shown: Option<Vec<u8>>,
+    /// How many have been on the tape.
+    count: u32,
 }
 
-impl Clock {
-    /// When a picture is shown.
-    fn tick(&self, n: u32) -> Instant {
-        self.began + Duration::from_secs(1) * n / PACE
+impl Reeler {
+    fn new(began: Instant, size: (i32, i32), sounds: Recorded) -> Reeler {
+        Reeler {
+            began,
+            size,
+            sounds: Soundtrack::new(sounds),
+            waiting: VecDeque::new(),
+            shown: None,
+            count: 0,
+        }
     }
 
-    fn over(&self, at: Instant) -> bool {
-        self.end.get().is_some_and(|end| at >= *end)
+    /// When the next picture is shown.
+    fn due(&self) -> Instant {
+        self.began + Duration::from_secs(1) * self.count / PACE
+    }
+
+    /// Move on by one picture. Returns that if it is another one than before, and what
+    /// there is to hear meanwhile.
+    fn next(&mut self) -> (bool, Vec<u8>) {
+        let now = self.due();
+        let mut new = false;
+        // The first one that comes is there from the start.
+        while self.waiting.front().is_some_and(|(at, _)| *at <= now) || self.shown.is_none() {
+            new = true;
+            match self.waiting.pop_front() {
+                Some((_, still)) => self.shown = Some(still),
+                None => break,
+            }
+        }
+        self.count += 1;
+        let samples = (Soundtrack::RATE / PACE) as usize;
+        (new, self.sounds.play(now, samples))
+    }
+
+    /// The one that `next` moved on to, or black if none ever came.
+    fn picture(&self) -> Cow<'_, [u8]> {
+        match &self.shown {
+            Some(still) => still.into(),
+            None => [0, 0, 0, 255]
+                .repeat((self.size.0 * self.size.1) as usize)
+                .into(),
+        }
+    }
+}
+
+/// Stands in for `ffmpeg` in a test. The file begins with the width and the height, each in
+/// four bytes, the least first. For every picture there is a 1 and its pixels, or a 0 if it is
+/// the one before, and then the samples of a thirtieth of a second.
+struct Raw {
+    file: Arc<File>,
+    reeler: Reeler,
+    tell: Box<dyn FnOnce(Take)>,
+    broken: bool,
+}
+
+impl Raw {
+    fn new(mut file: File, reeler: Reeler, tell: Box<dyn FnOnce(Take)>) -> Result<Raw> {
+        for side in [reeler.size.0, reeler.size.1] {
+            file.write_all(&side.to_le_bytes())?;
+        }
+        Ok(Raw {
+            file: Arc::new(file),
+            reeler,
+            tell,
+            broken: false,
+        })
+    }
+
+    /// Write down all that is shown before then.
+    fn wind(&mut self, until: Option<Instant>) {
+        while until.is_some_and(|until| self.reeler.due() < until) && !self.broken {
+            let (new, sounds) = self.reeler.next();
+            let picture = self.reeler.picture();
+            let picture = if new { &picture[..] } else { &[] };
+            let mut file = &*self.file;
+            let parts = [&[u8::from(new)], picture, &sounds];
+            self.broken = parts.iter().any(|part| file.write_all(part).is_err());
+        }
+    }
+
+    fn finish(mut self, end: Instant) {
+        self.wind(Some(end));
+        let trouble = self.broken.then_some(Trouble::Broken);
+        (self.tell)(Take::new(self.file, self.reeler.count, trouble));
     }
 }
 
@@ -224,74 +370,56 @@ fn feed(_heard: PipeReader, mut to: PipeWriter) -> Result<mpsc::Sender<Vec<u8>>>
 fn run(
     program: &str,
     file: &File,
-    size: (i32, i32),
-    clock: Clock,
+    mut reeler: Reeler,
+    (clock, end): (&dyn Fn() -> Instant, &OnceLock<Instant>),
     coming: Receiver<Still>,
-    sounds: Recorded,
     room: u64,
 ) -> Result<(u32, Option<Trouble>)> {
-    let mut encoder = Encoder::start(program, file, size)?;
-    let mut sounds = Soundtrack::new(sounds);
-    let mut waiting: VecDeque<Still> = VecDeque::new();
-    let mut shown: Option<Vec<u8>> = None;
-    let samples = (Soundtrack::RATE / PACE) as usize;
+    let mut encoder = Encoder::start(program, file, reeler.size)?;
     let mut trouble = None;
     let mut open = true;
-    let mut n = 0;
     // A busy machine can take a while. The tape catches up afterwards.
     match coming.recv_timeout(FIRST) {
-        Ok(still) => waiting.push_back(still),
+        Ok(still) => reeler.waiting.push_back(still),
         Err(RecvTimeoutError::Timeout) => {}
         Err(RecvTimeoutError::Disconnected) => open = false,
     }
     loop {
-        let now = clock.tick(n);
-        while open && waiting.len() < WAITING {
-            let left = (now + BEHIND).saturating_duration_since(Instant::now());
+        let now = reeler.due();
+        while open && reeler.waiting.len() < WAITING {
+            let left = (now + BEHIND).saturating_duration_since(clock());
             match coming.recv_timeout(left) {
-                Ok(still) => waiting.push_back(still),
+                Ok(still) => reeler.waiting.push_back(still),
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => open = false,
             }
         }
         // Those that wait may be enough for longer than that.
-        let left = (now + BEHIND).saturating_duration_since(Instant::now());
+        let left = (now + BEHIND).saturating_duration_since(clock());
         if open {
             thread::sleep(left);
         }
-        if clock.over(now) || (!open && clock.end.get().is_none()) {
+        let over = end.get().is_some_and(|end| now >= *end);
+        if over || (!open && end.get().is_none()) {
             break;
         }
-        if n % PACE == 0 && fstatvfs(file).is_ok_and(|disk| disk.f_bavail * disk.f_frsize < room) {
+        let second = reeler.count.is_multiple_of(PACE);
+        if second && fstatvfs(file).is_ok_and(|disk| disk.f_bavail * disk.f_frsize < room) {
             trouble = Some(Trouble::Full);
             break;
         }
-        // The first one that comes is there from the start.
-        while waiting.front().is_some_and(|(at, _)| *at <= now) || shown.is_none() {
-            match waiting.pop_front() {
-                Some((_, still)) => shown = Some(still),
-                None => break,
-            }
-        }
-        let _ = encoder.sounds.send(sounds.play(now, samples));
-        let blank;
-        let picture = match &shown {
-            Some(still) => still,
-            None => {
-                blank = [0, 0, 0, 255].repeat((size.0 * size.1) as usize);
-                &blank
-            }
-        };
-        if encoder.pictures.write_all(picture).is_err() {
+        let (_, sounds) = reeler.next();
+        let _ = encoder.sounds.send(sounds);
+        if encoder.pictures.write_all(&reeler.picture()).is_err() {
+            reeler.count -= 1;
             trouble = Some(Trouble::Broken);
             break;
         }
-        n += 1;
     }
     if !encoder.finish() {
         trouble = trouble.or(Some(Trouble::Broken));
     }
-    Ok((n, trouble))
+    Ok((reeler.count, trouble))
 }
 
 #[cfg(test)]
@@ -343,7 +471,10 @@ mod tests {
         std::fs::write(file.path(), bytes).unwrap();
         let out = Command::new("ffprobe")
             .args(["-v", "error", "-count_packets", "-of", "csv=p=0"])
-            .args(["-show_entries", "stream=codec_name,nb_read_packets"])
+            .args([
+                "-show_entries",
+                "stream=codec_name,width,height,r_frame_rate,nb_read_packets",
+            ])
             .arg(file.path())
             .output()
             .unwrap();
@@ -356,7 +487,7 @@ mod tests {
         if no_ffmpeg() {
             return;
         }
-        let (film, done) = start("ffmpeg", 0);
+        let (mut film, done) = start("ffmpeg", 0);
         let began = film.began;
         // Only two pictures: the world stood still.
         film.show(still(200));
@@ -370,7 +501,8 @@ mod tests {
         let length = take.length.unwrap();
         assert!((length - ran).abs() < 0.1, "{length} of {ran} s");
         let streams = probe(&take);
-        let frames = format!("h264,{}", (length * PACE as f32).round());
+        let frames = (length * PACE as f32).round();
+        let frames = format!("h264,{},{},{PACE}/1,{frames}", SIZE.0, SIZE.1);
         assert_eq!(streams[0], frames);
         assert!(streams[1].starts_with("aac,"), "{streams:?}");
     }
@@ -380,7 +512,7 @@ mod tests {
         if no_ffmpeg() {
             return;
         }
-        let (film, done) = start("ffmpeg", 0);
+        let (mut film, done) = start("ffmpeg", 0);
         let began = film.began;
         thread::sleep(Duration::from_millis(500));
         film.show(still(200));
@@ -404,7 +536,7 @@ mod tests {
     #[test]
     fn nobody_waits_for_a_slow_tape() {
         // It reads nothing at all.
-        let (film, done) = start("true", 0);
+        let (mut film, done) = start("true", 0);
         let start = Instant::now();
         for _ in 0..500 {
             film.show(still(0));
@@ -448,7 +580,8 @@ mod tests {
         let take = finished(&done);
         let link = format!("/proc/{}/fd/{}", std::process::id(), take.file.as_raw_fd());
         let out = Command::new("ffmpeg")
-            .args(["-v", "error", "-i", &link, "-ac", "1", "-f", "s16le", "-"])
+            .args(["-v", "error", "-i", &link, "-ac", "1", "-f", "s16le"])
+            .args(["-ar", &Soundtrack::RATE.to_string(), "-"])
             .output()
             .unwrap();
         let samples = out.stdout.as_chunks::<2>().0.iter();
@@ -456,5 +589,82 @@ mod tests {
         let first = samples.iter().position(|s| s.abs() > 600).unwrap();
         let at = first as f32 / Soundtrack::RATE as f32;
         assert!((0.25..0.5).contains(&at), "heard at {at} s");
+    }
+
+    /// Above, one is red and below it is blue, on the left and the right alike.
+    #[test]
+    fn a_tape_has_the_colours_and_is_the_right_way_up() {
+        if no_ffmpeg() {
+            return;
+        }
+        let (mut film, done) = start("ffmpeg", 0);
+        let half = (SIZE.0 * SIZE.1 / 2) as usize;
+        let rows = [[255, 0, 0, 255].repeat(half), [0, 0, 255, 255].repeat(half)];
+        film.show((Instant::now(), rows.concat()));
+        thread::sleep(Duration::from_millis(300));
+        film.stop();
+        let take = finished(&done);
+        let link = format!("/proc/{}/fd/{}", std::process::id(), take.file.as_raw_fd());
+        let out = Command::new("ffmpeg")
+            .args(["-v", "error", "-i", &link, "-frames:v", "1"])
+            .args(["-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap();
+        let at = |x: i32, y: i32| {
+            let pixel = ((y * SIZE.0 + x) * 3) as usize;
+            [0, 1, 2].map(|part| out.stdout[pixel + part])
+        };
+        for x in [4, SIZE.0 - 5] {
+            let ([r, _, b], [r2, _, b2]) = (at(x, 4), at(x, SIZE.1 - 5));
+            assert!(r > 200 && b < 50, "{r} red and {b} blue above");
+            assert!(b2 > 200 && r2 < 50, "{r2} red and {b2} blue below");
+        }
+    }
+
+    /// The same rules as for `ffmpeg`, without waiting for anything.
+    #[test]
+    fn a_reeler_shows_each_picture_from_when_it_was_seen() {
+        let began = Instant::now();
+        let mut reeler = Reeler::new(began, SIZE, sounds().record());
+        let at = |ms| began + Duration::from_millis(ms);
+        // The first is there from the start, and two at once are one.
+        for (ms, grey) in [(50, 1), (201, 2), (210, 3), (400, 4)] {
+            reeler.waiting.push_back((at(ms), still(grey).1));
+        }
+        let mut seen = Vec::new();
+        while reeler.due() < at(500) {
+            let (_, heard) = reeler.next();
+            assert_eq!(heard.len(), (Soundtrack::RATE / PACE) as usize * 2);
+            seen.push(reeler.picture()[0]);
+        }
+        assert_eq!(seen, [[1; 7].as_slice(), &[3; 5], &[4; 3]].concat());
+    }
+
+    #[test]
+    fn a_tape_without_pictures_is_black() {
+        let mut reeler = Reeler::new(Instant::now(), SIZE, sounds().record());
+        assert!(reeler.next().0);
+        assert_eq!(reeler.picture()[..4], [0, 0, 0, 255]);
+    }
+
+    /// A program that does not wait has the world's clock go by itself again.
+    #[test]
+    fn a_raw_tape_goes_on_when_the_clock_does() {
+        ticks::stop();
+        ticks::pass(Duration::from_secs(60));
+        let file = tempfile::tempfile().unwrap();
+        let (tell, done) = mpsc::channel();
+        let tell = move |take| tell.send(take).unwrap();
+        let film = Film::start(Tapes::Raw, file, SIZE, sounds().record(), tell).unwrap();
+        ticks::pass(Duration::from_secs(1));
+        let events = smithay::reexports::calloop::EventLoop::try_new().unwrap();
+        ticks::resume(&events.handle());
+        film.stop();
+        let length = done
+            .try_recv()
+            .unwrap()
+            .length
+            .expect("there is nothing on it");
+        assert!((1.0..20.0).contains(&length), "{length} s");
     }
 }

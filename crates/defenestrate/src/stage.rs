@@ -6,13 +6,16 @@
 //! whether that is drawn. What needs real programs or a whole run is in `tests/`.
 
 mod apps;
+mod cards;
 mod doors;
 mod locks;
+mod messages;
 mod secrets;
 mod session;
 mod sleep;
 mod slips;
 mod troupe;
+mod x11;
 
 use crate::{
     Args,
@@ -23,8 +26,9 @@ use crate::{
     },
     input::TURN,
     rehearse,
-    render::{Contents, clock, display::Show, mesh::rgb},
+    render::{Contents, clock, display::Show, mesh::rgb, surface::Flat},
     ticks,
+    windows::{AppWindow, Spot},
 };
 use clap::Parser;
 use defenestrate_world::{
@@ -59,7 +63,7 @@ const fn ms(ms: u64) -> Duration {
 
 /// Run a test in a process of its own, with a home of its own, so that it never gets near
 /// yours. Everything in a `#[test]` that opens a `World` goes in here.
-fn alone<T: FnOnce()>(test: T) {
+pub fn alone<T: FnOnce()>(test: T) {
     if env::var_os(PLACE).is_some() {
         fs::write(place().join("begun"), "").unwrap();
         return test();
@@ -78,6 +82,7 @@ fn alone<T: FnOnce()>(test: T) {
         .env(PLACE, tmp.path())
         .env("HOME", at("home"))
         .env("XDG_DATA_HOME", at("share"))
+        .env("XDG_DATA_DIRS", at("system"))
         .env("XDG_CACHE_HOME", at("cache"))
         .env("XDG_CONFIG_HOME", at("config"))
         .env("XDG_STATE_HOME", at("state"))
@@ -134,6 +139,9 @@ enum Target {
     Display(usize),
 }
 
+/// Stands for its terminal being there from the start, where a run has `--no-terminal`.
+const FIRST: &str = "first terminal";
+
 /// What a world is to be like.
 struct Setting(Vec<String>);
 
@@ -147,6 +155,23 @@ impl Setting {
     /// Lock for real, with `WORD`.
     fn locked(mut self) -> Setting {
         self.0.extend(["--password-is".into(), WORD.into()]);
+        self
+    }
+
+    /// Start programs rather than have them played in here. They have to be the little
+    /// app, or end by themselves.
+    fn with_real_apps(self) -> Setting {
+        self.with("--cues")
+    }
+
+    fn with_terminal(mut self, command: &str) -> Setting {
+        self.0.extend(["--terminal".into(), command.into()]);
+        self
+    }
+
+    /// Its terminal hangs there when you come, as if you had just started the program.
+    fn and_start_with_it(mut self) -> Setting {
+        self.0.push(FIRST.into());
         self
     }
 
@@ -179,21 +204,27 @@ impl World {
     fn open(setting: &[String]) -> World {
         let told = place().join("told");
         let given = ["defenestrate", "--headless", "--clock", "steps"];
-        let given = given.into_iter().chain([
-            "--no-terminal",
-            // Nothing starts it, but the program wants to know of one.
-            "--terminal",
-            "sh",
-            "--size",
-            "800x500",
-            "--power-log",
-            told.to_str().unwrap(),
-        ]);
+        let given =
+            given
+                .into_iter()
+                .chain(["--size", "800x500", "--power-log", told.to_str().unwrap()]);
         let mut all: Vec<&str> = given.collect();
+        if !setting.iter().any(|arg| arg == FIRST) {
+            all.push("--no-terminal");
+        }
         if !setting.iter().any(|arg| arg == "--display") {
             all.extend(["--display", "990x630"]);
         }
-        all.extend(setting.iter().map(String::as_str));
+        if !setting.iter().any(|arg| arg == "--terminal") {
+            // Nothing starts it, but the program wants to know of one.
+            all.extend(["--terminal", "sh"]);
+        }
+        all.extend(
+            setting
+                .iter()
+                .map(String::as_str)
+                .filter(|arg| *arg != FIRST),
+        );
         let args = Args::try_parse_from(all).unwrap();
         let stage = match rehearse(args) {
             Ok(stage) => stage,
@@ -207,8 +238,10 @@ impl World {
         };
         assert!(ticks::is_stopped());
         let mut stage = stage;
-        // So that no real program ever starts.
-        stage.app.understudy = Some(stage.troupe.asked.clone());
+        if stage.app.cues.is_none() {
+            // So that no real program starts.
+            stage.app.understudy = Some(stage.troupe.asked.clone());
+        }
         World { stage, told }
     }
 
@@ -405,6 +438,31 @@ impl World {
         displays.shown(id).expect("nothing shown yet")
     }
 
+    /// Whether you have it in your hands, and see it there.
+    fn holds(&self, window: &AppWindow) -> bool {
+        let app = &self.stage.app;
+        let held = app.hands.shown() == Item::Window(window.id);
+        held && app.in_hand() == Some(window.id) && self.shows_leaf(window)
+    }
+
+    /// Whether it sticks out of the bag.
+    fn bags(&self, window: &AppWindow) -> bool {
+        self.stage.app.bagged().contains(&window.id) && self.shows_leaf(window)
+    }
+
+    fn shows_leaf(&self, window: &AppWindow) -> bool {
+        let texture = window.picture.as_ref().and_then(Flat::id);
+        let contents = self.seen().1;
+        texture.is_some() && contents.leaves.iter().any(|leaf| leaf.texture == texture)
+    }
+
+    /// Whether it hangs on a wall of this room.
+    fn hangs(&self, window: &AppWindow) -> bool {
+        let texture = window.picture.as_ref().and_then(Flat::id);
+        let shows = self.seen().1.panes.iter().any(|p| p.texture == texture);
+        matches!(window.spot, Spot::Wall(_)) && texture.is_some() && shows
+    }
+
     /// What the computer was told, in one line.
     fn told(&self) -> String {
         let told = fs::read_to_string(&self.told).unwrap();
@@ -445,6 +503,15 @@ fn wait_for(what: &str, mut is: impl FnMut() -> bool) {
     let end = now() + PATIENCE;
     while !is() {
         assert!(now() < end, "waited {PATIENCE:?} for {what}");
+    }
+}
+
+/// Not a test: this very program, run again as an app by the tests of cards.
+#[test]
+#[ignore = "the app the other tests open"]
+fn little_app() {
+    if env::var_os("LITTLE_APP_LOG").is_some() {
+        crate::little_app::play();
     }
 }
 

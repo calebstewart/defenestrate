@@ -3,8 +3,9 @@
 
 use std::{
     fs::{self, File},
+    io::Write,
     path::Path,
-    process::Command,
+    process::{Command, Output, Stdio},
 };
 
 /// Fail to start, and return the log.
@@ -77,4 +78,71 @@ fn a_running_session_keeps_its_log() {
         assert_eq!(fs::read_to_string(&path).unwrap(), "still running");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     }
+}
+
+/// Start one of the processes that a session has beside it, and give it this to read.
+fn beside(part: &str, input: &[u8]) -> Output {
+    let nobody = tempfile::tempdir().unwrap();
+    let mut process = Command::new(env!("CARGO_BIN_EXE_defenestrate"))
+        .arg(part)
+        .env("HOME", nobody.path())
+        .env("XDG_STATE_HOME", nobody.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = process.stdin.take().unwrap();
+    pipe.write_all(input).unwrap();
+    drop(pipe);
+    let output = process.wait_with_output().unwrap();
+    // Neither of them has a log of its own.
+    assert_eq!(fs::read_dir(nobody.path()).unwrap().count(), 0);
+    output
+}
+
+/// What it does with that is in the tests of `userbus.rs`.
+#[test]
+fn the_program_is_its_own_broom() {
+    let idle = beside("--sweep-up", b"");
+    assert!(idle.status.success());
+    assert!(idle.stdout.is_empty() && idle.stderr.is_empty());
+    let lost = beside("--sweep-up", b"unix:path=/nowhere\nwayland-77");
+    let said = String::from_utf8(lost.stderr).unwrap();
+    assert!(said.contains("reaching your bus"), "{said}");
+}
+
+/// What it does with one that PAM would take is in the tests of `pam.rs`. This one is too
+/// long, so that it never asks the PAM of this computer.
+#[test]
+fn the_program_checks_passwords_when_told_to() {
+    let output = beside("--check-password", &[b'x'; 600]);
+    assert_eq!(output.status.code(), Some(12));
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("reading the password"), "{said}");
+    assert!(output.stderr.is_empty());
+}
+
+/// It is read once there is a world, after the screens in a session. Without a desktop
+/// around it, the same goes wrong in a headless run.
+#[test]
+fn a_wrong_keyboard_layout_is_named() {
+    let home = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_defenestrate"))
+        .args(["--headless", "--no-terminal", "--clock", "steps"])
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .env("XDG_CACHE_HOME", home.path())
+        .env("XDG_RUNTIME_DIR", home.path())
+        .env("XKB_DEFAULT_LAYOUT", "nonsense")
+        .env("LP_NUM_THREADS", "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    let must = std::env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_some();
+    if said.contains("EGL without a display") && !must {
+        return eprintln!("skipped: {said}");
+    }
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("loading the keyboard layout"), "{said}");
 }

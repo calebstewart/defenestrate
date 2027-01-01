@@ -673,21 +673,25 @@ fn a_suspend_without_a_word_locks() {
     });
 }
 
-/// A home with something in it that nobody else may see: files, coffee, and an app that
-/// goes on drawing on the second display.
+/// A home with something in it that nobody else may see: files, coffee, and an app on
+/// the second display that goes on drawing, and that you type in.
 fn live_in(session: &mut Session) {
     session.world.stage.troupe.manner.draws = true;
     session.steps("key t 0");
     session.until("a window", |s| s.world.stage.app.windows_shown() == 1);
     session.pass(ms(900));
     session.world.look_at(Target::Display(2));
-    session.steps("key e 0; coffee 1");
+    // It is in your hands. Put it there, and then type in it.
+    session.steps("click");
+    session.pass(ms(900));
+    session.steps("click; coffee 1");
     session.pass(ms(700));
     let show = session.devices().showing[LEFT].drawn.clone();
     let Drawn::Display(show) = &*show else {
         panic!("you look through it");
     };
     assert!(!show.sheets.is_empty(), "the app is not there");
+    assert!(session.world.stage.app.focus.on().is_some());
 }
 
 /// Whatever happens to the screens, each picture that one of them is handed is the same as

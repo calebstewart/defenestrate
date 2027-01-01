@@ -68,20 +68,23 @@ take() {
   echo "$name"
 }
 
+# From the entrance at home.
+matches="wait 200; look 426 86; wait 60; click; wait 600"
+to_the_can="look -402 -83; wait 60; key w 1500; look 350 88; wait 60; key w 500; look 0 40; wait 60"
 
 declare -A pictures=(
   [home]="windows 1; wait 900; look -180 -70; wait 500"
-  [throw]="windows 1; wait 900; look -90 0; key q; look 350 0; wait 270"
-  [portal]="windows 1; wait 900; look 60 0; right-click; wait 900; look -40 0; wait 200"
+  [throw]="windows 1; wait 600; look -90 0; key e; wait 300; look 335 0; key w 900; look 60 0; wait 300; key q; windows 0; wait 150"
+  [portal]="time 20:00; windows 1; wait 900; look 60 0; right-click; wait 900; look -40 0; wait 200"
   [bag]="windows 1; wait 900; look -90 0; key e; wait 700; key tab; wait 900"
   [rolodex]="wait 300; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 900; type s; wait 500"
-  [trash]="wait 300; look 305 79; key e; wait 700; look -12 -79; wait 200; click; wait 900"
+  [trash]="time 20:00; $matches; $to_the_can; click; wait 2000; click; wait 300; key w 500; look 0 60; wait 1500"
   [camcorder]="wait 200; look -471 57; wait 100; click; wait 600; look 333 -42; right-click; wait 700; click; wait 3000"
   [desk]="wait 200; look -640 45; key t; windows 1; wait 900; key e; wait 900; key w 700; look 70 0; wait 500"
-  [sleep]="wait 300; nod 12000; wait 1500; key a; wait 1500"
+  [jump]="windows 1; wait 300; look 200 0; click; wait 900; click; wait 1200"
 )
 # In another room than home.
-declare -A rooms=([throw]="Bad Ideas" [portal]="Bad Ideas" [trash]="Bad Ideas")
+declare -A rooms=([throw]="Bad Ideas" [portal]="Bad Ideas")
 declare -A extra=(
   [rolodex]=--no-terminal
   [trash]=--no-terminal

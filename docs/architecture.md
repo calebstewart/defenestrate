@@ -25,6 +25,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [A session of its own](#a-session-of-its-own)
 - [Turning the computer off](#turning-the-computer-off)
 - [Setting the time](#setting-the-time)
+- [The lock](#the-lock)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
 - [New windows](#new-windows)
@@ -91,7 +92,7 @@ that changes files.
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
 - `buds.rs`: the ear buds, and what plays in the background
 - `coffee.rs`: the thermos, and the mug that keeps you awake
-- `kept.rs`: a yes or no that is kept for the next time, such as those two have
+- `kept.rs`: a yes or no that is kept for the next time, such as the ear buds and the lamps have
 - `volume.rs`: asking the sound server how loud it is, and changing that
 - `pulse.rs`: the connection to the sound server that this and the next have
 - `microphone.rs`: who listens to your microphones, and muting them
@@ -114,7 +115,8 @@ that changes files.
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
-  password, and `timedate.rs` sets the time. Nothing else does any of that
+  password, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
+  does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
@@ -128,7 +130,7 @@ that changes files.
    different kinds of buffer apps send.
 3. The room and windows are drawn to an offscreen picture with depth and
    four-sample antialiasing (`render/mod.rs`).
-4. The backend copies that to its window, or to a PNG.
+4. The backend copies that to its window, to the screen, or to a PNG.
 5. Apps are told they may draw again.
 
 Nothing is drawn while nothing changes. The gun's portal always turns, so
@@ -216,7 +218,8 @@ we ran. Some terminals have one process for all their windows. For those it is
 the first new window, within five seconds, of a process older than the command.
 
 `Subject::Raised` stands for the raised tablet while it has no window. Something
-else to raise needs a `Subject` of its own, as the Rolodex has. Another thing to
+else to raise that takes the keyboard or the mouse needs a `Subject` of its own, as the
+Rolodex has. Cameras and photos do without. Another thing to
 hold is one more `Item`, with a size in `world/src/bag.rs` and a drawing.
 
 ## Displays
@@ -313,8 +316,9 @@ place. We find that window by, in this order:
    program
 
 The last two only come after the window has opened, so it may be in the bag for
-a moment, or be taken for the tablet's terminal. Activation does nothing else: no
-app can take the keyboard with it.
+a moment, or be taken for the tablet's terminal. Otherwise activation
+only answers what you just asked for, with the beeper, T or the cabinet. No app can take
+the keyboard with it unasked.
 
 Each app from a card gets a process group of its own, so that Q stops all of it.
 
@@ -752,7 +756,8 @@ A ride has no fade to hide the change of rooms. It happens while you face a
 panel from inside the car, which looks the same in either room: the far end of
 the car in the old one, and the door out in the new one (`world/src/lift.rs`).
 
-Apps in other rooms keep running but are not asked to draw.
+Apps in other rooms keep running but are not asked to draw, unless they are on a
+[display](#displays).
 
 Not every room is a directory. A room is known by its `RoomId`
 (`world/src/workspace.rs`): a directory or a workspace. Windows, portals and
@@ -859,9 +864,10 @@ from the disk, and it is not on the disk. Only one is open at a time.
 
 The porch is a scene of its own (`world/src/porch.rs`, `render/porch.rs`). While
 you are out there `App::outside` holds, the frame leaves out the room, and nothing
-in the room moves on: focus, trips and what you carry stay as they are, which is
-how you find them again. No app gets keys, clicks or requests to draw. Anything
-new that gives an app the keyboard must ask `outside` first.
+in the room moves on: focus, trips and what you carry stay as they are, and you
+find them again if you turn back. Coming in by the door or getting up from the bed
+lets go of the focus, and a match or a fire ends as you go out. No app gets keys,
+clicks or requests to draw. Anything new that gives an app the keyboard must ask `outside` first.
 
 Being asleep is a stage of the porch (`Stage::Asleep`), so `outside` holds for that
 too, and all of the above. The bedroom you wake up in is the home room of an empty
@@ -910,4 +916,5 @@ window are not part of the room's shapes, since its halves open.
 8. Notifications: done. The beeper
 9. A real session: under way. Displays that come and go, input, switching
    terminals, a login entry and a NixOS module, turning the computer off and
-   suspending it, a lock that locks
+   suspending it, a lock that locks, the user's bus with portals and the keyring, setting the
+   time

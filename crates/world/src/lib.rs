@@ -12,6 +12,7 @@ pub mod battery;
 pub mod beeper;
 pub mod belt;
 pub mod board;
+pub mod boom;
 pub mod buds;
 pub mod cabinet;
 pub mod camera;

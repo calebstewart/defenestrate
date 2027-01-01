@@ -3,7 +3,7 @@
 //! The world only drops a note in a queue. A thread of our own mixes, and
 //! another talks to the sound server, which may be slow or not there at all.
 
-use crate::volume::cookie;
+use crate::pulse::cookie;
 use anyhow::{Context as _, Result};
 use lewton::inside_ogg::OggStreamReader;
 use pulseaudio::{AsPlaybackSource, Client, PlaybackStream, protocol};

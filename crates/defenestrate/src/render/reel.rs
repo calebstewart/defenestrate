@@ -107,7 +107,7 @@ impl Reel {
 
     /// Whether it got one just now.
     pub fn early(&self) -> bool {
-        let since = |last| ticks::stamp().saturating_duration_since(last);
+        let since = |last| ticks::now().saturating_duration_since(last);
         self.last.is_some_and(|last| since(last) < APART)
     }
 
@@ -136,7 +136,7 @@ impl Reel {
         let Some(buffer) = self.free.pop() else {
             return;
         };
-        let now = ticks::stamp();
+        let now = ticks::now();
         self.last = Some(now);
         unsafe {
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(self.framebuffer));

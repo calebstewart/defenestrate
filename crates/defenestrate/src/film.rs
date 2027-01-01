@@ -110,7 +110,7 @@ impl Film {
         match tapes {
             Tapes::Ffmpeg => Film::with("ffmpeg", file, size, sounds, ROOM, tell),
             Tapes::Raw => {
-                let began = ticks::stamp();
+                let began = ticks::now();
                 let raw = Raw::new(file, Reeler::new(began, size, sounds), Box::new(tell))?;
                 let way = Way::Raw(Some(Box::new(raw)));
                 Ok(Film { began, way })
@@ -127,12 +127,16 @@ impl Film {
         tell: impl FnOnce(Take) + Send + 'static,
     ) -> Result<Film> {
         let (stills, coming) = mpsc::sync_channel(QUEUE);
-        let (began, ended) = (Instant::now(), Arc::new(OnceLock::new()));
+        // All that it gets is stamped by the world's clock, which goes by itself by now. The
+        // thread has none of its own, so it goes on from here.
+        let (began, then) = (ticks::now(), Instant::now());
+        let now = move || began + then.elapsed();
+        let ended = Arc::new(OnceLock::new());
         let end = ended.clone();
         thread::Builder::new().name("film".into()).spawn(move || {
             let file = Arc::new(file);
             let reeler = Reeler::new(began, size, sounds);
-            let (ticks, trouble) = match run(program, &file, reeler, &end, coming, room) {
+            let (ticks, trouble) = match run(program, &file, reeler, (&now, &end), coming, room) {
                 Ok(done) => done,
                 Err(error) => {
                     tracing::warn!("the camcorder: {error:#}");
@@ -156,7 +160,7 @@ impl Film {
             Way::Raw(raw) => {
                 if let Some(raw) = raw {
                     raw.reeler.waiting.push_back(still);
-                    raw.wind(ticks::stamp().checked_sub(BEHIND));
+                    raw.wind(ticks::now().checked_sub(BEHIND));
                 }
             }
         }
@@ -166,11 +170,11 @@ impl Film {
     pub fn stop(mut self) {
         match &mut self.way {
             Way::Thread { ended, .. } => {
-                let _ = ended.set(Instant::now());
+                let _ = ended.set(ticks::now());
             }
             Way::Raw(raw) => {
                 if let Some(raw) = raw.take() {
-                    raw.finish(ticks::stamp());
+                    raw.finish(ticks::now());
                 }
             }
         }
@@ -367,7 +371,7 @@ fn run(
     program: &str,
     file: &File,
     mut reeler: Reeler,
-    end: &OnceLock<Instant>,
+    (clock, end): (&dyn Fn() -> Instant, &OnceLock<Instant>),
     coming: Receiver<Still>,
     room: u64,
 ) -> Result<(u32, Option<Trouble>)> {
@@ -383,7 +387,7 @@ fn run(
     loop {
         let now = reeler.due();
         while open && reeler.waiting.len() < WAITING {
-            let left = (now + BEHIND).saturating_duration_since(Instant::now());
+            let left = (now + BEHIND).saturating_duration_since(clock());
             match coming.recv_timeout(left) {
                 Ok(still) => reeler.waiting.push_back(still),
                 Err(RecvTimeoutError::Timeout) => break,
@@ -391,7 +395,7 @@ fn run(
             }
         }
         // Those that wait may be enough for longer than that.
-        let left = (now + BEHIND).saturating_duration_since(Instant::now());
+        let left = (now + BEHIND).saturating_duration_since(clock());
         if open {
             thread::sleep(left);
         }
@@ -641,5 +645,26 @@ mod tests {
         let mut reeler = Reeler::new(Instant::now(), SIZE, sounds().record());
         assert!(reeler.next().0);
         assert_eq!(reeler.picture()[..4], [0, 0, 0, 255]);
+    }
+
+    /// A program that does not wait has the world's clock go by itself again.
+    #[test]
+    fn a_raw_tape_goes_on_when_the_clock_does() {
+        ticks::stop();
+        ticks::pass(Duration::from_secs(60));
+        let file = tempfile::tempfile().unwrap();
+        let (tell, done) = mpsc::channel();
+        let tell = move |take| tell.send(take).unwrap();
+        let film = Film::start(Tapes::Raw, file, SIZE, sounds().record(), tell).unwrap();
+        ticks::pass(Duration::from_secs(1));
+        let events = smithay::reexports::calloop::EventLoop::try_new().unwrap();
+        ticks::resume(&events.handle());
+        film.stop();
+        let length = done
+            .try_recv()
+            .unwrap()
+            .length
+            .expect("there is nothing on it");
+        assert!((1.0..20.0).contains(&length), "{length} s");
     }
 }

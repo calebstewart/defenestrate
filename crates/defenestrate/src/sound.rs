@@ -494,10 +494,10 @@ impl Sounds {
         let (tape, notes) = mpsc::channel();
         if !self.silent {
             if self.motor.get() {
-                let _ = tape.send((Order::Start(Noise::LiftMotor), ticks::stamp()));
+                let _ = tape.send((Order::Start(Noise::LiftMotor), ticks::now()));
             }
             let around = Order::Surround(self.background.get(), FADE);
-            let _ = tape.send((around, ticks::stamp()));
+            let _ = tape.send((around, ticks::now()));
             *self.tape.borrow_mut() = Some(tape);
         }
         Recorded(notes)
@@ -509,16 +509,17 @@ impl Sounds {
 
     /// Never waits. If the queue is full, nobody hears this one, and it is false.
     fn send(&self, order: Order) -> bool {
-        let now = ticks::stamp();
         let queued = match &self.queue {
-            Some(queue) => queue.try_send(Message::Order(order, now)).is_ok(),
+            Some(queue) => queue
+                .try_send(Message::Order(order, Instant::now()))
+                .is_ok(),
             None => true,
         };
         // The background comes again if it was lost, and a tape needs it only once.
         if (queued || !matches!(order, Order::Surround(..)))
             && let Some(tape) = &*self.tape.borrow()
         {
-            let _ = tape.send((order, now));
+            let _ = tape.send((order, ticks::now()));
         }
         queued
     }

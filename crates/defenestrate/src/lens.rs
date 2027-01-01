@@ -95,7 +95,7 @@ pub struct Label {
 
 impl Tape {
     fn ran(&self) -> Duration {
-        ticks::stamp().saturating_duration_since(self.film.began)
+        ticks::now().saturating_duration_since(self.film.began)
     }
 
     fn lit(&self) -> bool {

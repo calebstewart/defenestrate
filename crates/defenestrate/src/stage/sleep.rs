@@ -19,7 +19,7 @@ fn sleeping_suspends_the_computer() {
     let cases: [Case; 9] = [
         ("", true, "wait 6500", slept, true),
         // Not while the clock is there, but once it has gone.
-        ("", true, "wait 3000; key esc; wait 4000", "", true),
+        ("", true, "wait 3000; key esc; wait 15000", "", true),
         ("", true, "wait 3000; key esc; wait 23500", slept, true),
         (
             "",

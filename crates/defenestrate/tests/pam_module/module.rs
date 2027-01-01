@@ -93,18 +93,20 @@ unsafe extern "C" fn pam_sm_authenticate(
         assert!(at < count as usize);
         CStr::from_ptr(*words.add(at)).to_str().unwrap()
     };
+    // Many call it that if they get no answer.
+    let wrong = |_| PAM_AUTH_ERR;
     let check = || unsafe {
         // Anybody may say something first.
         if word(0) == "talks" {
             ask(handle, PAM_ERROR_MSG, c"Two tries\n left")?;
         }
         if word(0) == "shows" {
-            ask(handle, PAM_PROMPT_ECHO_ON, c"Code: ")?;
+            ask(handle, PAM_PROMPT_ECHO_ON, c"Code: ").map_err(wrong)?;
         }
         let answer = ask(handle, PAM_PROMPT_ECHO_OFF, c"Password: ")?;
         match word(0) {
             "asks-again" => {
-                ask(handle, PAM_PROMPT_ECHO_OFF, c"Code: ")?;
+                ask(handle, PAM_PROMPT_ECHO_OFF, c"Code: ").map_err(wrong)?;
             }
             "crashes" => null_mut::<u8>().write_volatile(1),
             "hangs" => loop {

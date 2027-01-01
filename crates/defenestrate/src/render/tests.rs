@@ -280,3 +280,51 @@ fn a_display_shows_every_pixel_of_the_app_on_it() {
     };
     assert_eq!(share(&easel.show(&dark), Colour(DARK, 1.0)), 1.0);
 }
+
+/// A screen reads the top row first. It gets the picture that is meant for it.
+#[test]
+fn a_screen_gets_its_picture_the_right_way_up() {
+    let Some(mut easel) = Easel::new() else {
+        return;
+    };
+    let room = room();
+    let (texture, _) = easel.picture((60, 40));
+    easel.scene.enter(&easel.gl.clone(), &room, Light::DAY);
+    let view = easel.draw(&Camera::entering(&room), &inside(&room, texture));
+    let display = easel.show(&Show {
+        size: SIZE,
+        ..Show::default()
+    });
+    assert!(view != display);
+    for (id, wanted) in [(None, view), (Some(SCREEN), display)] {
+        let gl = &easel.gl;
+        let got = unsafe {
+            let buffer = gl.create_framebuffer().unwrap();
+            let texture = upload(
+                gl,
+                SIZE,
+                glow::RGBA8,
+                glow::RGBA,
+                &vec![0; (SIZE.0 * SIZE.1 * 4) as usize],
+            )
+            .unwrap();
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(buffer));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            easel.scene.present_from_top(gl, id);
+            read(gl, buffer, SIZE)
+        };
+        // Rows come from the bottom, which is the top of it here.
+        let rows = got.2.as_chunks::<4>().0;
+        let opaque = |p: &[u8; 4]| [p[0], p[1], p[2]];
+        assert!(
+            rows.iter().map(opaque).eq(wanted.iter().map(opaque)),
+            "{id:?}"
+        );
+    }
+}

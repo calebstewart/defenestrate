@@ -11,7 +11,7 @@ use crate::{
 };
 use std::{
     fs::File,
-    io::{BufRead, BufReader, Read, Seek, SeekFrom},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
 };
 
 const SHIFT: u32 = 42;
@@ -153,7 +153,12 @@ fn with_pam(service: &Service) -> World {
 fn nothing_is_left_of_a_password() {
     alone(|| {
         let log = place().join("log");
+        let terminal = File::from(rustix::io::dup(rustix::stdio::stderr()).unwrap());
         rustix::stdio::dup2_stderr(File::create(&log).unwrap()).unwrap();
+        // Or nobody would see why it failed.
+        std::panic::set_hook(Box::new(move |panic| {
+            let _ = writeln!(&terminal, "{panic}");
+        }));
         crate::trace("trace", false);
 
         // To know that it would be found, wherever it starts.

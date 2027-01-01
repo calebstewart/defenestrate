@@ -74,6 +74,8 @@ struct Devices {
     /// Those that take no pictures, and those where they never get to the screen.
     refuse: HashSet<&'static str>,
     stuck: HashSet<&'static str>,
+    /// One that takes this long, if it is not `FLIP`.
+    slow: Option<(&'static str, Duration)>,
     /// What was handed over, in order.
     pictures: Vec<Picture>,
     /// How often a screen was tried in vain.
@@ -206,9 +208,11 @@ impl Surface for FakeScreen {
         assert_eq!(picture.drawn.is_plain(), plain, "{picture:?}");
         devices.pictures.push(picture.clone());
         if !devices.stuck.contains(self.name) {
+            let slow = devices.slow.filter(|(name, _)| *name == self.name);
+            let time = slow.map_or(FLIP, |(_, time)| time);
             devices
                 .coming
-                .insert(self.crtc, (at + FLIP, picture, plain));
+                .insert(self.crtc, (at + time, picture, plain));
         }
         Ok(())
     }
@@ -472,6 +476,17 @@ fn another_terminal_has_the_screens_to_itself() {
         }
         assert!(session.world.stage.app.attended());
         assert_eq!(session.others(), 2);
+
+        // Also if nothing else is new.
+        session.has_screens(false);
+        session.pass(ms(1000));
+        session.pictures();
+        session.has_screens(true);
+        session.pass(ms(60));
+        let pictures = session.pictures();
+        for name in [LAPTOP, LEFT, RIGHT] {
+            assert!(on(&pictures, name) > 0, "nothing on {name}");
+        }
     });
 }
 
@@ -575,8 +590,10 @@ fn a_shut_laptop_shows_you_another_display() {
 #[test]
 fn it_goes_dark_before_a_suspend() {
     alone(|| {
-        for restless in [false, true] {
+        for (restless, slow) in [(false, LAPTOP), (true, LEFT)] {
             let mut session = Session::open(World::at_home(), &[LAPTOP, LEFT]);
+            // The other one is dark long before, and it goes round meanwhile.
+            session.devices().slow = Some((slow, ms(300)));
             if restless {
                 session.steps("power restless");
             }
@@ -593,12 +610,14 @@ fn it_goes_dark_before_a_suspend() {
                 assert!(!ready || !lit(session), "one is not dark");
                 ready
             });
+            session.devices().slow = None;
             session.pictures();
             session.told();
             if !restless {
                 session.devices().suspended += Duration::from_secs(3600);
             }
-            session.pass(ms(300));
+            // A picture from before may still be on its slow way.
+            session.pass(ms(1000));
             // If it never slept, nobody knows what the card has been through.
             let anew = session.told().contains(&"reset".to_owned());
             assert_eq!(anew, restless);

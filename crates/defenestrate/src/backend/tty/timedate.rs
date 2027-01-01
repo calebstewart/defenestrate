@@ -35,12 +35,12 @@ const MANAGER: &str = "org.freedesktop.systemd1.Manager";
 
 /// Where it says which services start with the computer.
 const UNITS: &str = "/etc/systemd/system";
-/// What may get the time from the network.
+/// What may get the time from the network: all that NixOS tells timedated of.
 const SERVICES: [&str; 4] = [
     "systemd-timesyncd.service",
     "chronyd.service",
     "ntpd.service",
-    "openntpd.service",
+    "ntpd-rs.service",
 ];
 
 /// How long it has to say how things are.

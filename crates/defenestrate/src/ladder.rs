@@ -441,8 +441,8 @@ impl App {
                 {
                     self.ladder.whirl = Some(Whirl::new(self.dial(), true));
                     self.plays_at_clock(Noise::Whirl);
-                    if self.on_ladder() {
-                        // Off with your hand.
+                    if self.at_clock() {
+                        // Off with your hand. In a window that you hold up it is the mouse.
                         self.cursor = (self.cursor + vec2(0.12, 0.16)).min(Vec2::ONE);
                     }
                 }

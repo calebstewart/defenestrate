@@ -485,26 +485,27 @@ async fn serve(
     let mut owners = authority.receive_owner_changed().await?;
     let mut changes = authority.receive_signal("Changed").await?;
     let mut told = false;
-    let mut registered = false;
+    // The polkit that we are the agent of.
+    let mut registered: Option<String> = None;
     let mut due = true;
     loop {
-        if std::mem::take(&mut due) && !registered {
-            registered = register(&authority, &session).await?;
-            *worked |= registered;
-            if !registered && !std::mem::replace(&mut told, true) {
+        if std::mem::take(&mut due) && registered.is_none() {
+            registered = register(&connection, &session).await?;
+            *worked |= registered.is_some();
+            if registered.is_none() && !std::mem::replace(&mut told, true) {
                 desk.tell(News::Closed(TAKEN));
             }
         }
         enum Heard {
-            Owner(bool),
+            Owner(Option<String>),
             Changed,
             Gone,
         }
         let heard = poll_fn(|cx| {
             if let Poll::Ready(owner) = Pin::new(&mut owners).poll_next(cx) {
-                return Poll::Ready(
-                    owner.map_or(Heard::Gone, |owner| Heard::Owner(owner.is_some())),
-                );
+                return Poll::Ready(owner.map_or(Heard::Gone, |owner| {
+                    Heard::Owner(owner.map(|name| name.to_string()))
+                }));
             }
             let change = Pin::new(&mut changes).poll_next(cx);
             change.map(|change| change.map_or(Heard::Gone, |_| Heard::Changed))
@@ -513,10 +514,13 @@ async fn serve(
         match heard {
             Heard::Gone => return Ok(()),
             Heard::Changed => due = true,
-            Heard::Owner(there) => {
+            // The bus had to start it for us.
+            Heard::Owner(owner) if owner.is_some() && owner == registered => {}
+            Heard::Owner(owner) => {
                 // It starts with nothing that the last one knew.
+                let there = owner.is_some();
                 tracing::info!(there, "polkit started or stopped");
-                registered = false;
+                registered = None;
                 due = there;
                 desk.forget();
             }
@@ -524,23 +528,27 @@ async fn serve(
     }
 }
 
-/// False if our session has an agent already.
-async fn register(authority: &Proxy<'_>, session: &str) -> zbus::Result<bool> {
+/// Which polkit took us, or none if our session has an agent already.
+async fn register(connection: &Connection, session: &str) -> zbus::Result<Option<String>> {
     let about = HashMap::from([("session-id", Variant::from(session))]);
     let locale = locale();
     let body = (("unix-session", about), &*locale.to_string_lossy(), AGENT);
-    match authority
-        .call::<_, _, ()>("RegisterAuthenticationAgent", &body)
+    let method = "RegisterAuthenticationAgent";
+    match connection
+        .call_method(Some(NAME), PATH, Some(AUTHORITY), method, &body)
         .await
     {
-        Ok(()) => {
+        Ok(reply) => {
             tracing::info!("polkit asks us for signatures, for session {session}");
-            Ok(true)
+            let header = reply.header();
+            Ok(Some(
+                header.sender().map(ToString::to_string).unwrap_or_default(),
+            ))
         }
         // It has no better name for that.
         Err(zbus::Error::MethodError(_, Some(why), _)) if why.contains("already exists") => {
             tracing::warn!("polkit asks somebody else: {why}");
-            Ok(false)
+            Ok(None)
         }
         Err(error) => Err(error),
     }
@@ -551,7 +559,12 @@ mod tests {
     use super::*;
     use crate::bus::Bus;
     use smithay::reexports::calloop::EventLoop;
-    use std::{collections::VecDeque, os::unix::net::UnixListener, sync::mpsc, time::Instant};
+    use std::{
+        collections::VecDeque,
+        os::unix::net::UnixListener,
+        sync::{atomic::AtomicBool, mpsc},
+        time::Instant,
+    };
 
     /// What polkit was told.
     #[derive(Default)]
@@ -560,7 +573,8 @@ mod tests {
         taken: bool,
     }
 
-    struct Fake(Arc<Mutex<Book>>);
+    /// The second is whether it has an agent.
+    struct Fake(Arc<Mutex<Book>>, AtomicBool);
 
     #[derive(Debug, DBusError)]
     #[zbus(prefix = "org.freedesktop.PolicyKit1.Error")]
@@ -580,7 +594,7 @@ mod tests {
             path: String,
         ) -> Result<(), No> {
             let mut book = lock(&self.0);
-            if book.taken {
+            if book.taken || self.1.swap(true, Ordering::Relaxed) {
                 let why = "An authentication agent already exists for the given subject";
                 return Err(No::Failed(why.into()));
             }
@@ -630,7 +644,7 @@ mod tests {
     }
 
     fn polkit(address: &str, book: &Arc<Mutex<Book>>) -> Connection {
-        let fake = Fake(book.clone());
+        let fake = Fake(book.clone(), AtomicBool::default());
         zbus::block_on(async {
             let builder = Builder::address(address).serve_at(PATH, fake);
             builder.name(NAME).build().await

@@ -793,8 +793,8 @@ with room for an `Office`. Like a `Machine` there are two. `Polkit` (`backend/tt
   Only the keyboard's focus is taken from the app, and `App::return_keyboard` gives it back. So
   nothing that you were at has to know of slips.
 - **Who it is for** we ask the kernel: the file of the process, and the window that it descends from.
-  A program that hides its file is called that. A process that runs as somebody else may not be
-  looked into, and has only its name.
+  A process of somebody else may not be looked into, and has only its name. One that you started
+  could choose that, so if it runs as root by now the slip says no more than that.
 - **Where you are out** `App::hide_pam` takes her away, and nothing of hers is in `Contents`. The tests
   compare those with and without a slip.
 

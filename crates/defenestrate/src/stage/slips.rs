@@ -614,3 +614,77 @@ fn an_early_enter_counts_until_you_type_on() {
         }
     });
 }
+
+/// Also if you never let go of Super in between.
+#[test]
+fn super_p_is_never_for_an_app() {
+    const SUPER: u32 = 125;
+    const ESC: u32 = 1;
+    const P: u32 = crate::clerk::KEY_P;
+    alone(|| {
+        let mut world = at_home();
+        world.steps(AN_APP);
+        world.steps(ASKS);
+        let key = |world: &mut World, code, pressed| {
+            world.stage.app.input(Event::Key { code, pressed });
+            world.frame();
+        };
+        let tap = |world: &mut World, code| {
+            key(world, code, true);
+            key(world, code, false);
+        };
+        key(&mut world, SUPER, true);
+        for _ in 0..3 {
+            tap(&mut world, P);
+            assert!(world.slip_up());
+            tap(&mut world, ESC);
+            assert!(!world.slip_up());
+        }
+        key(&mut world, SUPER, false);
+        world.steps("wait 300");
+        let heard = world.keys_heard();
+        assert!(heard.is_empty(), "{heard:?}");
+        world.steps("key a; wait 100");
+        assert_eq!(world.keys_heard().len(), 1);
+    });
+}
+
+/// What you asked for on your way is gone with the slip, and no later one comes up for it.
+#[test]
+fn a_later_slip_does_not_come_up_by_itself() {
+    alone(|| {
+        let other = home().join("a");
+        fs::create_dir(&other).unwrap();
+        let mut world = at_home();
+        world.steps(ASKS);
+        world.click_on(Target::Door);
+        world.steps("wait 100; key p; office withdraws");
+        world.arrive(&other);
+        world.steps("wait 1000");
+        world.steps(ASKS);
+        assert!(!world.slip_up());
+    });
+}
+
+/// You hear of it once you can.
+#[test]
+fn a_slip_waits_while_you_nod_off() {
+    alone(|| {
+        for wakes in [true, false] {
+            let log = place().join("sounds");
+            let sounds = format!("--sound-log {}", log.display());
+            let mut world = with_pam(World::at_home().with(&sounds));
+            world.steps("nod 3000");
+            world.steps(ASKS);
+            let pen = || fs::read_to_string(&log).unwrap().contains("pen");
+            assert!(!pen());
+            if wakes {
+                world.steps("look 5 0; wait 2500");
+            } else {
+                world.steps("nod 12000; wait 3000; type x; key enter; wait 6000");
+            }
+            assert!(!world.stage.app.outside());
+            assert!(pen(), "wakes: {wakes}");
+        }
+    });
+}

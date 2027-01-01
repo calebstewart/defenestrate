@@ -383,4 +383,10 @@ fn a_slip_has_words_but_not_on_tape() {
     assert!(empty != one && one != other && other != signed);
     assert!(tape_of_nothing != tape_of_one);
     assert!(tape_of_one == tape_of_other && tape_of_other == tape_of_signed);
+
+    // Nor is anything kept of it once it is gone, as there may be a code on it.
+    let kept = |easel: &Easel| easel.scene.faces.keys().any(|f| matches!(f, Face::Slip(_)));
+    assert!(kept(&easel));
+    easel.draw(&camera, &Contents::default());
+    assert!(!kept(&easel));
 }

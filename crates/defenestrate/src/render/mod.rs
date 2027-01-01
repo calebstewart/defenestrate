@@ -895,14 +895,15 @@ impl Scene {
             self.faces.insert(face.clone(), label);
         }
         let used = self.faces.values().filter(|label| label.used).count();
-        if self.faces.len() > used + SPARE_FACES {
-            self.faces.retain(|_, label| {
-                if !label.used {
-                    unsafe { gl.delete_texture(label.texture) };
-                }
-                label.used
-            });
-        }
+        let crowded = self.faces.len() > used + SPARE_FACES;
+        self.faces.retain(|face, label| {
+            // There may be a code on a slip, of which nothing is to stay.
+            let stays = label.used || !(crowded || matches!(face, Face::Slip(_)));
+            if !stays {
+                unsafe { gl.delete_texture(label.texture) };
+            }
+            stays
+        });
         Ok(())
     }
 

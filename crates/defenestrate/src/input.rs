@@ -112,9 +112,10 @@ impl Held {
         self.keys.iter().any(|code| self.release_key.matches(*code))
     }
 
-    /// Forget the keys that walk.
+    /// Forget the keys that walk. If the release key is down it still is, or the next key
+    /// would go to an app that has no business with it.
     pub fn let_go(&mut self) {
-        self.keys.clear();
+        self.keys.retain(|code| self.release_key.matches(*code));
     }
 
     /// Ahead and right, each -1, 0 or 1. By position, so WASD works on any
@@ -166,6 +167,7 @@ impl App {
                     self.key(key.raw() - 8, false);
                 }
                 self.forget_held();
+                self.held.keys.clear();
                 // Somebody else may sit down before you are back.
                 self.forget_typed();
                 self.forget_signature();
@@ -176,7 +178,7 @@ impl App {
     /// Whatever you hold down counts no more.
     pub fn forget_held(&mut self) {
         self.stop_turning();
-        self.held.keys.clear();
+        self.held.let_go();
         self.refused = None;
         self.held.tapping = false;
         self.holding = None;

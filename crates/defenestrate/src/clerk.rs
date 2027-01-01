@@ -228,11 +228,16 @@ impl App {
             let inner = inner.and_then(|name| name.strip_suffix("-wrapped"));
             Some(inner.unwrap_or(name).to_owned())
         });
-        // That of another user's we may not know. One of yours could be lying.
+        // That of another user's we may not know, but what they call it. One that you started
+        // could be lying, whoever it runs as by now.
         let name = name.or_else(|| {
-            let theirs = runs_as(pid)? != rustix::process::geteuid().as_raw();
-            let name = || fs::read_to_string(format!("/proc/{pid}/comm")).ok();
-            theirs.then(name).flatten()
+            let [started, runs] = users_of(pid)?;
+            let us = rustix::process::getuid().as_raw();
+            if started != us && runs != us {
+                fs::read_to_string(format!("/proc/{pid}/comm")).ok()
+            } else {
+                (runs == 0).then(|| "something that runs as root".into())
+            }
         });
         let name = plain(&name.unwrap_or_default(), NAME);
         if name.is_empty() {
@@ -272,11 +277,12 @@ impl App {
     }
 }
 
-/// The user that a process can do things as.
-fn runs_as(pid: u32) -> Option<u32> {
+/// The user who started a process, and the one that it can do things as.
+fn users_of(pid: u32) -> Option<[u32; 2]> {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
     let line = status.lines().find_map(|line| line.strip_prefix("Uid:"))?;
-    line.split_whitespace().nth(1)?.parse().ok()
+    let mut users = line.split_whitespace().map(str::parse);
+    Some([users.next()?.ok()?, users.next()?.ok()?])
 }
 
 /// What the office says.
@@ -352,6 +358,9 @@ impl App {
             self.return_keyboard();
         }
         self.clerk.pile.remove(at);
+        if self.clerk.pile.is_empty() {
+            self.clerk.wanted = false;
+        }
     }
 
     fn forget_slips(&mut self) {
@@ -456,6 +465,8 @@ impl App {
     }
 
     fn lift_slip(&mut self) {
+        // Whatever there is now, and nothing that comes later.
+        self.clerk.wanted = false;
         if self.slip_up() {
             return;
         }
@@ -469,7 +480,6 @@ impl App {
             return;
         };
         (slip.told, slip.comes) = (true, false);
-        self.clerk.wanted = false;
         self.clerk.up = Some(Up {
             entry: self.guard.entry(true),
             trying: None,
@@ -775,7 +785,9 @@ impl App {
         if comes && !self.slip_up() && self.hands_free() {
             self.lift_slip();
         }
+        // With your eyes closing you would miss it.
         if self.here_for_pam()
+            && self.doze.warning().is_none()
             && let Some(news) = self.tell_of_slips()
             && !self.slip_up()
         {

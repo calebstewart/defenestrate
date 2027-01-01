@@ -6,7 +6,7 @@
 //! for anything. The only one that means it is `backend/tty/pam.rs`, which cannot be
 //! made without a session of our own.
 
-use crate::{app::App, lock::Stage};
+use crate::{app::App, lock::Stage, ticks};
 use anyhow::{Result, anyhow};
 use rustix::mm::{Advice, MapFlags, ProtFlags, madvise, mlock, mmap_anonymous, munmap};
 use smithay::{
@@ -309,7 +309,7 @@ impl Lock {
     /// Add what this key types. True if it typed anything.
     pub fn types(&mut self, key: Option<Keysym>) -> bool {
         let Some(key) = key else { return false };
-        self.touched = Some(Instant::now());
+        self.touched = Some(ticks::now());
         if let Some(state) = &mut self.compose {
             if state.feed(key) == compose::FeedResult::Ignored {
                 // Shift, on its way to the next.
@@ -372,7 +372,7 @@ impl Lock {
         (self.count() > 0 || self.composing())
             && self
                 .touched
-                .is_some_and(|touched| touched.elapsed() >= after)
+                .is_some_and(|touched| ticks::since(touched) >= after)
     }
 
     /// Wipe what was typed.

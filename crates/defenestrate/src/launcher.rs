@@ -20,6 +20,7 @@ use crate::{
         surface::Flat,
     },
     sound::Noise,
+    ticks,
     windows::{AppWindow, Spot},
     x11::Behind,
 };
@@ -284,7 +285,7 @@ impl App {
 
         let token = self.protocols.token();
         let pid = self.start_app(&entry, &token);
-        let now = Instant::now();
+        let now = ticks::now();
         let id = self.next_id;
         self.launcher.cards.push(Card {
             id,
@@ -381,18 +382,18 @@ impl App {
             return;
         }
         let name = card.entry.name.clone();
-        let now = Instant::now();
+        let now = ticks::now();
         match card.state {
             State::Starting if card.ended == Some(false) => {
                 card.state = State::Failed(now);
-                let when = if card.started.elapsed() < AT_ONCE {
+                let when = if ticks::since(card.started) < AT_ONCE {
                     "at once "
                 } else {
                     ""
                 };
                 self.notice(format!("{name} did not start: it quit {when}with an error"));
             }
-            State::Starting if card.started.elapsed() > PATIENCE => {
+            State::Starting if ticks::since(card.started) > PATIENCE => {
                 card.state = State::NoWindow(now);
                 self.notice(if running {
                     format!("{name} is running but has opened no window")
@@ -400,8 +401,8 @@ impl App {
                     format!("{name} ended without opening a window")
                 });
             }
-            State::Failed(since) if since.elapsed() > FAILED => self.drop_out(id, true),
-            State::NoWindow(since) if since.elapsed() > NO_WINDOW => self.drop_out(id, false),
+            State::Failed(since) if ticks::since(since) > FAILED => self.drop_out(id, true),
+            State::NoWindow(since) if ticks::since(since) > NO_WINDOW => self.drop_out(id, false),
             _ => {}
         }
     }

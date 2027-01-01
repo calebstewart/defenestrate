@@ -44,6 +44,7 @@ mod render;
 mod shutdown;
 mod sound;
 mod tablet;
+mod ticks;
 mod timedate;
 mod trash;
 mod volume;
@@ -90,7 +91,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt};
 use volume::Volume;
@@ -306,6 +307,12 @@ struct Args {
     #[arg(long, value_name = "FILE", requires = "headless")]
     power_log: Option<PathBuf>,
 
+    /// What moves the clock of a headless run: the computer's own, or only the steps.
+    /// Then `wait 5000` takes no time, and nothing is drawn but screenshots. Not for runs
+    /// that start other programs, which would not keep up
+    #[arg(long, value_enum, default_value_t, requires = "headless")]
+    clock: Moves,
+
     /// Have something stand in for what sets the computer's time in a headless run, and
     /// write down here what it was told: move by so many minutes, and sync on or off.
     /// Without this nothing can
@@ -351,6 +358,13 @@ fn pretend(percent: Option<u32>) -> Volume {
             muted: false,
         },
     }))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
+enum Moves {
+    #[default]
+    Real,
+    Steps,
 }
 
 fn size(text: &str) -> Result<(i32, i32)> {
@@ -467,6 +481,10 @@ fn tells_no_keys(what: &tracing::Metadata) -> bool {
 
 /// A watchdog comes with a session of our own.
 fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
+    if args.clock == Moves::Steps {
+        // Before anything that remembers when it began.
+        ticks::stop();
+    }
     let walk_in = args.path.is_none();
     let path = match args.path {
         Some(path) => path,
@@ -609,7 +627,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
             keeper,
             timekeeper: pretence,
         };
-        backend::headless::run(events, &mut app, cast, &steps)
+        backend::headless::run(events, app, cast, &steps)
     } else if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
         let wishes = Wishes {
@@ -844,8 +862,8 @@ fn start(
         opener: setup.opener,
         socket: socket_name,
         children: Vec::new(),
-        started: Instant::now(),
-        last_frame: Instant::now(),
+        started: ticks::now(),
+        last_frame: ticks::now(),
         stale: true,
         free_mouse: false,
     };

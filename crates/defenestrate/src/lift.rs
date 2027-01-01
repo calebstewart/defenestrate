@@ -5,6 +5,7 @@ use crate::{
     files::pretty,
     render::{Contents, lift as draw},
     sound::Noise,
+    ticks,
 };
 use defenestrate_world::{
     aim::along,
@@ -69,7 +70,7 @@ impl App {
         self.holding = Some(Holding {
             code,
             typed,
-            next: Instant::now() + PATIENCE,
+            next: ticks::now() + PATIENCE,
         });
         self.search_press(code, typed);
     }
@@ -87,7 +88,7 @@ impl App {
         if !matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex)) {
             self.holding = None;
         }
-        let now = Instant::now();
+        let now = ticks::now();
         let Some(held) = self.holding.as_mut().filter(|held| now >= held.next) else {
             return;
         };

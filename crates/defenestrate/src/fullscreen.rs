@@ -7,6 +7,7 @@
 use crate::{
     app::{App, Id, Subject},
     render::{Contents, Leaf, mesh::rgb, surface::Flat},
+    ticks,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{monitor::Monitor, room::Place};
@@ -138,7 +139,7 @@ impl App {
         }
         self.fullscreen.filling = Some(Filling {
             id,
-            since: Instant::now(),
+            since: ticks::now(),
             screen: self.whole_view(),
             there: false,
             missed: false,
@@ -189,7 +190,7 @@ impl App {
             return self.forget_filling();
         };
         let drawn = window.picture.is_some() && window.pixels() == full;
-        let there = there || (!self.focus.gliding() && (drawn || since.elapsed() >= PATIENCE));
+        let there = there || (!self.focus.gliding() && (drawn || ticks::since(since) >= PATIENCE));
         if let Some(filling) = &mut self.fullscreen.filling {
             filling.there = there;
         }

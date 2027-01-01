@@ -11,6 +11,7 @@ use crate::{
     notify::{DEFAULT, News, Origin, Reason, Service},
     render::{Contents, beeper as draw, rolodex::Face},
     sound::Noise,
+    ticks,
     windows::{AppWindow, Spot},
 };
 use anyhow::{Result, anyhow};
@@ -29,7 +30,6 @@ use glam::{Vec2, vec2};
 use smithay::reexports::calloop::{
     LoopHandle,
     channel::{self, Event},
-    timer::{TimeoutAction, Timer},
 };
 use std::{
     collections::HashMap,
@@ -318,10 +318,10 @@ impl App {
         }
         if let Some(lasts) = lasts {
             // If it is replaced meanwhile, this finds nothing to do.
-            let timer = Timer::from_duration(lasts + Duration::from_millis(1));
-            let set = self.belt.timers.insert_source(timer, |_, _, app| {
+            let soon = lasts + Duration::from_millis(1);
+            let set = ticks::after(&self.belt.timers, soon, |app| {
                 app.expire();
-                TimeoutAction::Drop
+                None
             });
             if let Err(error) = set {
                 tracing::warn!("a notification will not expire: {error}");
@@ -431,7 +431,7 @@ impl App {
 
     fn push(&mut self, button: Button) {
         self.sounds.play(Noise::Button);
-        self.belt.pushed = Some((button, Instant::now()));
+        self.belt.pushed = Some((button, ticks::now()));
         let choices = self.choices();
         match self.belt.beeper.press(button, &choices) {
             Pressed::Nothing => {}
@@ -539,7 +539,7 @@ impl App {
                     token,
                     choice,
                     window: *window,
-                    until: Instant::now() + PATIENCE,
+                    until: ticks::now() + PATIENCE,
                 });
             }
             (choice @ (Choice::Go | Choice::Fetch), Some(window)) => {
@@ -697,7 +697,7 @@ impl App {
 
     /// Move it on by `dt` seconds.
     pub fn work_beeper(&mut self, dt: f32) {
-        if let Some(errand) = (self.belt.errand).take_if(|e| Instant::now() >= e.until) {
+        if let Some(errand) = (self.belt.errand).take_if(|e| ticks::now() >= e.until) {
             self.protocols.forget(&errand.token);
             self.see(errand.window, errand.choice);
         }
@@ -716,7 +716,7 @@ impl App {
                 self.belt.lines = self.belt.beeper.page(&self.choices());
             }
         }
-        self.belt.pushed.take_if(|(_, at)| at.elapsed() > PUSH);
+        self.belt.pushed.take_if(|(_, at)| ticks::since(*at) > PUSH);
         self.belt.lit = self.belt.beeper.light(now);
     }
 

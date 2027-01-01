@@ -4,6 +4,7 @@
 //! What ends up on disk, such as the name of a photo or when a file was thrown
 //! away, has the computer's own time instead.
 
+use crate::ticks;
 use anyhow::{Context as _, Result};
 use defenestrate_world::beeper::TOP_COLUMNS;
 use jiff::{
@@ -64,7 +65,7 @@ impl Clock {
     pub fn since(&self, at: &ZonedDateTime, then: Instant) -> ZonedDateTime {
         match self.still {
             Some(_) => at.clone(),
-            None => at.saturating_add(then.elapsed()),
+            None => at.saturating_add(ticks::since(then)),
         }
     }
 

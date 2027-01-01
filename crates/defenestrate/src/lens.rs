@@ -83,6 +83,7 @@ pub struct Label {
     pub door: bool,
 }
 
+#[expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
 impl Tape {
     fn lit(&self) -> bool {
         (self.film.began.elapsed().as_millis() / BLINK).is_multiple_of(2)
@@ -344,6 +345,7 @@ impl App {
         }
     }
 
+    #[expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
     fn roll(&mut self, file: std::fs::File) -> Result<Tape> {
         let says = self.lettering();
         let gl = self.renderer.with_context(Arc::clone)?;

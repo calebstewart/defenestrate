@@ -4,6 +4,8 @@
 //! both. Elsewhere the tests skip themselves, unless
 //! DEFENESTRATE_REQUIRE_HEADLESS is set.
 
+#![expect(clippy::disallowed_methods, reason = "the program runs by real time")]
+
 mod little_app;
 mod little_x11_app;
 mod notifier;

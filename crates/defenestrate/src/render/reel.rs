@@ -1,6 +1,8 @@
 //! Copies of the picture for the camcorder, at the size of its video and with
 //! its lettering, fetched from the graphics card without waiting for it.
 
+#![expect(clippy::disallowed_methods, reason = "a tape runs by real time")]
+
 use super::{gl_err, lens::Lettering};
 use anyhow::{Result, anyhow};
 use glow::HasContext;

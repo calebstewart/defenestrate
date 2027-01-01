@@ -8,6 +8,7 @@ use crate::{
     coffee::KEY_C,
     hands::{KEY_1, KEY_5},
     sound::Noise,
+    ticks,
     walkman::{KEY_V, volume_key},
 };
 use defenestrate_world::{cabinet::flick, hands::Item};
@@ -22,7 +23,7 @@ use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER},
 };
-use std::{collections::HashSet, time::Instant};
+use std::collections::HashSet;
 
 /// Radians turned per pixel of mouse movement.
 const TURN: f64 = 0.0022;
@@ -663,7 +664,7 @@ impl App {
         self.dismiss_menus();
         self.leave();
         if let Some(window) = self.window_mut(id) {
-            window.used = Instant::now();
+            window.used = ticks::now();
         }
         let Some(window) = self.window(id) else {
             return;

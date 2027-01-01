@@ -6,6 +6,8 @@
 //! locked out Ctrl+Alt+Backspace quits, as long as `run` goes round. If it does not, the
 //! watchdog in `log.rs` ends the program.
 
+#![expect(clippy::disallowed_methods, reason = "a session has real time")]
+
 mod helper;
 mod input;
 mod logind;

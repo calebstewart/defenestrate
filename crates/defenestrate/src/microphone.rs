@@ -5,7 +5,9 @@
 //! only after it has looked, and never because it asked for that: PipeWire confirms a
 //! request before it has done anything about it.
 
-use crate::pulse::Line;
+#![expect(clippy::disallowed_methods, reason = "the sound server has real time")]
+
+use crate::{pulse::Line, ticks};
 use anyhow::{Context as _, Result, anyhow};
 use pulseaudio::protocol::{
     ChannelMap, ChannelVolume, ClientInfo, Command, Prop, Props, ProtocolError, SampleSpec,
@@ -148,12 +150,7 @@ impl Pretence {
         };
         match self.mood {
             Mood::Fine => done(),
-            Mood::Slow(time) => {
-                thread::spawn(move || {
-                    thread::sleep(time);
-                    done();
-                });
-            }
+            Mood::Slow(time) => ticks::pretend_to_take(time, done),
             Mood::Refuses => {
                 let _ = self.news.send(order.failed());
             }

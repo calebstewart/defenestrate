@@ -4,6 +4,8 @@
 //! The `pulseaudio` crate's `Client` can neither set a volume or mute anything nor say
 //! when that changes, so this speaks the protocol underneath it. PipeWire does too.
 
+#![expect(clippy::disallowed_methods, reason = "the sound server has real time")]
+
 use anyhow::{Result, anyhow, bail, ensure};
 use pulseaudio::protocol::{
     AuthParams, AuthReply, Command, CommandReply, MAX_VERSION, Prop, Props, SetClientNameReply,

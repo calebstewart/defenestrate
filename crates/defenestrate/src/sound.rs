@@ -3,7 +3,9 @@
 //! The world only drops a note in a queue. A thread of our own mixes, and
 //! another talks to the sound server, which may be slow or not there at all.
 
-use crate::pulse::cookie;
+#![expect(clippy::disallowed_methods, reason = "the sound server has real time")]
+
+use crate::{pulse::cookie, ticks};
 use anyhow::{Context as _, Result};
 use defenestrate_world::matches;
 use lewton::inside_ogg::OggStreamReader;
@@ -384,7 +386,7 @@ impl Sounds {
         let log = log.map(create).transpose()?;
         Ok(Sounds {
             queue,
-            log: log.map(|file| (file, Instant::now())),
+            log: log.map(|file| (file, ticks::now())),
             beeps,
             outside: Cell::new(false),
             motor: Cell::new(false),
@@ -416,7 +418,7 @@ impl Sounds {
         if self.outside.get() {
             return;
         }
-        let Some(which) = self.yells.borrow_mut().hit(Instant::now()) else {
+        let Some(which) = self.yells.borrow_mut().hit(ticks::now()) else {
             return self.play_from(Noise::Throw, distance);
         };
         let loud = loudness(distance);
@@ -523,7 +525,7 @@ impl Sounds {
 
     fn write(&self, name: &str, loud: f32) {
         if let Some((mut file, since)) = self.log.as_ref().map(|(file, since)| (file, since)) {
-            let time = since.elapsed().as_secs_f32();
+            let time = ticks::since(*since).as_secs_f32();
             if let Err(error) = writeln!(file, "{time:.3} {name:<12} {loud:.2}") {
                 tracing::warn!("could not write down a sound: {error}");
             }

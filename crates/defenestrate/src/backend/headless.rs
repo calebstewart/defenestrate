@@ -504,10 +504,14 @@ impl clerk::Office for Rc<Office> {
             self.done("signed", request);
             turns.push(Turn::Right);
         }
+        let signed = turns.contains(&Turn::Right);
         let news = self.news.clone();
         let tell = move || {
             for turn in turns {
                 let _ = news.send(clerk::News::Tried(try_, turn));
+            }
+            if signed {
+                let _ = news.send(clerk::News::Withdrawn(request));
             }
         };
         match habit {

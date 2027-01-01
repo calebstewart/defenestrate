@@ -105,7 +105,8 @@ pub enum Turn {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
     Asks(Request),
-    /// Whoever wanted it does not any more.
+    /// Nobody waits for it any more. Also one that was signed, as you may have put it away
+    /// before you could hear of that.
     Withdrawn(u64),
     /// Of the try with this number.
     Tried(u64, Turn),
@@ -145,6 +146,8 @@ struct Try {
     question: Option<(String, bool)>,
     /// It has an answer to think about.
     thinks: bool,
+    /// It had one before.
+    answered: bool,
 }
 
 /// The slip in front of you, which is the first of the pile.
@@ -161,6 +164,12 @@ struct Up {
     signer: usize,
     part: usize,
     layout: Option<String>,
+}
+
+impl Up {
+    fn approved(&self) -> bool {
+        matches!(self.stamp, Some((Stamp::Approved, _)))
+    }
 }
 
 #[derive(Default)]
@@ -279,12 +288,12 @@ impl App {
             News::Tried(number, turn) => self.tried(number, turn),
             News::Forgotten => self.forget_slips(),
             News::Closed(why) => {
-                self.forget_slips();
                 if self.outside() {
                     self.clerk.untold = Some(why);
                 } else {
                     self.notice_for(why, TOLD);
                 }
+                self.forget_slips();
             }
         }
         self.stale = true;
@@ -329,16 +338,18 @@ impl App {
         if at == 0
             && let Some(up) = &self.clerk.up
         {
-            if matches!(up.stamp, Some((Stamp::Approved, _))) {
+            if up.approved() {
                 // That is why.
                 return;
             }
             let name = self.clerk.pile[0].wanted_by.clone();
-            self.put_slip_away();
+            self.drop_slip();
             self.notice(format!(
                 "{} no longer needs your signature",
                 crate::app::capital(&name)
             ));
+            // After that, as it may have something more important to say.
+            self.return_keyboard();
         }
         self.clerk.pile.remove(at);
     }
@@ -506,6 +517,7 @@ impl App {
             number: clerk.tries,
             question: None,
             thinks: false,
+            answered: false,
         });
         up.stamp = None;
         up.given = 0;
@@ -549,7 +561,9 @@ impl App {
             (page, signed, struck)
         });
         self.end_try();
-        self.clerk.up = None;
+        if self.clerk.up.take().is_some_and(|up| up.approved()) {
+            self.clerk.pile.pop_front();
+        }
         self.forget_held();
         self.stale = true;
     }
@@ -595,7 +609,7 @@ impl App {
             return;
         };
         up.layout = layout;
-        if matches!(up.stamp, Some((Stamp::Approved, _))) {
+        if up.approved() {
             return;
         }
         let parts = wrap(&plain(&slip.request.message, SENTENCE), COLUMNS);
@@ -605,7 +619,10 @@ impl App {
             KEY_ESC => self.put_slip_away(),
             KEY_DELETE => self.refuse_slip(),
             KEY_ENTER | KEY_KEYPAD_ENTER => self.sign(),
-            KEY_BACKSPACE => up.entry.pop(),
+            KEY_BACKSPACE => {
+                up.eager = false;
+                up.entry.pop();
+            }
             KEY_PAGE_DOWN => up.part = (up.part + 1).min(parts - 1),
             KEY_PAGE_UP => up.part = up.part.saturating_sub(1),
             KEY_UP | KEY_DOWN => {
@@ -619,8 +636,12 @@ impl App {
             }
             _ => {
                 let thinks = up.trying.as_ref().is_some_and(|trying| trying.thinks);
-                if !thinks && up.entry.types(key) && up.trying.is_none() {
-                    self.begin_to_sign();
+                if !thinks && up.entry.types(key) {
+                    // You were not done after all.
+                    up.eager = false;
+                    if up.trying.is_none() {
+                        self.begin_to_sign();
+                    }
                 }
             }
         }
@@ -644,7 +665,8 @@ impl App {
             Some((_, hidden)) => *hidden,
         };
         let count = up.entry.count();
-        if hidden && count == 0 {
+        // That would be a wrong one, unless it is a later question, which may take it.
+        if hidden && count == 0 && !trying.answered {
             return;
         }
         let secret = match up.entry.take() {
@@ -655,7 +677,7 @@ impl App {
         up.given = if hidden { count } else { 0 };
         match secret {
             Ok(secret) if fits(&secret) => {
-                trying.thinks = true;
+                (trying.thinks, trying.answered) = (true, true);
                 trying.question = None;
                 up.notes.clear();
                 if let Some(office) = &clerk.office {
@@ -748,7 +770,6 @@ impl App {
             && ticks::since(since).as_secs_f32() >= STAMPED
         {
             self.put_slip_away();
-            self.clerk.pile.pop_front();
         }
         let comes = self.clerk.wanted || self.clerk.pile.iter().any(|slip| slip.comes);
         if comes && !self.slip_up() && self.hands_free() {
@@ -789,8 +810,7 @@ impl App {
             Some(spot) if self.trip.is_some() => spot,
             _ => self.pam_spot(),
         };
-        let stamped =
-            (clerk.up.as_ref()).is_some_and(|up| matches!(up.stamp, Some((Stamp::Approved, _))));
+        let stamped = clerk.up.as_ref().is_some_and(Up::approved);
         clerk.arm.moving(spot, clerk.up.is_some())
             || stamped
             || (clerk.arm.there() && clerk.waited != self.first_waited())
@@ -867,7 +887,7 @@ impl App {
         page.label = label;
         let seen = question.is_some_and(|(_, hidden)| !*hidden);
         page.answer = seen.then(|| up.entry.legible());
-        if !matches!(up.stamp, Some((Stamp::Approved, _))) {
+        if !up.approved() {
             page.hints = vec![
                 "Enter signs, Delete refuses".into(),
                 "Esc puts it away for later".into(),

@@ -212,7 +212,10 @@ impl App {
         } else {
             self.held.kept.remove(&code)
         };
-        let forward = self.focused().is_some() && !outside && !signing && !kept;
+        // What an app heard go down it may hear come up, or Smithay thinks that you hold it
+        // for good. Nobody has the keyboard meanwhile.
+        let away = pressed && (outside || signing);
+        let forward = self.focused().is_some() && !away && !kept;
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
         // The board and the Rolodex are both for typing in.
         let searching = matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex));

@@ -121,12 +121,12 @@ fn what_you_do_with_a_slip() {
             "you 1, signed 1",
             false,
         ),
-        // You have put it away, so that says nothing more. The next one is for the same.
+        // It was right after all, and polkit waits no more.
         (
             "office slow 500",
             "type Pa55; key enter; wait 200; key esc; wait 900",
             "you 1, signed 1, gave up",
-            true,
+            false,
         ),
         // Somebody else may sign.
         (
@@ -289,7 +289,8 @@ fn an_app_lets_go_of_what_you_held() {
         assert!(keyboard.current_focus().is_none());
         world.steps("key esc; wait 300");
         assert!(keyboard.current_focus().is_some());
-        assert!(keyboard.pressed_keys().is_empty());
+        let log = world.stage.troupe.apps[0].log();
+        assert!(!log.iter().any(|line| line.starts_with("held")), "{log:?}");
     });
 }
 
@@ -509,5 +510,107 @@ fn you_can_fall_asleep_over_a_slip() {
         assert!(!world.stage.app.outside());
         world.steps("key p; wait 700");
         assert!(world.slip_up());
+    });
+}
+
+/// Once it says APPROVED it is done, however you leave it.
+#[test]
+fn a_signed_slip_never_comes_back() {
+    alone(|| {
+        for how in ["key super", "lock now; wait 3000"] {
+            let mut world = with_pam(World::at_home().locked());
+            world.steps(&format!(
+                "{ASKS}; asks foot | Something else; key p; wait 700"
+            ));
+            world.steps(&format!("type {NAME}; key enter; wait 100; {how}"));
+            if world.stage.app.outside() {
+                world.steps(&format!(
+                    "key a; wait 1200; key backspace; type {WORD}; key enter"
+                ));
+            }
+            world.steps("wait 6000");
+            assert!(!world.slip_up());
+            assert_eq!(world.slip().message, ["Something else"], "{how}");
+        }
+    });
+}
+
+/// You see it when an app fills the screen, or it could look like the lock.
+#[test]
+fn nothing_fills_the_screen_behind_a_slip() {
+    alone(|| {
+        let mut world = at_home();
+        world.steps(AN_APP);
+        world.steps(&format!("{ASKS}; {SUPER_P}"));
+        let app = &mut world.stage.app;
+        let toplevel = app.focused().unwrap().toplevel().clone();
+        app.wish_fullscreen(&toplevel);
+        world.steps("wait 4000");
+        assert!(world.stage.app.filling().is_none());
+        world.steps("key esc; wait 200");
+        assert!(world.stage.app.filling().is_some());
+        assert!(world.notice().contains("Super"), "{}", world.notice());
+    });
+}
+
+/// Enter may come before the question, but what you change after that waits for another.
+#[test]
+fn an_early_enter_counts_until_you_type_on() {
+    use crate::clerk::{News, Office, Turn};
+    use smithay::reexports::calloop::channel::Sender;
+    use std::{cell::RefCell, rc::Rc};
+
+    type Heard = Rc<RefCell<Vec<Vec<u8>>>>;
+    struct Slow(Heard);
+    impl Office for Slow {
+        fn begin(&self, _: u64, _: u64, _: &str) {}
+        fn answer(&self, _: u64, secret: crate::guard::Secret) {
+            self.0.borrow_mut().push(secret.bytes().unwrap().to_vec());
+        }
+        fn give_up(&self, _: u64) {}
+        fn refuse(&self, _: u64) {}
+    }
+    alone(|| {
+        for (then, sent) in [("", true), ("type x", false), ("key backspace", false)] {
+            let mut world = World::at_home().open();
+            let heard = Heard::default();
+            let news = RefCell::new(None);
+            let events = world.stage.events.handle();
+            let slow = Slow(heard.clone());
+            let open = |tell: Sender<News>| {
+                tell.send(News::Asks(crate::clerk::Request {
+                    id: 1,
+                    message: "Do it".into(),
+                    action: "org.example.do".into(),
+                    subject: None,
+                    caller: None,
+                    signers: vec!["you".into()],
+                }))?;
+                *news.borrow_mut() = Some(tell);
+                Ok(Box::new(slow) as Box<dyn Office>)
+            };
+            world.stage.app.open_office(&events, open).unwrap();
+            let ask = |world: &mut World| {
+                let says = "Password:".into();
+                let turn = Turn::Asks { says, hidden: true };
+                let news = news.borrow();
+                news.as_ref().unwrap().send(News::Tried(1, turn)).unwrap();
+                world.pass(ms(100));
+            };
+            world.steps(&format!(
+                "wait 800; key p; wait 700; type ab; key enter; {then}"
+            ));
+            ask(&mut world);
+            assert_eq!(heard.borrow().len(), usize::from(sent), "{then}");
+            if sent {
+                // A later question takes an empty answer, and the first does not.
+                ask(&mut world);
+                world.steps("key enter");
+                assert_eq!(*heard.borrow(), [&b"ab"[..], b""]);
+            } else {
+                world.steps("key backspace; key backspace; key backspace; key enter");
+                assert!(heard.borrow().is_empty());
+            }
+        }
     });
 }

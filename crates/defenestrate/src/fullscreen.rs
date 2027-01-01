@@ -231,7 +231,8 @@ impl App {
         let yours = self.focused().is_some_and(|w| self.root(w).id == id);
         match spot {
             Spot::Over(_) | Spot::Tablet => {}
-            Spot::Wall(_) if yours && !self.outside() => {
+            // Behind a slip you would miss what says so.
+            Spot::Wall(_) if yours && !self.outside() && !self.slip_up() => {
                 if self.filling().is_none() {
                     self.begin_filling(id);
                 }

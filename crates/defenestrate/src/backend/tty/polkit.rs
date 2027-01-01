@@ -231,7 +231,11 @@ impl Desk {
                 Turn::Broken
             }
         };
+        let signed = turn == Turn::Right;
         self.over(try_, turn);
+        if signed {
+            self.tell(News::Withdrawn(request));
+        }
     }
 
     /// Whether the helper says that this was right, if it says anything.
@@ -429,8 +433,10 @@ fn login_name(uid: u32) -> Option<String> {
 
 /// Be the agent for as long as we run.
 fn keep(bus: impl Fn() -> Builder<'static>, desk: &Arc<Desk>) {
-    for left in (0..=RETRIES).rev() {
-        let over = zbus::block_on(serve(&bus, desk));
+    let mut left = RETRIES;
+    loop {
+        let mut registered = false;
+        let over = zbus::block_on(serve(&bus, desk, &mut registered));
         desk.forget();
         match over {
             Ok(()) => tracing::warn!("the system bus is gone"),
@@ -441,11 +447,16 @@ fn keep(bus: impl Fn() -> Builder<'static>, desk: &Arc<Desk>) {
             }
             Err(error) => tracing::warn!("no polkit agent: {error}"),
         }
-        if left > 0 {
-            sleep(NAP);
+        if registered {
+            // It worked until now, maybe for days.
+            left = RETRIES;
         }
+        if left == 0 {
+            return desk.tell(News::Closed(LOST));
+        }
+        left -= 1;
+        sleep(NAP);
     }
-    desk.tell(News::Closed(LOST));
 }
 
 /// The number that logind has for our session.
@@ -460,8 +471,12 @@ async fn session(connection: &Connection) -> zbus::Result<String> {
     session.get_property("Id").await
 }
 
-/// Until the bus goes.
-async fn serve(bus: &impl Fn() -> Builder<'static>, desk: &Arc<Desk>) -> zbus::Result<()> {
+/// Until the bus goes. It `worked` once we were polkit's agent.
+async fn serve(
+    bus: &impl Fn() -> Builder<'static>,
+    desk: &Arc<Desk>,
+    worked: &mut bool,
+) -> zbus::Result<()> {
     let agent = Agent(desk.clone());
     let connection = bus().serve_at(AGENT, agent).build().await?;
     let session = session(&connection).await?;
@@ -475,6 +490,7 @@ async fn serve(bus: &impl Fn() -> Builder<'static>, desk: &Arc<Desk>) -> zbus::R
     loop {
         if std::mem::take(&mut due) && !registered {
             registered = register(&authority, &session).await?;
+            *worked |= registered;
             if !registered && !std::mem::replace(&mut told, true) {
                 desk.tell(News::Closed(TAKEN));
             }
@@ -841,6 +857,27 @@ mod tests {
             };
             assert_eq!(test.next(), News::Tried(try_, turn));
         }
+        assert_eq!(test.next(), News::Withdrawn(request.id));
+        assert_eq!(answer.recv_timeout(SOON).unwrap(), "fine");
+    }
+
+    /// polkit does not wait any more, so neither may the slip.
+    #[test]
+    fn put_away_just_as_it_was_right() {
+        let Some(mut test) = Test::new(false) else {
+            return;
+        };
+        let (request, answer) = test.asked("c");
+        test.office.begin(request.id, 1, "root");
+        let mut helper = test.helped();
+        helper.hears();
+        helper.hears();
+        helper.says("PAM_PROMPT_ECHO_OFF One");
+        assert_eq!(test.next(), News::Tried(1, asks("One", true)));
+        // As if it had read that already.
+        lock(&test.office.0.tries).remove(&1);
+        helper.says("SUCCESS");
+        assert_eq!(test.next(), News::Withdrawn(request.id));
         assert_eq!(answer.recv_timeout(SOON).unwrap(), "fine");
     }
 

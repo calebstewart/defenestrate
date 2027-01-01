@@ -23,8 +23,8 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
 - Lock it. A wrong password does not open it, and the right one does, also after another terminal.
 - Suspend it, and wake it up. Every screen is back, and it is locked.
 - The clock on the wall and the button that turns the computer off.
-- `pkexec true` in a terminal, and Super+P: sign it, sign it wrong, refuse it, and lock the
-  computer while one waits. `pkexec` ends each time but that, and then once you have signed.
+- `pkcheck -u -p $$ -a org.freedesktop.policykit.exec` in a terminal, which only asks, and Super+P:
+  sign it, sign it wrong, refuse it, and lock the computer while it waits.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -158,7 +158,7 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   program has no way to name. Never lock a real computer to try it. A password is never logged, nor kept outside of a `Secret`.
 - Only a session is a polkit agent, in `backend/tty/polkit.rs`, which needs the seat of a real
   terminal. Tests never ask the polkit of the computer they run on: theirs has a bus and a
-  helper of its own. Never register one, or call `pkexec`, on a real computer yourself. What
+  helper of its own. Never register one, or call `pkexec` or `pkcheck`, on a real computer yourself. What
   an app says of itself, such as a title, never goes on a slip. Keys typed on one never reach
   an app, and nothing outside tells that one waits.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound

@@ -8,7 +8,10 @@
 //!
 //! X lets other apps hang dialogs on its window: it writes down how to name it. Another
 //! one of these can be such a dialog, red. Or it is red and nobody's, and calls itself
-//! whatever it is told to. Its window can have another colour.
+//! whatever it is told to.
+//!
+//! It draws at the scale it is asked to, whole or not. Its window can have another colour, or
+//! every other column red, so that a picture of it shows whether it was blurred. R turns it red.
 //!
 //! What it does by itself it does on cue, see `LittleApp::cue`. As a program it gets those
 //! from the run that started it, over a socket (`src/cues.rs`), and says when it is done.
@@ -48,8 +51,15 @@ use wayland_client::{
         wl_surface::WlSurface,
     },
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
+    wp_fractional_scale_v1::{self, WpFractionalScaleV1},
+};
 use wayland_protocols::wp::idle_inhibit::zv1::client::{
     zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1, zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+};
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 use wayland_protocols::xdg::foreign::zv2::client::{
     zxdg_exported_v2::{self, ZxdgExportedV2},
@@ -72,6 +82,7 @@ const KEY_D: u32 = 32;
 const KEY_F: u32 = 33;
 const KEY_G: u32 = 34;
 const KEY_H: u32 = 35;
+const KEY_R: u32 = 19;
 const KEY_V: u32 = 47;
 const KEY_X: u32 = 45;
 
@@ -92,12 +103,20 @@ struct Shown {
     toplevel: Option<XdgToplevel>,
     popup: Option<XdgPopup>,
     size: (i32, i32),
+    viewport: WpViewport,
+    fraction: WpFractionalScaleV1,
+    /// How many pixels go in 120 of its units.
+    scale: u32,
+    /// It knows its size.
+    ready: bool,
 }
 
 struct State {
     compositor: WlCompositor,
     shell: XdgWmBase,
     shm: WlShm,
+    viewporter: WpViewporter,
+    fractions: WpFractionalScaleManagerV1,
     seat: WlSeat,
     shown: Vec<Shown>,
     pointer_on: Option<WlSurface>,
@@ -123,6 +142,7 @@ struct State {
     /// It only asks something.
     asks: bool,
     colour: u32,
+    stripes: bool,
     exporter: ZxdgExporterV2,
     /// Where to write down the name that other apps can use for its window.
     handle: Option<PathBuf>,
@@ -156,6 +176,8 @@ pub struct Setup {
     pub handle: Option<PathBuf>,
     /// Of its window, if that is not blue.
     pub colour: Option<u32>,
+    /// Every other column of its window is red.
+    pub stripes: bool,
     /// It only asks something, and calls itself this.
     pub prompt: Option<String>,
     /// Where the name is of the window that it is a dialog of.
@@ -198,10 +220,13 @@ pub fn play() {
         colour: env::var("LITTLE_APP_COLOUR")
             .ok()
             .map(|hex| 0xff000000 | u32::from_str_radix(&hex, 16).unwrap()),
+        stripes: path("LITTLE_APP_STRIPES").is_some(),
         prompt: env::var("LITTLE_APP_PROMPT").ok(),
         parent: path("LITTLE_APP_PARENT"),
     };
-    let log = file("LITTLE_APP_LOG").expect("it needs a log");
+    // Several may share one, one after another.
+    let log = path("LITTLE_APP_LOG").expect("it needs a log");
+    let log = File::options().create(true).append(true).open(log).unwrap();
     let mut app = LittleApp::open(Connection::connect_to_env().unwrap(), log, setup);
     let (mut heard, mut hung) = (0, false);
     while !app.done() {
@@ -282,6 +307,7 @@ impl LittleApp {
             fills,
             handle: written,
             colour,
+            stripes,
             prompt,
             parent,
         } = setup;
@@ -294,6 +320,8 @@ impl LittleApp {
             compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
             shell: globals.bind(&handle, 1..=3, ()).unwrap(),
             shm: globals.bind(&handle, 1..=1, ()).unwrap(),
+            viewporter: globals.bind(&handle, 1..=1, ()).unwrap(),
+            fractions: globals.bind(&handle, 1..=1, ()).unwrap(),
             seat,
             shown: Vec::new(),
             pointer_on: None,
@@ -312,6 +340,7 @@ impl LittleApp {
             id: prompt.clone().unwrap_or("little-app".into()),
             asks: prompt.is_some(),
             colour: colour.unwrap_or(BLUE),
+            stripes,
             exporter: globals.bind(&handle, 1..=1, ()).unwrap(),
             handle: written,
         };
@@ -368,6 +397,8 @@ impl LittleApp {
     /// - `fill`: ask for the whole screen
     /// - `start NAME [SET=TO]...`: another one of these, which is called that and has its log
     ///   beside ours
+    /// - `where`: write down the directory it is in
+    /// - `env NAME`: write down what its environment says of this
     /// - `exit CODE`
     ///
     /// Programs can also `hang` and `wake`.
@@ -394,6 +425,14 @@ impl LittleApp {
                     .env("LITTLE_APP_LOG", log)
                     .envs(set.iter().map(|set| set.split_once('=').unwrap()));
                 return format!("ok {}", command.spawn().unwrap().id());
+            }
+            ["where"] => {
+                let place = env::current_dir().unwrap();
+                self.state.say(format!("in {}", place.display()));
+            }
+            ["env", name] => {
+                let value = env::var(name).unwrap_or("not set".into());
+                self.state.say(format!("{name} is {value}"));
             }
             ["exit", code] => std::process::exit(code.parse().unwrap()),
             _ => return format!("no, what is {what:?}?"),
@@ -475,14 +514,31 @@ impl State {
         if part == Part::Dialog {
             toplevel.set_parent(self.window().toplevel.as_ref());
         }
+        self.show(handle, part, (surface, xdg), (Some(toplevel), None), size);
+    }
+
+    fn show(
+        &mut self,
+        handle: &QueueHandle<State>,
+        part: Part,
+        (surface, xdg): (WlSurface, XdgSurface),
+        (toplevel, popup): (Option<XdgToplevel>, Option<XdgPopup>),
+        size: (i32, i32),
+    ) {
+        let viewport = self.viewporter.get_viewport(&surface, handle, ());
+        let fraction = self.fractions.get_fractional_scale(&surface, handle, ());
         surface.commit();
         self.shown.push(Shown {
             part,
             surface,
             xdg,
-            toplevel: Some(toplevel),
-            popup: None,
+            toplevel,
+            popup,
             size,
+            viewport,
+            fraction,
+            scale: 120,
+            ready: false,
         });
     }
 
@@ -499,15 +555,47 @@ impl State {
         let xdg = self.shell.get_xdg_surface(&surface, handle, ());
         let popup = xdg.get_popup(Some(&self.window().xdg), &place, handle, ());
         popup.grab(&self.seat, serial);
-        surface.commit();
-        self.shown.push(Shown {
-            part: Part::Menu,
-            surface,
-            xdg,
-            toplevel: None,
-            popup: Some(popup),
+        self.show(
+            handle,
+            Part::Menu,
+            (surface, xdg),
+            (None, Some(popup)),
             size,
-        });
+        );
+    }
+
+    /// Draw this one, if it is time to.
+    fn draw(&self, handle: &QueueHandle<State>, shown: &Shown) {
+        if self.hidden || !shown.ready {
+            return;
+        }
+        let colour = match shown.part {
+            Part::Window => self.colour,
+            Part::Dialog | Part::Prompt => RED,
+            Part::Menu | Part::Another => GREEN,
+        };
+        let stripes = self.stripes && shown.part == Part::Window;
+        let pixels = |units: i32| (units * shown.scale as i32 + 60) / 120;
+        let (w, h) = (pixels(shown.size.0), pixels(shown.size.1));
+        let pixel = |x: i32| match stripes && x % 2 == 0 {
+            true => RED.to_le_bytes(),
+            false => colour.to_le_bytes(),
+        };
+        let row: Vec<u8> = (0..w).flat_map(pixel).collect();
+        let pixels = row.repeat(h as usize);
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&pixels).unwrap();
+        let (fd, size) = (file.as_fd(), pixels.len() as i32);
+        let pool = self.shm.create_pool(fd, size, handle, ());
+        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, handle, ());
+        pool.destroy();
+        shown.viewport.set_destination(shown.size.0, shown.size.1);
+        shown.surface.attach(Some(&buffer), 0, 0);
+        shown.surface.damage_buffer(0, 0, w, h);
+        if self.frames.is_some() && shown.part == Part::Window {
+            shown.surface.frame(handle, ());
+        }
+        shown.surface.commit();
     }
 
     fn close(&mut self, part: Part) {
@@ -520,6 +608,8 @@ impl State {
                 toplevel.destroy();
             }
             shown.xdg.destroy();
+            shown.fraction.destroy();
+            shown.viewport.destroy();
             shown.surface.destroy();
         }
     }
@@ -538,32 +628,29 @@ impl Dispatch<XdgSurface, ()> for State {
             return;
         };
         xdg.ack_configure(serial);
-        if state.hidden {
-            return;
+        if let Some(i) = state.shown.iter().position(|s| s.xdg == *xdg) {
+            state.shown[i].ready = true;
+            state.draw(handle, &state.shown[i]);
         }
-        let Some(shown) = state.shown.iter().find(|s| s.xdg == *xdg) else {
-            return;
-        };
-        let colour = match shown.part {
-            Part::Window => state.colour,
-            Part::Dialog | Part::Prompt => RED,
-            Part::Menu | Part::Another => GREEN,
-        };
-        let (w, h) = shown.size;
-        let pixels = colour.to_le_bytes().repeat((w * h) as usize);
-        let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&pixels).unwrap();
-        let pool = state
-            .shm
-            .create_pool(file.as_fd(), pixels.len() as i32, handle, ());
-        let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, handle, ());
-        pool.destroy();
-        shown.surface.attach(Some(&buffer), 0, 0);
-        shown.surface.damage_buffer(0, 0, w, h);
-        if state.frames.is_some() && shown.part == Part::Window {
-            shown.surface.frame(handle, ());
+    }
+}
+
+impl Dispatch<WpFractionalScaleV1, ()> for State {
+    fn event(
+        state: &mut State,
+        fraction: &WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _: &(),
+        _: &Connection,
+        handle: &QueueHandle<State>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event
+            && let Some(i) = state.shown.iter().position(|s| s.fraction == *fraction)
+            && state.shown[i].scale != scale
+        {
+            state.shown[i].scale = scale;
+            state.draw(handle, &state.shown[i]);
         }
-        shown.surface.commit();
     }
 }
 
@@ -737,6 +824,10 @@ impl Dispatch<WlKeyboard, ()> for State {
                     (Some(Part::Window), KEY_G) => {
                         state.window().toplevel.as_ref().unwrap().unset_fullscreen();
                     }
+                    (Some(Part::Window), KEY_R) => {
+                        state.colour = RED;
+                        state.draw(handle, state.window());
+                    }
                     (Some(Part::Window), KEY_V) => {
                         state.pointer.set_cursor(state.entered, None, 0, 0);
                     }
@@ -812,6 +903,9 @@ delegate_noop!(State: ignore WlShmPool);
 delegate_noop!(State: ignore WlBuffer);
 delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: ignore XdgPositioner);
+delegate_noop!(State: ignore WpFractionalScaleManagerV1);
+delegate_noop!(State: ignore WpViewporter);
+delegate_noop!(State: ignore WpViewport);
 delegate_noop!(State: ignore ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ignore ZwpIdleInhibitorV1);
 delegate_noop!(State: ignore ZxdgExporterV2);

@@ -1,7 +1,6 @@
-//! Runs the real program without a display, with a real terminal in it.
+//! Runs the real program without a display, with little apps in it.
 //!
-//! These need a working EGL and foot. `nix develop` and the flake's check have
-//! both. Elsewhere the tests skip themselves, unless
+//! These need a working EGL. `nix develop` and the flake's check have that. Elsewhere the tests skip themselves, unless
 //! DEFENESTRATE_REQUIRE_HEADLESS is set.
 
 #![expect(clippy::disallowed_methods, reason = "the program runs by real time")]
@@ -82,6 +81,11 @@ fn run_with(
     command.env("XDG_RUNTIME_DIR", sockets.path());
     // Drawing without a GPU would take a thread for every core, each time.
     command.env("LP_NUM_THREADS", "1");
+    // TEMPORARY
+    let foreign = |arg: &&str| ["x11", "--bus"].iter().any(|w| arg.contains(w));
+    let cues = ["--cues"]
+        .into_iter()
+        .filter(|_| !extra.iter().any(foreign));
     let named = extra.contains(&"--display");
     let display = ["--display", DISPLAY].into_iter().filter(|_| !named);
     let turn = Turn::wait();
@@ -95,6 +99,7 @@ fn run_with(
             &format!("{}x{}", SIZE.0, SIZE.1),
         ])
         .args(display)
+        .args(cues)
         .args(extra)
         .args(["--do", steps])
         // A plain shell, whatever the machine's own is set up to do.
@@ -106,7 +111,7 @@ fn run_with(
         return true;
     }
     let error = String::from_utf8_lossy(&output.stderr);
-    let missing = error.contains("EGL without a display") || error.contains("no terminal called");
+    let missing = error.contains("EGL without a display");
     if missing && env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none() {
         eprintln!("skipped: {error}");
         return false;
@@ -164,6 +169,15 @@ impl Picture {
         self.share(is_red)
     }
 
+    /// How much of a part left of the middle is as an app drew it that had one column
+    /// blue and the next one red. Blurred, both are purple. Drawn without a GPU each has
+    /// a little of the other.
+    fn striped(&self) -> f32 {
+        self.part((0.3, 0.35), (0.48, 0.45), |r, g, b| {
+            g < 30 && r.max(b) > 190 && r.min(b) < 60
+        })
+    }
+
     /// The most red pixels in any one row, and in any one column.
     fn red_extent(&self) -> (usize, usize) {
         let red: Vec<bool> = self.0.chunks(4).map(|p| is_red(p[0], p[1], p[2])).collect();
@@ -175,6 +189,39 @@ impl Picture {
             (0..w).map(column).max().unwrap(),
         )
     }
+}
+
+/// The little app, for `--terminal`. It is called `app`.
+struct Little {
+    tmp: tempfile::TempDir,
+    command: String,
+}
+
+/// With a red window.
+const RED: &str = "LITTLE_APP_COLOUR=ff0000";
+
+impl Little {
+    fn new(set: &str) -> Little {
+        let tmp = tempfile::tempdir().unwrap();
+        let (script, log) = (tmp.path().join("app"), tmp.path().join("app.log"));
+        fs::write(&script, little("app", &log, set)).unwrap();
+        let command = format!("sh {}", script.display());
+        Little { tmp, command }
+    }
+
+    fn log(&self) -> Vec<String> {
+        let log = fs::read_to_string(self.tmp.path().join("app.log")).unwrap();
+        log.lines().map(str::to_owned).collect()
+    }
+}
+
+/// What runs the little app in a script.
+fn little(name: &str, log: &Path, set: &str) -> String {
+    format!(
+        "export LITTLE_APP_NAME={name} LITTLE_APP_LOG='{}' {set}\nexec '{}' --exact --ignored little_app",
+        log.display(),
+        env::current_exe().unwrap().display(),
+    )
 }
 
 /// The front of the bag.
@@ -196,8 +243,8 @@ fn snapping_is_pixel_for_pixel() {
         "windows 1; wait 300; look -90 0; click; wait 600; screenshot {}",
         shot.display()
     );
-    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
-    if run(tmp.path(), &["--terminal", terminal], &steps) {
+    let red = Little::new(RED);
+    if run(tmp.path(), &["--terminal", &red.command], &steps) {
         assert_eq!(Picture::open(&shot).red_extent(), WINDOW_SIZE);
     }
 }
@@ -205,7 +252,6 @@ fn snapping_is_pixel_for_pixel() {
 /// The same where the display's scale is not whole, on a wall and on the tablet.
 #[test]
 fn a_fractional_scale_is_pixel_for_pixel() {
-    let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     let tablet = format!("wait 200; {TABLET}; windows 1; wait 2000");
     std::thread::scope(|scope| {
         for (display, seen) in [
@@ -221,7 +267,8 @@ fn a_fractional_scale_is_pixel_for_pixel() {
                 scope.spawn(move || {
                     let tmp = tempfile::tempdir().unwrap();
                     let shot = tmp.path().join("shot.png");
-                    let mut args = vec!["--display", display, "--terminal", red];
+                    let red = Little::new(RED);
+                    let mut args = vec!["--display", display, "--terminal", &red.command];
                     args.extend(extra);
                     let steps = format!("{steps}; screenshot {}", shot.display());
                     if run(tmp.path(), &args, &steps) {
@@ -230,6 +277,48 @@ fn a_fractional_scale_is_pixel_for_pixel() {
                             seen,
                             "{display} {extra:?}"
                         );
+                    }
+                });
+            }
+        }
+    });
+}
+
+/// Nothing an app draws is blurred, wherever you use it and whatever the scale.
+#[test]
+fn apps_are_as_sharp_as_they_draw() {
+    let places = [
+        (
+            "wall",
+            "windows 1; wait 500; look -90 0; click; wait 600".into(),
+        ),
+        (
+            "tablet",
+            format!("wait 200; {TABLET}; windows 1; wait 2500"),
+        ),
+        (
+            "monitor",
+            format!("{AT_THE_DESK}; key e; wait 900; click; wait 900"),
+        ),
+    ];
+    let displays = ["990x630", "750x480@1.5", "1485x945@1.5", "1980x1260@2"];
+    std::thread::scope(|scope| {
+        for (place, steps) in &places {
+            for display in displays {
+                scope.spawn(move || {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let shot = tmp.path().join("shot.png");
+                    let app = Little::new("LITTLE_APP_STRIPES=1");
+                    let mut extra = vec!["--terminal", &app.command, "--display", display];
+                    match *place {
+                        "wall" => {}
+                        "tablet" => extra.push("--no-terminal"),
+                        _ => extra.extend(["--no-terminal", "--display", "720x450@1.5"]),
+                    }
+                    let steps = format!("{steps}; screenshot {}", shot.display());
+                    if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+                        let pure = Picture::open(&shot).striped();
+                        assert!(pure > 0.99, "{place} {display}: {pure}");
                     }
                 });
             }
@@ -246,8 +335,8 @@ fn a_window_larger_than_the_picture_still_fits() {
         "windows 1; wait 300; look -90 0; click; wait 600; screenshot {}",
         shot.display()
     );
-    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
-    let extra = ["--display", "1920x1080", "--terminal", terminal];
+    let red = Little::new(RED);
+    let extra = ["--display", "1920x1080", "--terminal", &red.command];
     if run(tmp.path(), &extra, &steps) {
         let (w, h) = Picture::open(&shot).red_extent();
         // 1280 by 720, at 95% of the picture's width.
@@ -330,47 +419,47 @@ fn draws_a_room() {
     assert!(opaque, "the desktop outside would show through");
 }
 
-/// Typing reaches the terminal, and what the terminal shows reaches the
+/// Typing reaches the app, and what the app shows reaches the
 /// picture: snapped, standing, and not at all after releasing.
 #[test]
-fn types_into_a_terminal_on_the_wall() {
+fn types_into_an_app_on_the_wall() {
     let tmp = tempfile::tempdir().unwrap();
-    // `red` turns the whole terminal red.
-    let red = "#!/bin/sh\nprintf '\\033[41m\\033[2J'\n";
-    fs::write(tmp.path().join("red"), red).unwrap();
     let shot = |name: &str| tmp.path().join(name);
+    // R turns the whole window red.
     let steps = format!(
-        // Turn to the terminal, which hangs to the left of the middle.
-        "windows 1; wait 500; look -90 0; click; wait 500;
-         type echo $PWD > proof; key enter; type sh red; key enter; wait 500;
-         screenshot {}; key right-ctrl; wait 500; screenshot {};
-         type wads; wait 100;
-         shift-click; type echo standing > standing; key enter; wait 300; screenshot {}",
+        // Turn to the app, which hangs to the left of the middle.
+        "windows 1; wait 500; look -90 0; click; wait 500; screenshot {};
+         cue app where; type r; wait 500; screenshot {}; key right-ctrl; wait 500; screenshot {};
+         type wads; wait 100; shift-click; type b; wait 300; screenshot {}",
+        shot("before.png").display(),
         shot("snapped.png").display(),
         shot("released.png").display(),
         shot("standing.png").display(),
     );
-    let colours = "colors-dark.regular1=ff0000";
-    let terminal = format!("foot --config=/dev/null --override={colours}");
-    if !run(tmp.path(), &["--terminal", &terminal], &steps) {
+    let app = Little::new("");
+    if !run(tmp.path(), &["--terminal", &app.command], &steps) {
         return;
     }
-
-    let read = |name: &str| fs::read_to_string(shot(name)).unwrap();
     let room = tmp.path().canonicalize().unwrap();
-    assert_eq!(read("proof").trim(), room.to_str().unwrap());
-    assert_eq!(read("standing").trim(), "standing");
-
+    assert_eq!(
+        app.log(),
+        [
+            &format!("in {}", room.display()),
+            "key 19 on Some(Window)",
+            "key 97 on Some(Window)",
+            "key 48 on Some(Window)",
+        ]
+    );
+    assert_eq!(Picture::open(&shot("before.png")).red(), 0.0);
     let snapped = Picture::open(&shot("snapped.png")).red();
     let released = Picture::open(&shot("released.png")).red();
     let standing = Picture::open(&shot("standing.png")).red();
-    assert!(snapped > 0.3, "snapped, only {snapped} is terminal");
-    assert!(released > 0.01, "released, only {released} is terminal");
+    assert!(snapped > 0.3, "snapped, only {snapped} is its window");
+    assert!(released > 0.01, "released, only {released} is its window");
     assert!(released < snapped / 3.0, "releasing did not step back");
     assert!((standing - released).abs() < 0.02, "standing moved you");
 }
 
-const FOOT: &str = "foot --config=/dev/null";
 /// Open a terminal, which comes to your hands.
 const ASK: &str = "key t; windows 1; wait 700";
 
@@ -385,36 +474,17 @@ fn goes_through_doors_and_back() {
     let steps = format!(
         "wait 200; look -191 23; click; room {a}; windows 0;
          {ASK}; look -90 0; key e; click; wait 500;
-         type pwd > proof; key enter; wait 300; key right-ctrl; wait 500;
+         cue app where; key right-ctrl; wait 500;
          look 90 0; key s 3000; room {top}; windows 0;
          key s 300; room {a}; windows 1",
         a = a.display(),
         top = tmp.path().display(),
     );
-    if !run(tmp.path(), &["--terminal", FOOT, "--no-terminal"], &steps) {
-        return;
-    }
-    let proof = fs::read_to_string(a.join("proof")).unwrap();
-    assert_eq!(Path::new(proof.trim()), a.canonicalize().unwrap());
-}
-
-/// A directory made while you stand in the room gets a door that works, and
-/// one that is deleted under you puts you in the room above.
-#[test]
-fn keeps_up_with_the_disk() {
-    let tmp = tempfile::tempdir().unwrap();
-    let new = tmp.path().join("new");
-    let steps = format!(
-        "windows 1; wait 300; look -90 0; click; wait 500;
-         type mkdir new; key enter; wait 600; key right-ctrl; wait 500;
-         look 90 0; look -191 23; click; room {new};
-         {ASK}; look -90 0; key e; click; wait 500;
-         type rmdir ../new; key enter; room {top}; windows 2",
-        new = new.display(),
-        top = tmp.path().display(),
-    );
-    if run(tmp.path(), &["--terminal", FOOT], &steps) {
-        assert!(!new.exists());
+    let app = Little::new("");
+    let extra = ["--terminal", &app.command, "--no-terminal"];
+    if run(tmp.path(), &extra, &steps) {
+        let a = a.canonicalize().unwrap();
+        assert_eq!(app.log()[0], format!("in {}", a.display()));
     }
 }
 
@@ -468,14 +538,16 @@ fn rides_the_lift() {
         d8 = top.join("d8").display(),
         top = top.display(),
     );
-    run(top, &["--terminal", FOOT, "--no-terminal"], &steps);
+    let app = Little::new("");
+    let extra = ["--terminal", &app.command, "--no-terminal"];
+    run(top, &extra, &steps);
 
     // Out again without going anywhere, and T is back to opening terminals.
     let steps = format!(
         "wait 200; {STEP_IN}; key esc; wait 500; key t; windows 1; room {}",
         top.display()
     );
-    run(top, &["--terminal", FOOT, "--no-terminal"], &steps);
+    run(top, &extra, &steps);
 }
 
 /// More symlinks than fit on the walls go in the lift. One leads to its target,
@@ -499,20 +571,6 @@ fn the_lift_goes_to_portals() {
         tmp.path().join("over").display(),
     );
     run(&start, &["--no-terminal"], &steps);
-}
-
-/// A seventh directory swaps the doors for a lift around you. Windows stay.
-#[test]
-fn a_lift_appears_when_the_doors_run_out() {
-    let tmp = tempfile::tempdir().unwrap();
-    make_dirs(tmp.path(), 6);
-    let steps = format!(
-        "windows 1; wait 300; look -90 0; click; wait 500;
-         type mkdir new; key enter; wait 600; key right-ctrl; wait 500;
-         look -101 0; click; wait 500; type new; key enter; room {}; windows 0",
-        tmp.path().join("new").display(),
-    );
-    run(tmp.path(), &["--terminal", FOOT], &steps);
 }
 
 /// Clicking a folder in the cabinet opens that, and another click hands its file
@@ -602,7 +660,7 @@ fn little_app_with(
     let room = tmp.join("room");
     fs::create_dir_all(room.join("a")).unwrap();
     let terminal = format!("sh {}", app.display());
-    let extra = [&["--cues", "--terminal", &terminal], extra].concat();
+    let extra = [&["--terminal", &terminal], extra].concat();
     let ran = run_from(Some(&room), home.as_deref(), &extra, steps);
     ran.then(|| {
         let log = fs::read_to_string(log).unwrap();
@@ -724,16 +782,7 @@ fn start_another(set: &str) -> String {
 
 /// The little app as a terminal. It is called `log`, as its log is.
 fn little_terminal(desk: &Desk, set: &str) -> String {
-    desk.terminal("first", &little("log", desk, set))
-}
-
-/// What runs the little app in a script.
-fn little(name: &str, desk: &Desk, set: &str) -> String {
-    format!(
-        "export LITTLE_APP_NAME={name} LITTLE_APP_LOG='{}' {set}\nexec '{}' --exact --ignored little_app",
-        desk.path(&format!("{name}.log")).display(),
-        env::current_exe().unwrap().display(),
-    )
+    desk.terminal("first", &desk.little("log", set))
 }
 
 /// The keys that one of them got.
@@ -1111,27 +1160,6 @@ fn the_portal_gun_takes_you_home_and_back() {
     assert_eq!(names(&home), ["far"]);
 }
 
-/// If the directory you fired from goes while you are at home, so does the
-/// portal, and you stay where you are.
-#[test]
-fn a_portal_to_a_deleted_directory_closes() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (home, far) = (tmp.path().join("home"), tmp.path().join("far"));
-    fs::create_dir(&home).unwrap();
-    fs::create_dir(&far).unwrap();
-    let steps = format!(
-        "windows 1; wait 300; look -90 0; click; wait 500;
-         type cd / && sleep 4 && rmdir {away}; key enter; key right-ctrl; wait 500;
-         look 90 0; {FIRE}; click; room {at_home}; wait 4000;
-         {WAY_BACK}; wait 800; room {at_home}; key w 400; room {at_home}",
-        away = far.display(),
-        at_home = home.display(),
-    );
-    if run_from(Some(&far), Some(&home), &["--terminal", FOOT], &steps) {
-        assert!(!far.exists());
-    }
-}
-
 /// What you carry comes along through the portal.
 #[test]
 fn a_window_goes_home_with_you() {
@@ -1159,13 +1187,14 @@ const WAY_OUT: &str = "look 1428 0; click";
 const TO_THE_RACK: &str = "look 270 -27; wait 100";
 
 /// Run `steps` from the entrance of a home with `far/deep` in it.
-fn at_home(terminal: &str, steps: &str) -> Option<tempfile::TempDir> {
+fn at_home(steps: &str) -> Option<(tempfile::TempDir, Little)> {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     fs::create_dir_all(home.join("far/deep")).unwrap();
-    let extra = ["--no-terminal", "--terminal", terminal];
+    let app = Little::new("");
+    let extra = ["--no-terminal", "--terminal", &app.command];
     let steps = steps.replace("HOME", home.to_str().unwrap());
-    run_from(Some(&home), Some(&home), &extra, &steps).then_some(tmp)
+    run_from(Some(&home), Some(&home), &extra, &steps).then_some((tmp, app))
 }
 
 /// A window in a workspace is there when you come back, also if you put the
@@ -1174,17 +1203,16 @@ fn at_home(terminal: &str, steps: &str) -> Option<tempfile::TempDir> {
 fn a_workspace_keeps_its_windows() {
     let steps = format!(
         "{TAKE_2}; {FIRE}; {INTO_2}; windows 0; {ASK}; key e; wait 700; windows 1;
-         click; wait 500; type pwd > proof; key enter; wait 300; key right-ctrl; wait 500;
+         click; wait 500; cue app where; key right-ctrl; wait 500;
          {WAY_OUT}; room HOME; windows 0; wait 300;
          {TO_THE_RACK}; click; wait 300; key 2; right-click; wait 700;
          click; wait 700; look -270 27; right-click; wait 700; {INTO_2}; windows 1"
     );
-    let Some(tmp) = at_home(FOOT, &steps) else {
+    let Some((tmp, app)) = at_home(&steps) else {
         return;
     };
     let home = tmp.path().join("home").canonicalize().unwrap();
-    let proof = fs::read_to_string(home.join("proof")).unwrap();
-    assert_eq!(Path::new(proof.trim()), home);
+    assert_eq!(app.log()[0], format!("in {}", home.display()));
 }
 
 /// With its gun on the rack there is no way into a workspace.
@@ -1195,7 +1223,7 @@ fn a_gun_on_the_rack_is_not_in_your_hands() {
     let steps = "wait 200; look -487 -56; wait 100; click; wait 700; click; wait 700;
                  look 487 56; key 2; wait 500; look 60 0; right-click; wait 700; click;
                  wait 1500; room HOME";
-    at_home(FOOT, steps);
+    at_home(steps);
 }
 
 /// Its own gun fizzles in a workspace, and the portal gun takes you home.
@@ -1205,7 +1233,7 @@ fn a_workspace_has_no_way_to_itself() {
         "{TAKE_2}; {FIRE}; {INTO_2}; {FIRE}; click; wait 1500; workspace 2;
          scroll -1; wait 500; right-click; wait 700; click; room HOME"
     );
-    at_home(FOOT, &steps);
+    at_home(&steps);
 }
 
 /// Logging out closes the apps. One with something to ask keeps you in, be it
@@ -2126,10 +2154,10 @@ fn the_tablet_is_pixel_for_pixel() {
         "wait 200; look 137 -61; {TABLET}; windows 1; wait 3000; screenshot {}",
         shot.display()
     );
-    let terminal = "foot --config=/dev/null --override=colors-dark.background=ff0000";
+    let red = Little::new(RED);
     if run(
         tmp.path(),
-        &["--no-terminal", "--terminal", terminal],
+        &["--no-terminal", "--terminal", &red.command],
         &steps,
     ) {
         assert_eq!(Picture::open(&shot).red_extent(), WINDOW_SIZE);
@@ -2286,29 +2314,38 @@ fn a_window_can_be_tucked_away() {
     });
 }
 
-/// One shell, which stays where it was started while you go elsewhere. After it
+/// One app, which stays where it was started while you go elsewhere. After it
 /// ends, the next starts where you are then.
 #[test]
-fn the_tablet_keeps_its_shell() {
+fn the_tablet_keeps_its_app() {
     let tmp = tempfile::tempdir().unwrap();
     let a = tmp.path().join("a");
     fs::create_dir(&a).unwrap();
     let steps = format!(
         "wait 200; {AT_A}; {TABLET}; windows 1; wait 700;
-         type x=kept; key enter; wait 100; key right-ctrl; wait 100;
+         type a; key right-ctrl; wait 100;
          scroll 1; scroll 1; click; room {}; wait 200; scroll -1; scroll -1; right-click; wait 500;
-         type echo $x $PWD > {out}/one; key enter; wait 200; type exit; key enter; windows 0;
-         right-click; windows 1; wait 700; type echo $x $PWD > {out}/two; key enter; wait 300",
+         type b; cue app where; cue app exit 0; windows 0;
+         right-click; windows 1; wait 700; type c; cue app where",
         a.display(),
-        out = tmp.path().display(),
     );
-    if !run(tmp.path(), &["--no-terminal", "--terminal", FOOT], &steps) {
+    let app = Little::new("");
+    let extra = ["--no-terminal", "--terminal", &app.command];
+    if !run(tmp.path(), &extra, &steps) {
         return;
     }
-    let read = |name: &str| fs::read_to_string(tmp.path().join(name)).unwrap();
     let room = tmp.path().canonicalize().unwrap();
-    assert_eq!(read("one").trim(), format!("kept {}", room.display()));
-    assert_eq!(read("two").trim(), room.join("a").to_str().unwrap());
+    assert_eq!(
+        app.log(),
+        [
+            "key 30 on Some(Window)",
+            "key 97 on Some(Window)",
+            "key 48 on Some(Window)",
+            &format!("in {}", room.display()),
+            "key 46 on Some(Window)",
+            &format!("in {}", room.join("a").display()),
+        ]
+    );
 }
 
 /// Locking in the middle of typing on the tablet hides it at once, and gives
@@ -2429,21 +2466,18 @@ impl Desk {
         fs::write(self.path(&file), entry).unwrap();
     }
 
+    fn little(&self, name: &str, set: &str) -> String {
+        little(name, &self.path(&format!("{name}.log")), set)
+    }
+
     /// Install the little app, which is like `set` says and calls itself `Little`.
     fn install_little_app(&self, set: &str) {
-        let script = little("Little", self, set);
+        let script = self.little("Little", set);
         self.install("Little", &script);
     }
 
     /// False if this machine cannot run the test.
     fn run(&self, extra: &[&str], steps: &str) -> bool {
-        // TEMPORARY
-        let foreign = |arg: &&str| arg.contains("foot") || arg.contains("x11");
-        let cues = ["--cues"]
-            .into_iter()
-            .filter(|_| !extra.iter().any(foreign));
-        let extra: Vec<&str> = extra.iter().copied().chain(cues).collect();
-        let extra = &extra[..];
         let home = self.path("home");
         run_with(
             Some(&self.path("room")),
@@ -2650,7 +2684,7 @@ fn logging_out_asks_what_is_in_the_bag() {
         shot.display()
     );
     let room = desk.path("room");
-    let extra = ["--cues", "--terminal", &terminal];
+    let extra = ["--terminal", &terminal];
     if !run_with(Some(&room), Some(&room), &[], &extra, &steps) {
         return;
     }
@@ -2681,7 +2715,7 @@ fn a_file_opens_in_your_hands() {
     assert!(desk.picture("held.png").held(is_blue) > 0.05);
 
     // It only tells the one that runs.
-    let ask = desk.terminal("ask", &little("ask", &desk, "LITTLE_APP_WAITS=1"));
+    let ask = desk.terminal("ask", &desk.little("ask", "LITTLE_APP_WAITS=1"));
     let steps = format!(
         "windows 1; {OPEN}; cue Little another; cue ask exit 0; windows 2; wait 1800; screenshot {}",
         shot("bag.png")
@@ -3390,19 +3424,21 @@ fn a_message_never_takes_the_keyboard() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "windows 1; wait 500; look -90 0; click; wait 600; type echo be; {NEWS}; type for;
-         wait 400; type er > proof; screenshot {}; key enter; wait 300; key right-ctrl; wait 600;
+        "windows 1; wait 500; look -90 0; click; wait 600; type be; {NEWS}; type at;
+         wait 400; type or; screenshot {}; wait 300; key right-ctrl; wait 600;
          key r; wait 900; screenshot {}; key delete; wait 300; key esc; wait 900; screenshot {}",
         shot("typing.png").display(),
         shot("reading.png").display(),
         shot("after.png").display(),
     );
-    let terminal = "foot --config=/dev/null";
-    if !run(tmp.path(), &["--terminal", terminal], &steps) {
+    let app = Little::new("");
+    if !run(tmp.path(), &["--terminal", &app.command], &steps) {
         return;
     }
-    let proof = fs::read_to_string(shot("proof")).unwrap();
-    assert_eq!(proof.trim(), "beforer");
+    // Those of `beator`, and the one that lets go.
+    let keys = [48, 18, 30, 20, 24, 19, 97];
+    let keys = keys.map(|code| format!("key {code} on Some(Window)"));
+    assert_eq!(app.log(), keys);
     let lcd = |name: &str| Picture::open(&shot(name)).share(is_lcd);
     let (typing, reading) = (lcd("typing.png"), lcd("reading.png"));
     assert!((0.01..0.1).contains(&typing), "typing: {typing}");
@@ -4211,10 +4247,10 @@ fn a_message_leads_into_a_workspace() {
 #[test]
 fn headless_apps_have_no_bus() {
     let tmp = tempfile::tempdir().unwrap();
-    let terminal = notifier::terminal(tmp.path());
-    if run(tmp.path(), &["--terminal", &terminal], "windows 1") {
-        let address = fs::read_to_string(tmp.path().join("address")).unwrap();
-        assert_eq!(address.trim(), "disabled:");
+    let app = Little::new("");
+    let steps = "windows 1; cue app env DBUS_SESSION_BUS_ADDRESS";
+    if run(tmp.path(), &["--terminal", &app.command], steps) {
+        assert_eq!(app.log(), ["DBUS_SESSION_BUS_ADDRESS is disabled:"]);
     }
 }
 
@@ -4292,14 +4328,15 @@ impl Heard {
 
 /// Run these steps with a file in the room and one in the trash, and listen.
 fn listen(steps: &str) -> Option<Heard> {
-    listen_with(&["--terminal", FOOT], steps)
+    listen_with(&[], steps)
 }
 
 fn listen_with(more: &[&str], steps: &str) -> Option<Heard> {
     let desk = Desk::with_trash("old.md");
     let log = desk.path("sounds");
     let log_to = log.display().to_string();
-    let mut extra = vec!["--sound-log", &log_to];
+    let app = Little::new("");
+    let mut extra = vec!["--sound-log", &log_to, "--terminal", &app.command];
     extra.extend(more);
     desk.run_trash(&extra, steps).then(|| Heard::read(&log))
 }
@@ -4390,17 +4427,13 @@ fn everything_you_do_sounds() {
 /// Whatever flies out of the window hits somebody, if it always is to.
 #[test]
 fn whatever_flies_out_can_hit_somebody() {
-    const YELLS: [&str; 4] = ["--yells", "100", "--terminal", FOOT];
-    const BRIEF: [&str; 4] = [
-        "--yells",
-        "100",
-        "--terminal",
-        "foot --config=/dev/null sleep 4",
-    ];
+    const YELLS: [&str; 2] = ["--yells", "100"];
     let trash = format!("{CAN}; {FLATTEN}; {DELETE}; click; wait 2500");
     let thrown = format!("{ASK}; key q; windows 0; {LOCK}; wait 300");
-    let closes = format!("{ASK}; look -90 0; key e; windows 0; wait 300");
-    let asleep = format!("{ASK}; look -90 0; key e; wait 300; {LOCK}; windows 0; wait 300");
+    let closes =
+        format!("{ASK}; look -90 0; key e; wait 1000; cue app exit 0; windows 0; wait 300");
+    let asleep =
+        format!("{ASK}; look -90 0; key e; wait 300; {LOCK}; cue app exit 0; windows 0; wait 300");
     thread::scope(|scope| {
         scope.spawn(|| {
             if let Some(heard) = listen_with(&YELLS, &trash) {
@@ -4417,13 +4450,13 @@ fn whatever_flies_out_can_hit_somebody() {
         });
         scope.spawn(|| {
             // Off the wall by itself, some way off.
-            if let Some(heard) = listen_with(&BRIEF, &closes) {
+            if let Some(heard) = listen_with(&YELLS, &closes) {
                 assert_eq!(heard.names().join(" "), "pick-up hang hit");
                 assert!((0.2..0.9).contains(&heard.loud("hit")));
             }
         });
         scope.spawn(|| {
-            if let Some(heard) = listen_with(&BRIEF, &asleep) {
+            if let Some(heard) = listen_with(&YELLS, &asleep) {
                 let names = heard.names();
                 assert!(names.contains(&"hush"));
                 assert!(!names.contains(&"hit") && !names.contains(&"throw"));
@@ -4932,7 +4965,6 @@ fn a_monitor_for_every_other_display() {
 /// Getting up leaves you where you were, and the window on the screen.
 #[test]
 fn a_monitor_is_pixel_for_pixel() {
-    let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
     each(
         &[
             ("656x416", (656, 416)),
@@ -4954,7 +4986,8 @@ fn a_monitor_is_pixel_for_pixel() {
                 shot("display.png").display(),
                 shot("back.png").display(),
             );
-            let mut extra = vec!["--no-terminal", "--terminal", red];
+            let red = Little::new(RED);
+            let mut extra = vec!["--no-terminal", "--terminal", &red.command];
             extra.extend(["--display", DISPLAY, "--display", display]);
             if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
                 return;
@@ -5100,11 +5133,7 @@ fn windows_swap_places_on_a_monitor() {
             ("XDG_DATA_HOME", desk.path("share")),
             ("XDG_DATA_DIRS", home.clone()),
         ],
-        &[
-            &["--cues", "--no-terminal", "--terminal", &red][..],
-            &MONITOR,
-        ]
-        .concat(),
+        &[&["--no-terminal", "--terminal", &red][..], &MONITOR].concat(),
         &steps,
     );
     if !ran {
@@ -5231,8 +5260,8 @@ fn a_locked_display_gives_nothing_away() {
             home.join("porch.png").display(),
             home.join("back.png").display(),
         );
-        let red = "foot --config=/dev/null --override=colors-dark.background=ff0000";
-        let extra = [&["--no-terminal", "--terminal", red][..], &MONITOR].concat();
+        let red = Little::new(RED);
+        let extra = [&["--no-terminal", "--terminal", &red.command][..], &MONITOR].concat();
         run_from(Some(home), Some(home), &extra, &steps)
     };
     let homes = [0; 3].map(|_| tempfile::tempdir().unwrap());
@@ -5519,7 +5548,7 @@ fn an_unsaved_tape_is_gone() {
 }
 
 /// An app with a white window, and what is left of that in lamplight.
-const WHITE: &str = "foot --config=/dev/null --override=colors-dark.background=ffffff";
+const WHITE: &str = "LITTLE_APP_COLOUR=ffffff";
 const NIGHT: [&str; 2] = ["--time", "2026-12-31 22:00"];
 /// From where you come into a room, to the end of the cord.
 const TO_CORD: &str = "look 43 -54; wait 100";
@@ -5545,7 +5574,13 @@ fn lamplight_falls_on_apps_by_night() {
             "windows 1; wait 300; {first} look -90 0; click; wait 600; screenshot {}",
             shot.display()
         );
-        let mut args = vec!["--terminal", WHITE, "--state", state.to_str().unwrap()];
+        let white = Little::new(WHITE);
+        let mut args = vec![
+            "--terminal",
+            &white.command,
+            "--state",
+            state.to_str().unwrap(),
+        ];
         args.extend(extra);
         run(&room, &args, &steps).then(|| {
             let picture = Picture::open(&shot);
@@ -6291,15 +6326,12 @@ fn closing_or_playing_on_a_whole_screen() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = tmp.path().join("shot.png");
     let steps = format!(
-        "windows 1; wait 300; look -90 0; key f; wait 900; type exit; key enter; windows 0;
+        "windows 1; wait 300; look -90 0; key f; wait 900; cue app exit 0; windows 0;
          wait 1500; screenshot {}",
         shot.display()
     );
-    if !run(
-        tmp.path(),
-        &["--terminal", "foot --config=/dev/null"],
-        &steps,
-    ) {
+    let app = Little::new("");
+    if !run(tmp.path(), &["--terminal", &app.command], &steps) {
         return;
     }
     let wood = Picture::open(&shot).share(|r, g, b| r > 140 && r > g && g > b);

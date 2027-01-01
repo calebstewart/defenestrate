@@ -576,6 +576,13 @@ struct Voice {
     going: Option<(f32, f32)>,
 }
 
+impl Voice {
+    /// Whether it began so recently that the same again is its echo.
+    fn fresh(&self) -> bool {
+        (self.at as f32) < ECHO * RATE as f32
+    }
+}
+
 /// How one of `LOOPS` is getting on.
 #[derive(Clone, Copy, Default)]
 struct Drone {
@@ -633,7 +640,9 @@ impl Mixer {
     }
 
     fn play(&mut self, noise: Noise, loud: f32) {
-        let echo = |v: &Voice| v.noise == noise && (v.at as f32) < ECHO * RATE as f32;
+        // What flies out along with something that hits somebody is part of that.
+        let same = |v: &Voice| v.noise == noise || (v.noise, noise) == (Noise::Hit, Noise::Throw);
+        let echo = |v: &Voice| same(v) && v.fresh();
         if self.voices.len() >= VOICES || self.voices.iter().any(echo) {
             return;
         }
@@ -647,6 +656,19 @@ impl Mixer {
             loud
         };
         self.begin(noise, which, loud);
+    }
+
+    /// Something hits somebody. A throw at the same moment becomes this one, as both
+    /// begin with the same whoosh.
+    fn hit(&mut self, which: usize, loud: f32) {
+        let thrown = |v: &&mut Voice| v.noise == Noise::Throw && v.fresh();
+        match self.voices.iter_mut().find(thrown) {
+            Some(voice) if which < self.library[Noise::Hit as usize].len() => {
+                (voice.noise, voice.which) = (Noise::Hit, which);
+                voice.loud = voice.loud.max(loud);
+            }
+            _ => self.begin(Noise::Hit, which, loud),
+        }
     }
 
     /// Play this recording of it, if there is room and it could be read.
@@ -696,7 +718,7 @@ impl Mixer {
     fn take(&mut self, order: Order) {
         match order {
             Order::Play(noise, loud) => self.play(noise, loud),
-            Order::Hit(which, loud) => self.begin(Noise::Hit, which, loud),
+            Order::Hit(which, loud) => self.hit(which, loud),
             Order::Start(noise) => self.start(noise),
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
@@ -1399,7 +1421,9 @@ mod tests {
             (Some(60), 550..=650),
             (None, 160..=240),
         ] {
-            let all = hits(&mut Yells::new(chosen, false), 1000, long);
+            let mut yells = Yells::new(chosen, true);
+            yells.chance = chosen.unwrap_or(HITS);
+            let all = hits(&mut yells, 1000, long);
             let count = all.iter().flatten().count();
             assert!(wanted.contains(&count), "{count} at {chosen:?}");
         }
@@ -1425,6 +1449,23 @@ mod tests {
         let mut usual = Yells::new(None, true);
         usual.chance = 100;
         assert_eq!(gaps(&mut usual), 20);
+    }
+
+    #[test]
+    fn things_that_fly_out_at_once_sound_like_one() {
+        let (throw, hit) = (Order::Play(Noise::Throw, 0.5), Order::Hit(1, 0.25));
+        for orders in [[throw, hit, throw], [hit, throw, throw]] {
+            let mut mixer = flat(0.1);
+            orders.into_iter().for_each(|order| mixer.take(order));
+            let all: Vec<_> = mixer.voices.iter().map(|v| (v.noise, v.which)).collect();
+            assert_eq!(all, [(Noise::Hit, 1)]);
+        }
+        // A moment later it is another one.
+        let mut mixer = flat(0.1);
+        mixer.take(throw);
+        take(&mut mixer, second() / 10);
+        mixer.take(hit);
+        assert_eq!(mixer.voices.len(), 2);
     }
 
     #[test]

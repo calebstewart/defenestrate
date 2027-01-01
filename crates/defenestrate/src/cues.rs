@@ -298,7 +298,8 @@ impl Cues {
         name: &str,
         what: &str,
     ) -> Result<()> {
-        self.until(app, events, Cues::settled)?;
+        // It may go by what somebody makes of the step before.
+        self.settle(app, events)?;
         let pid = {
             let mut players = self.players.borrow_mut();
             let mut named = players.iter_mut().rev();

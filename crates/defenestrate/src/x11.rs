@@ -68,10 +68,15 @@ const DISPLAYS: u32 = 64;
 /// It may end this often in this time before we give up on it.
 const FAILURES: usize = 3;
 const LATELY: Duration = Duration::from_secs(60);
-/// How long a window with something to show waits for word of its app.
+/// How long a window waits for word of its app.
 const WORD: Duration = Duration::from_millis(250);
+/// How long what the X server said of a window waits for one of ours. Some never
+/// become one, and others have changed their name by then.
+const STAY: Duration = Duration::from_secs(1);
 /// How long the satellite may take to pass on that a window should close.
 const DETOUR: Duration = Duration::from_millis(300);
+/// How long it may take to end.
+const PATIENCE: Duration = Duration::from_secs(1);
 
 /// Which X server the apps in here get.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -111,6 +116,10 @@ pub struct Behind {
     held: bool,
     /// That wait has an end.
     timed: bool,
+    /// We asked its app whether it is there, and have yet to hear.
+    asked: bool,
+    /// The satellite is there. Without it the app hears nothing from us.
+    passes: bool,
 }
 
 impl Behind {
@@ -128,34 +137,40 @@ impl Behind {
 
 /// What the X server says of its windows, as long as none of ours goes with it.
 #[derive(Debug, Default)]
-struct Guests(Vec<Shown>);
+struct Guests(Vec<(Instant, Shown)>);
 
 impl Guests {
-    fn add(&mut self, shown: Shown) {
+    fn add(&mut self, shown: Shown, now: Instant) {
         self.remove(shown.window);
-        self.0.push(shown);
+        self.0.push((now, shown));
     }
 
     fn remove(&mut self, window: u32) {
-        self.0.retain(|guest| guest.window != window);
+        self.0.retain(|(_, guest)| guest.window != window);
+    }
+
+    /// Forget those nobody came for, or a later window could be taken for one.
+    fn tidy(&mut self, now: Instant) {
+        (self.0).retain(|(since, _)| now.saturating_duration_since(*since) < STAY);
     }
 
     /// The one that calls itself this. Of several the oldest, as the satellite
     /// opens them in the order they came.
     fn take(&mut self, class: &Option<String>, title: &Option<String>) -> Option<Shown> {
         let same = |guest: &Shown| guest.class == *class && guest.title == *title;
-        let index = self.0.iter().position(same)?;
-        Some(self.0.remove(index))
+        let index = self.0.iter().position(|(_, guest)| same(guest))?;
+        Some(self.0.remove(index).1)
     }
 
     /// One that may have changed its title since. Only if there is no doubt about
     /// the app.
     fn guess(&mut self, class: &Option<String>) -> Option<Shown> {
         let like = |guest: &Shown| guest.class.is_none() || guest.class == *class;
-        let index = self.0.iter().position(like)?;
-        let pid = self.0[index].pid;
-        let sure = self.0.iter().filter(|g| like(g)).all(|g| g.pid == pid);
-        sure.then(|| self.0.remove(index))
+        let index = self.0.iter().position(|(_, guest)| like(guest))?;
+        let pid = self.0[index].1.pid;
+        let mut others = self.0.iter().filter(|(_, guest)| like(guest));
+        let sure = others.all(|(_, guest)| guest.pid == pid);
+        sure.then(|| self.0.remove(index).1)
     }
 }
 
@@ -281,7 +296,16 @@ impl Drop for Satellite {
         if let Some(pid) = Pid::from_raw(self.process.id() as i32) {
             let _ = kill_process(pid, Signal::TERM);
         }
-        let _ = self.process.wait();
+        let since = Instant::now();
+        while matches!(self.process.try_wait(), Ok(None)) {
+            if since.elapsed() > PATIENCE {
+                // It hangs, and you should not have to wait for that.
+                let _ = self.process.kill();
+                let _ = self.process.wait();
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -470,12 +494,6 @@ impl X11 {
             .is_some_and(|(own, pid)| descends(pid, own))
     }
 
-    /// Whether we ask the app behind this window ourselves if it is there. The
-    /// satellite would always say so.
-    pub fn asks(&self, window: &AppWindow) -> bool {
-        self.behind(window).is_some()
-    }
-
     fn behind(&self, window: &AppWindow) -> Option<(Arc<Server>, u32)> {
         let server = self.satellite.as_ref()?.server.clone()?;
         Some((server, window.behind.as_ref()?.window?))
@@ -492,17 +510,23 @@ impl App {
                 }
             }
             News::Shown(shown) => {
-                self.x11.guests.add(shown);
+                self.x11.guests.add(shown, Instant::now());
                 self.recognise();
             }
             News::Gone(window) => self.x11.guests.remove(window),
             News::Answers(window) => {
-                let behind = |w: &&AppWindow| {
+                let theirs = |w: &&mut AppWindow| {
                     let behind = w.behind.as_ref();
                     behind.is_some_and(|behind| behind.window == Some(window))
                 };
-                if let Some(id) = self.windows.iter().find(behind).map(|w| w.id) {
-                    self.is_there(id);
+                if let Some(ours) = self.windows.iter_mut().find(theirs)
+                    && let Some(behind) = &mut ours.behind
+                {
+                    behind.asked = false;
+                    let (id, passes) = (ours.id, behind.passes);
+                    if passes {
+                        self.is_there(id);
+                    }
                 }
             }
         }
@@ -510,6 +534,7 @@ impl App {
 
     /// See which of our windows go with what the X server told us.
     pub fn recognise(&mut self) {
+        self.x11.guests.tidy(Instant::now());
         let unsure = |w: &&AppWindow| w.behind.as_ref().is_some_and(Behind::is_unsure);
         let unsure: Vec<Id> = self.windows.iter().filter(unsure).map(|w| w.id).collect();
         for id in unsure {
@@ -563,14 +588,34 @@ impl App {
                 None => self.named(&surface),
             }
         }
+        // It may hang somewhere else now.
+        self.stale = true;
         if held {
             self.opened(id);
         }
     }
 
+    /// Wait for word of this window's app only for a moment from now. Also if you
+    /// would not hear of it yet, or it could be taken for a later one.
+    pub fn wait_for_word(&mut self, id: Id) {
+        let behind = self.window_mut(id).and_then(|w| w.behind.as_mut());
+        let Some(behind) = behind.filter(|b| b.unsure && !b.timed) else {
+            return;
+        };
+        behind.timed = true;
+        let timer = Timer::from_duration(WORD);
+        let timer = self.x11.events.insert_source(timer, move |_, _, app| {
+            app.stop_waiting(id);
+            TimeoutAction::Drop
+        });
+        if let Err(error) = timer {
+            tracing::warn!("event loop: {}", error.error);
+            self.stop_waiting(id);
+        }
+    }
+
     /// Whether this window, which has something to show now, has to wait before you
-    /// hear of it, as we do not know yet whose it is. That takes no longer than a
-    /// moment.
+    /// hear of it, as we do not know yet whose it is.
     pub fn is_unsure(&mut self, id: Id) -> bool {
         let settled = self.has_card(id);
         let Some(window) = self.window_mut(id) else {
@@ -581,18 +626,6 @@ impl App {
             return false;
         };
         behind.held = loose;
-        // Also if it need not wait, or it could be taken for a later one.
-        if !std::mem::replace(&mut behind.timed, true) {
-            let timer = Timer::from_duration(WORD);
-            let timer = self.x11.events.insert_source(timer, move |_, _, app| {
-                app.stop_waiting(id);
-                TimeoutAction::Drop
-            });
-            if let Err(error) = timer {
-                tracing::warn!("event loop: {}", error.error);
-                return false;
-            }
-        }
         loose
     }
 
@@ -603,6 +636,7 @@ impl App {
             return;
         };
         let class = app_id(window);
+        self.x11.guests.tidy(Instant::now());
         let shown = self.x11.guests.guess(&class);
         if shown.is_none() {
             tracing::debug!("no telling whose X11 window {class:?} is");
@@ -610,11 +644,30 @@ impl App {
         self.recognised(id, shown);
     }
 
-    /// Ask the apps behind these windows whether they are there.
-    pub fn ping_x11(&self) {
-        let asked: Vec<_> = (self.windows.iter())
-            .filter_map(|w| self.x11.behind(w))
-            .collect();
+    /// The Wayland client of this window is there. For one that needs X11 that is
+    /// the satellite, and its app has to answer too.
+    pub fn ponged(&mut self, id: Id) {
+        let behind = self.window_mut(id).and_then(|w| w.behind.as_mut());
+        if let Some(behind) = behind {
+            behind.passes = true;
+            if behind.asked {
+                return;
+            }
+        }
+        self.is_there(id);
+    }
+
+    /// Ask the apps behind these windows whether they are there, as the satellite
+    /// answers for itself only.
+    pub fn ping_x11(&mut self) {
+        let mut asked = Vec::new();
+        for window in &mut self.windows {
+            let server = self.x11.behind(window);
+            if let Some(behind) = &mut window.behind {
+                (behind.asked, behind.passes) = (server.is_some(), false);
+            }
+            asked.extend(server);
+        }
         let Some((server, _)) = asked.first().cloned() else {
             return;
         };
@@ -810,10 +863,10 @@ mod tests {
 
     #[test]
     fn finds_windows_by_what_they_call_themselves() {
-        let mut guests = Guests::default();
-        guests.add(shown(1, 10, "XTerm", "one"));
-        guests.add(shown(2, 20, "XTerm", "two"));
-        guests.add(shown(3, 30, "XTerm", "two"));
+        let (mut guests, now) = (Guests::default(), Instant::now());
+        guests.add(shown(1, 10, "XTerm", "one"), now);
+        guests.add(shown(2, 20, "XTerm", "two"), now);
+        guests.add(shown(3, 30, "XTerm", "two"), now);
         let mut take = |class, title| {
             let found = guests.take(&name(class), &name(title));
             found.map(|found| found.window)
@@ -827,10 +880,10 @@ mod tests {
 
     #[test]
     fn guesses_only_where_one_app_is_possible() {
-        let mut guests = Guests::default();
-        guests.add(shown(1, 10, "Gimp", "a title"));
-        guests.add(shown(2, 20, "XTerm", "one"));
-        guests.add(shown(3, 30, "XTerm", "two"));
+        let (mut guests, now) = (Guests::default(), Instant::now());
+        guests.add(shown(1, 10, "Gimp", "a title"), now);
+        guests.add(shown(2, 20, "XTerm", "one"), now);
+        guests.add(shown(3, 30, "XTerm", "two"), now);
         assert_eq!(guests.guess(&name("XTerm")), None);
         assert_eq!(guests.guess(&name("Gimp")).map(|g| g.window), Some(1));
         guests.remove(3);
@@ -839,10 +892,20 @@ mod tests {
 
     #[test]
     fn a_window_that_comes_back_is_there_once() {
-        let mut guests = Guests::default();
-        guests.add(shown(1, 10, "Gimp", "old"));
-        guests.add(shown(1, 10, "Gimp", "new"));
-        assert_eq!(guests.0, [shown(1, 10, "Gimp", "new")]);
+        let (mut guests, now) = (Guests::default(), Instant::now());
+        guests.add(shown(1, 10, "Gimp", "old"), now);
+        guests.add(shown(1, 10, "Gimp", "new"), now);
+        assert_eq!(guests.0, [(now, shown(1, 10, "Gimp", "new"))]);
+    }
+
+    #[test]
+    fn a_later_window_is_not_taken_for_one_nobody_came_for() {
+        let (mut guests, now) = (Guests::default(), Instant::now());
+        guests.add(shown(1, 10, "XTerm", "xterm"), now);
+        guests.add(shown(2, 20, "XTerm", "xterm"), now + STAY);
+        guests.tidy(now + STAY);
+        let found = guests.take(&name("XTerm"), &name("xterm"));
+        assert_eq!(found.map(|found| found.window), Some(2));
     }
 
     #[test]

@@ -5170,20 +5170,26 @@ fn x11_apps_have_menus_and_dialogs() {
 }
 
 /// The satellite would answer for an app that hangs. We ask the app, so that it
-/// keeps you in only once. One that never answers such questions is not hung.
+/// keeps you in only once. One that never answers such questions is not hung. With
+/// the satellite hung, no app hears that it should close.
 #[test]
 fn a_hung_x11_app_is_left_behind_the_second_time() {
     if !has_x11() {
         return;
     }
-    let cases = [("hangs", "off"), ("stays", ""), ("stays mute", "")];
+    let cases = [
+        ("hangs", "off"),
+        ("stays", ""),
+        ("stays mute", ""),
+        ("is cut off", "off"),
+    ];
     each(&cases, |(closing, wanted)| {
         let desk = Desk::new();
         let little = desk.little_x11("log", &format!("LITTLE_X11_CLOSING='{closing}'"));
         let terminal = desk.terminal("terminal", &little);
         let told_to = desk.path("told");
         let steps = format!(
-            "windows 1; wait 500; {AT_THE_BUTTON}; click; wait 700; click; wait 5500;
+            "windows 1; wait 2500; {AT_THE_BUTTON}; click; wait 700; click; wait 5500;
              wait 1000; look 0 0; click; wait 700; click; wait 8000"
         );
         let extra = [

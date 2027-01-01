@@ -2,7 +2,13 @@
 //! wherever you click it, and a red dialog when you press D. It writes what
 //! happens to it to a log, a line each.
 
-use std::{env, fs::File, io::Write, time::Duration};
+use rustix::process::{Pid, Signal, kill_process};
+use std::{
+    env,
+    fs::{self, File},
+    io::Write,
+    time::Duration,
+};
 use x11rb::{
     COPY_DEPTH_FROM_PARENT, COPY_FROM_PARENT,
     connection::Connection,
@@ -153,6 +159,25 @@ impl Little {
     }
 }
 
+/// Stop the satellite that shows us, in a moment: it is there, but does nothing.
+fn freeze_satellite() {
+    std::thread::sleep(Duration::from_secs(1));
+    let display = env::var("DISPLAY").unwrap();
+    let frozen = fs::read_dir("/proc").unwrap().flatten().filter(|process| {
+        let line = fs::read(process.path().join("cmdline")).unwrap_or_default();
+        let mut words = line.split(|b| *b == 0);
+        let program = words.next().unwrap_or_default();
+        program.ends_with(b"xwayland-satellite") && words.next() == Some(display.as_bytes())
+    });
+    let pids: Vec<i32> = frozen
+        .map(|process| process.file_name().to_str().unwrap().parse().unwrap())
+        .collect();
+    let [pid] = pids[..] else {
+        panic!("satellites of {display}: {pids:?}");
+    };
+    kill_process(Pid::from_raw(pid).unwrap(), Signal::STOP).unwrap();
+}
+
 pub fn run(mut log: File) {
     let (connection, screen) = x11rb::connect(None).unwrap();
     let root = connection.setup().roots[screen].root;
@@ -168,6 +193,9 @@ pub fn run(mut log: File) {
         shown: Vec::new(),
     };
     little.open(Part::Window, (0, 0), (300, 200));
+    if closing == "is cut off" {
+        std::thread::spawn(freeze_satellite);
+    }
     loop {
         little.connection.flush().unwrap();
         // The X server goes before we do.

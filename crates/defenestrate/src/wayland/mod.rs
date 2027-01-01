@@ -196,6 +196,8 @@ impl CompositorHandler for App {
         if self.windows[index].behind.is_some() {
             // By now it has said what it is called.
             self.recognise();
+            let id = self.windows[index].id;
+            self.wait_for_word(id);
         }
         if resized {
             self.keep_snapped();
@@ -229,10 +231,10 @@ impl XdgShellHandler for App {
 
     /// It still listens, whatever else it does.
     fn client_pong(&mut self, client: ShellClient) {
-        let its = |w: &&AppWindow| w.toplevel().client() == client && !self.x11.asks(w);
+        let its = |w: &&AppWindow| w.toplevel().client() == client;
         let its: Vec<Id> = self.windows.iter().filter(its).map(|w| w.id).collect();
         for id in its {
-            self.is_there(id);
+            self.ponged(id);
         }
     }
 

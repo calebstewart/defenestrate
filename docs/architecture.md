@@ -232,16 +232,19 @@ ours, so we match them by class and title, the oldest first (`Guests`). It makes
 app ID and the title of those.
 
 That takes a moment, so such a window starts out without a process (`Behind`), and has
-to wait with its first picture before you hear of it, for 250 ms at most. Then it
+to wait for that before you hear of it, for 250 ms at most. Then it
 goes where any other would (`App::place_for`). If we never find out, the
 app ID or the activation token can still lead to its card. Otherwise it drops into the bag.
+What the X server said of a window that never came is forgotten after a second, or a
+later one could be taken for it.
 
 Xwayland may be waiting for us while we want something from it. So only threads of our
 own talk to it, and never the event loop.
 
 **Is the app there?** The satellite answers our pings whatever its apps do. So we
 ask them over X11 (`_NET_WM_PING`), a little after the request to close, which takes
-the longer way. An app that does not say it would answer counts as being there.
+the longer way. An app that does not say it would answer counts as being there. The
+satellite has to answer as well, or the app never heard that it should close.
 
 **Scale.** The satellite turns a size into pixels with the scale it knew when the size
 came. So the scale always goes first, and after a new one the size goes again

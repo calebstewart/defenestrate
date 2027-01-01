@@ -134,6 +134,8 @@ Click first, to capture the mouse.
 | <kbd>V</kbd> | Lift the Walkman, to change the volume. The keyboard's volume keys work too |
 | <kbd>M</kbd>, or click the boom mic | Mute your microphone while an app listens. The keyboard's microphone key works too |
 | <kbd>Tab</kbd>, <kbd>7</kbd>, right-click | Put your ear buds in, to stop the background sound |
+| <kbd>Tab</kbd>, <kbd>0</kbd>, right-click | Pour a coffee, which keeps you from nodding off for an hour |
+| <kbd>C</kbd> | Throw the coffee out |
 | Click the cord of the lamp | By night, choose white light instead of warm. `--night` says when night is |
 | Wheel | Switch what you hold |
 | Right-click | Use what you hold, such as the portal gun or a window |

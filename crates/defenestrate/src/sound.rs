@@ -108,6 +108,7 @@ noises! {
     Jump "jump" ["jump"],
     Bed "bed" ["bed"],
     IntoBed "into-bed" ["into-bed"],
+    Pour "pour" ["pour"],
     Snore "snore" ["snore-1", "snore-2"],
     Alarm "alarm" ["alarm"],
     Clunk "clunk" ["clunk"],

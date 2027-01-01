@@ -189,6 +189,8 @@ pub enum Make {
     /// Stiff and light.
     Paper,
     Box,
+    /// Round, and as thick as it is wide.
+    Mug,
 }
 
 /// What it is like as it starts to fly.
@@ -199,6 +201,17 @@ pub struct Build {
     pub edge: f32,
     /// How thick it is. What you hold is flat.
     pub depth: f32,
+}
+
+impl Build {
+    /// The mug, this being its front.
+    pub fn mug(front: &Quad) -> Build {
+        Build {
+            make: Make::Mug,
+            edge: 0.0,
+            depth: front.across.length(),
+        }
+    }
 }
 
 /// Something in the air.
@@ -226,7 +239,7 @@ impl Solid {
     fn middle(&self) -> Vec3 {
         match self.build.make {
             Make::Framed => self.quad.centre,
-            Make::Paper | Make::Box => self.quad.centre - self.halves()[2],
+            Make::Paper | Make::Box | Make::Mug => self.quad.centre - self.halves()[2],
         }
     }
 
@@ -330,7 +343,11 @@ impl Flight {
         let out = (self.time - reach).max(0.0);
 
         let start = vec2(from.across.length(), from.down.length());
-        let small = if make == Make::Framed { 1.0 } else { 0.55 };
+        let small = match make {
+            Make::Framed => 1.0,
+            Make::Paper | Make::Box => 0.55,
+            Make::Mug => 0.4,
+        };
         let end = start * (hole.size / start).min_element() * SHARE * small;
         let size = start.lerp(end, inside);
 
@@ -348,7 +365,7 @@ impl Flight {
         let speed = (sill - before) * 4.0 / reach;
         let (drag, weight) = match make {
             Make::Paper => (2.8, 0.45),
-            Make::Framed | Make::Box => (1.9, 1.0),
+            Make::Framed | Make::Box | Make::Mug => (1.9, 1.0),
         };
         centre += speed.with_y(0.0) * (1.0 - (-drag * out).exp()) / drag;
         centre.y += speed.y * (1.0 - (-4.0 * out).exp()) / 4.0;
@@ -365,7 +382,7 @@ impl Flight {
         let (tumble, lean) = match make {
             Make::Framed => (TUMBLE, 0.2),
             Make::Paper => (TUMBLE, 0.45),
-            Make::Box => (1.5 * TUMBLE, 0.2),
+            Make::Box | Make::Mug => (1.5 * TUMBLE, 0.2),
         };
         let on = 2.0 * tumble / reach * (1.0 - (-0.8 * out).exp()) / 0.8;
         let axis = vec3(1.0, lean, 0.0).normalize();
@@ -386,6 +403,7 @@ impl Flight {
             Make::Framed => (size.min_element() * 0.06, size.min_element() * 0.085),
             Make::Paper => (0.0, size.x * 0.014),
             Make::Box => (0.0, size.y * 0.24),
+            Make::Mug => (0.0, size.x),
         };
         let depth = if depth > 0.0 {
             depth + (stout(end).1 - depth) * inside
@@ -546,6 +564,9 @@ mod tests {
                     let quad = Arms::default().hold(&camera, shape);
                     all.push((quad, held(make, &quad)));
                 }
+                let mug = Arms::default().hold_mug(&camera, vec2(1280.0, 720.0), 64.0, None);
+                let quad = mug.mug_front();
+                all.push((quad, Build::mug(&quad)));
             }
         }
         all

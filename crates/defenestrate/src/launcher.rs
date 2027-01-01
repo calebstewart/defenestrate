@@ -849,6 +849,7 @@ pub enum Cargo {
     Window(Flat),
     Card(Face),
     Keepsake(Sight),
+    Mug,
 }
 
 /// A window or a card as it starts to fly, with a frame this wide around it. Only on a
@@ -870,6 +871,7 @@ impl App {
             let front = match cargo {
                 Cargo::Window(picture) => Front::Window(picture.id()),
                 Cargo::Card(face) => Front::Face(face.clone()),
+                Cargo::Mug => Front::Mug,
                 Cargo::Keepsake(sight) => {
                     Front::Keepsake(sight.face.clone(), sight.print(&solid.quad))
                 }

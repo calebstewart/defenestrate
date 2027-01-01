@@ -8,6 +8,7 @@ mod boom;
 mod buds;
 mod bus;
 mod clock;
+mod coffee;
 mod desk;
 mod disk;
 mod displays;
@@ -61,6 +62,7 @@ use buds::Buds;
 use bus::Which;
 use clap::Parser;
 use clock::Clock;
+use coffee::Coffee;
 use defenestrate_world::{
     battery::Charge, board::Board, camera::Camera, carry::Arms, focus::Focus, hands::Hands,
     hop::Hop, monitor::Monitor, night::Nights, room::Room, scan::scan, walkman::Level,
@@ -123,6 +125,7 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// While an app listens to your microphone, a boom mic hangs in view. M, a click on it or
 /// the keyboard's microphone key mutes.
 /// The ear buds in your bag stop the background sound.
+/// Coffee from the thermos in there keeps you from nodding off for an hour.
 ///
 /// By night the lamps are on, and their warm light falls on apps too. Click the cord
 /// under the lamp for white light, and so for true colours.
@@ -779,6 +782,7 @@ fn start(
         keepsakes: keepsakes::Keepsakes::default(),
         optics,
         buds: setup.buds,
+        coffee: Coffee::new(),
         lamps: setup.lamps,
         trash,
         belt,

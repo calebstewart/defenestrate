@@ -5,6 +5,7 @@ use crate::{
     backend::Event,
     beeper::KEY_R,
     boom::{KEY_M, mic_key},
+    coffee::KEY_C,
     hands::{KEY_1, KEY_5},
     sound::Noise,
     walkman::{KEY_V, volume_key},
@@ -337,6 +338,10 @@ impl App {
                     self.put_can_back();
                     self.lift_walkman();
                 }
+                KEY_C => {
+                    self.put_can_back();
+                    self.throw_out_coffee();
+                }
                 _ => {}
             }
         } else if pressed && self.holding_up() && matches!(code, KEY_ESC | KEY_E | KEY_Q) {
@@ -366,6 +371,7 @@ impl App {
                 (KEY_G, _, _) => self.use_item(),
                 (KEY_R, _, _) => self.lift_beeper(),
                 (KEY_V, _, _) => self.lift_walkman(),
+                (KEY_C, _, _) => self.throw_out_coffee(),
                 (KEY_1..=KEY_5, _, _) => self.draw_gun(code),
                 (KEY_E, Some(_), _) => self.put_down(),
                 (KEY_E, None, None) if matches!(at, Some(Aimed::Trash)) => self.lift_can(),

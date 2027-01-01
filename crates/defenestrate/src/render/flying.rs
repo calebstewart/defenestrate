@@ -1,7 +1,7 @@
 //! What flies out of the real window, and the two halves of that.
 
 use super::{
-    Print,
+    Print, coffee,
     cozy::{CREAM, FRAME},
     light::Light,
     mesh::{Colour, Mesh, rgb},
@@ -9,6 +9,7 @@ use super::{
 };
 use defenestrate_world::{
     carry::{Make, Solid},
+    coffee::MUG,
     room::{Place, Quad},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -35,12 +36,14 @@ pub enum Front {
     Window(Option<glow::Texture>),
     Face(Face),
     Keepsake(Face, Option<Print>),
+    /// It has nothing but sides.
+    Mug,
 }
 
 impl Front {
     pub fn face(&self) -> Option<&Face> {
         match self {
-            Front::Window(_) => None,
+            Front::Window(_) | Front::Mug => None,
             Front::Face(face) | Front::Keepsake(face, _) => Some(face),
         }
     }
@@ -50,7 +53,7 @@ impl Front {
     pub fn light(&self, light: Light, outdoors: f32) -> Vec3 {
         let inside = light.on(false);
         match self {
-            Front::Window(_) | Front::Face(_) => inside,
+            Front::Window(_) | Front::Face(_) | Front::Mug => inside,
             Front::Keepsake(..) => inside.lerp(light.outdoors(Vec3::ONE), outdoors),
         }
     }
@@ -140,6 +143,20 @@ pub fn body(m: &mut Mesh, solid: &Solid, light: Light) {
             s.block((-half).extend(-depth), half.extend(-0.002), PAPER);
             let black = half * 0.93;
             s.behind(&rectangle(-black, black), -depth - 0.003, BLACK);
+        }
+        Make::Mug => {
+            let (radius, _, high) = MUG;
+            // It is as large as its front says.
+            let size = half / vec2(radius, high / 2.0);
+            let size = vec3(size.x, size.y, depth / (2.0 * radius));
+            coffee::mug(
+                &mut |corners, faces, colour| {
+                    let own = |at: &Vec3| vec3(at.x, at.y, -at.z - radius) * size;
+                    let corners: Vec<_> = corners.iter().map(own).collect();
+                    s.polygon(&corners, vec3(faces.x, faces.y, -faces.z), colour);
+                },
+                None,
+            );
         }
         Make::Box => {
             s.block((-half).extend(-depth), half.extend(-0.002), PLASTIC);

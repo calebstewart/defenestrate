@@ -4,7 +4,6 @@
 //! DEFENESTRATE_REQUIRE_HEADLESS is set.
 
 mod little_app;
-mod little_x11_app;
 
 use std::{
     env,
@@ -77,11 +76,6 @@ fn run_with(
     command.env("XDG_RUNTIME_DIR", sockets.path());
     // Drawing without a GPU would take a thread for every core, each time.
     command.env("LP_NUM_THREADS", "1");
-    // TEMPORARY
-    let foreign = |arg: &&str| ["x11", "--bus"].iter().any(|w| arg.contains(w));
-    let cues = ["--cues"]
-        .into_iter()
-        .filter(|_| !extra.iter().any(foreign));
     let named = extra.contains(&"--display");
     let display = ["--display", DISPLAY].into_iter().filter(|_| !named);
     let turn = Turn::wait();
@@ -89,13 +83,13 @@ fn run_with(
         .args(room)
         .args([
             "--headless",
+            "--cues",
             "--clock",
             "steps",
             "--size",
             &format!("{}x{}", SIZE.0, SIZE.1),
         ])
         .args(display)
-        .args(cues)
         .args(extra)
         .args(["--do", steps])
         // A plain shell, whatever the machine's own is set up to do.
@@ -600,14 +594,6 @@ fn opens_a_file_from_the_cabinet() {
 fn little_app() {
     if env::var_os("LITTLE_APP_LOG").is_some() {
         little_app::play();
-    }
-}
-
-#[test]
-#[ignore = "the app that needs X11, which the other tests open"]
-fn little_x11_app() {
-    if let Some(log) = env::var_os("LITTLE_X11_LOG") {
-        little_x11_app::run(File::create(log).unwrap());
     }
 }
 
@@ -4117,6 +4103,18 @@ fn headless_apps_have_no_bus() {
     }
 }
 
+/// Nor does it pass on the X server of the desktop outside.
+#[test]
+fn headless_apps_have_no_x_server() {
+    let app = Little::new("");
+    let outside = ["DISPLAY", "XAUTHORITY"].map(|name| (name, "/outside".into()));
+    let steps = "windows 1; cue app env DISPLAY; cue app env XAUTHORITY";
+    let extra = ["--terminal", &app.command];
+    if run_with(None, None, &outside, &extra, steps) {
+        assert_eq!(app.log(), ["DISPLAY is not set", "XAUTHORITY is not set"]);
+    }
+}
+
 /// What plays in the background.
 const PIANO: [&str; 2] = ["chords", "notes"];
 const GARDEN: [&str; 3] = ["leaves", "chirps", "songs"];
@@ -5538,33 +5536,7 @@ fn a_photo_is_not_lit_twice() {
     assert!(seen("night.png", 100..200) != seen("day.png", 100..200));
 }
 
-/// Apps in there have an X server.
-const X11: &[&str] = &["--x11", "own", "--no-terminal"];
-
-/// Whether this machine can run apps that need X11.
-fn has_x11() -> bool {
-    let paths = env::var_os("PATH").unwrap_or_default();
-    let found = env::split_paths(&paths).any(|dir| dir.join("xwayland-satellite").is_file());
-    if !found {
-        assert!(
-            env::var_os("DEFENESTRATE_REQUIRE_HEADLESS").is_none(),
-            "there is no xwayland-satellite"
-        );
-        eprintln!("skipped: there is no xwayland-satellite");
-    }
-    found
-}
-
 impl Desk {
-    /// What starts the little app that needs X11, which logs to this file.
-    fn little_x11(&self, log: &str, set: &str) -> String {
-        format!(
-            "export LITTLE_X11_LOG='{}' {set}\nexec '{}' --exact --ignored little_x11_app",
-            self.path(log).display(),
-            env::current_exe().unwrap().display(),
-        )
-    }
-
     fn lines(&self, log: &str) -> Vec<String> {
         let log = fs::read_to_string(self.path(log)).unwrap();
         log.lines().map(str::to_owned).collect()
@@ -5575,288 +5547,6 @@ impl Desk {
         fs::write(self.path(name), format!("#!/bin/sh\n{script}\n")).unwrap();
         format!("sh {}", self.path(name).display())
     }
-}
-
-/// It goes where any other app would: on the wall if you start with it, to your
-/// hands if you ask, on the tablet, and from a card. It draws at full sharpness.
-#[test]
-fn x11_apps_go_where_others_do() {
-    if !has_x11() {
-        return;
-    }
-    let cases = [
-        ("first", "windows 1; wait 1000"),
-        ("asked", "wait 200; key t; windows 1; wait 1200"),
-        (
-            "tablet",
-            "wait 200; scroll 1; right-click; windows 1; wait 2500",
-        ),
-        (
-            "card",
-            "wait 200; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600; key enter; windows 1; wait 2500",
-        ),
-    ];
-    each(&cases, |(what, steps)| {
-        let desk = Desk::new();
-        let little = desk.little_x11("log", "");
-        desk.install("Something", &little);
-        let terminal = desk.terminal("terminal", &little);
-        let shot = desk.path("shot.png");
-        let steps = format!("{steps}; screenshot {}", shot.display());
-        let none = ["--no-terminal"];
-        let extra = [
-            &["--x11", "own", "--terminal", &terminal][..],
-            if *what == "first" { &[][..] } else { &none[..] },
-        ]
-        .concat();
-        if !desk.run(&extra, &steps) {
-            return;
-        }
-        let picture = Picture::open(&shot);
-        assert_eq!(picture.corner(is_leather), 0.0, "{what}: in the bag");
-        match *what {
-            "first" => assert!(picture.share(is_blue) > 0.005 && picture.held(is_blue) == 0.0),
-            "tablet" => {
-                let blue = picture.share(is_blue) * SCREEN;
-                let all = (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32;
-                // Less the mouse pointer.
-                assert!((all - 500.0..=all).contains(&blue), "{blue} of {all}");
-            }
-            _ => assert!(picture.held(is_blue) > 0.05, "{what}"),
-        }
-    });
-}
-
-/// From a terminal it drops into your bag, and the text says from which room, as
-/// that terminal is its parent. The X server of the desktop outside never
-/// reaches it, and without one of our own there is none.
-#[test]
-fn x11_apps_know_where_they_came_from() {
-    if !has_x11() {
-        return;
-    }
-    each(&["own", "none"], |which| {
-        let desk = Desk::new();
-        let told = desk.path("told");
-        // It opens once you are in the other room, and there is a picture of that.
-        let cue = desk.path("cue.png");
-        // A shell that forgets its token, as in a terminal.
-        let little = format!("unset XDG_ACTIVATION_TOKEN\n{}", desk.little_x11("log", ""));
-        let script = desk.terminal("little", &little);
-        let start = format!(
-            "echo \"$DISPLAY $XAUTHORITY\" > '{}'; (until [ -e '{}' ]; do sleep 0.1; done; {script}) & exec foot --config=/dev/null",
-            told.display(),
-            cue.display()
-        );
-        let terminal = desk.terminal("terminal", &start);
-        let shot = desk.path("shot.png");
-        let comes = if *which == "own" {
-            "windows 1"
-        } else {
-            "wait 3000; windows 0"
-        };
-        let steps = format!(
-            "windows 1; {AT_A}; click; room {}; screenshot {}; {comes}; wait 600; screenshot {}",
-            desk.path("room/a").display(),
-            cue.display(),
-            shot.display()
-        );
-        let set = [
-            ("DISPLAY", "outside:99".into()),
-            ("XAUTHORITY", "/outside".into()),
-        ];
-        let extra = ["--x11", which, "--terminal", &terminal];
-        if !run_with(Some(&desk.path("room")), None, &set, &extra, &steps) {
-            return;
-        }
-        let told = fs::read_to_string(told).unwrap();
-        assert!(!told.contains("outside"), "{told}");
-        assert_eq!(told.trim().starts_with(':'), *which == "own", "{told}");
-        if *which == "own" {
-            let picture = Picture::open(&shot);
-            assert!(picture.corner(is_leather) > 0.05, "it is in your bag");
-        }
-    });
-}
-
-/// Two that open at the same time, one from a card and one from T. Each goes to
-/// whoever asked for it, though they call themselves the same.
-#[test]
-fn x11_apps_do_not_mix_up_their_windows() {
-    if !has_x11() {
-        return;
-    }
-    let desk = Desk::new();
-    let forget = "unset XDG_ACTIVATION_TOKEN; sleep 1";
-    let set = "LITTLE_X11_CLASS=Same";
-    let green = desk.little_x11("green", &format!("{set} LITTLE_X11_COLOUR=00ff00"));
-    desk.install("Card", &format!("{forget}\n{green}"));
-    let red = desk.little_x11("red", &format!("{set} LITTLE_X11_COLOUR=ff0000"));
-    let terminal = desk.terminal("terminal", &format!("{forget}\n{red}"));
-    let shot = |name| desk.path(name).display().to_string();
-    // The card hangs on the wall, and the terminal comes up on the tablet.
-    let steps = format!(
-        "wait 200; {ROLODEX}; key enter; wait 100; key e; wait 100; scroll -1; right-click;
-         windows 2; wait 2000; screenshot {}; key right-ctrl; wait 700; scroll -1; wait 700;
-         screenshot {}",
-        shot("tablet.png"),
-        shot("wall.png"),
-    );
-    let extra = [X11, &["--terminal", &terminal]].concat();
-    if desk.run(&extra, &steps) {
-        let tablet = desk.picture("tablet.png");
-        assert!(tablet.red() > 0.3 && tablet.share(is_green) == 0.0);
-        assert!(desk.picture("wall.png").share(is_green) > 0.005);
-    }
-}
-
-/// Menus, dialogs, keys and closing.
-#[test]
-fn x11_apps_have_menus_and_dialogs() {
-    if !has_x11() {
-        return;
-    }
-    let desk = Desk::new();
-    let terminal = desk.terminal("terminal", &desk.little_x11("log", ""));
-    let shot = |name| desk.path(name).display().to_string();
-    let steps = format!(
-        "windows 1; wait 500; look -90 0; click; wait 500;
-         click; menus 1; wait 200; screenshot {}; look 100 60; click; menus 0;
-         type d; windows 2; wait 700; screenshot {}; type d; windows 1; wait 500; type a;
-         key right-ctrl; wait 900; key q; windows 0",
-        shot("menu.png"),
-        shot("dialog.png"),
-    );
-    if !desk.run(&["--x11", "own", "--terminal", &terminal], &steps) {
-        return;
-    }
-    let menu = desk.picture("menu.png").share(is_green) * SCREEN;
-    assert!((29_600.0..=30_000.0).contains(&menu), "{menu} pixels");
-    let dialog = desk.picture("dialog.png").red() * SCREEN;
-    assert!((59_500.0..=60_000.0).contains(&dialog), "{dialog} pixels");
-    assert_eq!(
-        desk.lines("log"),
-        [
-            "click on Window",
-            "click on Menu",
-            "key 32 on Window",
-            "key 32 on Dialog",
-            "key 30 on Window",
-            "key 97 on Window",
-            "asked to close Window",
-        ]
-    );
-}
-
-/// The satellite would answer for an app that hangs. We ask the app, so that it
-/// keeps you in only once. One that never answers such questions is not hung. With
-/// the satellite hung, no app hears that it should close.
-#[test]
-fn a_hung_x11_app_is_left_behind_the_second_time() {
-    if !has_x11() {
-        return;
-    }
-    let cases = [
-        ("hangs", "off"),
-        ("stays", ""),
-        ("stays mute", ""),
-        ("is cut off", "off"),
-    ];
-    each(&cases, |(closing, wanted)| {
-        let desk = Desk::new();
-        let little = desk.little_x11("log", &format!("LITTLE_X11_CLOSING='{closing}'"));
-        let terminal = desk.terminal("terminal", &little);
-        let told_to = desk.path("told");
-        let steps = format!(
-            "windows 1; wait 2500; {AT_THE_BUTTON}; click; wait 700; click; wait 5500;
-             wait 1000; look 0 0; click; wait 700; click; wait 8000"
-        );
-        let extra = [
-            "--x11",
-            "own",
-            "--terminal",
-            &terminal,
-            "--power-log",
-            &told_to.display().to_string(),
-        ];
-        let (room, home) = (desk.path("room"), desk.path("room"));
-        if run_with(Some(&room), Some(&home), &[], &extra, &steps) {
-            assert_eq!(told(&told_to), *wanted, "{closing}");
-        }
-    });
-}
-
-/// Every pixel it draws is one on the screen, whatever the scale.
-#[test]
-fn x11_apps_are_pixel_for_pixel() {
-    if !has_x11() {
-        return;
-    }
-    each(&["990x630@1", "990x630@1.5", "1980x1260@2"], |display| {
-        let desk = Desk::new();
-        let set = "LITTLE_X11_STRIPES=1";
-        let terminal = desk.terminal("terminal", &desk.little_x11("log", set));
-        let shot = desk.path("shot.png");
-        let steps = format!(
-            "windows 1; wait 500; look -90 0; click; wait 1500; look 300 200; wait 300; screenshot {}",
-            shot.display()
-        );
-        let extra = [
-            "--x11",
-            "own",
-            "--display",
-            display,
-            "--terminal",
-            &terminal,
-        ];
-        if !desk.run(&extra, &steps) {
-            return;
-        }
-        let picture = Picture::open(&shot);
-        // One column blue and the next one red. Blurred, both are purple. Drawn
-        // without a GPU each has a little of the other.
-        let pure = picture.part((0.4, 0.4), (0.6, 0.6), |r, g, b| {
-            g < 30 && r.max(b) > 190 && r.min(b) < 60
-        });
-        assert!(pure > 0.99, "{display}: {pure}");
-    });
-}
-
-/// On a display of another scale it fills that, and back on the wall it is as it
-/// was.
-#[test]
-fn x11_apps_fill_a_display_of_another_scale() {
-    if !has_x11() {
-        return;
-    }
-    let desk = Desk::new();
-    let terminal = desk.terminal("terminal", &desk.little_x11("log", ""));
-    let shot = |name| desk.path(name).display().to_string();
-    let steps = format!(
-        "{AT_THE_DESK}; wait 500; screenshot {}; key e; wait 1500; screenshot 2 {};
-         key e; wait 1500; screenshot {}",
-        shot("before.png"),
-        shot("display.png"),
-        shot("after.png"),
-    );
-    let extra = [X11, &["--terminal", &terminal]].concat();
-    let extra = [
-        &extra[..],
-        &["--display", DISPLAY, "--display", "1312x832@2"],
-    ]
-    .concat();
-    let home = desk.path("room");
-    if !run_from(Some(&home), Some(&home), &extra, &steps) {
-        return;
-    }
-    let (display, _) = Picture::sized(&desk.path("display.png"));
-    let blue = display.share(is_blue);
-    assert!(blue > 0.97, "{blue} of the display");
-    let held = ["before.png", "after.png"].map(|name| desk.picture(name).held(is_blue));
-    assert!(
-        held[0] > 0.05 && (held[0] - held[1]).abs() < 0.005,
-        "{held:?}"
-    );
 }
 
 /// Long enough for a window to fill the screen, and for the caption about it to go.
@@ -6215,42 +5905,6 @@ fn a_video_can_do_without_the_mouse() {
         let snapped = Picture::open(&shot("snapped.png")).share(is_blue) * SCREEN;
         assert!(snapped < (WINDOW_SIZE.0 * WINDOW_SIZE.1) as f32);
     }
-}
-
-/// An app that needs X11 may ask too. What it draws then is as sharp as any other.
-#[test]
-fn an_x11_app_fills_the_screen() {
-    if !has_x11() {
-        return;
-    }
-    each(&[DISPLAY, "1485x945@1.5"], |display| {
-        let desk = Desk::new();
-        let terminal = desk.terminal("terminal", &desk.little_x11("log", ""));
-        let shot = |name: &str| desk.path(name);
-        let steps = format!(
-            "windows 1; wait 1000; look -90 0; click; wait 800; type f; {FILLED}; screenshot {};
-             look 90 60; click; wait 500; type g; wait 1200; screenshot {}; type a; wait 300",
-            shot("full.png").display(),
-            shot("snapped.png").display(),
-        );
-        let extra = [
-            "--x11",
-            "own",
-            "--terminal",
-            &terminal,
-            "--display",
-            display,
-        ];
-        if !desk.run(&extra, &steps) {
-            return;
-        }
-        let full = Picture::open(&shot("full.png"));
-        assert!(is_filled(&full, is_blue), "{display}");
-        assert!(Picture::open(&shot("snapped.png")).share(is_blue) < 0.9);
-        let log = desk.lines("log");
-        assert!(log.iter().any(|l| l == "click on Window"), "{log:?}");
-        assert!(log.iter().any(|l| l == "key 30 on Window"), "{log:?}");
-    });
 }
 
 /// An app that asks while you are locked out gets the screen once you are back.

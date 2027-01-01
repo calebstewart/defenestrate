@@ -7,7 +7,7 @@ use crate::render::rolodex::{Face, Note};
 /// Take the Rolodex out with the wheel and open it.
 const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
 /// Opens no window before the cue.
-const WAITS: &str = "LITTLE_APP_WAITS=1";
+pub(super) const WAITS: &str = "LITTLE_APP_WAITS=1";
 
 /// Install an application that runs this script.
 fn install(name: &str, script: &str) -> String {
@@ -25,7 +25,7 @@ fn install(name: &str, script: &str) -> String {
 }
 
 /// Install the little app by this name, as a program of its own. Returns what runs it.
-fn install_little(name: &str, set: &str) -> String {
+pub(super) fn install_little(name: &str, set: &str) -> String {
     let script = format!(
         "export LITTLE_APP_NAME={name} LITTLE_APP_LOG='{}' {set}\n\
          exec '{}' --exact --ignored stage::little_app",
@@ -37,7 +37,7 @@ fn install_little(name: &str, set: &str) -> String {
 
 impl World {
     /// Find this application in the Rolodex and pull out its card.
-    fn pull_out(&mut self, name: &str) {
+    pub(super) fn pull_out(&mut self, name: &str) {
         let letters = name[..3].to_lowercase();
         self.steps(&format!("{ROLODEX}; type {letters}; key enter"));
     }
@@ -46,12 +46,12 @@ impl World {
         self.process(name).is_some()
     }
 
-    fn process(&self, name: &str) -> Option<u32> {
+    pub(super) fn process(&self, name: &str) -> Option<u32> {
         self.stage.app.cues.as_ref().expect("real apps").pid(name)
     }
 
     /// The newest window of a real app.
-    fn window_of(&self, name: &str) -> &AppWindow {
+    pub(super) fn window_of(&self, name: &str) -> &AppWindow {
         let pid = self.process(name);
         assert!(pid.is_some(), "{name} does not run");
         let mut windows = self.stage.app.windows.iter().rev();

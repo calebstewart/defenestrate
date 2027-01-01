@@ -4,14 +4,19 @@
 //!
 //! All those windows come from the satellite's process. Which app one really
 //! belongs to only the X server knows, so we ask that, on a connection of our own.
+//!
+//! What runs all that only knows a `Host`, which has little to do with a world. So the tests in
+//! `satellite.rs` see whether the real one does what we rely on, and those in `stage/x11.rs` what the
+//! world makes of it.
 
-#![expect(clippy::disallowed_methods, reason = "the X server has real time")]
+#[cfg(test)]
+mod satellite;
 
 use crate::{
     app::{App, Id},
     launcher::{app_id, descends},
     luggage::Place,
-    on_path,
+    on_path, ticks,
     windows::{AppWindow, Spot},
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -26,7 +31,6 @@ use smithay::reexports::calloop::{
     Interest, LoopHandle, Mode, PostAction, RegistrationToken,
     channel::{self, Event, Sender},
     generic::Generic,
-    timer::{TimeoutAction, Timer},
 };
 use std::{
     collections::HashSet,
@@ -91,20 +95,32 @@ pub enum Which {
 
 /// What an X11 window was when it opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Shown {
-    window: u32,
-    pid: Option<u32>,
-    class: Option<String>,
-    title: Option<String>,
+pub struct Shown {
+    pub window: u32,
+    pub pid: Option<u32>,
+    pub class: Option<String>,
+    pub title: Option<String>,
 }
 
-enum News {
-    Ready(Arc<Server>),
+/// What the X server has to say.
+pub enum News {
+    Ready(Arc<dyn Ping>),
     Shown(Shown),
     /// It is no longer on the screen.
     Gone(u32),
     /// Its app is there.
     Answers(u32),
+}
+
+/// Asks the app behind a window whether it is there. If so, `News::Answers` comes.
+pub trait Ping: Send + Sync {
+    fn ping(&self, window: u32) -> Result<()>;
+}
+
+/// Whoever shows the satellite's windows, and hears what the X server says of them.
+pub trait Host: Sized + 'static {
+    fn x11(&mut self) -> &mut X11<Self>;
+    fn x11_news(&mut self, news: News);
 }
 
 /// What makes a window of ours one that needs X11.
@@ -290,9 +306,10 @@ struct Satellite {
     /// Tells its news from that of the last one.
     run: u64,
     /// Our connection to its X server, once there is one.
-    server: Option<Arc<Server>>,
+    server: Option<Arc<dyn Ping>>,
 }
 
+#[expect(clippy::disallowed_methods, reason = "a process has real time")]
 impl Drop for Satellite {
     fn drop(&mut self) {
         if let Some(pid) = Pid::from_raw(self.process.id() as i32) {
@@ -312,11 +329,11 @@ impl Drop for Satellite {
 }
 
 /// X11 for the apps in here.
-pub struct X11 {
+pub struct X11<H: Host = App> {
     // Before the display, so that this ends before its number is free.
     satellite: Option<Satellite>,
     display: Option<Display>,
-    events: LoopHandle<'static, App>,
+    events: LoopHandle<'static, H>,
     /// The Wayland socket it should use.
     wayland: OsString,
     /// What tells us of the first app that connects.
@@ -324,11 +341,14 @@ pub struct X11 {
     runs: u64,
     ends: Vec<Instant>,
     guests: Guests,
+    /// On the stage every window is the satellite's, and this its X server.
+    #[cfg(test)]
+    stand_in: Option<Arc<dyn Ping>>,
 }
 
-impl X11 {
+impl<H: Host> X11<H> {
     /// Before any app starts, as they are told of it only then.
-    pub fn open(which: Which, wayland: &OsStr, events: LoopHandle<'static, App>) -> Result<X11> {
+    pub fn open(which: Which, wayland: &OsStr, events: LoopHandle<'static, H>) -> Result<X11<H>> {
         let mut x11 = X11 {
             satellite: None,
             display: None,
@@ -338,6 +358,8 @@ impl X11 {
             runs: 0,
             ends: Vec::new(),
             guests: Guests::default(),
+            #[cfg(test)]
+            stand_in: None,
         };
         if which == Which::None {
             return Ok(x11);
@@ -368,8 +390,8 @@ impl X11 {
     fn listen(&mut self) -> Result<()> {
         for listener in self.display.iter().flat_map(|d| &d.listeners) {
             let source = Generic::new(listener.try_clone()?, Interest::READ, Mode::Level);
-            let token = self.events.insert_source(source, |_, _, app| {
-                app.x11.wake();
+            let token = self.events.insert_source(source, |_, _, host: &mut H| {
+                host.x11().wake();
                 Ok(PostAction::Continue)
             });
             let token = token.map_err(|e| anyhow!("event loop: {}", e.error))?;
@@ -442,21 +464,23 @@ impl X11 {
             Interest::READ,
             Mode::Level,
         );
-        let ended = self.events.insert_source(ended, move |_, _, app| {
-            app.x11.ended(run);
+        let ended = self.events.insert_source(ended, move |_, _, host: &mut H| {
+            host.x11().ended(run);
             Ok(PostAction::Remove)
         });
         ended.map_err(|e| anyhow!("event loop: {}", e.error))?;
 
         let (news, inbox) = channel::channel();
-        let inbox = self.events.insert_source(inbox, move |event, _, app| {
-            let current = app.x11.satellite.as_ref().is_some_and(|s| s.run == run);
-            if let Event::Msg(news) = event
-                && current
-            {
-                app.x11_news(news);
-            }
-        });
+        let inbox = self
+            .events
+            .insert_source(inbox, move |event, _, host: &mut H| {
+                let current = (host.x11().satellite.as_ref()).is_some_and(|s| s.run == run);
+                if let Event::Msg(news) = event
+                    && current
+                {
+                    host.x11_news(news);
+                }
+            });
         inbox.map_err(|e| anyhow!("event loop: {}", e.error))?;
         let socket = display.socket.clone();
         // It ends with the X server.
@@ -469,6 +493,7 @@ impl X11 {
     }
 
     /// The satellite is gone, and all windows from it.
+    #[expect(clippy::disallowed_methods, reason = "it is not to run in circles")]
     fn ended(&mut self, run: u64) {
         if self.satellite.take_if(|s| s.run == run).is_none() {
             return;
@@ -490,20 +515,40 @@ impl X11 {
 
     /// Whether this Wayland client is the satellite.
     pub fn is_satellite(&self, pid: Option<u32>) -> bool {
+        #[cfg(test)]
+        if self.stand_in.is_some() {
+            return true;
+        }
         let satellite = self.satellite.as_ref().map(|s| s.process.id());
         satellite
             .zip(pid)
             .is_some_and(|(own, pid)| descends(pid, own))
     }
 
-    fn behind(&self, window: &AppWindow) -> Option<(Arc<Server>, u32)> {
-        let server = self.satellite.as_ref()?.server.clone()?;
-        Some((server, window.behind.as_ref()?.window?))
+    /// Have the windows that open from now on be the satellite's, with this behind them.
+    #[cfg(test)]
+    pub fn stand_in(&mut self, server: Arc<dyn Ping>) {
+        self.stand_in = Some(server);
+    }
+
+    fn server(&self) -> Option<Arc<dyn Ping>> {
+        #[cfg(test)]
+        if self.stand_in.is_some() {
+            return self.stand_in.clone();
+        }
+        self.satellite.as_ref()?.server.clone()
+    }
+
+    fn behind(&self, window: &AppWindow) -> Option<(Arc<dyn Ping>, u32)> {
+        Some((self.server()?, window.behind.as_ref()?.window?))
     }
 }
 
-/// Windows that need X11.
-impl App {
+impl Host for App {
+    fn x11(&mut self) -> &mut X11 {
+        &mut self.x11
+    }
+
     fn x11_news(&mut self, news: News) {
         match news {
             News::Ready(server) => {
@@ -512,7 +557,7 @@ impl App {
                 }
             }
             News::Shown(shown) => {
-                self.x11.guests.add(shown, Instant::now());
+                self.x11.guests.add(shown, ticks::now());
                 self.recognise();
             }
             News::Gone(window) => self.x11.guests.remove(window),
@@ -533,10 +578,13 @@ impl App {
             }
         }
     }
+}
 
+/// Windows that need X11.
+impl App {
     /// See which of our windows go with what the X server told us.
     pub fn recognise(&mut self) {
-        self.x11.guests.tidy(Instant::now());
+        self.x11.guests.tidy(ticks::now());
         let unsure = |w: &&AppWindow| w.behind.as_ref().is_some_and(Behind::is_unsure);
         let unsure: Vec<Id> = self.windows.iter().filter(unsure).map(|w| w.id).collect();
         for id in unsure {
@@ -605,13 +653,12 @@ impl App {
             return;
         };
         behind.timed = true;
-        let timer = Timer::from_duration(WORD);
-        let timer = self.x11.events.insert_source(timer, move |_, _, app| {
+        let timer = ticks::after(&self.x11.events, WORD, move |app| {
             app.stop_waiting(id);
-            TimeoutAction::Drop
+            None
         });
         if let Err(error) = timer {
-            tracing::warn!("event loop: {}", error.error);
+            tracing::warn!("{error}");
             self.stop_waiting(id);
         }
     }
@@ -638,7 +685,7 @@ impl App {
             return;
         };
         let class = app_id(window);
-        self.x11.guests.tidy(Instant::now());
+        self.x11.guests.tidy(ticks::now());
         let shown = self.x11.guests.guess(&class);
         if shown.is_none() {
             tracing::debug!("no telling whose X11 window {class:?} is");
@@ -674,20 +721,26 @@ impl App {
             return;
         };
         let windows: Vec<u32> = asked.iter().map(|(_, window)| *window).collect();
-        // The X server may be busy, perhaps with waiting for us.
-        let asking = thread::Builder::new().name("x11 ping".into());
-        let asking = asking.spawn(move || {
-            // What they were told before goes through the satellite, and has to be
-            // there first: one that hangs over it may well answer until then.
-            thread::sleep(DETOUR);
-            for window in windows {
-                if let Err(error) = server.ping(window) {
-                    tracing::debug!("asking after an X11 window: {error:#}");
+        // What they were told before goes through the satellite, and has to be there first: one
+        // that hangs over it may well answer until then.
+        let ping = ticks::after(&self.x11.events, DETOUR, move |_| {
+            let (server, windows) = (server.clone(), windows.clone());
+            // The X server may be busy, perhaps with waiting for us.
+            let asking = thread::Builder::new().name("x11 ping".into());
+            let asking = asking.spawn(move || {
+                for window in windows {
+                    if let Err(error) = server.ping(window) {
+                        tracing::debug!("asking after an X11 window: {error:#}");
+                    }
                 }
+            });
+            if let Err(error) = asking {
+                tracing::warn!("asking after X11 windows: {error}");
             }
+            None
         });
-        if let Err(error) = asking {
-            tracing::warn!("asking after X11 windows: {error}");
+        if let Err(error) = ping {
+            tracing::warn!("{error}");
         }
     }
 }
@@ -797,7 +850,9 @@ impl Server {
         });
         Ok(pid.filter(|pid| *pid > 0))
     }
+}
 
+impl Ping for Server {
     /// Ask the app behind a window whether it is there. One that never said it
     /// would answer gets the benefit of the doubt.
     fn ping(&self, window: u32) -> Result<()> {
@@ -865,7 +920,7 @@ mod tests {
 
     #[test]
     fn finds_windows_by_what_they_call_themselves() {
-        let (mut guests, now) = (Guests::default(), Instant::now());
+        let (mut guests, now) = (Guests::default(), ticks::now());
         guests.add(shown(1, 10, "XTerm", "one"), now);
         guests.add(shown(2, 20, "XTerm", "two"), now);
         guests.add(shown(3, 30, "XTerm", "two"), now);
@@ -882,7 +937,7 @@ mod tests {
 
     #[test]
     fn guesses_only_where_one_app_is_possible() {
-        let (mut guests, now) = (Guests::default(), Instant::now());
+        let (mut guests, now) = (Guests::default(), ticks::now());
         guests.add(shown(1, 10, "Gimp", "a title"), now);
         guests.add(shown(2, 20, "XTerm", "one"), now);
         guests.add(shown(3, 30, "XTerm", "two"), now);
@@ -894,7 +949,7 @@ mod tests {
 
     #[test]
     fn a_window_that_comes_back_is_there_once() {
-        let (mut guests, now) = (Guests::default(), Instant::now());
+        let (mut guests, now) = (Guests::default(), ticks::now());
         guests.add(shown(1, 10, "Gimp", "old"), now);
         guests.add(shown(1, 10, "Gimp", "new"), now);
         assert_eq!(guests.0, [(now, shown(1, 10, "Gimp", "new"))]);
@@ -902,7 +957,7 @@ mod tests {
 
     #[test]
     fn a_later_window_is_not_taken_for_one_nobody_came_for() {
-        let (mut guests, now) = (Guests::default(), Instant::now());
+        let (mut guests, now) = (Guests::default(), ticks::now());
         guests.add(shown(1, 10, "XTerm", "xterm"), now);
         guests.add(shown(2, 20, "XTerm", "xterm"), now + STAY);
         guests.tidy(now + STAY);
@@ -920,21 +975,24 @@ mod tests {
 
     #[test]
     fn takes_a_free_display_and_gives_it_back() {
-        let tmp = tempfile::tempdir().unwrap();
-        let (sockets, locks) = (tmp.path().join("sockets"), tmp.path().to_owned());
-        let take = || Display::take(&sockets, &locks).unwrap();
-        // The first has a server, the second one that crashed.
-        fs::write(locks.join(".X0-lock"), format!("{:>10}\n", 1)).unwrap();
-        fs::write(locks.join(".X1-lock"), format!("{:>10}\n", i32::MAX)).unwrap();
-        let first = take();
-        let left = UnixListener::bind(sockets.join("X2")).unwrap();
-        let second = take();
-        assert_eq!((first.number, second.number), (1, 3), "somebody is at 2");
-        drop((first, left));
-        assert!(!sockets.join("X1").exists() && !locks.join(".X1-lock").exists());
-        let (again, next) = (take(), take());
-        assert_eq!((again.number, next.number), (1, 2), "nobody is at 2 now");
-        assert!(locks.join(".X0-lock").exists());
+        // A process that another test just started would still hold what we gave back.
+        crate::stage::alone(|| {
+            let tmp = tempfile::tempdir().unwrap();
+            let (sockets, locks) = (tmp.path().join("sockets"), tmp.path().to_owned());
+            let take = || Display::take(&sockets, &locks).unwrap();
+            // The first has a server, the second one that crashed.
+            fs::write(locks.join(".X0-lock"), format!("{:>10}\n", 1)).unwrap();
+            fs::write(locks.join(".X1-lock"), format!("{:>10}\n", i32::MAX)).unwrap();
+            let first = take();
+            let left = UnixListener::bind(sockets.join("X2")).unwrap();
+            let second = take();
+            assert_eq!((first.number, second.number), (1, 3), "somebody is at 2");
+            drop((first, left));
+            assert!(!sockets.join("X1").exists() && !locks.join(".X1-lock").exists());
+            let (again, next) = (take(), take());
+            assert_eq!((again.number, next.number), (1, 2), "nobody is at 2 now");
+            assert!(locks.join(".X0-lock").exists());
+        });
     }
 
     #[test]

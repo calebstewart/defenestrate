@@ -12,6 +12,7 @@ fn an_app_in_a_workspace_rests_until_you_log_out() {
         world.stage.troupe.manner = Manner {
             closing: Closing::Asks,
             draws: true,
+            ..Manner::default()
         };
         world.take_gun(2);
         world.steps("look 60 0");

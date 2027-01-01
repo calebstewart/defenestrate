@@ -124,8 +124,10 @@ look 0 -600; click; wait 1800` takes you up to the clock in an empty room. `pres
 are the left button, for turning its hands.
 
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
-tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
-server for it without `--x11 own`.
+tests that need one. `little_x11_app.rs` is one that needs X11, for the tests of the real
+`xwayland-satellite` in `src/x11/satellite.rs`. What the world does with such windows is tested in
+`src/stage/x11.rs`, without one: `world.with_x11()`. A headless run has no X server without
+`--x11 own`.
 
 `--power-log FILE` gives a headless run something that stands in for the computer: it
 writes down `off` and `sleep`. The step `power` says what it is like, such as

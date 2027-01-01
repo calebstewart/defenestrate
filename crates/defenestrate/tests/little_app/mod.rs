@@ -130,6 +130,7 @@ struct State {
     frames: Option<File>,
     /// Gets a line for each size it is asked to be.
     sizes: Option<File>,
+    orders: Option<File>,
     /// Whether it was told last that its window is fullscreen.
     fullscreen: bool,
     /// The mouse, and when that came to it.
@@ -161,6 +162,8 @@ pub enum Closing {
     Naps,
     /// Close the window, but stay for a cue.
     Lingers,
+    /// Nothing, but it is there.
+    Stays,
 }
 
 /// What it is like, besides.
@@ -171,6 +174,8 @@ pub struct Setup {
     pub waits: bool,
     pub frames: Option<File>,
     pub sizes: Option<File>,
+    /// For those and its scales, in order.
+    pub orders: Option<File>,
     pub plays: bool,
     pub fills: bool,
     pub handle: Option<PathBuf>,
@@ -209,11 +214,13 @@ pub fn play() {
             Ok("hangs") => Closing::Hangs,
             Ok("naps") => Closing::Naps,
             Ok("lingers") => Closing::Lingers,
+            Ok("stays") => Closing::Stays,
             Ok(other) => panic!("{other}?"),
         },
         waits: path("LITTLE_APP_WAITS").is_some(),
         frames: None,
         sizes: file("LITTLE_APP_SIZES"),
+        orders: None,
         plays: path("LITTLE_APP_PLAYS").is_some(),
         fills: path("LITTLE_APP_FILLS").is_some(),
         handle: path("LITTLE_APP_HANDLE"),
@@ -303,6 +310,7 @@ impl LittleApp {
             waits,
             frames,
             sizes,
+            orders,
             plays,
             fills,
             handle: written,
@@ -332,6 +340,7 @@ impl LittleApp {
             stuck: None,
             frames,
             sizes,
+            orders,
             fullscreen: false,
             pointer,
             entered: 0,
@@ -649,6 +658,11 @@ impl Dispatch<WpFractionalScaleV1, ()> for State {
             && state.shown[i].scale != scale
         {
             state.shown[i].scale = scale;
+            if state.shown[i].part == Part::Window
+                && let Some(orders) = &mut state.orders
+            {
+                writeln!(orders, "scale {}", f64::from(scale) / 120.0).unwrap();
+            }
             state.draw(handle, &state.shown[i]);
         }
     }
@@ -713,10 +727,16 @@ impl Dispatch<XdgToplevel, ()> for State {
                 if let Some(sizes) = state.sizes.as_mut().filter(|_| part == Part::Window) {
                     writeln!(sizes, "{width}x{height}").unwrap();
                 }
+                if let Some(orders) = state.orders.as_mut().filter(|_| part == Part::Window) {
+                    writeln!(orders, "{width}x{height}").unwrap();
+                }
             }
             xdg_toplevel::Event::Close => {
                 let part = shown.part;
                 state.say(format!("asked to close {part:?}"));
+                if state.closing == Closing::Stays {
+                    return;
+                }
                 if matches!(state.closing, Closing::Naps | Closing::Hangs) {
                     state.stuck = Some(state.closing);
                     return;

@@ -14,6 +14,7 @@ mod secrets;
 mod session;
 mod sleep;
 mod troupe;
+mod x11;
 
 use crate::{
     Args,
@@ -61,7 +62,7 @@ const fn ms(ms: u64) -> Duration {
 
 /// Run a test in a process of its own, with a home of its own, so that it never gets near
 /// yours. Everything in a `#[test]` that opens a `World` goes in here.
-fn alone<T: FnOnce()>(test: T) {
+pub fn alone<T: FnOnce()>(test: T) {
     if env::var_os(PLACE).is_some() {
         fs::write(place().join("begun"), "").unwrap();
         return test();
@@ -137,6 +138,9 @@ enum Target {
     Display(usize),
 }
 
+/// Stands for its terminal being there from the start, where a run has `--no-terminal`.
+const FIRST: &str = "first terminal";
+
 /// What a world is to be like.
 struct Setting(Vec<String>);
 
@@ -161,6 +165,12 @@ impl Setting {
 
     fn with_terminal(mut self, command: &str) -> Setting {
         self.0.extend(["--terminal".into(), command.into()]);
+        self
+    }
+
+    /// Its terminal hangs there when you come, as if you had just started the program.
+    fn and_start_with_it(mut self) -> Setting {
+        self.0.push(FIRST.into());
         self
     }
 
@@ -193,14 +203,14 @@ impl World {
     fn open(setting: &[String]) -> World {
         let told = place().join("told");
         let given = ["defenestrate", "--headless", "--clock", "steps"];
-        let given = given.into_iter().chain([
-            "--no-terminal",
-            "--size",
-            "800x500",
-            "--power-log",
-            told.to_str().unwrap(),
-        ]);
+        let given =
+            given
+                .into_iter()
+                .chain(["--size", "800x500", "--power-log", told.to_str().unwrap()]);
         let mut all: Vec<&str> = given.collect();
+        if !setting.iter().any(|arg| arg == FIRST) {
+            all.push("--no-terminal");
+        }
         if !setting.iter().any(|arg| arg == "--display") {
             all.extend(["--display", "990x630"]);
         }
@@ -208,7 +218,12 @@ impl World {
             // Nothing starts it, but the program wants to know of one.
             all.extend(["--terminal", "sh"]);
         }
-        all.extend(setting.iter().map(String::as_str));
+        all.extend(
+            setting
+                .iter()
+                .map(String::as_str)
+                .filter(|arg| *arg != FIRST),
+        );
         let args = Args::try_parse_from(all).unwrap();
         let stage = match rehearse(args) {
             Ok(stage) => stage,

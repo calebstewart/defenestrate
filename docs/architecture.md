@@ -351,6 +351,11 @@ satellite has to answer as well, or the app never heard that it should close.
 came. So the scale always goes first, and after a new one the size goes again
 (`App::fit_windows`).
 
+**Tests.** All this only needs a `Host`, which has little to do with a world. On the stage the little
+apps' windows pass for the satellite's, and the test says what the X server would
+(`stage/x11.rs`). That the real ones do what we rely on is up to `x11/satellite.rs`: it runs
+`xwayland-satellite` and an app that needs X11 on a Wayland server of its own, as small as will do.
+
 ## The Rolodex
 
 `world/src/apps.rs` reads the desktop entries in `$XDG_DATA_HOME` and

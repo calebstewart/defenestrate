@@ -265,10 +265,10 @@ pub struct App {
     /// The command that opens a file.
     pub opener: Vec<String>,
     /// What we started, and in which room.
+    pub children: Vec<(Child, RoomId)>,
     /// In a test that plays the apps itself: the programs it has yet to play.
     #[cfg(test)]
     pub understudy: Option<std::rc::Rc<std::cell::RefCell<Vec<Command>>>>,
-    pub children: Vec<(Child, RoomId)>,
 
     pub started: Instant,
     pub last_frame: Instant,

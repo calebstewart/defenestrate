@@ -277,8 +277,15 @@ turns over, and the app is on its back.
   The card still gets it, wherever the first one hangs. If an app opens two at
   once, the second drops into your bag.
 
-Apps that need X11 do not work yet. They are in there, but end with one of the
-stamps.
+Apps that need X11 open like any other, and go where others go. Some things about
+them are different:
+
+- Old ones, such as xterm, take no notice of how dense a display is, so their text
+  is small on a dense one.
+- X11 has one scale for everything. With displays of different scales, text in
+  these apps may be too large or too small on one of them. The window itself fits.
+- A menu stays open when you let go of its window. A click beside it in the app
+  closes it.
 
 Not chosen: a shelf of boxes in every room, which takes up a wall and holds only
 a few; a computer on the desk at home, which is a walk away from wherever you
@@ -1126,6 +1133,5 @@ awake.
 - What Defenestrate still needs before it can run on its own: a way to find a
   window in another room, to go to a directory by name, status such as the
   network, and a lock that checks passwords.
-- Whether to run apps that need X11.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

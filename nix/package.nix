@@ -18,6 +18,7 @@
   udev,
   wayland,
   xdg-utils,
+  xwayland-satellite,
 }:
 let
   common = {
@@ -85,7 +86,8 @@ let
 
     # tests/headless.rs draws with Mesa's software renderer and types into a real
     # terminal, neither of which the sandbox has by default. dbus has the bus for
-    # notifications, ffmpeg makes the tapes, and util-linux has setsid.
+    # notifications, ffmpeg makes the tapes, util-linux has setsid, and
+    # xwayland-satellite brings Xwayland for the app that needs X11.
     tests = craneLib.cargoTest (
       checked
       // {
@@ -95,6 +97,7 @@ let
           ffmpeg-headless
           foot
           util-linux
+          xwayland-satellite
         ];
         preCheck = ''
           export HOME=$TMPDIR XDG_RUNTIME_DIR=$TMPDIR
@@ -119,7 +122,8 @@ craneLib.buildPackage (
 
     # foot is the terminal of last resort, after $TERMINAL and Alacritty.
     # xdg-utils opens files from the cabinet, dbus carries notifications, and
-    # ffmpeg makes the camcorder's tapes.
+    # ffmpeg makes the camcorder's tapes. xwayland-satellite runs apps that need
+    # X11, and brings Xwayland.
     postFixup = ''
       wrapProgram $out/bin/defenestrate --suffix PATH : ${
         lib.makeBinPath [
@@ -127,6 +131,7 @@ craneLib.buildPackage (
           ffmpeg-headless
           foot
           xdg-utils
+          xwayland-satellite
         ]
       }
     '';

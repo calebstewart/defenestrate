@@ -6,9 +6,11 @@ use crate::{
     desk::ON_GLASS,
     displays::DisplayId,
     launcher::Cargo,
+    luggage::Place as Placing,
     render::{HANG, Leaf, surface},
     sound::Noise,
     tablet,
+    x11::Behind,
 };
 use defenestrate_world::{
     aim::{Hit, aim, along},
@@ -94,6 +96,8 @@ pub struct AppWindow {
     pub thrown: Option<Instant>,
     /// Its app has not answered since we last asked whether it is there.
     pub silent: bool,
+    /// Its app needs X11, so it comes from the satellite.
+    pub behind: Option<Behind>,
 }
 
 pub struct Menu {
@@ -109,11 +113,15 @@ impl AppWindow {
     }
 
     pub fn title(&self) -> String {
-        let title = with_states(self.toplevel().wl_surface(), |states| {
+        self.own_title().unwrap_or_else(|| "That window".into())
+    }
+
+    /// What its app calls it.
+    pub fn own_title(&self) -> Option<String> {
+        with_states(self.toplevel().wl_surface(), |states| {
             let data = states.data_map.get::<XdgToplevelSurfaceData>()?;
             data.lock().ok()?.title.clone()
-        });
-        title.unwrap_or_else(|| "That window".into())
+        })
     }
 
     /// Its size in its own pixels, never zero. While the app shows nothing, that
@@ -356,11 +364,16 @@ impl App {
             if window.told == (size, scale) {
                 continue;
             }
+            // The satellite goes by the scale it knows when it hears of a size, and
+            // leaves an X11 window as it is until then.
+            let denser = window.told.1 != scale;
+            if denser {
+                self.announce_scale(window);
+            }
             if let Some(size) = size.filter(|size| window.told.0 != Some(*size)) {
                 window.ask_size(size);
-            }
-            if window.told.1 != scale {
-                self.announce_scale(window);
+            } else if denser && window.behind.is_some() {
+                window.toplevel().send_configure();
             }
             let window = &mut self.windows[index];
             window.told = (size, scale);
@@ -419,21 +432,16 @@ impl App {
 
     pub fn add_window(&mut self, toplevel: ToplevelSurface, pid: Option<u32>) {
         let here = self.room.id.clone();
+        let behind = self.x11.is_satellite(pid).then(Behind::new);
+        // Whose that is we hear later.
+        let pid = pid.filter(|_| behind.is_none());
         let from = pid.and_then(|pid| self.room_of(pid));
-        // Only a card never has to guess.
-        let card = self.card_for(pid);
-        let (mut room, mut spot, mut asked) = (here.clone(), Spot::Carried, None);
-        if card.is_some() {
-            // That knows where to go.
-        } else if self.is_first(pid) {
-            room = from.clone().unwrap_or(room);
-            spot = Spot::Wall(self.free_slot(&room));
-        } else {
-            asked = self.asked_for(pid);
-            if asked.is_none() && self.is_for_tablet(pid) {
-                spot = Spot::Tablet;
-            }
-        }
+        let Placing {
+            card,
+            room,
+            spot,
+            asked,
+        } = self.place_for(pid, &from, self.next_id);
         let window = AppWindow {
             id: self.next_id,
             pid,
@@ -453,6 +461,7 @@ impl App {
             from: from.filter(|from| *from != here),
             thrown: None,
             silent: false,
+            behind,
         };
         let id = window.id;
         self.next_id += 1;
@@ -574,7 +583,10 @@ impl App {
     }
 
     /// A window has something to show for the first time.
-    fn opened(&mut self, id: Id) {
+    pub fn opened(&mut self, id: Id) {
+        if self.is_unsure(id) {
+            return;
+        }
         let carded = self.has_card(id);
         if let Some(window) = self.window_mut(id)
             && !std::mem::replace(&mut window.seen, true)

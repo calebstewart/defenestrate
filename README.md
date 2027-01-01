@@ -78,7 +78,11 @@ terminal with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>F3</kbd>, and add `-- --sessio
 There, jumping out of the window turns the computer off, and the bed suspends it. Waking
 it up takes no password.
 
-So far it has only been tried on NixOS. Apps that need X11 do not work.
+So far it has only been tried on NixOS.
+
+Apps that need X11 run with
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite), which the Nix package
+brings along. If you build it yourself outside `nix develop`, install that and Xwayland.
 
 ### On the NixOS login screen
 

@@ -1,7 +1,10 @@
 //! What apps talk to: the Wayland protocols, as thin a layer over Smithay's
 //! handling of them as will do.
 
-use crate::app::App;
+use crate::{
+    app::{App, Id},
+    windows::AppWindow,
+};
 use smithay::{
     backend::{
         allocator::dmabuf::Dmabuf,
@@ -190,6 +193,10 @@ impl CompositorHandler for App {
             toplevel.send_configure();
         }
         self.announce_scale(&self.windows[index]);
+        if self.windows[index].behind.is_some() {
+            // By now it has said what it is called.
+            self.recognise();
+        }
         if resized {
             self.keep_snapped();
         }
@@ -222,12 +229,10 @@ impl XdgShellHandler for App {
 
     /// It still listens, whatever else it does.
     fn client_pong(&mut self, client: ShellClient) {
-        for window in &mut self.windows {
-            if window.toplevel().client() == client {
-                window.silent = false;
-                let id = window.id;
-                self.shutdown.hung.retain(|hung| *hung != id);
-            }
+        let its = |w: &&AppWindow| w.toplevel().client() == client && !self.x11.asks(w);
+        let its: Vec<Id> = self.windows.iter().filter(its).map(|w| w.id).collect();
+        for id in its {
+            self.is_there(id);
         }
     }
 
@@ -260,7 +265,7 @@ impl XdgShellHandler for App {
         let root = find_popup_root_surface(&kind).ok();
         let Some(root) = root.filter(|root| {
             // Only of the window you are using.
-            let yours = |w: &crate::windows::AppWindow| w.toplevel().wl_surface() == root;
+            let yours = |w: &AppWindow| w.toplevel().wl_surface() == root;
             !self.outside() && self.focused().is_some_and(yours)
         }) else {
             popup.send_popup_done();
@@ -286,6 +291,14 @@ impl XdgShellHandler for App {
 }
 
 impl App {
+    /// The app of this window has answered.
+    pub fn is_there(&mut self, id: Id) {
+        if let Some(window) = self.window_mut(id) {
+            window.silent = false;
+        }
+        self.shutdown.hung.retain(|hung| *hung != id);
+    }
+
     /// Put a menu where its app would like, but where you can see all of it.
     fn arrange(&self, popup: &PopupSurface, positioner: PositionerState) {
         let kind = PopupKind::from(popup.clone());

@@ -51,7 +51,8 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `battery 14 charging` and `battery none` change it. Without them there is none.
 
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
-tests that need one.
+tests that need one. `little_x11_app.rs` is one that needs X11. A headless run has no X
+server for it without `--x11 own`.
 
 `--power-log FILE` gives a headless run something that stands in for the computer: it
 writes down `off` and `sleep`. The step `power` says what it is like, such as

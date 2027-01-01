@@ -97,7 +97,7 @@ impl App {
     }
 
     /// Whether a new window of this process is the terminal we wait for.
-    pub fn is_for_tablet(&mut self, pid: Option<u32>) -> bool {
+    pub fn is_for_tablet(&mut self, pid: Option<u32>, id: Id) -> bool {
         let Some(coming) = &self.tablet.coming else {
             return false;
         };
@@ -107,7 +107,7 @@ impl App {
         }
         let ours = coming.may_have_asked(pid);
         if let Some(coming) = self.tablet.coming.take_if(|_| ours) {
-            self.tablet.guess = Some((self.next_id, coming));
+            self.tablet.guess = Some((id, coming));
         }
         ours
     }

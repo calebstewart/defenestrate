@@ -32,6 +32,7 @@ testers.runNixOSTest {
       environment.systemPackages = [
         defenestrate
         pkgs.foot
+        pkgs.xterm
         strace
       ];
       programs.bash.loginShellInit = ''
@@ -106,6 +107,15 @@ testers.runNixOSTest {
         machine.send_monitor_command("mouse_move -200 0")
         machine.sleep(1)
         machine.screenshot("6-looked-left")
+
+    with subtest("An app that needs X11 opens"):
+        machine.fail("pgrep -u alice Xwayland")
+        machine.succeed("su alice -c 'DISPLAY=:0 xterm -T Old >/dev/null 2>&1 &'")
+        machine.wait_until_succeeds("pgrep -u alice Xwayland", timeout=10)
+        machine.sleep(3)
+        machine.screenshot("6-xterm")
+        machine.succeed("pkill -u alice xterm")
+        machine.sleep(5)
 
     with subtest("Displays come and go"):
         plug(2, True)

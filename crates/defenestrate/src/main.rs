@@ -40,6 +40,7 @@ mod volume;
 mod walkman;
 mod wayland;
 mod windows;
+mod x11;
 
 use anyhow::{Context, Result, bail};
 use app::App;
@@ -78,6 +79,7 @@ use std::{
     time::{Duration, Instant},
 };
 use volume::Volume;
+use x11::X11;
 
 const NESTED: &str =
     "there is a desktop here already; log in on another terminal, with Ctrl+Alt+F3";
@@ -144,6 +146,11 @@ struct Args {
     /// come to the beeper [default: own, or none if headless]
     #[arg(long, value_enum, value_name = "WHICH")]
     bus: Option<Which>,
+
+    /// The X server for apps that need X11, which takes xwayland-satellite. It starts
+    /// with the first of them [default: own, or none if headless]
+    #[arg(long, value_enum, value_name = "WHICH")]
+    x11: Option<x11::Which>,
 
     /// How long you can do nothing before you nod off, which locks: 90s, 5m, 1h or
     /// never [default: 5m, or never if headless]
@@ -403,6 +410,12 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         Which::Own
     };
     let bus = args.bus.unwrap_or(usual);
+    let usual = if args.headless {
+        x11::Which::None
+    } else {
+        x11::Which::Own
+    };
+    let x11 = args.x11.unwrap_or(usual);
     let may_erase = !args.headless || args.mounts.is_some();
     let mounts = match args.mounts {
         Some(file) => {
@@ -439,6 +452,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         mounts,
         may_erase,
         bus,
+        x11,
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
         battery: if args.headless {
@@ -538,6 +552,7 @@ struct Setup {
     /// Start at the front door rather than in the room.
     walk_in: bool,
     bus: Which,
+    x11: x11::Which,
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
@@ -608,6 +623,7 @@ fn start(
     let optics = lens::Optics::new(events.handle())?;
     let line = beeper::Line::open(setup.bus, &events.handle())?;
     let belt = beeper::Belt::new(line, events.handle());
+    let x11 = X11::open(setup.x11, &socket_name, events.handle())?;
     let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
     let room = setup.room;
 
@@ -660,6 +676,7 @@ fn start(
         lamps: setup.lamps,
         trash,
         belt,
+        x11,
         walkman,
         battery: battery::Battery::default(),
         flights: Vec::new(),

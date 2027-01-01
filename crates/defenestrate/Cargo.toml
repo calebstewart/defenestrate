@@ -25,6 +25,8 @@ jiff = "1"
 resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
 # Notifications, on a bus of our own.
 zbus = "6"
+# Asking the X server whose window is whose. winit has it anyway.
+x11rb = { version = "0.13", features = ["res"] }
 # The beeps. It speaks the protocol itself, so there is no library to link.
 pulseaudio = "0.3"
 lewton = { version = "0.10.2", default-features = false, features = ["ogg"] }

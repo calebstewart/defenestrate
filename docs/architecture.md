@@ -12,6 +12,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Day and night](#day-and-night)
 - [The tablet](#the-tablet)
 - [Displays](#displays)
+- [X11](#x11)
 - [The Rolodex](#the-rolodex)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
@@ -69,6 +70,7 @@ that changes files.
 - `tablet.rs`: the tablet and the terminal on it
 - `displays.rs`: the displays besides the main one, and what they show
 - `desk.rs`: their monitors on the desk at home
+- `x11.rs`: the X server for apps that need one, and whose windows are whose
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
@@ -207,6 +209,43 @@ cannot tell what is on the display. Anything else to put on one must go through
 Nested, every display is a window with an EGL surface of its own, and all share
 one context. Each is drawn when the desktop asks for it, so a hidden one holds
 nothing up.
+
+## X11
+
+`xwayland-satellite` runs Xwayland and shows us every X11 window as an ordinary
+Wayland one, so nothing else has to know about X11. Smithay's own X window manager
+would have been much more work.
+
+- **It starts with the first app that needs it.** `X11::open` takes a free display and
+  listens on its sockets, and `App::launch_in` gives that `DISPLAY` to apps. The
+  desktop's own never reaches them. When somebody connects, the satellite gets the
+  sockets (`-listenfd`) and answers them.
+- **If it ends,** its windows close, and it starts again for the next app. After three
+  times in a minute there is no more X11. Without the program there is none at all,
+  and a warning says so.
+- **Its log** is the system's, if there is one.
+
+**Whose window is it?** For Wayland they are all the satellite's. But Xwayland knows
+which process each one came from, and tells us on a connection of our own (the
+X-Resource extension). The satellite does not say which X11 window goes with which of
+ours, so we match them by class and title, the oldest first (`Guests`). It makes the
+app ID and the title of those.
+
+That takes a moment, so such a window starts out without a process (`Behind`), and has
+to wait with its first picture before you hear of it, for 250 ms at most. Then it
+goes where any other would (`App::place_for`). If we never find out, the
+app ID or the activation token can still lead to its card. Otherwise it drops into the bag.
+
+Xwayland may be waiting for us while we want something from it. So only threads of our
+own talk to it, and never the event loop.
+
+**Is the app there?** The satellite answers our pings whatever its apps do. So we
+ask them over X11 (`_NET_WM_PING`), a little after the request to close, which takes
+the longer way. An app that does not say it would answer counts as being there.
+
+**Scale.** The satellite turns a size into pixels with the scale it knew when the size
+came. So the scale always goes first, and after a new one the size goes again
+(`App::fit_windows`).
 
 ## The Rolodex
 
@@ -576,7 +615,8 @@ A new window gets the spot `Carried`, which means that you have it with you. The
 hands know the number of the window they hold, and every other carried window is
 in the bag (`luggage.rs`). Three kinds go elsewhere: one with a card takes its
 place, the tablet's terminal goes on the tablet, and the terminal you start with
-on a wall. Which is which we tell by process, as above.
+on a wall. Which is which we tell by process, as above. For a window that needs
+[X11](#x11) we first have to ask whose it is.
 
 It is announced with its first picture rather than when it opens, since only then
 does it have something to show, a title, and a parent if it is a dialog.

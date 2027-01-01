@@ -53,7 +53,7 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `--password-is WORD` gives a headless run a real lock that opens for that word. The step
 `lock` says what it is like, such as `lock slow 900`, `lock broken`, `lock says No more
 tries`, `lock gone` (no PAM service) or `lock shell` (started from a terminal), and
-`lock now` is logind asking for it.
+`lock now` is logind asking for it, and `lock slept` a suspend that logind did not announce.
 
 `crates/defenestrate/tests/little_app` is an app with a menu and a dialog, for
 tests that need one.

@@ -437,7 +437,8 @@ Nobody may get stuck in here:
 - They need the event loop. If that stands still for 20 seconds, the watchdog aborts,
   and logind gives the screen and the keyboard back. Anything that blocks the main
   thread for that long, such as a disk that hangs, ends the session.
-- `--quit-after 60s` ends it by itself, for a first try.
+- `--quit-after 60s` ends it by itself, for a first try. If a real lock holds then, it
+  waits until you are back in.
 - Each run writes `$XDG_STATE_HOME/defenestrate/session.log`, and nine older ones are
   kept. It begins before anything that can fail, even a mistake in the arguments, as a
   login screen shows no errors. Only a mistaken `--session` inside a desktop leaves the
@@ -548,7 +549,7 @@ a `Checker`. `Pam` (`backend/tty/pam.rs`) needs a `LibSeatSession`. The other on
 word after `--password-is`. So no test can ask the computer's own PAM.
 
 - **Which kind** a lock is, `Guard::lock` says as you go out, and it stays that. Without
-  `/etc/pam.d/defenestrate` it pretends, as PAM would go by `other` and refuse everybody.
+  `defenestrate` in `/etc/pam.d` or `/usr/lib/pam.d` it pretends, as PAM would go by `other` and refuse everybody.
   `App::locked` is the question whether a real one holds, also for the keys of a session.
 - **What you type** is a `Secret`: a page of its own that is not swapped, not in core dumps
   and wiped before it goes. A lock that pretends keeps only a number. Single characters do
@@ -564,7 +565,7 @@ word after `--password-is`. So no test can ask the computer's own PAM.
   that, and so does logind's `Lock` signal unless you are locked out already. logind's
   `Unlock` is ignored, as any program of yours can send it.
 - **Suspended without a word**, say as logind was not there: `Host::go_round` sees the
-  clocks drift apart and locks then.
+  clocks drift apart and calls `App::has_slept`, which locks and forgets a try from before.
 
 `session-test` and `login-test` ask a real PAM, on a virtual computer. The first also looks
 for the password in the program's memory and in the logs.

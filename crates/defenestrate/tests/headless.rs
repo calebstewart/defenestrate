@@ -1388,6 +1388,34 @@ fn closing_the_lid_calls_everything_off() {
     });
 }
 
+/// Once the computer was told to turn off you cannot think again. If you are locked out
+/// then and it stays on, you get up from the bed, not from the lawn.
+#[test]
+fn locked_out_while_it_turns_off_you_wake_up_in_bed() {
+    let cases = [
+        format!("{AT_THE_WINDOW}; click; wait 900; click; wait 6000; lock now"),
+        format!("{AT_THE_BUTTON}; click; wait 700; click; wait 6000; lock now"),
+    ];
+    let shots = Mutex::new(Vec::new());
+    each(&cases, |before| {
+        let tmp = tempfile::tempdir().unwrap();
+        let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
+        let log = told_to.display().to_string();
+        let extra = ["--no-terminal", "--power-log", &log];
+        let steps = format!(
+            "wait 300; {before}; wait 300; {UNLOCK}; wait 1000; screenshot {}",
+            shot.display()
+        );
+        if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
+            assert_eq!(told(&told_to), "off", "{before}");
+            shots.lock().unwrap().push(Picture::open(&shot).0);
+        }
+    });
+    if let [one, other] = &shots.into_inner().unwrap()[..] {
+        assert!(one == other, "one of them is not beside the bed");
+    }
+}
+
 /// Logging out as well: you are locked out, and not let in when an app stays.
 #[test]
 fn closing_the_lid_ends_logging_out() {
@@ -1588,6 +1616,11 @@ fn a_real_lock_opens_only_for_the_password() {
             format!("type no; key enter; wait 2500; {right}; type b"),
             true,
         ),
+        // Without waiting for the clunk to end.
+        (
+            format!("type no; key enter; wait 300; {right}; type b"),
+            true,
+        ),
         (format!("type no; key esc; {right}; type b"), true),
         (
             format!("type {WORD}x; key backspace; key enter; wait 2200; type b"),
@@ -1642,6 +1675,11 @@ fn a_real_key_turns_only_for_the_password() {
             true,
         ),
         ("type nope; key enter; wait 2500".into(), false),
+        // Without waiting for the rattle to end.
+        (
+            format!("type no; key enter; wait 600; type {WORD}; key enter; wait 2200"),
+            true,
+        ),
         (
             "lock broken; type nope; key enter; wait 2500; type x; key esc; wait 300".into(),
             false,
@@ -1706,7 +1744,7 @@ fn nothing_opens_a_door_that_was_locked_meanwhile() {
             true,
         ),
     ];
-    for how in ["power lid", "lock now"] {
+    for how in ["power lid", "lock now", "lock slept"] {
         each(&cases, |(before, clock, by_logind)| {
             // Somebody who is locked out already stays where they are.
             if how == "lock now" && !by_logind {

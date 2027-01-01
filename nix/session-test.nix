@@ -370,6 +370,16 @@ testers.runNixOSTest {
         said("scale 1.25")
         ended(0)
 
+    with subtest("But not while it is locked, as the terminal is open"):
+        start("--no-terminal --quit-after 8s")
+        said("showing 1280x800")
+        locked_by_logind()
+        machine.sleep(10)
+        machine.fail("test -e /home/alice/ended")
+        type_password()
+        ended(0)
+        said("the time is up")
+
     with subtest("It waits until its terminal is on the screen"):
         machine.succeed("chvt 2")
         start("--quit-after 3s")

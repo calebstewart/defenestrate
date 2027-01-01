@@ -297,6 +297,10 @@ impl App {
             Some(Stage::Locking { .. }) if lock.types(key) => {
                 self.porch.stage = Some(Stage::Locked { since: 0.0 });
             }
+            // Nor does the next try have to wait for the last one to end.
+            Some(Stage::Rattling { .. }) if lock.types(key) => {
+                self.porch.stage = Some(Stage::Locked { since: 0.0 });
+            }
             Some(Stage::Asleep(slumber)) => {
                 if slumber.key(code, key, lock) {
                     self.guard.check(lock);

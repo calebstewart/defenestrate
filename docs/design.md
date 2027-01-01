@@ -622,7 +622,8 @@ light behind its frosted glass. **Light on means your apps are still running.**
 - The key is blank. Each character of your password cuts a tooth. Enter puts it
   in the lock, where it turns, and the door opens. A wrong one rattles and comes
   out blank. Esc starts over. While PAM thinks about it the key waits in the lock, and
-  nothing you type counts.
+  nothing you type counts. Typing ends the rattle and counts.
+- Leave it half typed for twenty seconds and the key is blank again.
 - Unlocked, you stand just inside the front door, with whatever you held still in
   your hands. If you turn back you are where you were.
 - **The door** logs out, clicked or walked into. The key locks it behind you,
@@ -695,7 +696,7 @@ again, with what you typed.
   one. Enter rings it. Backspace winds back, and Esc starts over.
 - The first character counts, even in the dark. Only Space and Enter then do no
   more than bring up the clock, as people press those to wake a screen.
-- A wrong password only clunks, and you snore again.
+- A wrong password only clunks, and you snore again. You can type the next at once.
 - After half a turn the key looks as before, and turns that come too fast run
   together. So no picture says how much you typed. Winding makes no sound.
 - As on the porch nothing of the room shows, no app gets keys, clicks or leave to

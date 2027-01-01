@@ -143,6 +143,8 @@ pub enum Mood {
     Shell,
     /// Now logind says to lock.
     Now,
+    /// Now the computer has slept, and logind did not say so before.
+    Slept,
 }
 
 /// Somebody who knows a word, and that it is the password.
@@ -425,6 +427,7 @@ impl FromStr for Step {
                     ("gone", "") => Mood::Gone,
                     ("shell", "") => Mood::Shell,
                     ("now", "") => Mood::Now,
+                    ("slept", "") => Mood::Slept,
                     _ => bail!("a lock cannot be {rest:?}"),
                 })
             }
@@ -669,6 +672,7 @@ impl Stage<'_> {
                 self.app.display_is(id, *view, *scale);
             }
             Step::Lock(Mood::Now) => self.app.lock_now(),
+            Step::Lock(Mood::Slept) => self.app.has_slept(),
             Step::Lock(Mood::Shell) => self.app.guard.shell = true,
             Step::Lock(mood) => {
                 let keeper = self.keeper.as_ref();

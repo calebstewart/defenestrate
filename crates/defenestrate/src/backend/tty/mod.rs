@@ -283,7 +283,8 @@ impl Host {
                     Happening::Plugged => look = true,
                 }
             }
-            if self.until.is_some_and(|until| Instant::now() >= until) {
+            // Ending the session would open a real lock, if it was started from a terminal.
+            if self.until.is_some_and(|until| Instant::now() >= until) && !app.locked() {
                 tracing::info!("the time is up");
                 return Ok(());
             }
@@ -292,7 +293,7 @@ impl Host {
                 tracing::info!("the computer slept for {:?}", now - slept);
                 look = true;
                 // In case logind did not say so before.
-                app.lock_now();
+                app.has_slept();
             }
             slept = now;
             if active && std::mem::take(&mut app.doze.shaken) {

@@ -244,7 +244,19 @@ impl App {
             tracing::warn!("still on: {why}");
             self.shutdown = Shutdown::default();
             self.wake_up(why);
+        } else {
+            // You were locked out meanwhile.
+            self.tell_the_clock(why);
         }
+    }
+
+    /// Nobody falls any more, or stands in the dark: you are back in bed. This is also
+    /// for when the computer was told to turn off, in case it does not.
+    pub fn never_mind(&mut self) {
+        if self.shutdown.ending.is_some() {
+            self.wake_up("");
+        }
+        self.shutdown = Shutdown::default();
     }
 
     /// See which apps have yet to close, and whether to go on without them.

@@ -17,7 +17,6 @@ use crate::{
         Contents, clock as draw, cozy,
         mesh::{Colour, Mesh},
     },
-    shutdown::Shutdown,
     sound::{Noise, passed},
 };
 use anyhow::{Context as _, Result};
@@ -325,8 +324,17 @@ impl Slumber {
     /// A key went down, which stands for this symbol. True if the lock has to be
     /// checked.
     pub fn key(&mut self, code: u32, key: Option<Keysym>, lock: &mut Lock) -> bool {
-        if !matches!(self.part, Part::Asleep(_)) {
-            return false;
+        match self.part {
+            Part::Asleep(_) => {}
+            // The next try does not have to wait for the last one to end.
+            Part::Clunking(_) if lock.types(key) => {
+                self.touch();
+                self.part = Part::Asleep(SNORES[1] + 1.0);
+                self.key.wind(false);
+                self.key.cock(true);
+                return false;
+            }
+            _ => return false,
         }
         let dark = self.clock.is_none();
         self.touch();
@@ -514,6 +522,12 @@ impl App {
                 self.forget_typed();
                 self.stale = true;
             }
+            // Nobody is to find the door with half a password in it.
+            if matches!(self.porch.stage, Some(Stage::Locked { .. }))
+                && self.porch.lock.abandoned(SHOWN)
+            {
+                self.forget_typed();
+            }
             self.drift_off();
             return;
         }
@@ -694,7 +708,30 @@ impl App {
         self.lock_up();
     }
 
-    /// logind says to lock, or the computer slept without a word of it.
+    /// The computer slept, perhaps without a word of it before. If there was one, this
+    /// changes nothing. If not, a try from before is over, whatever comes of it.
+    pub fn has_slept(&mut self) {
+        if !self.shut_out() {
+            return self.lock_up();
+        }
+        self.porch.shut();
+        if let Some(slumber) = self.slumber() {
+            if slumber.waiting() {
+                slumber.part = Part::Asleep(SNORES[1] + 1.0);
+            }
+            slumber.key.cock(false);
+        }
+        self.stale = true;
+    }
+
+    /// Why the computer is not off, for when you look at the clock.
+    pub fn tell_the_clock(&mut self, why: &str) {
+        if let Some(slumber) = self.slumber() {
+            slumber.excuse = Some(why.into());
+        }
+    }
+
+    /// logind says to lock.
     pub fn lock_now(&mut self) {
         // Somebody may be at the clock already.
         if !self.shut_out() {
@@ -724,7 +761,7 @@ impl App {
         } else {
             // The computer may have been told to turn off. If it does not, it is not to
             // let anybody in.
-            self.shutdown = Shutdown::default();
+            self.never_mind();
             // Nobody dreams on through this.
             self.rest = Rest::default();
             let in_bed = self.focus.on() == Some(&Subject::Bed);

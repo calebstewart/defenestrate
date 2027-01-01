@@ -24,6 +24,7 @@ use std::{
     ptr::{NonNull, null_mut, write_volatile},
     slice,
     sync::atomic::{Ordering, compiler_fence},
+    time::{Duration, Instant},
 };
 use xkb::compose;
 
@@ -228,6 +229,8 @@ pub struct Lock {
     said: Option<String>,
     /// What the keyboard types, if you have a choice.
     pub layout: Option<String>,
+    /// When something was last typed.
+    touched: Option<Instant>,
 }
 
 fn locale() -> OsString {
@@ -306,6 +309,7 @@ impl Lock {
     /// Add what this key types. True if it typed anything.
     pub fn types(&mut self, key: Option<Keysym>) -> bool {
         let Some(key) = key else { return false };
+        self.touched = Some(Instant::now());
         if let Some(state) = &mut self.compose {
             if state.feed(key) == compose::FeedResult::Ignored {
                 // Shift, on its way to the next.
@@ -361,6 +365,14 @@ impl Lock {
             Typed::Counted(count) => *count = count.saturating_sub(1),
             Typed::Kept(secret) => secret.pop(),
         }
+    }
+
+    /// Whether something was typed, and then nothing for this long.
+    pub fn abandoned(&self, after: Duration) -> bool {
+        (self.count() > 0 || self.composing())
+            && self
+                .touched
+                .is_some_and(|touched| touched.elapsed() >= after)
     }
 
     /// Wipe what was typed.
@@ -603,6 +615,20 @@ mod tests {
             Typed::Kept(secret) => secret.bytes().unwrap(),
             _ => b"",
         }
+    }
+
+    #[test]
+    fn a_password_half_typed_is_not_kept_for_long() {
+        let mut lock = real("<dead_acute> <e> : \"é\" eacute\n");
+        let soon = Duration::from_secs(60);
+        assert!(!lock.abandoned(Duration::ZERO), "there is nothing yet");
+        for key in [Keysym::dead_acute, Keysym::e] {
+            lock.types(Some(key));
+            assert!(lock.abandoned(Duration::ZERO));
+            assert!(!lock.abandoned(soon));
+        }
+        lock.forget();
+        assert!(!lock.abandoned(Duration::ZERO));
     }
 
     #[test]

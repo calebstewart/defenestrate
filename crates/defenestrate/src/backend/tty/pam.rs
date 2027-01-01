@@ -30,7 +30,8 @@ use std::{
 /// The file that tells PAM how to check. Without it PAM goes by `other`, which as a
 /// rule refuses everybody.
 const SERVICE: &CStr = c"defenestrate";
-const DIRECTORY: &str = "/etc/pam.d";
+/// Where Linux-PAM looks for it: yours, and what came with a package.
+const DIRECTORIES: [&str; 2] = ["/etc/pam.d", "/usr/lib/pam.d"];
 
 /// The only argument of the helper. Not among those of `--help`: it is not for you.
 pub const HELPER: &str = "--check-password";
@@ -65,8 +66,9 @@ impl Pam {
         let pam = Pam { tries };
         if !pam.ready() {
             tracing::warn!(
-                "the lock only pretends: there is no {DIRECTORY}/{}",
-                SERVICE.to_string_lossy()
+                "the lock only pretends: there is no {} in {}",
+                SERVICE.to_string_lossy(),
+                DIRECTORIES.join(" or ")
             );
         }
         Ok(pam)
@@ -76,7 +78,8 @@ impl Pam {
 impl Checker for Pam {
     fn ready(&self) -> bool {
         let service = SERVICE.to_str().unwrap_or_default();
-        Path::new(DIRECTORY).join(service).is_file()
+        let mut directories = DIRECTORIES.iter();
+        directories.any(|directory| Path::new(directory).join(service).is_file())
     }
 
     fn check(&self, number: u64, secret: Secret) -> bool {

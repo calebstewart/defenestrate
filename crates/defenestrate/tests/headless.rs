@@ -3511,8 +3511,9 @@ fn the_beeper_tells_the_time() {
 fn the_beeper_shows_the_battery() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
+    // By then the name of the room has gone, which would differ too.
     let steps = format!(
-        "wait 600; screenshot {}; battery 72; wait 100; screenshot {}; battery 71; wait 100;
+        "wait 3000; screenshot {}; battery 72; wait 100; screenshot {}; battery 71; wait 100;
          screenshot {}; battery 71 charging; wait 100; screenshot {}; battery none; wait 100;
          screenshot {}",
         shot("none.png").display(),

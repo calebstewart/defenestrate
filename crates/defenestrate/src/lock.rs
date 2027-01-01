@@ -257,6 +257,7 @@ impl App {
         }
         let mut told: Vec<String> = self.untold().into_iter().collect();
         told.extend(self.displays.news());
+        told.extend(self.see_to_prompts());
         self.trash.look();
         self.check_beeper();
         let mut words = saying.into_iter().chain(told).collect::<Vec<_>>();

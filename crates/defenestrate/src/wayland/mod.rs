@@ -14,7 +14,7 @@ use smithay::{
     delegate_compositor, delegate_data_device, delegate_dmabuf, delegate_fractional_scale,
     delegate_idle_inhibit, delegate_output, delegate_primary_selection, delegate_seat,
     delegate_shm, delegate_viewporter, delegate_xdg_activation, delegate_xdg_decoration,
-    delegate_xdg_shell,
+    delegate_xdg_foreign, delegate_xdg_shell,
     desktop::{
         PopupKeyboardGrab, PopupKind, PopupPointerGrab, Window, find_popup_root_surface,
         get_popup_toplevel_coords,
@@ -66,6 +66,7 @@ use smithay::{
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
         },
+        xdg_foreign::{XdgForeignHandler, XdgForeignState},
     },
 };
 
@@ -78,6 +79,7 @@ pub struct Protocols {
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
     activation: XdgActivationState,
+    foreign: XdgForeignState,
     // Held only to keep them on offer.
     _decoration: XdgDecorationState,
     _outputs: OutputManagerState,
@@ -97,6 +99,7 @@ impl Protocols {
             data_device: DataDeviceState::new::<App>(display),
             primary_selection: PrimarySelectionState::new::<App>(display),
             activation: XdgActivationState::new::<App>(display),
+            foreign: XdgForeignState::new::<App>(display),
             _decoration: XdgDecorationState::new::<App>(display),
             _outputs: OutputManagerState::new_with_xdg_output::<App>(display),
             _viewporter: ViewporterState::new::<App>(display),
@@ -355,6 +358,14 @@ impl XdgActivationHandler for App {
     }
 }
 
+/// So that a file picker, say, can be a dialog of another app's window. Who is whose
+/// we hear as with any dialog (`parent_changed`).
+impl XdgForeignHandler for App {
+    fn xdg_foreign_state(&mut self) -> &mut XdgForeignState {
+        &mut self.protocols.foreign
+    }
+}
+
 impl XdgDecorationHandler for App {
     fn new_decoration(&mut self, toplevel: ToplevelSurface) {
         self.request_mode(toplevel, Mode::ServerSide);
@@ -467,6 +478,7 @@ impl OutputHandler for App {}
 delegate_compositor!(App);
 delegate_xdg_shell!(App);
 delegate_xdg_activation!(App);
+delegate_xdg_foreign!(App);
 delegate_xdg_decoration!(App);
 delegate_shm!(App);
 delegate_dmabuf!(App);

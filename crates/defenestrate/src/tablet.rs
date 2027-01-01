@@ -1,19 +1,20 @@
-//! The tablet: one terminal that goes where you go.
+//! What you hold up to type in: a window you carry, or the tablet, which is one
+//! terminal that goes where you go.
 //!
-//! Its window hangs nowhere. While you type on it, it is thought of as standing
+//! Such a window hangs nowhere. While you type in it, it is thought of as standing
 //! at the origin with an eye of its own in front, so that the mouse, menus and
 //! dialogs work as they do on a wall. Only drawing it moves it to where you are.
 
 use crate::{
     app::{App, Id, Subject},
     luggage::Program,
-    render::{Contents, HANG, Leaf, hands as draw, surface::Flat},
+    render::{Contents, HANG, Leaf, hands as draw, leaf_edge, surface::Flat},
     sound::Noise,
     windows::{AppWindow, Spot},
 };
 use defenestrate_world::{
     camera::Camera,
-    hands::{Item, SCREEN as SIZE, between, raised},
+    hands::{Item, SCREEN as SIZE, between, held, raised},
     room::{Place, Quad},
 };
 use glam::{Vec2, Vec3};
@@ -32,7 +33,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct Tablet {
-    /// How far it is raised, from 0 to 1.
+    /// How far that or the window in your hands is raised, from 0 to 1.
     up: f32,
     /// Whether you heard it go up, and not down yet.
     heard: bool,
@@ -48,15 +49,15 @@ impl App {
         self.windows.iter().find(|w| w.spot == Spot::Tablet)
     }
 
-    /// Whether you hold it up and type on it.
+    /// Whether you hold it up, or a window, and type there.
     pub fn raised(&self) -> bool {
         self.focus.on() == Some(&Subject::Raised) || self.typing_on().is_some()
     }
 
-    /// Its window, if that or one of its dialogs has the keyboard.
+    /// The window you hold up, if that or one of its dialogs has the keyboard.
     fn typing_on(&self) -> Option<&AppWindow> {
         let root = self.root(self.focused()?);
-        (root.spot == Spot::Tablet).then_some(root)
+        matches!(root.spot, Spot::Tablet | Spot::Carried).then_some(root)
     }
 
     /// Where the focused window is seen from.
@@ -65,14 +66,34 @@ impl App {
             .map_or(self.camera, |window| self.facing(window))
     }
 
-    pub fn raise_tablet(&mut self) {
-        let on_it = |w: &&AppWindow| {
-            let root = self.root(w);
-            w.picture.is_some() && root.spot == Spot::Tablet && root.picture.is_some()
+    /// The dialog of this window that opened last, or itself, if it has anything to show.
+    fn foremost(&self, id: Id) -> Option<Id> {
+        self.window(id)?.picture.as_ref()?;
+        let of = |w: &&AppWindow| w.picture.is_some() && self.root(w).id == id;
+        // One that was not a dialog to begin with may be older than its window.
+        let family: Vec<Id> = self.windows.iter().filter(of).map(|w| w.id).collect();
+        let dialog = family.iter().rfind(|member| **member != id);
+        Some(dialog.copied().unwrap_or(id))
+    }
+
+    /// Hold up the window in your hands, to use it where you stand.
+    pub fn raise_window(&mut self, id: Id) {
+        let closes = self.window(id).is_some_and(|w| w.thrown.is_some());
+        let Some(front) = self.foremost(id).filter(|_| !closes && !self.has_card(id)) else {
+            self.notice("Nothing to type in yet");
+            return;
         };
-        // A dialog comes after its window.
-        let last = self.windows.iter().rfind(on_it).map(|w| w.id);
-        if let Some(id) = last {
+        self.select(front, Vec2::splat(0.5), true);
+        self.say_lower();
+    }
+
+    fn say_lower(&mut self) {
+        let key = self.held.release_key().name();
+        self.notice(format!("{key} puts it down"));
+    }
+
+    pub fn raise_tablet(&mut self) {
+        if let Some(id) = self.on_tablet().and_then(|w| self.foremost(w.id)) {
             self.select(id, Vec2::splat(0.5), true);
         } else {
             self.focus.stand(Subject::Raised);
@@ -85,8 +106,7 @@ impl App {
                 self.tablet.coming = Some(Program::new(pid));
             }
         }
-        let key = self.held.release_key().name();
-        self.notice(format!("{key} puts it down"));
+        self.say_lower();
     }
 
     fn is_coming(&self) -> bool {
@@ -129,9 +149,17 @@ impl App {
 
     /// Move it on by `dt` seconds.
     pub fn work_tablet(&mut self, dt: f32) {
+        // You can only type in a window you carry while you hold that.
+        let lost = |w: &AppWindow| w.spot == Spot::Carried && self.in_hand() != Some(w.id);
+        if self.typing_on().is_some_and(lost) {
+            self.release();
+        }
         let raised = self.raised();
         if std::mem::replace(&mut self.tablet.heard, raised) != raised {
-            self.sounds.play(Noise::Button);
+            self.sounds.play(match self.hands.held() {
+                Item::Window(_) => Noise::PickUp,
+                _ => Noise::Button,
+            });
         }
         let by = if raised { dt } else { -dt } / RAISE;
         self.tablet.up = (self.tablet.up + by).clamp(0.0, 1.0);
@@ -140,6 +168,13 @@ impl App {
             self.tablet.coming = None;
             self.release();
             self.notice("The terminal did not open");
+        }
+    }
+
+    /// Your hands hold something else now, which is not raised yet.
+    pub fn swapped(&mut self) {
+        if !self.raised() {
+            self.tablet.up = 0.0;
         }
     }
 
@@ -206,6 +241,42 @@ impl App {
                     framed: true,
                 });
             }
+            let menus = self.menu_leaves(member, eye.at).map(|leaf| Leaf {
+                quad: here(leaf.quad),
+                ..leaf
+            });
+            contents.leaves.extend(menus);
+        }
+    }
+
+    /// The window in your hands, raised or not, with its dialogs in front of it.
+    pub fn held_contents(&self, contents: &mut Contents) {
+        let Item::Window(id) = self.hands.shown() else {
+            return;
+        };
+        let window = self.window(id).filter(|w| w.spot == Spot::Carried);
+        let Some(window) = window.filter(|_| !self.has_card(id)) else {
+            return;
+        };
+        let pixels = window.pixels();
+        let (face, eye) = (self.face(window), self.facing(window));
+        let hand = self.arms.hold(&self.camera, pixels);
+        let here = |quad: Quad| {
+            let up = raised(&quad, face.centre, &eye, &self.camera);
+            between(&held(&quad, &face.quad(), &hand), &up, self.tablet.up)
+        };
+        let typing = self.focused().map(|w| w.id);
+        let family = self.here().filter(|w| self.root(w).id == id);
+        for member in family.filter(|w| w.id == id || w.picture.is_some()) {
+            let quad = here(self.face(member).quad());
+            if typing == Some(member.id) {
+                draw::typing_in(&mut contents.props, &quad, leaf_edge(&quad));
+            }
+            contents.leaves.push(Leaf {
+                quad,
+                texture: member.picture.as_ref().and_then(Flat::id),
+                framed: true,
+            });
             let menus = self.menu_leaves(member, eye.at).map(|leaf| Leaf {
                 quad: here(leaf.quad),
                 ..leaf

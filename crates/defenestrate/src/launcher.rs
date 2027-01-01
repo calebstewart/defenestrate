@@ -11,6 +11,7 @@ use crate::{
     displays::DisplayId,
     files::parent_of,
     keepsakes::Sight,
+    prompts::is_prompt,
     render::{
         Contents, FRAME, HANG, Leaf, Pane, backing,
         flying::{Flyer, Front},
@@ -783,6 +784,17 @@ impl App {
             .map(|card| card.id);
         if let Some(card) = card {
             self.claim(card, id);
+        } else if is_prompt(&name) {
+            let here = self.room.id.clone();
+            let mistook = self.mistook(id);
+            if let Some(window) = self.window_mut(id) {
+                window.prompt = true;
+                if mistook {
+                    // It has shown nothing yet, so nobody saw it there.
+                    (window.room, window.spot) = (here, Spot::Carried);
+                }
+            }
+            self.fit_window(id);
         }
     }
 

@@ -108,6 +108,23 @@ pub fn typing(m: &mut Mesh, screen: &Quad, pixels: Vec2) {
     m.polygon(&line, Vec3::Y, HIGHLIGHT);
 }
 
+/// The same around a window you hold up, which has a frame this wide.
+pub fn typing_in(m: &mut Mesh, window: &Quad, edge: f32) {
+    let line = edge * 1.45;
+    let normal = window.down.cross(window.across).normalize_or(Vec3::Y);
+    let across = window.across / 2.0 + window.across.normalize_or_zero() * line;
+    let down = window.down / 2.0 + window.down.normalize_or_zero() * line;
+    // Behind the frame, so that only its edge shows.
+    let c = window.centre - normal * edge * 0.2;
+    let corners = [
+        c - across - down,
+        c + across - down,
+        c + across + down,
+        c - across + down,
+    ];
+    m.polygon(&corners, Vec3::Y, HIGHLIGHT);
+}
+
 /// Around what you point at.
 pub fn outline(m: &mut Mesh, around: &Quad) {
     let normal = around.down.cross(around.across).normalize_or(Vec3::Y);

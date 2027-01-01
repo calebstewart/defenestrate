@@ -167,23 +167,14 @@ testers.runNixOSTest {
         machine.succeed(alice("systemd-run --user --unit asks asks"))
         machine.wait_until_succeeds("pgrep -u alice -f xdg-desktop-portal-gtk", timeout=10)
         machine.sleep(3)
-        # Just beside the terminal on the wall, or E would pick that up. There is room
-        # there, so the picker ends up where you look.
-        for _ in range(4):
-            machine.send_monitor_command("mouse_move 10 0")
-        machine.sleep(1)
-        # Out of the bag, onto the wall, and up to it.
-        machine.send_key("e")
-        machine.sleep(1)
-        machine.send_key("e")
-        machine.sleep(1)
-        machine.send_monitor_command("mouse_button 1")
-        machine.send_monitor_command("mouse_button 0")
+        # It names no window, so it is in your hands. Raise it.
+        machine.screenshot("2-prompt")
+        machine.send_key("g")
         machine.sleep(2)
         machine.screenshot("2-picker")
         # This opens a field for the path, which loses what comes too soon.
         machine.send_chars("/")
-        machine.sleep(1)
+        machine.sleep(3)
         machine.send_chars("home/alice/cake", delay=0.05)
         machine.sleep(1)
         machine.send_chars("\n")

@@ -59,7 +59,9 @@ that changes files.
 - `windows.rs`: where windows hang, their menus and dialogs, carrying, throwing
 - `fullscreen.rs`: the window that fills the screen, and apps that ask for it
 - `hands.rs`: switching what you hold, using it, and looking into the bag
-- `luggage.rs`: the windows you have with you, and new ones dropping into the bag
+- `luggage.rs`: the windows you have with you, new ones dropping into the bag, and
+  prompts coming to your hands
+- `prompts.rs`: the names of apps that show nothing but prompts
 - `parcels.rs`: the files you have with you, the open folder, dropping one in the
   trash can, and the copier
 - `trash.rs`: the can in your arms or on the floor, and the papers from it
@@ -71,7 +73,7 @@ that changes files.
 - `disk.rs`: moving, copying, trashing and saving. With `disk/trash.rs`, which reads the
   trash, restores from it and deletes for good, the only code that changes files
 - `properties.rs`: what the open folder says about its file
-- `tablet.rs`: the tablet and the terminal on it
+- `tablet.rs`: the tablet and the terminal on it, and raising a window you hold
 - `displays.rs`: the displays besides the main one, and what they show
 - `desk.rs`: their monitors on the desk at home
 - `x11.rs`: the X server for apps that need one, and whose windows are whose
@@ -196,6 +198,11 @@ the mouse, menus and dialogs work as on a wall. `world/src/hands.rs` then moves
 what that eye sees to where you are and shrinks it, so that it looks the same but
 is too near to poke through a wall. The bag is drawn small and near
 for the same reason. `the_tablet_is_pixel_for_pixel` measures the result.
+
+A window you raise in your hands works the same (`Spot::Carried`, `App::raised`). Its dialogs
+are also there while it is lowered: `hands::held` in the world crate says where. You can only
+type in one that your hands hold, so whatever takes it out of them also ends that
+(`App::work_tablet`).
 
 The terminal that opens on it is the one whose process descends from the command
 we ran. Some terminals have one process for all their windows. For those it is
@@ -779,6 +786,20 @@ does it have something to show, a title, and a parent if it is a dialog.
 Something you opened with T or from the cabinet comes to your hands if it can be
 matched to what we started, by process or by activation token, within ten seconds
 (`App::ask_for`).
+
+**Dialogs of another app's window** name that with xdg-foreign. Smithay keeps the names and
+tells us as for any dialog (`App::adopt`), often before the first picture, but not always. If
+it is later we take back what we said about the window, and it gets the keyboard then, if you
+type in the one it belongs to (`App::asks_over`).
+
+**Prompts** we know by app ID (`prompts.rs`). Each on the list was seen on a virtual computer,
+or read from its source where it says so. What a window's size or title is like proves
+nothing, so neither counts. They wait in `Luggage::prompts` until your hands may change what
+they hold (`App::see_to_prompts`), and until then they are neither in those nor in the bag.
+
+A prompt often comes from a program that the bus started, perhaps before your first
+terminal is there. By process alone it could be that terminal, so we take such a guess back
+once the window has said its name (`App::mistook`).
 
 The room a window came from only appears in the text. We find it by following its
 process upwards to one that has a window here, or that we started.

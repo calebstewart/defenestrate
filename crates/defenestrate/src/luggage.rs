@@ -54,9 +54,12 @@ pub struct Luggage {
     falling: Vec<(Item, f32)>,
     /// How far up the corner of the bag is.
     level: f32,
-    /// How many windows the last news was about, and until when it stands.
-    news: Option<(usize, Instant)>,
+    news: Option<News>,
     asked: Vec<Asked>,
+    /// Prompts that come to your hands as soon as those are free.
+    prompts: Vec<Id>,
+    /// A window we took for a terminal without being sure, and which.
+    guess: Option<(Id, Guess)>,
     /// The terminal that is there when you start.
     pub first: Option<Program>,
 }
@@ -71,6 +74,8 @@ impl Default for Luggage {
             level: HIDDEN,
             news: None,
             asked: Vec::new(),
+            prompts: Vec::new(),
+            guess: None,
             first: None,
         }
     }
@@ -112,6 +117,19 @@ impl Program {
     }
 }
 
+/// What we said last about new windows.
+struct News {
+    about: Vec<Id>,
+    text: String,
+    until: Instant,
+}
+
+enum Guess {
+    /// The one that is there when you start.
+    First(Program),
+    Asked(Asked),
+}
+
 /// Something you opened yourself, which goes to your hands.
 struct Asked {
     program: Program,
@@ -133,9 +151,10 @@ impl App {
     /// The windows you have with you, in the order of the wheel.
     pub fn luggage(&self) -> Vec<Id> {
         let windows = self.windows.iter();
-        // One that has shown nothing yet is not there, unless its card is.
-        let windows =
-            windows.filter(|w| w.spot == Spot::Carried && (w.seen || self.has_card(w.id)));
+        // One that has shown nothing yet is not there, unless its card is. Nor is a
+        // prompt on its way to your hands.
+        let there = |w: &&AppWindow| (w.seen || self.has_card(w.id)) && !self.is_coming_up(w.id);
+        let windows = windows.filter(|w| w.spot == Spot::Carried && there(w));
         let mut all: Vec<Id> = windows.map(|w| w.id).chain(self.carried_cards()).collect();
         all.sort_by_key(|id| self.since(Item::Window(*id)));
         all
@@ -330,11 +349,11 @@ impl App {
         };
         if place.card.is_some() {
             // That knows where to go.
-        } else if self.is_first(pid) {
+        } else if self.is_first(pid, id) {
             place.room = from.clone().unwrap_or(place.room);
             place.spot = Spot::Wall(self.free_slot(&place.room));
         } else {
-            place.asked = self.asked_for(pid);
+            place.asked = self.asked_for(pid, id);
             if place.asked.is_none() && self.is_for_tablet(pid, id) {
                 place.spot = Spot::Tablet;
             }
@@ -368,19 +387,25 @@ impl App {
     }
 
     /// Whether this process has the window you asked for, and since when.
-    pub fn asked_for(&mut self, pid: Option<u32>) -> Option<Instant> {
+    fn asked_for(&mut self, pid: Option<u32>, id: Id) -> Option<Instant> {
         self.forget_late();
         let asked = &self.luggage.asked;
         let own = asked.iter().position(|asked| asked.program.owns(pid));
         let shared = |asked: &Asked| asked.terminal && asked.program.may_have_asked(pid);
-        let index = own.or_else(|| asked.iter().position(shared))?;
-        Some(self.answered(index))
+        if let Some(index) = own {
+            return Some(self.answered(index).program.since);
+        }
+        let index = asked.iter().position(shared)?;
+        let asked = self.answered(index);
+        let since = asked.program.since;
+        self.luggage.guess = Some((id, Guess::Asked(asked)));
+        Some(since)
     }
 
-    fn answered(&mut self, index: usize) -> Instant {
+    fn answered(&mut self, index: usize) -> Asked {
         let asked = self.luggage.asked.remove(index);
         self.protocols.forget(&asked.token);
-        asked.program.since
+        asked
     }
 
     fn forget_late(&mut self) {
@@ -397,7 +422,7 @@ impl App {
         let Some(index) = asked.iter().position(|asked| asked.token == token) else {
             return;
         };
-        let since = self.answered(index);
+        let since = self.answered(index).program.since;
         if let Some(window) = self.window_mut(id) {
             window.asked = Some(since);
         }
@@ -408,11 +433,36 @@ impl App {
     }
 
     /// Whether this is the terminal you start with.
-    pub fn is_first(&mut self, pid: Option<u32>) -> bool {
-        let first = &mut self.luggage.first;
-        first
-            .take_if(|first| first.owns(pid) || first.may_have_asked(pid))
-            .is_some()
+    fn is_first(&mut self, pid: Option<u32>, id: Id) -> bool {
+        let Some(first) = &self.luggage.first else {
+            return false;
+        };
+        let own = first.owns(pid);
+        if !own && !first.may_have_asked(pid) {
+            return false;
+        }
+        let first = self.luggage.first.take().map(Guess::First);
+        self.luggage.guess = first.filter(|_| !own).map(|first| (id, first));
+        true
+    }
+
+    /// This window is no terminal, whatever we took it for. Then that is still to come.
+    /// True if we did.
+    pub fn mistook(&mut self, id: Id) -> bool {
+        let on_tablet = self.is_guess(id);
+        self.not_for_tablet(id);
+        let guess = self.luggage.guess.take_if(|(guess, _)| *guess == id);
+        let Some((_, guess)) = guess else {
+            return on_tablet;
+        };
+        match guess {
+            Guess::First(first) => self.luggage.first = Some(first),
+            Guess::Asked(asked) => self.luggage.asked.push(asked),
+        }
+        if let Some(window) = self.window_mut(id) {
+            window.asked = None;
+        }
+        true
     }
 
     /// Whether you wait for this window with your hands free.
@@ -437,6 +487,15 @@ impl App {
     /// A new window has something to show, and no card to show it on.
     pub fn arrived(&mut self, id: Id) {
         self.stale = true;
+        if self.window(id).is_some_and(|w| w.prompt) {
+            self.luggage.prompts.push(id);
+            if !self.outside()
+                && let Some(text) = self.see_to_prompts()
+            {
+                self.tell_of(vec![id], text);
+            }
+            return;
+        }
         if self.can_hand_over(id) {
             return self.hand_over(id);
         }
@@ -451,25 +510,118 @@ impl App {
         self.fall_in(Item::Window(id));
 
         let now = Instant::now();
-        let before = self.luggage.news.filter(|(_, until)| *until > now);
-        let count = before.map_or(0, |(count, _)| count) + 1;
-        self.luggage.news = Some((count, now + NEWS));
+        let before = self.luggage.news.take_if(|news| news.until > now);
+        let mut about = before.map_or(Vec::new(), |news| news.about);
+        // A prompt is not in there.
+        let bagged = self.bagged();
+        about.retain(|id| bagged.contains(id));
+        about.push(id);
+        let text = self.in_bag(&about);
+        self.tell_of(about, text);
+    }
+
+    fn tell_of(&mut self, about: Vec<Id>, text: String) {
+        self.notice_for(text.clone(), NEWS);
+        self.luggage.news = Some(News {
+            about,
+            text,
+            until: Instant::now() + NEWS,
+        });
+    }
+
+    /// Say no more that this window is in your bag or in your hands: it is another's
+    /// dialog.
+    pub fn no_news(&mut self, id: Id) {
+        self.luggage.prompts.retain(|prompt| *prompt != id);
+        let about = |news: &mut News| news.about.contains(&id);
+        let Some(mut news) = self.luggage.news.take_if(about) else {
+            return;
+        };
+        let said = |(text, _): &mut (String, Instant)| *text == news.text;
+        if self.notice.take_if(said).is_none() {
+            return;
+        }
+        news.about.retain(|other| *other != id);
+        if !news.about.is_empty() {
+            let text = self.in_bag(&news.about);
+            self.tell_of(news.about, text);
+        }
+    }
+
+    /// What there is to say about windows that fell into your bag.
+    fn in_bag(&self, about: &[Id]) -> String {
         // A window you type in gets Tab.
         let tab = if self.focused().is_none() {
             " (Tab)"
         } else {
             ""
         };
-        let text = if count > 1 {
-            format!("{count} windows opened. They are in your bag{tab}")
+        if about.len() > 1 {
+            format!("{} windows opened. They are in your bag{tab}", about.len())
         } else {
-            let window = self.window(id);
+            let window = about.first().and_then(|id| self.window(*id));
             let title = window.map(|w| w.title()).unwrap_or_default();
             let from = window.and_then(|w| w.from.as_ref()).map(short);
             let from = from.map_or(String::new(), |from| format!(", from {from}"));
             format!("{title} opened{from}. It is in your bag{tab}")
+        }
+    }
+}
+
+/// Prompts: windows that only ask you something, and do not say about which other.
+impl App {
+    /// Whether it is on its way to your hands.
+    pub fn is_coming_up(&self, id: Id) -> bool {
+        self.luggage.prompts.contains(&id)
+    }
+
+    /// Whether your hands can change what they hold, whatever you type in.
+    fn may_hand_prompts(&self) -> bool {
+        // Those you hold up, or choose from, yourself.
+        let chosen = self.raised()
+            || matches!(
+                self.focus.on(),
+                Some(Subject::Raised | Subject::Rolodex | Subject::Bag)
+            );
+        !chosen
+            && self.trip.is_none()
+            && !self.outside()
+            && !self.asleep()
+            && !self.ending()
+            && !self.trash.busy()
+    }
+
+    /// Have the prompts that wait in your hands, if those are free, and say so or how
+    /// to get there.
+    pub fn see_to_prompts(&mut self) -> Option<String> {
+        let waiting = |id: &Id| {
+            let window = self.window(*id);
+            window.is_some_and(|w| w.spot == Spot::Carried)
         };
-        self.notice_for(text, NEWS);
+        let waiting: Vec<Id> = (self.luggage.prompts.iter().copied())
+            .filter(waiting)
+            .collect();
+        let last = self.window(*waiting.last()?)?.own_title();
+        let last = last.filter(|title| !title.trim().is_empty());
+        let last = last.unwrap_or_else(|| "A question".into());
+        if !self.may_hand_prompts() {
+            self.luggage.prompts = waiting;
+            let said = self.focus.on().is_some() && !self.ending();
+            return said
+                .then(|| format!("{last} opened. Once you are done here it is in your hands"));
+        }
+        self.luggage.prompts.clear();
+        self.put_can_back();
+        for id in waiting {
+            // What you held goes into the bag, also if that was a prompt.
+            self.carry(id);
+            self.take(Item::Window(id));
+        }
+        Some(if self.focus.on().is_none() {
+            format!("{last} is in your hands. Right-click to use it")
+        } else {
+            format!("{last} is in your hands")
+        })
     }
 }
 
@@ -528,6 +680,13 @@ impl App {
 
     /// Move it on by `dt` seconds.
     pub fn work_luggage(&mut self, dt: f32) {
+        if !self.luggage.prompts.is_empty()
+            && self.may_hand_prompts()
+            && let Some(text) = self.see_to_prompts()
+        {
+            let about = self.in_hand().into_iter().collect();
+            self.tell_of(about, text);
+        }
         if self.bag.is_some() {
             self.luggage.falling.clear();
         }

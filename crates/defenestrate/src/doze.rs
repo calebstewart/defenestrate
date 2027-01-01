@@ -866,6 +866,8 @@ impl App {
         let mut face = Mesh::default();
         draw::clock(&mut face, self.view_size(), &clock);
         contents.overlay = face;
+        // By the light of its face.
+        self.boom_contents(&mut contents, &self.porch_view(), 0.5 * clock.glow);
         // Only once there is something to read it by.
         let caption = caption.filter(|_| clock.glow >= 1.0);
         contents.captions = caption.map(|text| self.caption(text)).into_iter().collect();

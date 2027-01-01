@@ -3511,8 +3511,9 @@ fn the_beeper_tells_the_time() {
 fn the_beeper_shows_the_battery() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
+    // By then the name of the room has gone, which would differ too.
     let steps = format!(
-        "wait 600; screenshot {}; battery 72; wait 100; screenshot {}; battery 71; wait 100;
+        "wait 3000; screenshot {}; battery 72; wait 100; screenshot {}; battery 71; wait 100;
          screenshot {}; battery 71 charging; wait 100; screenshot {}; battery none; wait 100;
          screenshot {}",
         shot("none.png").display(),
@@ -3865,6 +3866,245 @@ fn headless_runs_leave_the_volume_alone() {
     let set = [("PULSE_SERVER", format!("unix:{}", socket.display()).into())];
     for extra in [&["--no-terminal"][..], &["--no-terminal", "--volume", "5"]] {
         let steps = "key volume-up; key mute; key v; wait 700; scroll 1; wait 200";
+        if run_with(Some(tmp.path()), None, &set, extra, steps) {
+            let error = server.accept().unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+        }
+    }
+}
+
+/// The ring of the boom mic, while nobody can hear you.
+fn is_hushed(r: u8, g: u8, b: u8) -> bool {
+    // Its facets differ.
+    r > 0xf0 && (0x30..0x78).contains(&g) && (0x28..0x68).contains(&b)
+}
+
+/// The same for the row on its tag, by day.
+fn is_muted_tag(r: u8, g: u8, b: u8) -> bool {
+    r.abs_diff(0xc9) < 4 && g.abs_diff(0x38) < 4 && b.abs_diff(0x2b) < 4
+}
+
+fn is_foam(r: u8, g: u8, b: u8) -> bool {
+    let grey = r.abs_diff(g) < 8 && g.abs_diff(b) < 10;
+    grey && (0x22..0x60).contains(&g)
+}
+
+/// The upper right, where it comes in.
+fn dips(shot: &Path, matches: fn(u8, u8, u8) -> bool) -> f32 {
+    Picture::open(shot).part((0.6, 0.0), (1.0, 0.35), matches)
+}
+
+/// Where the mic is while you walk.
+const AT_THE_MIC: &str = "look 198 -119";
+
+/// Look at it and click, or press M. What the light says is what the server says, which
+/// takes its time.
+#[test]
+fn a_boom_mic_dips_in_and_mutes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "wait 3000; screenshot {}; listen Firefox OBS; wait 700; screenshot {}; {AT_THE_MIC};
+         wait 1200; mic slow 900; click; wait 400; screenshot {}; mic-is unmuted; mic-is muted;
+         wait 100; screenshot {}; mic fine; click; mic-is unmuted; look -198 119; key m;
+         mic-is muted; mic refuses; key m; wait 300; mic-is muted; mic fine; key m;
+         mic-is unmuted; listen none; wait 1200; screenshot {}; wait 1800; screenshot {}",
+        shot("before.png").display(),
+        shot("there.png").display(),
+        shot("asked.png").display(),
+        shot("muted.png").display(),
+        shot("lingers.png").display(),
+        shot("gone.png").display(),
+    );
+    if !run(tmp.path(), &["--no-terminal", "--mic"], &steps) {
+        return;
+    }
+    assert_eq!(dips(&shot("before.png"), is_foam), 0.0);
+    assert!(dips(&shot("there.png"), is_foam) > 0.002);
+    let ring = |name: &str| Picture::open(&shot(name)).share(is_hushed);
+    assert_eq!(ring("asked.png"), 0.0, "it lies");
+    assert!(ring("muted.png") > 0.0001);
+    assert!(Picture::open(&shot("muted.png")).share(is_muted_tag) > 0.001);
+    assert!(dips(&shot("lingers.png"), is_foam) > 0.002);
+    assert!(same_above(&shot("before.png"), &shot("gone.png")));
+}
+
+/// The keyboard's key for it works while you type, and no app hears of it. Nor of M with
+/// the release key, if that is Super. Without one, M is a letter.
+#[test]
+fn the_microphone_key_is_for_no_app() {
+    let on = |key: u32| format!("key {key} on Some(Window)");
+    let cases = [
+        ("super", vec![on(50)]),
+        ("right-ctrl", vec![on(50), on(97), on(50), on(97)]),
+    ];
+    each(&cases, |(release, heard)| {
+        let tmp = tempfile::tempdir().unwrap();
+        let shot = |name: &str| tmp.path().join(name);
+        let after = if *release == "super" {
+            "mic-is unmuted"
+        } else {
+            "mic-is muted"
+        };
+        let steps = format!(
+            "windows 1; wait 300; look -90 0; click; wait 600; key m; wait 100; mic-is unmuted;
+             listen Firefox; key mic-mute; mic-is muted; wait 900; screenshot {};
+             chord {release} m; wait 300; {after}; key {release}; wait 100; key m; wait 1200;
+             screenshot {}",
+            shot("typing.png").display(),
+            shot("walking.png").display(),
+        );
+        let extra = ["--mic", "--release-key", release];
+        let Some(log) = little_app_with(tmp.path(), None, false, &extra, &steps) else {
+            return;
+        };
+        let keys: Vec<_> = log
+            .iter()
+            .filter(|l| l.starts_with("key"))
+            .cloned()
+            .collect();
+        let keys: Vec<_> = keys
+            .into_iter()
+            .filter(|key| !key.starts_with("key 125"))
+            .collect();
+        assert_eq!(&keys, heard, "{release}");
+        assert!(dips(&shot("typing.png"), is_hushed) > 0.0);
+        // M right after the tap did the opposite of the last.
+        let hushed = dips(&shot("walking.png"), is_hushed) > 0.0;
+        assert_eq!(hushed, *release == "super", "{release}");
+    });
+}
+
+/// Over a whole screen only its tip stays, and clicks there are for the app.
+#[test]
+fn only_its_tip_is_over_a_whole_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 3500; look -90 0; key f; {FILLED}; listen Firefox OBS; wait 900;
+         screenshot {}; wait 4000; screenshot {}; listen none; wait 3000; screenshot {};
+         listen Firefox; wait 900; look 700 -420; click; wait 200; mic-is unmuted",
+        shot("news.png").display(),
+        shot("tip.png").display(),
+        shot("gone.png").display(),
+    );
+    let Some(log) = little_app_with(tmp.path(), None, false, &["--mic"], &steps) else {
+        return;
+    };
+    let covered = |name: &str| 1.0 - Picture::open(&shot(name)).share(is_blue);
+    let (news, tip, gone) = (covered("news.png"), covered("tip.png"), covered("gone.png"));
+    assert!(news > tip + 0.002, "{news} {tip}");
+    assert!((0.001..0.01).contains(&(tip - gone)), "{tip} {gone}");
+    assert!(
+        log.iter().any(|line| line.starts_with("click on")),
+        "{log:?}"
+    );
+}
+
+/// Somebody on the porch sees that it listens, but not who does. They can mute it, and
+/// no more than that. Asleep it is dark until the clock shows.
+#[test]
+fn locked_out_you_can_only_mute_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |who: &str, name: &str| tmp.path().join(format!("{who}-{name}.png"));
+    let who = ["Firefox", "Somebody-else"];
+    each(&who, |who| {
+        let steps = format!(
+            "wait 300; listen {who}; {LOCK_UP}; wait 500; screenshot {}; key mic-mute;
+             mic-is muted; wait 500; screenshot {}; key mic-mute; wait 300; mic-is muted;
+             {UNLOCK}; key m; mic-is unmuted; {LOCK}; screenshot {}; wait 9000; key mic-mute;
+             mic-is muted; wait 300; screenshot {}; key b; wait 1200; screenshot {}",
+            shot(who, "porch").display(),
+            shot(who, "muted").display(),
+            shot(who, "first").display(),
+            shot(who, "asleep").display(),
+            shot(who, "clock").display(),
+        );
+        run_from(
+            Some(tmp.path()),
+            Some(tmp.path()),
+            &["--no-terminal", "--mic"],
+            &steps,
+        );
+    });
+    if !shot(who[0], "clock").exists() {
+        return;
+    }
+    for name in ["porch", "muted", "clock"] {
+        assert!(same(&shot(who[0], name), &shot(who[1], name)), "{name}");
+    }
+    assert!(dips(&shot(who[0], "porch"), is_foam) > 0.002);
+    assert_eq!(dips(&shot(who[0], "porch"), is_hushed), 0.0);
+    for name in ["muted", "clock"] {
+        assert!(dips(&shot(who[0], name), is_hushed) > 0.0, "{name}");
+    }
+    for name in ["first", "asleep"] {
+        let picture = Picture::open(&shot(who[0], name)).0;
+        assert!(picture.chunks(4).all(|p| p == &picture[..4]), "{name}");
+    }
+}
+
+/// A photo never has it.
+#[test]
+fn the_mic_is_on_no_photo() {
+    let steps = format!(
+        "{TAKE_CAMERA}; listen Firefox; mic muted; {RAISE}; screenshot TMP/finder.png; click;
+         wait 1500; {RAISE}; {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens_and(&["--mic"], &steps) else {
+        return;
+    };
+    let files = files_in(&tmp, "home");
+    let [photo] = &files[..] else {
+        panic!("{files:?}");
+    };
+    assert!(dips(&tmp.path().join("finder.png"), is_hushed) > 0.0);
+    assert_eq!(dips(photo, is_hushed), 0.0);
+}
+
+/// A tape does, as a blooper. But its tag is blank, so that it does not say whom you
+/// talked to.
+#[test]
+fn a_tape_has_the_mic_with_a_blank_tag() {
+    if !can_film() {
+        return;
+    }
+    let steps = format!(
+        "{TAKE_CAMCORDER}; listen Firefox; {RAISE}; wait 300; screenshot TMP/finder.png; click;
+         wait 1000; click; wait 1500; {RAISE}; {TO_CABINET}; {KEEPSAKE}; click; wait 1500"
+    );
+    let Some((tmp, _)) = with_lens_and(&["--mic"], &steps) else {
+        return;
+    };
+    let files = files_in(&tmp, "home");
+    let [tape] = &files[..] else {
+        panic!("{files:?}");
+    };
+    let finder = Picture::open(&tmp.path().join("finder.png"));
+    let ink = |r: u8, g: u8, b: u8| r < 0x80 && g < 0x70 && b < 0x60;
+    let tag = ((0.92, 0.136), (0.985, 0.152));
+    assert!(finder.part(tag.0, tag.1, ink) > 0.05, "no tag there");
+    // Clear of the camcorder's own battery.
+    let (wide, high) = (48, 8);
+    let frames = seen_in(tape, "scale=800:500,crop=48:8:738:68", wide * high);
+    let frame = &frames[frames.len() / 2];
+    assert!(frame.iter().all(|light| *light > 200), "{frame:?}");
+    // And there is the mic.
+    let foam = seen_in(tape, "scale=800:500,crop=10:4:722:24", 40);
+    let foam = &foam[foam.len() / 2];
+    assert!(foam.iter().all(|light| *light < 110), "{foam:?}");
+}
+
+/// Yours stays as it is, and nobody asks about it.
+#[test]
+fn headless_runs_leave_the_microphone_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let socket = tmp.path().join("native");
+    let server = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    server.set_nonblocking(true).unwrap();
+    let set = [("PULSE_SERVER", format!("unix:{}", socket.display()).into())];
+    for extra in [&["--no-terminal"][..], &["--no-terminal", "--mic"]] {
+        let steps = "wait 300; key m; key mic-mute; wait 300";
         if run_with(Some(tmp.path()), None, &set, extra, steps) {
             let error = server.accept().unwrap_err();
             assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
@@ -4934,6 +5174,10 @@ const KEEPSAKE: &str = "scroll 1; wait 700";
 /// Run these steps at home, as `at_home` does, and say what is in the cache
 /// directory too.
 fn with_lens(steps: &str) -> Option<(tempfile::TempDir, usize)> {
+    with_lens_and(&[], steps)
+}
+
+fn with_lens_and(extra: &[&str], steps: &str) -> Option<(tempfile::TempDir, usize)> {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     let cache = tmp.path().join("cache");
@@ -4942,7 +5186,8 @@ fn with_lens(steps: &str) -> Option<(tempfile::TempDir, usize)> {
         .replace("HOME", home.to_str().unwrap())
         .replace("TMP", tmp.path().to_str().unwrap());
     let log = tmp.path().join("log");
-    let extra = ["--no-terminal", "--sound-log", log.to_str().unwrap()];
+    let usual = ["--no-terminal", "--sound-log", log.to_str().unwrap()];
+    let extra = [&usual[..], extra].concat();
     let set = [("XDG_CACHE_HOME", cache.clone())];
     run_with(Some(&home), Some(&home), &set, &extra, &steps).then(|| {
         let ours = fs::read_dir(cache.join("defenestrate"));

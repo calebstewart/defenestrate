@@ -1,13 +1,17 @@
 //! Against a small sound server of our own, never the computer's.
 
 use super::*;
+use crate::pulse::PATIENCE;
 use pulseaudio::protocol::{
-    PulseError, SubscriptionEvent, SubscriptionEventFacility, SubscriptionEventType,
+    AuthReply, MAX_VERSION, PulseError, SetClientNameReply, SubscriptionEvent,
+    SubscriptionEventFacility, SubscriptionEventType,
     port_info::{PortAvailable, PortDirection, PortInfo, PortType},
-    read_command_message, write_ack_message, write_error, write_reply_message,
+    read_command_message, write_ack_message, write_command_message, write_error,
+    write_reply_message,
 };
 use std::{
     ffi::CStr,
+    io::BufReader,
     os::unix::net::UnixListener,
     sync::{Arc, Mutex},
 };

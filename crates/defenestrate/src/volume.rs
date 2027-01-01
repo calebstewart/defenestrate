@@ -3,18 +3,15 @@
 //! Pressing something only leaves a note for a thread of our own. That one talks to
 //! the server, which may be slow or not there at all, and tells us what it says.
 //!
-//! The `pulseaudio` crate's `Client` can neither set a volume nor say when one
-//! changes, so this speaks the protocol underneath it. PipeWire does too.
+//! `pulse.rs` has the connection.
 
-use anyhow::{Context as _, Result, anyhow, bail, ensure};
+use crate::pulse::Line;
+use anyhow::{Context as _, Result, anyhow};
 use defenestrate_world::walkman::{Level, Press};
 use pulseaudio::protocol::{
-    AuthParams, AuthReply, ChannelVolume, Command, CommandReply, GetSinkInfo, MAX_VERSION, Prop,
-    Props, ServerInfo, SetClientNameReply, SetDeviceMuteParams, SetDeviceVolumeParams, SinkInfo,
-    SubscriptionMask, Volume as Loudness, read_ack_message, read_descriptor, read_reply_message,
-    write_command_message, write_descriptor,
+    ChannelVolume, Command, GetSinkInfo, ServerInfo, SetDeviceMuteParams, SetDeviceVolumeParams,
+    SinkInfo, SubscriptionMask, Volume as Loudness, read_reply_message,
 };
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
     channel::{self, Event},
@@ -23,22 +20,17 @@ use smithay::reexports::calloop::{
 use std::{
     collections::HashMap,
     ffi::CString,
-    io::{BufReader, Read},
     os::unix::net::UnixStream,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
 
-/// How long the server may take to answer.
-const PATIENCE: Duration = Duration::from_secs(3);
 /// What you pressed longer ago than this no longer counts, or the volume would jump
 /// once a slow server is back.
 const LATE: Duration = Duration::from_secs(1);
 /// How many presses can wait.
 const QUEUE: usize = 32;
-/// No answer is longer than this, in bytes.
-const LONGEST: u32 = 1 << 20;
 
 /// Where the sound comes out, and how loud.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,11 +229,7 @@ impl Asker {
             None => pulseaudio::socket_path_from_env().context("there is no sound server")?,
         };
         let server = Server::connect(UnixStream::connect(socket)?, self.balances.clone())?;
-        let heard = Generic::new(
-            server.stream.get_ref().try_clone()?,
-            Interest::READ,
-            Mode::Level,
-        );
+        let heard = Generic::new(server.line.socket()?, Interest::READ, Mode::Level);
         let token = self
             .events
             .insert_source(heard, |_, _, asker| {
@@ -345,55 +333,21 @@ fn turned(balance: &[u32], percent: u32) -> Vec<u32> {
     balance.iter().map(turn).collect()
 }
 
-/// What proves that we are the same user. A server that wants no proof still wants
-/// something of this length.
-pub fn cookie() -> Vec<u8> {
-    const LENGTH: usize = 256;
-    let cookie = pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok());
-    cookie
-        .filter(|cookie| cookie.len() == LENGTH)
-        .unwrap_or_else(|| vec![0; LENGTH])
-}
-
-/// An answer as it came, or why the server refuses.
-type Answer = Result<Vec<u8>, String>;
-
 /// A connection to the server.
 struct Server {
-    stream: BufReader<UnixStream>,
-    version: u16,
-    /// The number of the last request.
-    asked: u32,
-    /// Something changed since we last looked.
-    stale: bool,
+    line: Line,
     sink: Option<Sink>,
     balances: Balances,
 }
 
 impl Server {
     fn connect(stream: UnixStream, balances: Balances) -> Result<Server> {
-        stream.set_read_timeout(Some(PATIENCE))?;
-        stream.set_write_timeout(Some(PATIENCE))?;
+        let about = SubscriptionMask::SINK | SubscriptionMask::SERVER;
         let mut server = Server {
-            stream: BufReader::new(stream),
-            version: MAX_VERSION,
-            asked: 0,
-            stale: false,
+            line: Line::connect(stream, about)?,
             sink: None,
             balances,
         };
-        let auth: AuthReply = server.ask(&Command::Auth(AuthParams {
-            version: MAX_VERSION,
-            supports_shm: false,
-            supports_memfd: false,
-            cookie: cookie(),
-        }))?;
-        server.version = auth.version.min(MAX_VERSION);
-        let mut props = Props::new();
-        props.set(Prop::ApplicationName, c"Defenestrate");
-        let _: SetClientNameReply = server.ask(&Command::SetClientName(props))?;
-        let about = SubscriptionMask::SINK | SubscriptionMask::SERVER;
-        server.tell(&Command::Subscribe(about))?;
         server.look()?;
         Ok(server)
     }
@@ -407,8 +361,8 @@ impl Server {
 
     /// Which output it is now, and how loud.
     fn look(&mut self) -> Result<()> {
-        self.stale = false;
-        let info: ServerInfo = self.ask(&Command::GetServerInfo)?;
+        self.line.stale = false;
+        let info: ServerInfo = self.line.ask(&Command::GetServerInfo)?;
         let name = info.default_sink_name.filter(|name| !name.is_empty());
         self.sink = None;
         let Some(name) = name else {
@@ -418,9 +372,10 @@ impl Server {
             index: None,
             name: Some(name),
         };
-        match self.request(&Command::GetSinkInfo(which))? {
+        match self.line.request(&Command::GetSinkInfo(which))? {
             Ok(answer) => {
-                let (_, info): (_, SinkInfo) = read_reply_message(&mut &answer[..], self.version)?;
+                let (_, info): (_, SinkInfo) =
+                    read_reply_message(&mut &answer[..], self.line.version)?;
                 let sink = Sink::new(info);
                 if sink.loudness.iter().any(|v| *v > 0) {
                     self.balances
@@ -449,18 +404,19 @@ impl Server {
             let balance = self.balances.get(name);
             let balance = balance.filter(|b| b.len() == sink.loudness.len());
             let loudness = turned(balance.unwrap_or(&sink.loudness), is.percent);
-            self.tell(&Command::SetSinkVolume(SetDeviceVolumeParams {
-                device_index: None,
-                device_name: Some(name.clone()),
-                volume: channels(&loudness),
-            }))?;
+            self.line
+                .tell(&Command::SetSinkVolume(SetDeviceVolumeParams {
+                    device_index: None,
+                    device_name: Some(name.clone()),
+                    volume: channels(&loudness),
+                }))?;
             // Until the server says otherwise, which it does if it changed.
             if let Some(sink) = &mut self.sink {
                 sink.loudness = loudness;
             }
         }
         if is.muted != was.muted {
-            self.tell(&Command::SetSinkMute(SetDeviceMuteParams {
+            self.line.tell(&Command::SetSinkMute(SetDeviceMuteParams {
                 device_index: None,
                 device_name: Some(name.clone()),
                 mute: is.muted,
@@ -476,85 +432,24 @@ impl Server {
     fn hear(&mut self) -> Result<()> {
         self.settle()?;
         // A request may have taken it in already: then there is nothing to wait for.
-        while self.waiting()? {
-            self.read()?;
+        while self.line.waiting()? {
+            self.line.read()?;
             self.settle()?;
         }
         Ok(())
     }
 
-    /// Whether there is something to read, or the server is gone.
-    fn waiting(&self) -> Result<bool> {
-        let mut heard = [PollFd::new(self.stream.get_ref(), PollFlags::IN)];
-        Ok(poll(&mut heard, Some(&Timespec::default()))? > 0)
-    }
-
     /// Take in all that came along, and look again if something changed.
     fn settle(&mut self) -> Result<()> {
         loop {
-            if !self.stream.buffer().is_empty() {
-                self.read()?;
-            } else if self.stale {
+            if !self.line.empty() {
+                self.line.read()?;
+            } else if self.line.stale {
                 self.look()?;
             } else {
                 return Ok(());
             }
         }
-    }
-
-    /// A request that is answered with something.
-    fn ask<T: CommandReply>(&mut self, command: &Command) -> Result<T> {
-        let answer = self.request(command)?.map_err(|why| anyhow!(why))?;
-        Ok(read_reply_message(&mut &answer[..], self.version)?.1)
-    }
-
-    /// A request that is only confirmed.
-    fn tell(&mut self, command: &Command) -> Result<()> {
-        let answer = self.request(command)?.map_err(|why| anyhow!(why))?;
-        read_ack_message(&mut &answer[..])?;
-        Ok(())
-    }
-
-    /// Any request, and what comes of it.
-    fn request(&mut self, command: &Command) -> Result<Answer> {
-        self.asked += 1;
-        let number = self.asked;
-        write_command_message(self.stream.get_mut(), number, command, self.version)?;
-        let until = Instant::now() + PATIENCE;
-        while Instant::now() < until {
-            match self.read()? {
-                Some((to, answer)) if to == number => return Ok(answer),
-                _ => {}
-            }
-        }
-        bail!("no answer")
-    }
-
-    /// The next message, if it answers a request: which, and what it says.
-    fn read(&mut self) -> Result<Option<(u32, Answer)>> {
-        let head = read_descriptor(&mut self.stream)?;
-        ensure!(head.length <= LONGEST, "{} bytes at once", head.length);
-        let mut message = Vec::new();
-        write_descriptor(&mut message, &head)?;
-        let start = message.len();
-        message.resize(start + head.length as usize, 0);
-        self.stream.read_exact(&mut message[start..])?;
-        if head.channel != u32::MAX {
-            // Sound, which we never asked for.
-            return Ok(None);
-        }
-        Ok(
-            match Command::read_tag_prefixed(&mut &message[start..], self.version) {
-                Ok((number, Command::Reply)) => Some((number, Ok(message))),
-                Ok((number, Command::Error(why))) => Some((number, Err(format!("{why:?}")))),
-                Ok((_, Command::SubscribeEvent(_))) => {
-                    self.stale = true;
-                    None
-                }
-                // Nothing we know about.
-                _ => None,
-            },
-        )
     }
 }
 

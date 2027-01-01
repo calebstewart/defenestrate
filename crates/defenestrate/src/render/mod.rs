@@ -1,6 +1,7 @@
 //! Drawing the world with OpenGL ES 3, in the context Smithay's renderer owns.
 
 pub mod beeper;
+pub mod boom;
 pub mod buds;
 pub mod clock;
 pub mod cozy;
@@ -247,6 +248,8 @@ pub struct Contents {
     pub veil: Option<Colour>,
     /// Black closes in from all sides: how far it is still open, from 1 to 0.
     pub iris: Option<f32>,
+    /// The mic that hangs in front of you. The camcorder sees no names on it.
+    pub boom: Option<boom::Boom>,
     /// Your eyelids, over all but the captions: how open they are, from 1 to 0. The
     /// camcorder has none.
     pub lids: Option<f32>,
@@ -301,6 +304,8 @@ pub struct Scene {
     made_for: Light,
     /// What falls on what is drawn now.
     light: Light,
+    /// How much of that is left for it, from 0 to 1.
+    dim: f32,
     /// Rebuilt every frame: frames, outlines, the crosshair.
     moving: Buffer,
     /// For quads made in the vertex shader, which read no buffer.
@@ -460,6 +465,7 @@ impl Scene {
                 painted: None,
                 made_for: Light::DAY,
                 light: Light::DAY,
+                dim: 1.0,
                 moving: Buffer::new(gl)?,
                 empty: gl.create_vertex_array().map_err(gl_err)?,
                 target: None,
@@ -501,9 +507,10 @@ impl Scene {
         unsafe {
             self.sweep(gl);
             self.write_labels(gl, contents)?;
+            let tag = contents.boom.as_ref().and_then(boom::Boom::face);
             let faces = contents.faces.iter().map(|(_, face)| face);
             let flying = contents.flying.iter().filter_map(|f| f.front.face());
-            self.paint_faces(gl, faces.chain(flying))?;
+            self.paint_faces(gl, faces.chain(flying).chain(&tag))?;
             let mut lawns = Vec::new();
             for lawn in &contents.lawns {
                 let texture =
@@ -634,12 +641,18 @@ impl Scene {
                     .upload(gl, &iris(view_size, open), glow::STREAM_DRAW);
                 self.moving.draw(gl);
             }
+            if let Some(boom) = &contents.boom {
+                self.draw_boom(gl, &view, boom, contents.light);
+            }
             if let Some(reel) = film
                 && reel.ready()
             {
                 self.film(gl, reel);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(draw));
                 gl.viewport(0, 0, size.0, size.1);
+            }
+            if let Some(boom) = &contents.boom {
+                self.write_tag(gl, &view, boom, contents.light);
             }
             if !contents.overlay.vertices.is_empty() {
                 self.set_view(gl, &flat, false);
@@ -793,6 +806,7 @@ impl Scene {
     /// Tell this program, which is in use, what the light leaves of colours.
     unsafe fn shine(&self, gl: &glow::Context, program: glow::Program, v: Vec3) {
         unsafe {
+            let v = v * self.dim;
             let at = gl.get_uniform_location(program, "lamps");
             gl.uniform_3_f32(at.as_ref(), v.x, v.y, v.z);
         }

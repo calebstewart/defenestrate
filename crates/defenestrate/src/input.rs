@@ -4,6 +4,7 @@ use crate::{
     app::{Aimed, App, Id, Subject},
     backend::Event,
     beeper::KEY_R,
+    boom::{KEY_M, mic_key},
     hands::{KEY_1, KEY_5},
     sound::Noise,
     walkman::{KEY_V, volume_key},
@@ -144,6 +145,14 @@ impl App {
                 self.held.tapping = false;
                 self.volume_key(code, press, pressed);
             }
+            Event::Key { code, pressed } if mic_key(code) => {
+                self.held.tapping = false;
+                if pressed {
+                    // As with the volume.
+                    self.stirred();
+                    self.press_mic();
+                }
+            }
             Event::Key { code, pressed } => self.key(code, pressed),
             Event::Motion { x, y } => self.motion(x, y),
             Event::Button { code, pressed } => self.button(code, pressed),
@@ -179,12 +188,12 @@ impl App {
         let woken = self.stirred() && pressed;
         let outside = self.outside();
         // Apps leave Super to the desktop. Right Ctrl+F they want for themselves.
-        let fills = pressed
-            && code == KEY_F
+        let ours = pressed
             && self.held.release_key == ReleaseKey::Super
             && self.held.releasing()
             && self.focused().is_some();
-        let kept = if pressed && (outside || woken || closing || fills) {
+        let (fills, mutes) = (ours && code == KEY_F, ours && code == KEY_M);
+        let kept = if pressed && (outside || woken || closing || fills || mutes) {
             self.held.kept.insert(code);
             true
         } else {
@@ -226,6 +235,10 @@ impl App {
             self.toggle_filling();
             return;
         }
+        if mutes && !outside {
+            self.press_mic();
+            return;
+        }
         let resting = self.focus.on() == Some(&Subject::Bed);
         let climbing = self.focus.on() == Some(&Subject::Sill);
         if outside {
@@ -261,6 +274,9 @@ impl App {
             && let Some(id) = self.just_left()
         {
             self.fill(id, Vec2::splat(0.5));
+        } else if pressed && code == KEY_M && self.focus.on().is_none() && self.trip.is_none() {
+            // Also while you still glide back, and whatever you hold.
+            self.press_mic();
         } else if searching {
             let typed = typed.flatten().and_then(Keysym::key_char);
             self.search_key(code, typed, pressed);
@@ -536,6 +552,7 @@ impl App {
                 Some(Aimed::Window(id, hit)) => {
                     self.select(id, hit.uv, self.keyboard.modifier_state().shift);
                 }
+                Some(Aimed::Mic) => self.press_mic(),
                 Some(Aimed::Exit(exit)) => self.leave_by(&exit, false),
                 Some(Aimed::Gate) => self.through_gate(),
                 Some(Aimed::Bed) => self.go_to_bed(),

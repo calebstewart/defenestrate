@@ -2,7 +2,7 @@
 //! can turn into a window and look the same on the way.
 
 use super::{
-    beeper,
+    beeper, boom,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder, lens,
     mesh::{Colour, Mesh, rgb},
@@ -97,6 +97,12 @@ pub enum Face {
     Beeper(beeper::Lines),
     /// The label on the Walkman's tape: where the sound comes out.
     Output(String),
+    /// The tag on the boom mic. Its letters are this many pixels high.
+    Listening {
+        says: String,
+        muted: bool,
+        high: u16,
+    },
     /// A paper out of the trash, smoothed out.
     Sheet(trash::Sheet),
     /// The paper of a photo: where it was taken, and when.
@@ -310,6 +316,7 @@ impl Painter {
             } => folder::spread(writer, name, *look, properties),
             Face::Beeper(lines) => beeper::screen(writer, lines),
             Face::Output(name) => walkman::label(writer, name),
+            Face::Listening { says, muted, high } => boom::tag(writer, says, *muted, *high),
             Face::Sheet(sheet) => trash::sheet(writer, sheet),
             Face::Photo { place, date } => lens::photo(writer, place, date),
             Face::Tape {

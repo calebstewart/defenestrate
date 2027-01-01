@@ -8,6 +8,7 @@ use crate::{
     displays::DisplayId,
     files::called,
     guard::{Answer, Checker, Secret, Verdict},
+    microphone,
     power::{Deed, Leave, Machine, News},
     render::png,
     volume::Output,
@@ -91,6 +92,14 @@ pub enum Step {
     Output(Option<(String, u32)>),
     /// Wait until it is this loud, and muted or not.
     VolumeIs(Level),
+    /// These listen to the microphone that `--mic` gives.
+    Listen(Vec<String>),
+    /// Another program mutes it, or not.
+    Hush(bool),
+    /// What it is like from now on.
+    Mic(microphone::Mood),
+    /// Wait until it is muted, or not.
+    MicIs(bool),
     /// The battery is this full, or there is none.
     Battery(Option<Charge>),
     Screenshot(PathBuf),
@@ -308,6 +317,7 @@ fn named_key(name: &str) -> Result<u32> {
         "mute" => 113,
         "volume-down" => 114,
         "volume-up" => 115,
+        "mic-mute" => 248,
         "up" => 103,
         "down" => 108,
         "left" => 105,
@@ -382,6 +392,15 @@ impl FromStr for Step {
                     muted: !muted.is_empty(),
                 })
             }
+            ("listen", ["none"]) => Step::Listen(Vec::new()),
+            ("listen", [_, ..]) => Step::Listen(words.iter().map(|w| w.to_string()).collect()),
+            ("mic", ["muted"]) => Step::Hush(true),
+            ("mic", ["unmuted"]) => Step::Hush(false),
+            ("mic", ["fine"]) => Step::Mic(microphone::Mood::Fine),
+            ("mic", ["refuses"]) => Step::Mic(microphone::Mood::Refuses),
+            ("mic", ["slow", time]) => Step::Mic(microphone::Mood::Slow(ms(time)?)),
+            ("mic-is", ["muted"]) => Step::MicIs(true),
+            ("mic-is", ["unmuted"]) => Step::MicIs(false),
             ("battery", ["none"]) => Step::Battery(None),
             ("battery", [percent, plugged @ ..]) if matches!(plugged, [] | ["charging"]) => {
                 let percent = percent.parse()?;
@@ -487,6 +506,10 @@ impl Stage<'_> {
                 return self.app.catch_up();
             }
         }
+    }
+
+    fn pretence(&mut self) -> Result<&mut microphone::Pretence> {
+        self.app.boom.pretence().context("there is no --mic")
     }
 
     fn numbered(&self, number: usize) -> Result<DisplayId> {
@@ -644,6 +667,25 @@ impl Stage<'_> {
                 });
                 self.app.pretend_volume(|output| *output = new);
             }
+            Step::Listen(names) => {
+                let names = names.iter().map(|name| microphone::Listener {
+                    called: name.clone(),
+                    ..microphone::Listener::default()
+                });
+                let listeners = names.collect();
+                self.pretence()?.change(|all| all.listeners = listeners);
+            }
+            Step::Hush(muted) => self.pretence()?.change(|all| all.muted = *muted),
+            Step::Mic(mood) => self.pretence()?.mood = *mood,
+            Step::MicIs(muted) => {
+                let end = Instant::now() + Duration::from_secs(5);
+                while self.app.boom.muted() != *muted {
+                    if Instant::now() > end {
+                        bail!("it is not after 5 seconds");
+                    }
+                    self.frame()?;
+                }
+            }
             Step::Battery(charge) => self.app.battery_is(*charge),
             Step::VolumeIs(level) => {
                 let end = Instant::now() + Duration::from_secs(5);
@@ -798,7 +840,21 @@ mod tests {
             parse("battery 14; battery 14 charging; battery none").unwrap(),
             [charge(14, false), charge(14, true), Step::Battery(None)]
         );
+        assert_eq!(
+            parse("listen Firefox OBS; listen none; mic muted; mic slow 900; mic-is unmuted")
+                .unwrap(),
+            [
+                Step::Listen(vec!["Firefox".into(), "OBS".into()]),
+                Step::Listen(Vec::new()),
+                Step::Hush(true),
+                Step::Mic(microphone::Mood::Slow(Duration::from_millis(900))),
+                Step::MicIs(false),
+            ]
+        );
         for wrong in [
+            "listen",
+            "mic loud",
+            "mic-is slow",
             "battery 101",
             "battery 14 full",
             "volume loud",

@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod battery;
 mod beeper;
+mod boom;
 mod buds;
 mod bus;
 mod clock;
@@ -28,10 +29,12 @@ mod lift;
 mod lock;
 mod log;
 mod luggage;
+mod microphone;
 mod notify;
 mod parcels;
 mod power;
 mod properties;
+mod pulse;
 mod rack;
 mod render;
 mod shutdown;
@@ -116,6 +119,8 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// app. E takes out the newest window, and hangs up what you hold. R reads the
 /// beeper on your belt, where notifications come in. V lifts the Walkman beside it,
 /// which is how loud the computer is. The keyboard's volume keys work too.
+/// While an app listens to your microphone, a boom mic hangs in view. M, a click on it or
+/// the keyboard's microphone key mutes.
 /// The ear buds in your bag stop the background sound.
 ///
 /// By night the lamps are on, and their warm light falls on apps too. Click the cord
@@ -289,6 +294,11 @@ struct Args {
     /// touches the computer's own volume
     #[arg(long, value_name = "PERCENT", requires = "headless")]
     volume: Option<u32>,
+
+    /// Give a headless run a microphone that apps can listen to. It never touches the
+    /// computer's own
+    #[arg(long, requires = "headless")]
+    mic: bool,
 
     /// Give a headless run a battery that is this full, in percent. It never looks
     /// at the computer's own
@@ -520,6 +530,12 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         },
         sounds,
         volume: args.headless.then(|| pretend(args.volume)),
+        // Never the real one in there.
+        mic: args.headless.then_some(if args.mic {
+            microphone::Mood::Fine
+        } else {
+            microphone::Mood::Gone
+        }),
         battery: if args.headless {
             battery::Source::Pretend(args.battery.map(|percent| Charge {
                 percent,
@@ -634,6 +650,8 @@ struct Setup {
     sounds: Sounds,
     /// None for the computer's own.
     volume: Option<Volume>,
+    /// The same for the microphone: what one that only pretends is like.
+    mic: Option<microphone::Mood>,
     battery: battery::Source,
     doze: Doze,
     buds: Buds,
@@ -710,6 +728,7 @@ fn start(
     let belt = beeper::Belt::new(line, events.handle());
     let x11 = X11::open(setup.x11, &socket_name, events.handle())?;
     let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
+    let boom = boom::Boom::new(setup.mic, events.handle())?;
     let room = setup.room;
 
     let mut app = App {
@@ -764,6 +783,7 @@ fn start(
         belt,
         x11,
         walkman,
+        boom,
         battery: battery::Battery::default(),
         flights: Vec::new(),
         gate: None,

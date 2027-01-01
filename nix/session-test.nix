@@ -373,6 +373,8 @@ testers.runNixOSTest {
     with subtest("But not while it is locked, as the terminal is open"):
         start("--no-terminal --quit-after 8s")
         said("showing 1280x800")
+        # That may be from the log before. By now it listens to logind.
+        machine.sleep(3)
         locked_by_logind()
         machine.sleep(10)
         machine.fail("test -e /home/alice/ended")

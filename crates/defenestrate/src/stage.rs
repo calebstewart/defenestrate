@@ -8,6 +8,7 @@
 mod apps;
 mod doors;
 mod locks;
+mod session;
 mod sleep;
 mod troupe;
 

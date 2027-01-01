@@ -809,6 +809,61 @@ fn throws_windows_out() {
     }
 }
 
+/// It turns over in the air, so that you see its back, and once it has left you see it
+/// only through the real window, which opens for it and shuts again.
+#[test]
+fn what_you_throw_goes_out_through_the_opening() {
+    let tmp = tempfile::tempdir().unwrap();
+    let shot = |name: &str| tmp.path().join(name);
+    let steps = format!(
+        "windows 1; wait 300; look -90 0; key e; wait 300; look 335 0; key w 900; look 60 0;
+         wait 300; key q; windows 0; wait 380; screenshot {}; wait 200; screenshot {};
+         wait 3000; screenshot {}",
+        shot("back.png").display(),
+        shot("out.png").display(),
+        shot("after.png").display()
+    );
+    if with_little_app(tmp.path(), false, &steps).is_none() {
+        return;
+    }
+    let picture = |name| Picture::open(&shot(name));
+    let plywood = |r: u8, g: u8, b: u8| {
+        // In any shade.
+        let of = |part: u8, colour: f32| part as f32 / colour;
+        let (r, g, b) = (of(r, 201.0), of(g, 154.0), of(b, 104.0));
+        r < 1.05 && r > 0.55 && (r - g).abs() < 0.02 && (r - b).abs() < 0.02
+    };
+    let [back, out, after] = ["back.png", "out.png", "after.png"].map(picture);
+    // Between the cabinet's plant and the sun.
+    let seen = |p: &Picture| p.part((0.3, 0.3), (0.55, 0.6), plywood);
+    let (seen, wall) = (seen(&back), seen(&after));
+    assert!(seen > wall + 0.1, "{seen} of its back, and {wall} without");
+
+    // All that is different is in the opening: the window, and the open halves. Lower
+    // down there are your hands and the caption.
+    let (w, h) = (SIZE.0 as usize, SIZE.1 as usize);
+    let (mut changed, mut least, mut most) = (0, (w, h), (0, 0));
+    for (i, (a, b)) in out.0.chunks(4).zip(after.0.chunks(4)).enumerate() {
+        let (x, y) = (i % w, i / w);
+        if a != b && y < 315 {
+            changed += 1;
+            least = (least.0.min(x), least.1.min(y));
+            most = (most.0.max(x), most.1.max(y));
+        }
+    }
+    assert!(changed > 1000, "{changed} pixels");
+    assert!(
+        least.0 >= OPENING.0.0
+            && least.1 >= OPENING.0.1
+            && most.0 <= OPENING.1.0
+            && most.1 <= OPENING.1.1,
+        "from {least:?} to {most:?}"
+    );
+}
+
+/// Where the real window is in those pictures.
+const OPENING: ((usize, usize), (usize, usize)) = ((350, 115), (526, 360));
+
 /// Fire at the bare wall ahead of the entrance.
 const FIRE: &str = "look 60 0; right-click; wait 600";
 /// From the entrance of the home room, go back through the foyer's portal.

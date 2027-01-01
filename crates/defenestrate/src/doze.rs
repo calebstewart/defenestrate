@@ -829,7 +829,8 @@ impl App {
             contents.veil = None;
             contents.light = self.light();
             let shapes = cozy::room(&self.bedroom.0, contents.light);
-            (contents.props, contents.shining) = (shapes.inside, shapes.shining);
+            (contents.props, contents.shining) = (shapes.inside, shapes.view);
+            contents.shining.vertices.extend(shapes.shining.vertices);
             cozy::hands(&mut contents.props, &self.bedroom.0, self.clock.hour());
             contents.lids = Some(rising(time).0);
             return contents;

@@ -5,9 +5,9 @@ use crate::{
     app::{Aimed, App, Id, Subject},
     desk::ON_GLASS,
     displays::DisplayId,
-    launcher::Cargo,
+    launcher::{Cargo, framed},
     luggage::Place as Placing,
-    render::{HANG, Leaf, surface},
+    render::{FRAME, HANG, Leaf, leaf_edge, surface},
     sound::Noise,
     tablet,
     x11::Behind,
@@ -712,8 +712,8 @@ impl App {
         let (carried, title) = (window.spot == Spot::Carried, window.title());
         // By now the app may have taken its picture down, and its size with it.
         let from = match window.spot {
-            Spot::Wall(_) | Spot::Display(_) => Some(
-                Place {
+            Spot::Wall(_) | Spot::Display(_) => {
+                let place = Place {
                     size: window.size
                         * metres_per_pixel(
                             self.spot_of(window).size,
@@ -721,20 +721,25 @@ impl App {
                             window.size,
                         ),
                     ..self.face(window)
-                }
-                .quad(),
-            ),
+                };
+                Some(match window.spot {
+                    // A monitor has a frame of its own.
+                    Spot::Display(_) => (place.quad(), framed(0.0)),
+                    _ => (place.raised(HANG).quad(), framed(FRAME)),
+                })
+            }
             Spot::Carried => {
                 let size = if self.has_card(id) {
                     self.shape_of(id)
                 } else {
                     window.size
                 };
-                if held {
+                let quad = if held {
                     Some(self.arms.hold(&self.camera, size))
                 } else {
                     self.bagged_quad(id, size).filter(|_| window.seen)
-                }
+                };
+                quad.map(|quad| (quad, framed(leaf_edge(&quad))))
             }
             // The screen only goes dark.
             Spot::Tablet | Spot::Over(_) => None,
@@ -752,7 +757,7 @@ impl App {
         let picture = window.picture.or(window.last).map(Cargo::Window);
         if window.room == self.room.id
             && !waits
-            && let (Some(from), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
+            && let (Some((from, build)), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
         {
             // One that you threw is as loud from anywhere.
             if window.thrown.is_some() {
@@ -761,7 +766,7 @@ impl App {
                 self.hear(Noise::Throw, from.centre);
             }
             self.flights
-                .push((Flight::new(from, self.room.outside), cargo));
+                .push((Flight::new(from, build, &self.room), cargo));
         }
         self.close_ranks();
         // Dialogs outlive their window only by an app's mistake.
@@ -898,23 +903,13 @@ impl App {
             || self.windows.iter().any(|w| w.thrown.is_some())
     }
 
-    /// Pictures that hang on no wall: menus, and windows held or in the air.
+    /// Pictures that hang on no wall: menus, and windows you hold.
     pub fn leaves(&self) -> Vec<Leaf> {
         let mut leaves = Vec::new();
         leaves.extend(self.dialogs_on_screen());
         for window in self.hung() {
             leaves.extend(self.menu_leaves(window, self.camera.at));
         }
-        leaves.extend(self.flights.iter().filter_map(|(flight, cargo)| {
-            let Cargo::Window(picture) = cargo else {
-                return None;
-            };
-            Some(Leaf {
-                quad: flight.quad(),
-                texture: picture.id(),
-                framed: true,
-            })
-        }));
         if let Item::Window(id) = self.hands.shown()
             && let Some(window) = self.window(id).filter(|w| w.spot == Spot::Carried)
             && !self.has_card(id)

@@ -3,9 +3,10 @@
 
 use crate::{
     camera::{Camera, RUN, SPEED},
-    room::{Place, Quad, Room},
+    jump::GROUND,
+    room::{Area, HEIGHT, Place, Quad, Room},
 };
-use glam::{Quat, Vec2, Vec3, vec2};
+use glam::{Quat, Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{PI, TAU};
 
 /// How far a dialog hangs in front of the window it belongs to.
@@ -158,67 +159,256 @@ impl Room {
     }
 }
 
-/// Seconds to reach the hole, and then to drop out of sight.
-const FLY: f32 = 0.5;
-const FALL: f32 = 0.5;
+/// Seconds to reach the hole from near it, and how many more from `FAR` metres on.
+const FLY: f32 = 0.55;
+const LONGER: f32 = 0.1;
+const NEAR: f32 = 3.0;
+const FAR: f32 = 8.0;
+/// When it lands, which is when the recording of a throw has its crash.
+const LAND: f32 = 2.3;
+/// How much of the hole it may take up.
+const SHARE: f32 = 0.64;
+/// How high the arc to the hole is, from a wall and from your hands.
+const ARC: f32 = 0.2;
+const LOW_ARC: f32 = 0.1;
+/// How much of a turn it has made by then.
+const TUMBLE: f32 = 0.58 * TAU;
+/// Seconds for what was flat in your hands to get its sides.
+const SWELL: f32 = 0.1;
+/// When the real window starts to open, how long it stays open behind what left, and
+/// how long it takes to shut.
+const AJAR: f32 = 0.08;
+const STAYS: f32 = 0.45;
+const SHUTS: f32 = 0.5;
 
-/// A window on its way out of the real window.
+/// What kind of thing flies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Make {
+    /// A picture in a wooden frame.
+    Framed,
+    /// Stiff and light.
+    Paper,
+    Box,
+}
+
+/// What it is like as it starts to fly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Build {
+    pub make: Make,
+    /// How wide its frame is.
+    pub edge: f32,
+    /// How thick it is. What you hold is flat.
+    pub depth: f32,
+}
+
+/// Something in the air.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Solid {
+    /// Its front. A frame stands out as far before it as behind it, and anything else
+    /// is all behind it.
+    pub quad: Quad,
+    pub build: Build,
+    /// How far it has come loose: 0 where it was, and soon 1.
+    pub loose: f32,
+    /// How far it has left the lamplight, from 0 to 1.
+    pub outdoors: f32,
+}
+
+impl Solid {
+    /// From its middle to its right, top and front.
+    fn halves(&self) -> [Vec3; 3] {
+        let Quad { across, down, .. } = self.quad;
+        let edge = |v: Vec3| v / 2.0 + v.normalize_or_zero() * self.build.edge;
+        let normal = down.cross(across).normalize_or_zero();
+        [edge(across), -edge(down), normal * self.build.depth / 2.0]
+    }
+
+    fn middle(&self) -> Vec3 {
+        match self.build.make {
+            Make::Framed => self.quad.centre,
+            Make::Paper | Make::Box => self.quad.centre - self.halves()[2],
+        }
+    }
+
+    /// The lowest and the highest corner of the box around it.
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let reach = self.halves().map(Vec3::abs).into_iter().sum::<Vec3>();
+        (self.middle() - reach, self.middle() + reach)
+    }
+}
+
+fn smooth(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Something on its way out of the real window, and down.
 #[derive(Debug, Clone)]
 pub struct Flight {
     from: Quad,
+    build: Build,
     hole: Place,
+    /// The lowest and the highest corner of the room, and of where it started, if that
+    /// was not all in it.
+    room: (Vec3, Vec3),
+    start: (Vec3, Vec3),
     time: f32,
 }
 
 impl Flight {
     /// From the wall, or from your hands.
-    pub fn new(from: Quad, hole: Place) -> Flight {
-        let time = 0.0;
-        Flight { from, hole, time }
+    pub fn new(from: Quad, build: Build, room: &Room) -> Flight {
+        let Area { from: a, to: b } = room.floor;
+        let (low, high) = (vec3(a.x, 0.0, a.y), vec3(b.x, HEIGHT, b.y));
+        let mut flight = Flight {
+            from,
+            build,
+            hole: room.outside,
+            room: (low, high),
+            start: (low, high),
+            time: 0.0,
+        };
+        let (a, b) = flight.loose().bounds();
+        flight.start = (a.min(low), b.max(high));
+        flight
     }
 
-    /// Fly on for `dt` seconds. False once out of sight.
+    /// Fly on for `dt` seconds. False once it has landed.
     pub fn advance(&mut self, dt: f32) -> bool {
         self.time += dt;
-        self.time < FLY + FALL
+        self.solid().quad.centre.y > GROUND
     }
 
-    pub fn quad(&self) -> Quad {
-        let (from, hole) = (&self.from, &self.hole);
-        let start = vec2(from.across.length(), from.down.length());
-        let end = start * (hole.size / start).min_element() * 0.6;
-        // Just inside the glass. The view behind it is painted on, so beyond it
-        // things only get smaller.
-        let sill = hole.centre + hole.normal() * 0.12;
-        let there = (self.time / FLY).clamp(0.0, 1.0);
-        let eased = there * there;
-        let fallen = ((self.time - FLY) / FALL).clamp(0.0, 1.0);
+    /// Seconds until it is in the hole.
+    fn reach(&self) -> f32 {
+        let far = self.from.centre.distance(self.hole.centre);
+        FLY + LONGER * ((far - NEAR) / (FAR - NEAR)).clamp(0.0, 1.0)
+    }
 
-        let mut centre = from.centre.lerp(sill, eased);
-        centre.y += (there * PI).sin() * 0.25;
-        centre.y -= hole.size.y * 0.4 * fallen * fallen;
-        let size = start.lerp(end, eased) * (1.0 - 0.95 * fallen);
-        let square = |turn: Quat, size: Vec2| Quad {
-            centre,
-            across: turn * Vec3::X * size.x,
-            down: turn * -Vec3::Y * size.y,
+    /// How far the real window is open for it, from 0 to 1.
+    pub fn opening(&self) -> f32 {
+        let reach = self.reach();
+        let open = smooth((self.time - AJAR) / (reach * 0.55));
+        open * (1.0 - smooth((self.time - reach - STAYS) / SHUTS))
+    }
+
+    /// What it is now, and where.
+    pub fn solid(&self) -> Solid {
+        let mut solid = self.loose();
+        let inside = self.inside();
+        if inside >= 1.0 {
+            return solid;
+        }
+        // The walls push it back, or its corners would poke through. What did not
+        // start in the room comes into it on the way.
+        let low = self.start.0.lerp(self.room.0, inside);
+        let high = self.start.1.lerp(self.room.1, inside);
+        let (from, to) = solid.bounds();
+        let mut push = (low - from).max(Vec3::ZERO) + (high - to).min(Vec3::ZERO);
+        // All but the wall with the hole, which lets go of it in time.
+        if push.x < 0.0 {
+            push.x *= 1.0 - smooth((inside - 0.5) / 0.35);
+        }
+        if to.y - from.y > high.y - low.y {
+            push.y = (low.y + high.y - from.y - to.y) / 2.0;
+        }
+        solid.quad.centre += push;
+        solid
+    }
+
+    /// How much of the way to the hole it has behind it: slowly first.
+    fn inside(&self) -> f32 {
+        (self.time / self.reach()).min(1.0).powi(2)
+    }
+
+    /// As if there were no walls.
+    fn loose(&self) -> Solid {
+        let (from, hole, reach) = (&self.from, &self.hole, self.reach());
+        let Build { make, edge, depth } = self.build;
+        let inside = self.inside();
+        // Seconds since it was in the hole.
+        let out = (self.time - reach).max(0.0);
+
+        let start = vec2(from.across.length(), from.down.length());
+        let small = if make == Make::Framed { 1.0 } else { 0.55 };
+        let end = start * (hole.size / start).min_element() * SHARE * small;
+        let size = start.lerp(end, inside);
+
+        // It comes out into the room first, so that it leaves straight ahead.
+        let sill = hole.centre - hole.normal() * 0.02 + Vec3::Y * 0.05;
+        let far = from.centre.distance(hole.centre);
+        let before = hole.centre + hole.normal() * (0.45 * far).clamp(0.9, 1.7);
+        let mut centre = from
+            .centre
+            .lerp(before, inside)
+            .lerp(before.lerp(sill, inside), inside);
+        let arc = if depth > 0.0 { ARC } else { LOW_ARC };
+        centre.y += arc * (self.time / reach * PI).min(PI).sin().powi(2);
+        // The speed it has there wears off in the air.
+        let speed = (sill - before) * 4.0 / reach;
+        let (drag, weight) = match make {
+            Make::Paper => (2.8, 0.45),
+            Make::Framed | Make::Box => (1.9, 1.0),
         };
-        let mut quad = square(from.turn().slerp(hole.quad().turn(), eased), size);
+        centre += speed.with_y(0.0) * (1.0 - (-drag * out).exp()) / drag;
+        centre.y += speed.y * (1.0 - (-4.0 * out).exp()) / 4.0;
+        // It hangs in the air a little, and then drops faster and faster.
+        let rest = LAND - reach;
+        let faster = (sill.y - GROUND - 4.5 * rest.powi(2)) / rest.powi(4);
+        centre.y -= (4.5 * out.powi(2) + faster * out.powi(4)) * weight;
+        if make == Make::Paper {
+            // It flutters.
+            centre += hole.right() * 0.28 * (out * 7.0).sin() * (out * 3.0).min(1.0);
+        }
+
+        // Head over heels about its own middle, leaning a little.
+        let (tumble, lean) = match make {
+            Make::Framed => (TUMBLE, 0.2),
+            Make::Paper => (TUMBLE, 0.45),
+            Make::Box => (1.5 * TUMBLE, 0.2),
+        };
+        let on = 2.0 * tumble / reach * (1.0 - (-0.8 * out).exp()) / 0.8;
+        let axis = vec3(1.0, lean, 0.0).normalize();
+        let over = Quat::from_axis_angle(axis, -(tumble * inside + on));
+        let first = from.turn();
+        let turn = first.slerp(hole.quad().turn(), inside) * over;
         // Out of your hands it starts a little skewed. Straighten it on the way.
-        let first = square(from.turn(), start);
-        quad.across += (from.across - first.across) * (1.0 - eased);
-        quad.down += (from.down - first.down) * (1.0 - eased);
-        quad.rolled(0.5 * eased + 4.0 * fallen)
+        let since = turn * first.inverse();
+        let skew = |v: Vec3, straight: Vec3| since * (v - first * straight) * (1.0 - inside);
+        let quad = Quad {
+            centre,
+            across: turn * Vec3::X * size.x + skew(from.across, Vec3::X * start.x),
+            down: turn * -Vec3::Y * size.y + skew(from.down, -Vec3::Y * start.y),
+        };
+
+        // For its size it gets a little stouter.
+        let stout = |size: Vec2| match make {
+            Make::Framed => (size.min_element() * 0.06, size.min_element() * 0.085),
+            Make::Paper => (0.0, size.x * 0.014),
+            Make::Box => (0.0, size.y * 0.24),
+        };
+        let depth = if depth > 0.0 {
+            depth + (stout(end).1 - depth) * inside
+        } else {
+            stout(size).1 * (self.time / SWELL).min(1.0)
+        };
+        Solid {
+            quad,
+            build: Build {
+                make,
+                edge: edge + (stout(end).0 - edge) * inside,
+                depth,
+            },
+            loose: (self.time / SWELL).min(1.0),
+            outdoors: ((hole.centre - centre).dot(hole.normal()) / 0.6).clamp(0.0, 1.0),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        room::HEIGHT,
-        scan::{Entry, Kind, Listing},
-    };
+    use crate::scan::{Entry, Kind, Listing};
 
     fn room(dirs: usize) -> Room {
         Room::new(&Listing {
@@ -292,27 +482,153 @@ mod tests {
         }
     }
 
-    #[test]
-    fn thrown_windows_leave_through_the_hole() {
-        for room in [room(1), room(9)] {
-            for slot in &room.slots {
-                let hole = room.outside;
-                let mut flight = Flight::new(slot.quad(), hole);
-                let start = flight.quad();
-                assert!((start.centre - slot.centre).length() < 1e-4);
-                assert!((start.across.length() - slot.size.x).abs() < 1e-4);
-                let mut last = start;
-                while flight.advance(1.0 / 60.0) {
-                    last = flight.quad();
-                    let c = last.centre;
-                    assert!(room.floor.holds(vec2(c.x, c.z), Vec2::ZERO));
-                    assert!(c.y > 0.0 && c.y < HEIGHT);
+    const HUNG: Build = Build {
+        make: Make::Framed,
+        edge: 0.06,
+        depth: 0.06,
+    };
+
+    fn held(make: Make, quad: &Quad) -> Build {
+        let small = quad.across.length().min(quad.down.length());
+        Build {
+            make,
+            edge: if make == Make::Framed {
+                small * 0.05
+            } else {
+                0.0
+            },
+            depth: 0.0,
+        }
+    }
+
+    fn at_home() -> Room {
+        Room::new(&Listing {
+            path: "/x".into(),
+            entries: Vec::new(),
+            crowded_above: false,
+            home: true,
+        })
+    }
+
+    fn corners(solid: &Solid) -> impl Iterator<Item = Vec3> {
+        let ([x, y, z], middle) = (solid.halves(), solid.middle());
+        (0..8).map(move |i| {
+            let side = |bit: i32| if i & bit == 0 { -1.0 } else { 1.0 };
+            middle + x * side(1) + y * side(2) + z * side(4)
+        })
+    }
+
+    /// Everywhere a window may be thrown from.
+    fn starts(room: &Room) -> Vec<(Quad, Build)> {
+        let hung = room.slots.iter().flat_map(|slot| {
+            // Filling it, or in the shape of a phone, and on the wall or in front of
+            // others.
+            [(slot.size, 0.03), (vec2(0.9, 1.9), 0.03), (slot.size, 0.27)].map(|(size, out)| {
+                let place = Place { size, ..*slot };
+                (place.raised(out).quad(), HUNG)
+            })
+        });
+        let mut all: Vec<_> = hung.collect();
+        for at in [
+            vec2(0.0, 4.0),
+            vec2(2.8, -2.0),
+            vec2(4.0, -2.3),
+            vec2(-4.5, -4.5),
+        ] {
+            for yaw in [0.0, 1.5, 3.0, 4.5] {
+                let mut camera = Camera::entering(room);
+                (camera.at.x, camera.at.z, camera.yaw) = (at.x, at.y, yaw);
+                for (make, shape) in [
+                    (Make::Framed, vec2(3.3, 2.1)),
+                    (Make::Paper, vec2(3.0, 2.36)),
+                    (Make::Box, vec2(3.0, 1.7)),
+                ] {
+                    let quad = Arms::default().hold(&camera, shape);
+                    all.push((quad, held(make, &quad)));
                 }
-                let off = last.centre - hole.centre;
-                assert!(off.dot(hole.right()).abs() < hole.size.x / 2.0);
-                assert!(off.y.abs() < hole.size.y / 2.0);
-                assert!(last.across.length() < 0.2, "still in sight");
             }
+        }
+        all
+    }
+
+    #[test]
+    fn what_you_throw_starts_as_it_was() {
+        for (from, build) in starts(&room(9)) {
+            let solid = Flight::new(from, build, &room(9)).solid();
+            assert!((solid.quad.centre - from.centre).length() < 1e-4);
+            assert!((solid.quad.across - from.across).length() < 1e-4);
+            assert!((solid.quad.down - from.down).length() < 1e-4);
+            assert_eq!(solid.build, build);
+            assert_eq!((solid.loose, solid.outdoors), (0.0, 0.0));
+        }
+    }
+
+    #[test]
+    fn what_you_throw_leaves_through_the_hole_and_lands() {
+        const STEP: f32 = 1.0 / 240.0;
+        for room in [room(1), room(9), at_home()] {
+            let hole = room.outside;
+            for (from, build) in starts(&room) {
+                let mut flight = Flight::new(from, build, &room);
+                let mut last = flight.solid();
+                let mut time = 0.0;
+                while flight.advance(STEP) {
+                    time += STEP;
+                    let solid = flight.solid();
+                    for at in corners(&solid) {
+                        let off = at - hole.centre;
+                        let beyond = -off.dot(hole.normal());
+                        if beyond > 0.0 && last.outdoors < 1.0 {
+                            let aside = off.dot(hole.right()).abs() - hole.size.x / 2.0;
+                            let over = off.y.abs() - hole.size.y / 2.0;
+                            let poke = aside.max(over).min(beyond);
+                            assert!(poke < 0.02, "{poke} into the wall at {time} from {from:?}");
+                        } else if beyond <= 0.0 {
+                            let (low, high) = flight.room;
+                            let over = (low - at).max(at - high).max_element();
+                            // Your hands may be in the wall already.
+                            assert!(over < 0.02, "{over} out of the room at {time}");
+                        }
+                    }
+                    let way = solid.quad.centre.distance(last.quad.centre) / STEP;
+                    assert!(
+                        time > 1.0 || way < 40.0,
+                        "{way} m/s at {time} from {from:?}"
+                    );
+                    let turned = solid.quad.turn().angle_between(last.quad.turn()) / STEP;
+                    assert!(turned < 30.0, "{turned} a second at {time}");
+                    last = solid;
+                }
+                assert!(last.quad.across.length() > 0.3, "it does not shrink away");
+                if build.make != Make::Paper {
+                    assert!((time - LAND).abs() < 0.05, "lands after {time}");
+                }
+                assert!(time < 4.0);
+            }
+        }
+    }
+
+    #[test]
+    fn the_real_window_opens_in_time_and_shuts_again() {
+        let room = room(1);
+        for (from, build) in starts(&room) {
+            let mut flight = Flight::new(from, build, &room);
+            assert_eq!(flight.opening(), 0.0);
+            let mut before = 0.0;
+            while flight.advance(1.0 / 240.0) {
+                let (low, high) = flight.solid().bounds();
+                if high.x > room.outside.centre.x && low.x < room.outside.centre.x + 0.5 {
+                    assert!(
+                        flight.opening() > 0.6,
+                        "{} at {}",
+                        flight.opening(),
+                        flight.time
+                    );
+                }
+                assert!((flight.opening() - before).abs() < 0.05);
+                before = flight.opening();
+            }
+            assert_eq!(flight.opening(), 0.0);
         }
     }
 
@@ -344,7 +660,8 @@ mod tests {
                     let depth = |v: Vec3| v.dot(camera.forward());
                     assert!(depth(quad.across) < 0.0, "its right edge is nearer");
                     assert!(depth(quad.down) < 0.0, "and its bottom edge");
-                    let thrown = Flight::new(quad, room.outside).quad();
+                    let build = held(Make::Framed, &quad);
+                    let thrown = Flight::new(quad, build, &room).solid().quad;
                     assert!((thrown.across - quad.across).length() < 1e-4);
                     assert!((thrown.down - quad.down).length() < 1e-4);
                     walked(&mut arms, SPEED * RUN, 1.0 / 60.0);

@@ -766,6 +766,13 @@ with a sky, a lawn and the outside of the building behind it
 (`render/outdoors.rs`). They are part of the room's own shapes, so jumping only
 moves the camera (`world/src/jump.rs`).
 
+What you throw out (`Flight` in `world/src/carry.rs`, drawn by `render/flying.rs`) is
+really out there, behind a view that may only be painted on the wall. So
+`Scene::fly` draws it over that view, and then clears the depth and puts back only the
+depth of the view. The room comes after that and covers all but the opening. What is
+still indoors is drawn a second time, with the room's depth. The bars of a painted
+window are not part of the room's shapes, since its halves open.
+
 ## Order of work
 
 1. Skeleton: done

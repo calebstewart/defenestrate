@@ -64,14 +64,18 @@ impl Light {
         off.towards(rgb(on), self.night)
     }
 
-    /// Night, for all of these shapes from the one with number `from`.
-    pub fn darken(self, m: &mut Mesh, from: usize) {
+    /// What it leaves of this colour outdoors.
+    pub fn outdoors(self, day: Vec3) -> Vec3 {
         const LEFT: Vec3 = vec3(0.2, 0.25, 0.42);
         const HAZE: Vec3 = vec3(0.02, 0.025, 0.06);
+        day.lerp(day * LEFT + HAZE, self.night)
+    }
+
+    /// Night, for all of these shapes from the one with number `from`.
+    pub fn darken(self, m: &mut Mesh, from: usize) {
         for vertex in &mut m.vertices[from..] {
             let [r, g, b, a] = vertex.colour;
-            let day = vec3(r, g, b);
-            let c = day.lerp(day * LEFT + HAZE, self.night);
+            let c = self.outdoors(vec3(r, g, b));
             vertex.colour = [c.x, c.y, c.z, a];
         }
     }

@@ -23,6 +23,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The battery](#the-battery)
   - [The Walkman](#the-walkman)
   - [The ear buds](#the-ear-buds)
+  - [The boom mic](#the-boom-mic)
   - [The home room](#the-home-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
@@ -499,6 +500,64 @@ before the tablet, which adds a notch to a way you go all day; a case that shuts
 what you want to know; ear muffs at the edges of the view; a key of their own; and a settings
 file, for one yes or no.
 
+### The boom mic
+
+Chosen from a design with a mock-up to look around in, on 2026-12-31.
+
+While any app records from a microphone, a boom mic dips into view from the top right, as
+if somebody were filming you. It hangs in the world, in the light of the room.
+
+- **A paper tag** on a string names who listens: two of them, and how many more. That is
+  the name you know an app by, not what it calls itself to the sound server. For the first
+  four seconds words say that M mutes.
+- **The ring behind its windscreen glows red while nobody can hear you,** and the tag says
+  MUTED. That is what the sound server says after it has looked, never what you asked for.
+  In doubt the light is off.
+- **Look at it and it hangs still,** so that you can aim at it: a click mutes, or unmutes,
+  whatever is in your hands. Look away and it comes along. Turn well past it and it swings
+  back to its corner, and so it does if you look near it but not at it for a second.
+- **M** does the same while you walk, also while you still glide back from a window.
+  **The keyboard's own microphone key** works wherever you are, and no app gets it. Where
+  Super is the release key, Super+M works while you type.
+- **While you type,** and with your bag or anything else in front of you, it is smaller, in
+  the corner beside the window. Without room there, or over a whole screen, only its tip
+  stays, with the tag for four seconds after a change. Clicks there are for the app.
+- **It comes at once** and stays three seconds at least, and two after the last app has
+  stopped, so that short recordings do not make it jump. It bobs as another app joins. It
+  makes no sound of its own. Muting clicks like a button.
+- **Muting is for every microphone** there is, also one you plug in later. Unmuting opens
+  those that it muted, and those that somebody listens to. If another program mutes or
+  unmutes them, that counts just as much.
+- If you mute while nobody listens it peeks in for two seconds to show that. An app that
+  starts to listen then finds you muted, and the light on.
+
+| Where you are | What you see of it |
+| --- | --- |
+| In the room, whatever you do there | All of it |
+| Over a whole screen | Its tip |
+| Looking through the camera or the camcorder | All of it, in the corner |
+| On the porch | All of it, but not who listens. The key only mutes, or anybody could turn it on |
+| Nodding off | It goes dark with your eyelids. An app that listens does not keep you awake |
+| Asleep | Nothing until the alarm clock shows. The key mutes, and it stays dark |
+| On your photos, and on other displays | Nothing |
+| On your tapes | A blooper: the mic is in the picture, but its tag is blank |
+
+**What it does not see:** programs that take the sound from the hardware itself (raw ALSA)
+or through JACK, and what you wire up by hand beyond one microphone for each app. Raw ALSA is
+not muted either. While such a program listens, no mic and a red light both say
+nothing about it.
+
+- A program that only measures how loud it is does not count, nor one that has paused, nor
+  one that records what your computer plays. Of a filter that takes out noise you see the
+  app behind it.
+- Nested in another desktop it is your real microphone all the same. It stays muted when
+  you quit.
+
+Not chosen: a light in a corner of the screen, which is what every desktop has; a mic on your
+belt, which you would not see while you type; one that always sways, which keeps the computer
+busy; a sound as it comes; taking it along only once you look past it, which leaves it behind;
+and a mute of our own, which would leave the real microphone open.
+
 ### The home room
 
 Your home directory is a normal room with a bedroom built onto the back, 4 m
@@ -809,7 +868,8 @@ your bag. They are back there each time you start.
   STBY. The battery is [the computer's own](#the-battery).
 - **What they see** is the world: with the camera or the camcorder at your eye not
   your hands, your bag, the beeper or the Walkman, and never the crosshair or the
-  words at the bottom.
+  words at the bottom. [The boom mic](#the-boom-mic) gets into tapes, with nothing on its
+  tag, but on no photo.
 - **A tape goes on** when you lower the camcorder or put it in your bag, and films
   what you see. A red dot and a counter at the top left of the screen remind you,
   and are not in the video. It stops when you click again, put the camcorder back
@@ -1076,7 +1136,8 @@ because you or its app asked for that.
   that size sits in the middle. If it hides the mouse, as a video does, ours goes too.
 - **Menus and dialogs** open in front of it as at the desk, and do not end it.
 - **Only some things show over it:** the Walkman's strip when you press a volume key, a
-  critical message for ten seconds, the counter of a tape that runs, captions and your eyelids. Other messages beep, and
+  critical message for ten seconds, the counter of a tape that runs, the tip of
+  [the boom mic](#the-boom-mic), captions and your eyelids. Other messages beep, and
   the beeper comes up once for all of them when you are out. A new window goes into
   the bag unseen, and a caption names it.
 - **Locking and sleep** hide it like everything else. Then it fills the screen again.
@@ -1161,7 +1222,7 @@ recordings, and a few made for this.
 | The camera | A shutter, and the motor that pushes the photo out |
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
-| Buttons, the volume, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
+| Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |

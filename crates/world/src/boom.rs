@@ -88,7 +88,12 @@ impl Lag {
 
     /// Whether you look straight at it. Not while it swings, or a quick turn would do.
     pub fn aimed(&self) -> bool {
-        !self.back && (REST + self.off).abs().cmple(REACH).all()
+        self.aimed_after(Vec2::ZERO)
+    }
+
+    /// The same once you have also turned this far.
+    pub fn aimed_after(&self, by: Vec2) -> bool {
+        !self.back && (REST + self.off - by).abs().cmple(REACH).all()
     }
 
     /// Whether it moves, or is about to.

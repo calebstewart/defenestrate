@@ -26,6 +26,7 @@ walls. To close one, you throw it out of the window.
 | 📄 Files | Folders in the filing cabinet |
 | 🖥️ App | A window on the wall |
 | ❌ Closing an app | Defenestration |
+| 🎤 An app that listens to you | A boom mic that gets into the picture |
 
 <table>
   <tr>
@@ -131,6 +132,7 @@ Click first, to capture the mouse.
 | <kbd>Tab</kbd> | Look in your bag |
 | <kbd>R</kbd> | Read your notifications on the beeper |
 | <kbd>V</kbd> | Lift the Walkman, to change the volume. The keyboard's volume keys work too |
+| <kbd>M</kbd>, or click the boom mic | Mute your microphone while an app listens. The keyboard's microphone key works too |
 | <kbd>Tab</kbd>, <kbd>7</kbd>, right-click | Put your ear buds in, to stop the background sound |
 | Click the cord of the lamp | By night, choose white light instead of warm. `--night` says when night is |
 | Wheel | Switch what you hold |

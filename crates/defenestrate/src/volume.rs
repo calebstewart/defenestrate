@@ -5,7 +5,7 @@
 //!
 //! `pulse.rs` has the connection.
 
-use crate::pulse::{Line, PATIENCE};
+use crate::pulse::Line;
 use anyhow::{Context as _, Result, anyhow};
 use defenestrate_world::walkman::{Level, Press};
 use pulseaudio::protocol::{

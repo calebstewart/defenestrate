@@ -19,6 +19,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Sound](#sound)
 - [The battery](#the-battery)
 - [The volume](#the-volume)
+- [The microphone](#the-microphone)
 - [Photos and tapes](#photos-and-tapes)
 - [Our own nested backend](#our-own-nested-backend)
 - [A session of its own](#a-session-of-its-own)
@@ -46,6 +47,7 @@ and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
 their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
+how the boom mic hangs in front of you and what its tag says,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
 that changes files.
@@ -82,6 +84,9 @@ that changes files.
 - `buds.rs`: the ear buds, and what plays in the background
 - `kept.rs`: a yes or no that is kept for the next time, such as those two have
 - `volume.rs`: asking the sound server how loud it is, and changing that
+- `pulse.rs`: the connection to the sound server that this and the next have
+- `microphone.rs`: who listens to your microphones, and muting them
+- `boom.rs`: the boom mic that shows it, and the ways to mute from there
 - `notify.rs`: the notification service that apps talk to
 - `bus.rs`: the D-Bus session bus for apps in a nested run
 - `sound.rs`: everything you hear, mixed into one stream. The recordings are in
@@ -435,6 +440,46 @@ A headless run has no volume, or one in memory with `--volume 40`. `volume/tests
 small sound server in a temporary directory. `agrees_with_a_real_server` there runs only if
 you ask for it, against the socket in `DEFENESTRATE_TEST_SERVER`: start a server of your
 own with an output that goes nowhere.
+
+## The microphone
+
+`microphone.rs` has a third connection to the sound server, with a thread and an event loop
+of its own, from the start of the program. It subscribes to sources, to what records from
+them, and to the server. At every change it looks at all of them again and sends a `Hearing`:
+who listens, and whether none of them hears anything. A server that is not there it seeks
+every five seconds.
+
+**The light must never lie.** `Hearing::muted` is what the last look found, for every source
+that somebody listens to. PipeWire confirms a request to mute before it has muted
+anything, so an answer counts for nothing. If a source is still open after a second and a half,
+words say that it could not be muted.
+
+- **What counts as listening:** a stream that is not paused and that is connected to a source
+  which is no monitor of an output. Meters take a few samples in a second, so
+  fewer than 1000 do not count. PipeWire marks both ends of a filter with the same
+  `node.link-group`. Such a stream is no app, and its source is silent once all that it is made
+  of is.
+- **Orders are `Mute` or `Open`,** never "the other one", as what you saw may have changed.
+  Muting holds on to that: a source that comes later is muted too. If somebody else opens
+  one, it lets go rather than fight.
+- **Names** come from the process. `App::name_listener` goes from that up through its
+  parents, as long as they are the same program, to one with a window, and from that to the
+  desktop entry. Programs that talk to PipeWire itself have their process only with their
+  client, which is asked for then. A number out of a sandbox means another process out here,
+  so the name of the program has to fit.
+- Programs that use ALSA without PipeWire, or JACK, are not there to be seen. Nor is a
+  second source that somebody linked to a stream by hand.
+
+`world/src/boom.rs` has the rest. `Lag` is where it hangs while you look around, `Visit`
+when it comes and goes, and `Shift` takes it from one spot to another. Only angles lag, so
+walking moves nothing. `Scene::draw_boom` draws it after everything else, in front of it all with
+the depth cleared, and without its names. Then the camcorder gets its picture, and only then
+`Scene::write_tag` puts them on.
+
+A headless run has no microphone, or one in memory with `--mic`.
+`microphone/tests.rs` has a small sound server like that of the volume, one that confirms
+first and mutes later too. `agrees_with_a_real_server` there is for a server of your own with a
+source that goes nowhere and something that records from it.
 
 ## Photos and tapes
 

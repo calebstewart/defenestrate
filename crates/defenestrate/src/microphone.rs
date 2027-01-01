@@ -8,8 +8,8 @@
 use crate::pulse::Line;
 use anyhow::{Context as _, Result, anyhow};
 use pulseaudio::protocol::{
-    Command, Prop, Props, ServerInfo, SetDeviceMuteParams, SourceInfo, SourceOutputInfo,
-    SubscriptionMask,
+    ClientInfo, Command, Prop, Props, ServerInfo, SetDeviceMuteParams, SourceInfo,
+    SourceOutputInfo, SubscriptionMask,
 };
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
@@ -394,6 +394,7 @@ struct Source {
 /// Something that records.
 struct Stream {
     source: u32,
+    client: Option<u32>,
     /// It wants nothing for now.
     paused: bool,
     rate: u32,
@@ -406,6 +407,11 @@ fn text(props: &Props, key: &CStr) -> Option<String> {
     let text = String::from_utf8_lossy(bytes.strip_suffix(&[0]).unwrap_or(bytes));
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+fn pid(props: &Props) -> Option<u32> {
+    let pid = text(props, Prop::ApplicationProcessId.to_c_str())?;
+    pid.parse().ok()
 }
 
 /// What PipeWire calls both ends of a filter.
@@ -430,11 +436,12 @@ impl Stream {
         let called = called.or_else(|| text(&info.props, c"node.name"));
         Stream {
             source: info.source_index,
+            client: info.client_index,
             paused: info.corked,
             rate: info.sample_spec.sample_rate,
             filter: text(&info.props, FILTER),
             who: Listener {
-                pid: say(Prop::ApplicationProcessId).and_then(|pid| pid.parse().ok()),
+                pid: pid(&info.props),
                 binary: say(Prop::ApplicationProcessBinary),
                 id: say(Prop::ApplicationId),
                 called: called.unwrap_or_else(|| info.name.to_string_lossy().into_owned()),
@@ -477,10 +484,30 @@ impl Server {
         // Before the sources, so that none of them can be newer than what it records from.
         let streams: Vec<SourceOutputInfo> = self.line.ask(&Command::GetSourceOutputInfoList)?;
         self.streams = streams.iter().map(Stream::new).collect();
+        self.ask_who()?;
         let sources: Vec<SourceInfo> = self.line.ask(&Command::GetSourceInfoList)?;
         let sources = sources.into_iter().map(Source::new).collect();
         let before = std::mem::replace(&mut self.sources, sources);
         self.keep_muted(&before, hold)
+    }
+
+    /// Programs that talk to PipeWire itself say who they are only once, and not with
+    /// what they record.
+    fn ask_who(&mut self) -> Result<()> {
+        if self.streams.iter().all(|stream| stream.who.pid.is_some()) {
+            return Ok(());
+        }
+        let clients: Vec<ClientInfo> = self.line.ask(&Command::GetClientInfoList)?;
+        for Stream { client, who, .. } in &mut self.streams {
+            if who.pid.is_none()
+                && let Some(client) = clients.iter().find(|c| Some(c.index) == *client)
+            {
+                let binary = || text(&client.props, Prop::ApplicationProcessBinary.to_c_str());
+                who.pid = pid(&client.props);
+                who.binary = who.binary.take().or_else(binary);
+            }
+        }
+        Ok(())
     }
 
     /// While you have all of them muted, a new one is too. If another program turned one

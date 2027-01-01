@@ -1,6 +1,7 @@
 //! Against a small sound server of our own, never the computer's.
 
 use super::*;
+use crate::pulse::PATIENCE;
 use pulseaudio::protocol::{
     AuthReply, MAX_VERSION, PulseError, SetClientNameReply, SubscriptionEvent,
     SubscriptionEventFacility, SubscriptionEventType,

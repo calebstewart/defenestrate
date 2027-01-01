@@ -3,6 +3,7 @@
 use crate::{
     battery::Battery,
     beeper::Belt,
+    boom::Boom,
     buds::Buds,
     clock::Clock,
     displays::{DisplayId, Displays},
@@ -117,6 +118,8 @@ pub enum Aimed {
     /// The real window: with something in your hands to throw out of it, or at
     /// home to climb out of.
     Outside,
+    /// The boom mic in front of you.
+    Mic,
     /// The one that shuts down.
     Button,
     /// The one that locks.
@@ -214,6 +217,7 @@ pub struct App {
     pub belt: Belt,
     pub x11: X11,
     pub walkman: Walkman,
+    pub boom: Boom,
     pub battery: Battery,
     /// Closed windows on their way out.
     pub flights: Vec<(Flight, Cargo)>,
@@ -375,6 +379,10 @@ impl App {
         if self.holding_up() {
             return None;
         }
+        if self.boom_aimed() {
+            // In front of everything, whatever you hold.
+            return Some(Aimed::Mic);
+        }
         let (at, way) = (self.camera.at, self.camera.forward());
         if self.trash.in_hand() {
             // There is only one thing to do with that.
@@ -503,7 +511,8 @@ impl App {
         if self.outside() {
             // The room stands still, and the porch has no clock.
             let turned = self.alarm_clock_shows() && self.clock.turned();
-            return self.stale || self.porch.moving() || self.walkman_moving() || turned;
+            let moving = self.porch.moving() || self.walkman_moving() || self.boom_moving();
+            return self.stale || moving || turned;
         }
         let expired = |(_, until): &(String, Instant)| Instant::now() >= *until;
         self.stale
@@ -527,6 +536,7 @@ impl App {
             || self.trash.moving()
             || self.beeping()
             || self.walkman_moving()
+            || self.boom_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -884,7 +894,9 @@ impl App {
             _ => None,
         };
         let mut caption = self.notice.as_ref().map(|(text, _)| text.clone());
-        if self.trash.in_hand() {
+        if matches!(aimed, Some(Aimed::Mic)) {
+            caption = caption.or_else(|| Some(self.mic_hint().into()));
+        } else if self.trash.in_hand() {
             caption = self.stake(aimed.is_some());
         } else if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
@@ -913,6 +925,7 @@ impl App {
         if matches!(aimed, Some(Aimed::Cord)) {
             caption = caption.or_else(|| Some(self.cord_hint()));
         }
+        caption = caption.or_else(|| self.listening_hint());
         if let Some(window) = self.focused() {
             contents.pointer = self.mouse_over(window);
         } else if self.focus.on() == Some(&Subject::Cabinet) {
@@ -980,6 +993,9 @@ impl App {
 
     /// The last of it: your eyes, and something to say.
     fn write_on(&self, contents: &mut Contents, mut caption: Option<String>) {
+        let veil = contents.veil.as_ref().map_or(0.0, |veil| veil.1);
+        let night = contents.night.as_ref().map_or(0.0, |night| night.shade.1);
+        self.boom_contents(contents, &self.camera, (1.0 - veil) * (1.0 - 0.6 * night));
         if let Some(light) = self.dazzled() {
             contents.veil = Some(light);
         }

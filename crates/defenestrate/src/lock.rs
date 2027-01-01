@@ -63,7 +63,7 @@ pub struct Porch {
     /// With what was typed, also in your sleep.
     pub lock: Lock,
     /// How dark it still is, from 1 to 0.
-    dark: f32,
+    pub dark: f32,
     /// How much light there still is in your eyes once inside, from 1 to 0.
     dazzle: f32,
 }
@@ -455,6 +455,7 @@ impl App {
         self.hear_lock(dt);
         // Also out here you may want it quieter.
         self.work_walkman(dt);
+        self.work_boom(dt);
         let porch = &mut self.porch;
         porch.dark = (porch.dark - dt / FADE).max(0.0);
         porch.dazzle = (porch.dazzle - dt / DAZZLE).max(0.0);
@@ -609,6 +610,7 @@ impl App {
         };
         draw::porch(&mut contents.props, &mut contents.signs, &view);
         self.walkman_contents(&mut contents, &self.porch_view());
+        self.boom_contents(&mut contents, &self.porch_view(), 1.0 - self.porch.dark);
         let caption = caption.map(|text| self.caption_over_belt(text));
         // Even the words wait for the first plain picture.
         contents

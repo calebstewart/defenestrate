@@ -189,6 +189,18 @@ fn serve(client: UnixStream, shared: &Arc<Mutex<State>>) {
             Command::GetSourceInfoList => {
                 write_reply_message(to, number, &state.sources, MAX_VERSION)
             }
+            Command::GetClientInfoList => {
+                // One that talks to PipeWire itself.
+                let native = ClientInfo {
+                    index: 9,
+                    props: props(&[
+                        (c"application.process.id", "99"),
+                        (c"application.process.binary", "obs"),
+                    ]),
+                    ..Default::default()
+                };
+                write_reply_message(to, number, &vec![native], MAX_VERSION)
+            }
             Command::GetSourceOutputInfoList => {
                 write_reply_message(to, number, &state.streams, MAX_VERSION)
             }
@@ -499,6 +511,23 @@ fn a_restarted_server_is_found_by_itself() {
     fake.open();
     ear.is(&["Firefox"], true);
     assert_eq!(fake.muted(), [BUILT_IN, WEBCAM]);
+}
+
+#[test]
+fn asks_who_is_behind_one_that_does_not_say() {
+    let fake = Fake::new();
+    fake.streams(vec![SourceOutputInfo {
+        client_index: Some(9),
+        props: props(&[(c"application.name", "OBS")]),
+        ..stream(40, "", BUILT_IN)
+    }]);
+    let mut ear = Ear::new(fake.socket());
+    ear.is(&["OBS"], false);
+    let Some(News::Is(hearing)) = ear.heard.last() else {
+        panic!("{:?}", ear.heard);
+    };
+    let who = &hearing.listeners[0];
+    assert_eq!((who.pid, who.binary.as_deref()), (Some(99), Some("obs")));
 }
 
 #[test]

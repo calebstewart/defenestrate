@@ -51,6 +51,12 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `--yells 100` has everything that flies out of a window hit somebody, who yells: `hit` in
 `--sound-log` instead of `throw`. A headless run hits nobody without it.
 
+`--mic` gives a headless run a microphone, which only pretends: it never touches yours.
+`listen Firefox OBS` are apps that record from it, and `listen none` ends that. `key m`, or
+`key mic-mute` anywhere, mutes it. `mic muted` and `mic unmuted` are another program, `mic slow
+900`, `mic refuses` and `mic fine` say what the sound server is like, and `mic-is muted` waits.
+Look at the boom mic with `look 198 -119`.
+
 `--battery 72` gives a headless run a battery, which only pretends. The steps `battery 14`,
 `battery 14 charging` and `battery none` change it. Without them there is none.
 
@@ -104,4 +110,7 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   and `login-test`. A password is never logged, nor kept outside of a `Secret`.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
+- Tests never touch the microphone of the computer they run on, nor ask who listens to it.
+  `microphone/tests.rs` has a sound server of its own, and headless runs only pretend. The
+  light on the boom mic shows what the server says, never what was asked for.
 - niri is GPL and this is MIT: learn from it, but do not copy its code.

@@ -175,7 +175,7 @@ impl<G: Gpu> Card<G> {
             shut: false,
         };
         card.look()?;
-        let main = card.leading().context("no display is connected")?;
+        let main = card.leading(None).context("no display is connected")?;
         card.first = Some(card.screens[main].name.clone());
         // It has to be known which one that is before there is a world.
         card.screens.swap(0, main);
@@ -192,11 +192,10 @@ impl<G: Gpu> Card<G> {
         self.screens.iter_mut()
     }
 
-    fn leading(&self) -> Option<usize> {
+    /// Which to look through, if that was this one until now.
+    fn leading(&self, now: Option<&str>) -> Option<usize> {
         let displays = self.screens.iter().map(|s| (s.name.as_str(), s.built_in));
         let displays: Vec<_> = displays.collect();
-        let now = self.screens.iter().find(|screen| screen.id.is_none());
-        let now = now.map(|screen| screen.name.as_str());
         leading(
             &displays,
             &[self.wishes.main.as_deref(), self.first.as_deref(), now],
@@ -233,6 +232,8 @@ impl<G: Gpu> Card<G> {
 
     /// Follow displays that came or went.
     pub fn arrange(&mut self, app: &mut App) -> Result<()> {
+        // Those that are new have no number yet either.
+        let now = self.main().map(|screen| screen.name.clone());
         let gone = self.look()?;
         for screen in gone {
             tracing::info!("{} is gone", screen.name);
@@ -240,7 +241,7 @@ impl<G: Gpu> Card<G> {
                 app.unplug(id);
             }
         }
-        let main = self.leading();
+        let main = self.leading(now.as_deref());
         if let Some(main) = main.map(|main| &mut self.screens[main])
             && let Some(id) = main.id.take()
         {

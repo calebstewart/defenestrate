@@ -1187,8 +1187,6 @@ fn a_window_goes_home_with_you() {
 /// From the entrance of the home room, take the second gun off the rack and
 /// turn back.
 const TAKE_2: &str = "wait 200; look -487 -56; wait 100; click; wait 700; look 487 56";
-/// The same for the third.
-const TAKE_3: &str = "wait 200; look -487 -33; wait 100; click; wait 700; look 487 33";
 /// Through the portal you just shot into the second workspace.
 const INTO_2: &str = "click; workspace 2; wait 200";
 /// From where you arrive in a workspace.
@@ -1237,40 +1235,6 @@ fn a_gun_on_the_rack_is_not_in_your_hands() {
     at_home(FOOT, steps);
 }
 
-/// From one workspace into another, and out of that to the directory you were
-/// in before both. If that is gone, to the nearest one above it.
-#[test]
-fn workspaces_lead_back_to_the_last_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let far = home.join("far");
-    let deep = far.join("deep");
-    let go = |middle: &str, end: &Path| {
-        fs::create_dir_all(&deep).unwrap();
-        // The portal gun home, both guns, back, and in with the second.
-        let steps = format!(
-            "wait 200; {FIRE}; click; room {home}; {TAKE_2}; {TAKE_3}; {WAY_BACK}; room {deep};
-             wait 300; key 2; wait 500; right-click; wait 700; {INTO_2};
-             key 3; wait 500; {FIRE}; click; workspace 3; wait 200; {middle}
-             {WAY_OUT}; room {end}",
-            home = home.display(),
-            deep = deep.display(),
-            end = end.display(),
-        );
-        let extra = ["--no-terminal", "--terminal", FOOT];
-        run_from(Some(&deep), Some(&home), &extra, &steps)
-    };
-    if !go("", &deep) {
-        return;
-    }
-    let remove = format!(
-        "{ASK}; key e; wait 700; click; wait 500; type rmdir far/deep; key enter; wait 500;
-         key right-ctrl; wait 500;"
-    );
-    go(&remove, &far);
-    assert!(!deep.exists());
-}
-
 /// Its own gun fizzles in a workspace, and the portal gun takes you home.
 #[test]
 fn a_workspace_has_no_way_to_itself() {
@@ -1279,54 +1243,6 @@ fn a_workspace_has_no_way_to_itself() {
          scroll -1; wait 500; right-click; wait 700; click; room HOME"
     );
     at_home(FOOT, &steps);
-}
-
-/// An app in a workspace you left is not asked to draw. Logging out asks it
-/// all the same, and it can keep you in.
-#[test]
-fn an_app_in_a_workspace_rests_until_you_log_out() {
-    let tmp = tempfile::tempdir().unwrap();
-    let frames = tmp.path().join("frames");
-    let steps = format!(
-        "{TAKE_2}; {FIRE}; {INTO_2}; {ASK}; key e; wait 700; {WAY_OUT}; room {}; wait 3000",
-        tmp.path().join("room").display()
-    );
-    let script = format!("export LITTLE_APP_FRAMES='{}'", frames.display());
-    fs::write(tmp.path().join("set"), script).unwrap();
-    let before = ["--no-terminal"];
-    let Some(_) = little_app_with(tmp.path(), Some("room"), true, &before, &steps) else {
-        return;
-    };
-    let seen = fs::metadata(&frames).unwrap();
-    assert!(seen.len() > 10, "only {} frames", seen.len());
-    let rested = seen.modified().unwrap().elapsed().unwrap();
-    assert!(rested.as_millis() > 2500, "rested for {rested:?}");
-
-    let steps = format!("{steps}; look 48 10; click; wait 7000; windows 0");
-    let log = little_app_with(tmp.path(), Some("room"), true, &before, &steps).unwrap();
-    let asked = log.iter().filter(|l| *l == "asked to close Window");
-    assert_eq!(asked.count(), 1);
-}
-
-/// With no directory named, you start at the front door. Turn round.
-const TO_THE_DOOR: &str = "wait 200; look 1428 0";
-
-#[test]
-fn the_front_door_logs_you_out_unless_you_step_back() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir(&home).unwrap();
-    let go = |steps: &str| {
-        let steps = format!("{TO_THE_DOOR}; {steps}");
-        run_from(None, Some(&home), &["--no-terminal"], &steps)
-    };
-    if !go("click; wait 1000; logged-out") {
-        return;
-    }
-    go("key w 700; logged-out");
-    // Anything after logging out is an error, so this shows that you stay. And
-    // that you can still leave later.
-    go("key w 700; key s 400; wait 2500; key t; look 0 0; click; logged-out");
 }
 
 /// Logging out closes the apps. One with something to ask keeps you in, be it
@@ -1613,31 +1529,6 @@ fn a_shutdown_can_be_called_off() {
     });
 }
 
-/// An app that has hung keeps you in once, and the next time no more.
-#[test]
-fn a_hung_app_is_left_behind_the_second_time() {
-    let again = "wait 1000; look 0 0; click; wait 700; click; wait 8000";
-    // One that came to its senses in between gets another warning.
-    let cases = [
-        ("hangs", "", ""),
-        ("hangs", again, "off"),
-        ("naps", again, ""),
-    ];
-    each(&cases, |(closing, again, wanted)| {
-        let tmp = tempfile::tempdir().unwrap();
-        let told_to = tmp.path().join("told");
-        let script = format!("export LITTLE_APP_CLOSING={closing}");
-        fs::write(tmp.path().join("set"), script).unwrap();
-        let extra = ["--power-log", &told_to.display().to_string()];
-        let steps = format!(
-            "windows 1; wait 300; {AT_THE_BUTTON}; click; wait 700; click; wait 5500; {again}"
-        );
-        if little_app_with(tmp.path(), Some("room"), false, &extra, &steps).is_some() {
-            assert_eq!(told(&told_to), *wanted, "{closing}");
-        }
-    });
-}
-
 /// It closes its window, and then thinks of something to ask while it goes dark.
 #[test]
 fn a_window_that_opens_late_keeps_the_computer_on() {
@@ -1750,50 +1641,6 @@ fn closing_the_lid_ends_logging_out() {
 fn clock_shows(shot: &Path) -> bool {
     let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
     Picture::open(shot).share(dial) > 0.02
-}
-
-/// The bed suspends the computer once you have snored, and nodding off only on
-/// battery. Whoever asked, it goes dark before that, and the clock is there after.
-#[test]
-fn sleeping_suspends_the_computer() {
-    let bed = format!("wait 300; {TO_SLEEP}");
-    let slept = "sleep ready";
-    let cases = [
-        (format!("{bed}; wait 6500"), slept, true),
-        // Not while the clock is there, but once it has gone.
-        (format!("{bed}; wait 3000; key esc; wait 4000"), "", true),
-        (
-            format!("{bed}; wait 3000; key esc; wait 23500"),
-            slept,
-            true,
-        ),
-        (format!("{bed}; wait 2000; {UNLOCK}; wait 5000"), "", false),
-        (format!("power refuses A lock; {bed}; wait 6500"), "", false),
-        (format!("power restless; {bed}; wait 6500"), slept, true),
-        (format!("{LOCK}; wait 5000"), "", false),
-        (format!("power battery; {LOCK}; wait 5000"), slept, true),
-        ("wait 300; power lid; wait 1000".into(), "ready", true),
-    ];
-    each(&cases, |(steps, wanted, clock)| {
-        let tmp = tempfile::tempdir().unwrap();
-        let (told_to, shot) = (tmp.path().join("told"), tmp.path().join("shot.png"));
-        let log = told_to.display().to_string();
-        let extra = [
-            "--no-terminal",
-            "--power-log",
-            &log,
-            "--suspend-after",
-            "2s",
-        ];
-        let steps = format!("{steps}; screenshot {}", shot.display());
-        if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
-            // Again on battery, as nobody touches anything.
-            let told = told(&told_to);
-            let first = told.split(' ').take(2).collect::<Vec<_>>().join(" ");
-            assert_eq!(first, *wanted, "{steps}");
-            assert_eq!(clock_shows(&shot), *clock, "{steps}");
-        }
-    });
 }
 
 /// At home too, what you carry goes out of the window and you do not. The next
@@ -2031,57 +1878,6 @@ fn a_lock_that_cannot_check_locks_nobody_out() {
     }
 }
 
-/// Whatever was about to let you in, or out, does not once the lid was shut or logind
-/// said to lock. An answer that comes late is for a try that is over.
-#[test]
-fn nothing_opens_a_door_that_was_locked_meanwhile() {
-    let try_it = format!("type {WORD}; key enter");
-    let late = format!("lock slow 900; {try_it}; wait 500");
-    let cases = [
-        // At the clock: while it thinks, as it rings, and as you get up.
-        (format!("{LOCK}; wait 300; {late}"), true, false),
-        (format!("{LOCK}; wait 300; {try_it}; wait 300"), true, true),
-        (format!("{LOCK}; wait 300; {try_it}; wait 1100"), true, true),
-        // On the porch: before it is locked, while it thinks, and as the door opens.
-        ("look 1289 28; click; wait 900".into(), false, true),
-        (format!("{LOCK_UP}; {late}"), false, false),
-        (format!("{LOCK_UP}; {try_it}; wait 700"), false, true),
-        // Anywhere else you are put to sleep.
-        ("wait 300".into(), true, true),
-        (
-            format!("{AT_THE_BUTTON}; click; wait 700; click; wait 800"),
-            true,
-            true,
-        ),
-    ];
-    for how in ["power lid", "lock now", "lock slept"] {
-        each(&cases, |(before, clock, by_logind)| {
-            // Somebody who is locked out already stays where they are.
-            if how == "lock now" && !by_logind {
-                return;
-            }
-            let tmp = tempfile::tempdir().unwrap();
-            let shot = |name: &str| tmp.path().join(name);
-            let log = shot("told").display().to_string();
-            // The rest of that password would open it if it still counted.
-            let steps = format!(
-                "wait 300; {before}; {how}; wait 1800; key enter; wait 1600; key esc; wait 400;
-                 screenshot {}; key s; key esc; wait 1500; screenshot {}",
-                shot("shut.png").display(),
-                shot("still.png").display(),
-            );
-            let extra = ["--no-terminal", "--password-is", WORD, "--power-log", &log];
-            if run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
-                assert_eq!(clock_shows(&shot("shut.png")), *clock, "{before}; {how}");
-                assert!(
-                    same(&shot("shut.png"), &shot("still.png")),
-                    "{before}; {how}"
-                );
-            }
-        });
-    }
-}
-
 /// Nor does a real lock tell how long the password is, once the key is full.
 #[test]
 fn a_real_lock_does_not_count_for_others() {
@@ -2284,31 +2080,6 @@ fn anything_jars_you_awake() {
             ["key 30 on Some(Window)", "key 18 on Some(Window)"],
             "{stir}"
         );
-    });
-}
-
-/// Left alone you nod off, and then it is locked. Not in a headless run, unless
-/// it is told when.
-#[test]
-fn doing_nothing_locks() {
-    let cases = [
-        (Some("1s"), "wait 14500", true),
-        (Some("1s"), "wait 7000; look 1 0; wait 7500", false),
-        (Some("never"), "wait 14500", false),
-        (None, "wait 14500", false),
-        (None, "nod; wait 12700", true),
-    ];
-    each(&cases, |(after, then, asleep)| {
-        let tmp = tempfile::tempdir().unwrap();
-        let shot = tmp.path().join("shot.png");
-        let steps = format!("{then}; click; wait 600; screenshot {}", shot.display());
-        let mut extra = vec!["--no-terminal"];
-        extra.extend(after.iter().flat_map(|after| ["--sleep-after", after]));
-        if run(tmp.path(), &extra, &steps) {
-            let dial = |r: u8, g: u8, b: u8| (r, g, b) == (0x2b, 0x24, 0x40);
-            let clock = Picture::open(&shot).share(dial) > 0.02;
-            assert_eq!(clock, *asleep, "{after:?}: {then}");
-        }
     });
 }
 
@@ -5239,41 +5010,6 @@ fn mug(shot: &Path) -> f32 {
     Picture::open(shot).part((0.85, 0.6), (1.0, 1.0), is_rim)
 }
 
-/// It keeps you from nodding off until it wears off or you throw it out, and then you
-/// may do nothing for as long as ever.
-#[test]
-fn coffee_keeps_you_awake() {
-    const NOD: &str = "nod 11000; wait 1500";
-    let cases = [
-        ("5m", format!("{COFFEE}; {NOD}"), false),
-        ("5m", format!("coffee 59; {NOD}"), false),
-        ("5m", format!("coffee 60; {NOD}"), true),
-        ("5m", format!("{COFFEE}; key c; wait 300; {NOD}"), true),
-        // There is nothing to throw.
-        ("5m", format!("key c; {NOD}"), true),
-        ("1s", "coffee 1; wait 14500".into(), false),
-        (
-            "2s",
-            "coffee 1; wait 5000; coffee 60; wait 9000".into(),
-            false,
-        ),
-        (
-            "2s",
-            "coffee 1; wait 5000; coffee 60; wait 15500".into(),
-            true,
-        ),
-    ];
-    each(&cases, |(after, then, asleep)| {
-        let tmp = tempfile::tempdir().unwrap();
-        let shot = tmp.path().join("shot.png");
-        let steps = format!("wait 300; {then}; screenshot {}", shot.display());
-        let extra = ["--no-terminal", "--sleep-after", after];
-        if run(tmp.path(), &extra, &steps) {
-            assert_eq!(black(&shot) > 0.99, *asleep, "{after}: {then}");
-        }
-    });
-}
-
 /// Whatever locks empties the mug. Turning back at the door does not.
 #[test]
 fn a_lock_empties_the_mug() {
@@ -5315,26 +5051,6 @@ fn a_lock_empties_the_mug() {
             assert_eq!(black(&shot("later.png")) > 0.99, *empty, "{then}");
         }
     });
-}
-
-/// Nobody outside learns of it, whatever you left there.
-#[test]
-fn coffee_is_nobodys_business_outside() {
-    for lock in [LOCK_UP, "lock now; wait 3500; key a; wait 1200"] {
-        let shots = ["wait 100", "coffee 1"].map(|before| {
-            let tmp = tempfile::tempdir().unwrap();
-            let shot = tmp.path().join("shot.png");
-            let steps = format!(
-                "wait 300; {before}; wait 400; {lock}; wait 800; screenshot {}",
-                shot.display()
-            );
-            let log = tmp.path().join("told").display().to_string();
-            let extra = ["--no-terminal", "--password-is", WORD, "--power-log", &log];
-            run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps)
-                .then(|| Picture::open(&shot).0)
-        });
-        assert!(shots[0] == shots[1], "{lock}");
-    }
 }
 
 /// The mug is there while you walk and while you type, but not where it would be in
@@ -5745,42 +5461,6 @@ fn a_message_leads_to_a_monitor() {
             assert_eq!((w, h), WINDOW_SIZE, "a click sits you down");
         }
     });
-}
-
-/// It goes on there while you are in another room.
-#[test]
-fn a_display_is_live_from_other_rooms() {
-    let tmp = tempfile::tempdir().unwrap();
-    let other = tmp.path().join("a");
-    fs::create_dir(&other).unwrap();
-    // Red and green in turn.
-    let script = "while :; do for c in 1 2; do
-        printf '\\033]11;#%s\\007' $(test $c = 1 && echo ff0000 || echo 00ff00); sleep 0.3
-        done; done";
-    let program = tmp.path().join("blink");
-    fs::write(&program, script).unwrap();
-    let shots: Vec<_> = (0..12)
-        .map(|i| tmp.path().join(format!("{i}.png")))
-        .collect();
-    let watch: String = (shots.iter())
-        .map(|shot| format!("; wait 170; screenshot 2 {}", shot.display()))
-        .collect();
-    let steps = format!(
-        "{AT_THE_DESK}; key e; wait 700; look 502 -28; click; room {}; windows 0; wait 300{watch}",
-        other.display()
-    );
-    let terminal = format!("foot --config=/dev/null sh {}", program.display());
-    let extra = [&["--no-terminal", "--terminal", &terminal][..], &MONITOR].concat();
-    if !run_from(Some(tmp.path()), Some(tmp.path()), &extra, &steps) {
-        return;
-    }
-    let seen = |colour: fn(u8, u8, u8) -> bool| {
-        let shares = shots
-            .iter()
-            .map(|shot| Picture::sized(shot).0.share(colour));
-        shares.filter(|share| *share > 0.9).count()
-    };
-    assert!(seen(is_red) > 0 && seen(is_green) > 0);
 }
 
 /// Its window comes with you if you unplug it, even while you type, and has its

@@ -82,7 +82,10 @@ fn pixels((w, h, bytes): (u32, u32, Vec<u8>)) -> Pixels {
 
 /// The part of a picture that starts here and is this large.
 fn part(all: &Pixels, (x, y): (i32, i32), (w, h): (i32, i32)) -> Pixels {
-    let rows = all.chunks(SIZE.0 as usize).skip(y as usize).take(h as usize);
+    let rows = all
+        .chunks(SIZE.0 as usize)
+        .skip(y as usize)
+        .take(h as usize);
     rows.flat_map(|row| row[x as usize..(x + w) as usize].iter().copied())
         .collect()
 }

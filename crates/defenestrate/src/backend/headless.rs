@@ -596,10 +596,13 @@ pub fn parse(steps: &str) -> Result<Vec<Step>> {
 /// A world with no display, and what it takes to run it.
 pub struct Stage {
     pub cast: Cast,
-    events: EventLoop<'static, App>,
+    pub events: EventLoop<'static, App>,
     pub app: App,
     /// The main display, which the world follows a little later.
     monitor: Monitor,
+    /// Those who play the apps in a test.
+    #[cfg(test)]
+    pub troupe: crate::stage::Troupe,
 }
 
 impl Stage {
@@ -609,6 +612,8 @@ impl Stage {
             events,
             monitor: app.monitor,
             app,
+            #[cfg(test)]
+            troupe: Default::default(),
         }
     }
 
@@ -665,7 +670,7 @@ impl Stage {
 
     /// Hear what has happened by now. Our own threads are as slow as the disk, so the
     /// clock waits for them.
-    fn listen(&mut self) -> Result<()> {
+    pub fn listen(&mut self) -> Result<()> {
         self.app.flush();
         self.events.dispatch(Duration::ZERO, &mut self.app)?;
         let end = Instant::now() + PATIENCE;
@@ -676,6 +681,8 @@ impl Stage {
             let nap = Duration::from_millis(5);
             self.events.dispatch(nap, &mut self.app)?;
         }
+        #[cfg(test)]
+        self.troupe.play(&mut self.app, &mut self.events)?;
         self.app.flush();
         Ok(())
     }
@@ -944,8 +951,7 @@ pub struct Cast {
     pub timekeeper: Option<Rc<Timekeeper>>,
 }
 
-pub fn run(events: EventLoop<'static, App>, app: App, cast: Cast, steps: &[Step]) -> Result<()> {
-    let mut stage = Stage::new(events, app, cast);
+pub fn run(mut stage: Stage, steps: &[Step]) -> Result<()> {
     for step in steps {
         if stage.app.quit && !matches!(step, Step::Screenshot(_) | Step::Shot(..)) {
             bail!("logged out before {step:?}");

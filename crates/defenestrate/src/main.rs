@@ -28,6 +28,14 @@ mod lamps;
 mod launcher;
 mod lens;
 mod lift;
+#[cfg(test)]
+#[path = "../tests/little_app/mod.rs"]
+#[allow(
+    dead_code,
+    clippy::disallowed_methods,
+    reason = "the tests of the whole program have it do more, and by real time"
+)]
+mod little_app;
 mod lock;
 mod log;
 mod luggage;
@@ -43,6 +51,8 @@ mod rack;
 mod render;
 mod shutdown;
 mod sound;
+#[cfg(test)]
+mod stage;
 mod tablet;
 mod ticks;
 mod timedate;
@@ -479,8 +489,18 @@ fn tells_no_keys(what: &tracing::Metadata) -> bool {
     !what.target().starts_with("smithay::input") || *what.level() <= tracing::Level::INFO
 }
 
-/// A watchdog comes with a session of our own.
-fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
+/// The key that takes the keyboard back.
+fn release_key(args: &Args) -> ReleaseKey {
+    let usual = if args.session {
+        ReleaseKey::Super
+    } else {
+        ReleaseKey::RightCtrl
+    };
+    args.release_key.unwrap_or(usual)
+}
+
+/// Everything the arguments say about the world, and what sweeps up after a session.
+fn set_up(args: &mut Args) -> Result<(Setup, Option<Broom>)> {
     let alone = args.bus.is_none_or(|bus| bus == Which::None)
         && args.x11.is_none_or(|x11| x11 == x11::Which::None);
     if args.clock == Moves::Steps && alone {
@@ -488,20 +508,20 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         ticks::stop();
     }
     let walk_in = args.path.is_none();
-    let path = match args.path {
+    let path = match args.path.take() {
         Some(path) => path,
         None => env::home_dir().context("no home directory; name one to start in")?,
     };
     let listing = scan(&path).with_context(|| format!("opening {}", path.display()))?;
     let room = Room::new(&listing);
-    let terminal = match find_terminal(args.terminal) {
+    let terminal = match find_terminal(args.terminal.take()) {
         Err(_) if args.no_terminal => Vec::new(),
         found => found?,
     };
     let opener = args.opener.split_whitespace().map(str::to_owned).collect();
     let usual = if args.headless {
         Which::None
-    } else if session.is_some() {
+    } else if args.session {
         Which::User
     } else {
         Which::Own
@@ -511,7 +531,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         bail!("a headless run stays away from your bus; use --bus own or none");
     }
     // Early, so that nothing we do can come before it.
-    let broom = match session.is_some() && bus == Which::User {
+    let broom = match args.session && bus == Which::User {
         true => Broom::start()
             .inspect_err(|error| {
                 tracing::warn!("apps get a bus of their own: {error:#}");
@@ -527,7 +547,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
     };
     let x11 = args.x11.unwrap_or(usual);
     let may_erase = !args.headless || args.mounts.is_some();
-    let mounts = match args.mounts {
+    let mounts = match args.mounts.take() {
         Some(file) => {
             let list = std::fs::read_to_string(&file);
             let list = list.with_context(|| format!("reading {}", file.display()))?;
@@ -548,25 +568,19 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         Some(After(after)) => after,
         None => Some(SUSPEND_AFTER),
     };
-    let usual = if args.session {
-        ReleaseKey::Super
-    } else {
-        ReleaseKey::RightCtrl
-    };
-    let release_key = args.release_key.unwrap_or(usual);
     let state = if args.headless {
-        args.state
+        args.state.take()
     } else {
         log::state().ok()
     };
-    let mut setup = Setup {
+    let setup = Setup {
         mounts,
         may_erase,
         bus,
         x11,
         claim: None,
         // In a window, apps keep what they have. Elsewhere that is not for them.
-        otherwise: match args.headless || session.is_some() {
+        otherwise: match args.headless || args.session {
             true => Which::None,
             false => Which::User,
         },
@@ -598,39 +612,54 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         terminal,
         bare: args.no_terminal,
         opener,
-        held: Held::new(release_key),
+        held: Held::new(release_key(args)),
         walk_in,
     };
 
+    Ok((setup, broom))
+}
+
+/// A world without a display, and what stands in for the computer that it runs on.
+fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
+    let (setup, _) = set_up(&mut args)?;
+    let renderer = backend::headless::open()?;
+    let (pixels, scale) = args.display[0];
+    let view = args.size.unwrap_or(pixels);
+    let (events, mut app) = start(renderer, view, Monitor::new(pixels, scale), setup)?;
+    for (view, scale) in &args.display[1..] {
+        app.plug(*view, *scale);
+    }
+    let computer = match args.power_log {
+        Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
+        None => None,
+    };
+    let keeper = match args.password_is {
+        Some(word) => Some(backend::headless::lock_with(&events, &mut app, word)?),
+        None => None,
+    };
+    let timekeeper = match args.time_log {
+        Some(log) => Some(backend::headless::time_with(&events, &mut app, &log)?),
+        None => None,
+    };
+    let cast = backend::headless::Cast {
+        computer,
+        keeper,
+        timekeeper,
+    };
+    Ok(backend::headless::Stage::new(events, app, cast))
+}
+
+/// A watchdog comes with a session of our own.
+fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
     if args.headless {
         let mut steps = backend::headless::parse(&args.steps)?;
-        steps.extend(args.screenshot.map(backend::headless::Step::Screenshot));
-        let renderer = backend::headless::open()?;
-        let (pixels, scale) = args.display[0];
-        let view = args.size.unwrap_or(pixels);
-        let (events, mut app) = start(renderer, view, Monitor::new(pixels, scale), setup)?;
-        for (view, scale) in &args.display[1..] {
-            app.plug(*view, *scale);
-        }
-        let computer = match args.power_log {
-            Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
-            None => None,
-        };
-        let keeper = match args.password_is {
-            Some(word) => Some(backend::headless::lock_with(&events, &mut app, word)?),
-            None => None,
-        };
-        let pretence = match args.time_log {
-            Some(log) => Some(backend::headless::time_with(&events, &mut app, &log)?),
-            None => None,
-        };
-        let cast = backend::headless::Cast {
-            computer,
-            keeper,
-            timekeeper: pretence,
-        };
-        backend::headless::run(events, app, cast, &steps)
-    } else if let Some(watchdog) = session {
+        let last = args.screenshot.take();
+        steps.extend(last.map(backend::headless::Step::Screenshot));
+        return backend::headless::run(rehearse(args)?, &steps);
+    }
+    let release_key = release_key(&args);
+    let (mut setup, broom) = set_up(&mut args)?;
+    if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
         let wishes = Wishes {
             scales: args.scale,
@@ -864,6 +893,8 @@ fn start(
         terminal: setup.terminal,
         opener: setup.opener,
         socket: socket_name,
+        #[cfg(test)]
+        understudy: None,
         children: Vec::new(),
         started: ticks::now(),
         last_frame: ticks::now(),

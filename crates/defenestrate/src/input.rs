@@ -26,7 +26,7 @@ use smithay::{
 use std::collections::HashSet;
 
 /// Radians turned per pixel of mouse movement.
-const TURN: f64 = 0.0022;
+pub const TURN: f64 = 0.0022;
 
 const LEFT_BUTTON: u32 = 0x110;
 const RIGHT_BUTTON: u32 = 0x111;

@@ -64,7 +64,7 @@ impl App {
     }
 
     /// The sign the mouse is on.
-    fn choice(&self) -> Option<Choice> {
+    pub fn choice(&self) -> Option<Choice> {
         let home = self.room.home.as_ref().filter(|_| self.in_bed())?;
         let way = self.camera.through(self.cursor, self.view_size());
         home.choice(&self.camera, way)

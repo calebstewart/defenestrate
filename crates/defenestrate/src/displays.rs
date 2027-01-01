@@ -108,6 +108,12 @@ impl Displays {
         self.get(id).map(|display| (display.view, display.outlook))
     }
 
+    /// What the last picture showed.
+    #[cfg(test)]
+    pub fn shown(&self, id: DisplayId) -> Option<&Show> {
+        self.get(id)?.shown.as_ref()
+    }
+
     /// Whether this one sets the pace of its window by itself.
     fn awake(&self, id: DisplayId) -> bool {
         let drawn = self.get(id).and_then(|display| display.drawn);

@@ -115,6 +115,7 @@ pub enum Subject {
 }
 
 /// What the crosshair is on.
+#[derive(Debug)]
 pub enum Aimed {
     Window(Id, Hit),
     Exit(Exit),
@@ -264,6 +265,9 @@ pub struct App {
     /// The command that opens a file.
     pub opener: Vec<String>,
     /// What we started, and in which room.
+    /// In a test that plays the apps itself: the programs it has yet to play.
+    #[cfg(test)]
+    pub understudy: Option<std::rc::Rc<std::cell::RefCell<Vec<Command>>>>,
     pub children: Vec<(Child, RoomId)>,
 
     pub started: Instant,
@@ -1371,6 +1375,11 @@ impl App {
                 Some(token) => command.env(name, token),
                 None => command.env_remove(name),
             };
+        }
+        #[cfg(test)]
+        if let Some(understudy) = &self.understudy {
+            understudy.borrow_mut().push(command);
+            return Some(std::process::id());
         }
         // It will not wait for anybody who stops the clock.
         ticks::resume(&self.events);

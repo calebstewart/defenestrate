@@ -458,10 +458,15 @@ words say that it could not be muted.
   which is no monitor of an output. Meters take a few samples in a second, so
   fewer than 1000 do not count. PipeWire marks both ends of a filter with the same
   `node.link-group`. Such a stream is no app, and its source is silent once all that it is made
-  of is.
+  of is. Anybody can claim that mark, so both ends must have the same `client.id` as well, which
+  the server gives out.
+- **Sources are read by our own code,** not the crate's: that refuses states it does not know,
+  and one broken source would hide all the others.
 - **Orders are `Mute` or `Open`,** never "the other one", as what you saw may have changed.
   Muting holds on to that: a source that comes later is muted too. If somebody else opens
-  one, it lets go rather than fight.
+  one, it lets go rather than fight. Opening turns on those that it muted and those that
+  somebody listens to, or the default one if there are neither. One that was unplugged
+  meanwhile is turned on once it is back.
 - **Names** come from the process. `App::name_listener` goes from that up through its
   parents, as long as they are the same program, to one with a window, and from that to the
   desktop entry. Programs that talk to PipeWire itself have their process only with their

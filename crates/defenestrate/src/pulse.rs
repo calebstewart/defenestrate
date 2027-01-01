@@ -7,8 +7,8 @@
 use anyhow::{Result, anyhow, bail, ensure};
 use pulseaudio::protocol::{
     AuthParams, AuthReply, Command, CommandReply, MAX_VERSION, Prop, Props, SetClientNameReply,
-    SubscriptionMask, read_ack_message, read_descriptor, read_reply_message, write_command_message,
-    write_descriptor,
+    SubscriptionMask, TagStructRead, TagStructReader, read_ack_message, read_descriptor,
+    read_reply_message, write_command_message, write_descriptor,
 };
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
@@ -90,6 +90,22 @@ impl Line {
     pub fn ask<T: CommandReply>(&mut self, command: &Command) -> Result<T> {
         let answer = self.request(command)?.map_err(|why| anyhow!(why))?;
         Ok(read_reply_message(&mut &answer[..], self.version)?.1)
+    }
+
+    /// A request that is answered with a list, each of which is read by `T`.
+    pub fn list<T: TagStructRead>(&mut self, command: &Command) -> Result<Vec<T>> {
+        let answer = self.request(command)?.map_err(|why| anyhow!(why))?;
+        let mut rest = &answer[..];
+        read_descriptor(&mut rest)?;
+        let mut from = TagStructReader::new(&mut rest, self.version);
+        // That it is an answer, and to what.
+        from.read_u32()?;
+        from.read_u32()?;
+        let mut all = Vec::new();
+        while from.has_data_left()? {
+            all.push(from.read()?);
+        }
+        Ok(all)
     }
 
     /// A request that is only confirmed.

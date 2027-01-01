@@ -2,11 +2,14 @@
 
 use super::*;
 use pulseaudio::protocol::{
-    AuthReply, MAX_VERSION, PulseError, SampleFormat, SampleSpec, SetClientNameReply,
+    AuthReply, MAX_VERSION, PulseError, SampleFormat, SampleSpec, SetClientNameReply, SourceInfo,
     SubscriptionEvent, SubscriptionEventFacility, SubscriptionEventType, read_command_message,
     write_ack_message, write_command_message, write_error, write_reply_message,
 };
-use std::{io::BufReader, os::unix::net::UnixListener};
+use std::{
+    io::{BufReader, Write as _},
+    os::unix::net::UnixListener,
+};
 use tempfile::TempDir;
 
 /// What the server knows, which "other programs" may change.
@@ -18,6 +21,8 @@ struct State {
     clients: Vec<UnixStream>,
     /// It says that it has muted something this long before it does, as PipeWire does.
     late: Duration,
+    /// The first source is in a state that the crate has no name for.
+    broken: bool,
     /// It does not let anybody mute this.
     stuck: Option<&'static CStr>,
 }
@@ -70,7 +75,7 @@ fn stream(index: u32, name: &str, from: u32) -> SourceOutputInfo {
 
 /// The filter that makes `QUIETER` out of the built-in one.
 fn filter() -> (SourceInfo, SourceOutputInfo) {
-    let group = [(FILTER, "rnnoise")];
+    let group = [(FILTER, "rnnoise"), (MAKER, "45")];
     let made = SourceInfo {
         props: props(&group),
         ..source(QUIETER, c"quieter")
@@ -94,6 +99,7 @@ impl Fake {
             default: Some(c"built-in"),
             clients: Vec::new(),
             late: Duration::ZERO,
+            broken: false,
             stuck: None,
         };
         let fake = Fake {
@@ -187,7 +193,16 @@ fn serve(client: UnixStream, shared: &Arc<Mutex<State>>) {
                 write_reply_message(to, number, &reply, MAX_VERSION)
             }
             Command::GetSourceInfoList => {
-                write_reply_message(to, number, &state.sources, MAX_VERSION)
+                let mut reply = Vec::new();
+                let written = write_reply_message(&mut reply, number, &state.sources, MAX_VERSION);
+                if state.broken {
+                    // After its base volume: suspended, which becomes unlinked.
+                    let is = |at: &[u8]| at[0] == b'V' && at[5..] == *b"L\0\0\0\x02";
+                    let at = reply.windows(10).position(is).unwrap();
+                    reply[at + 6..at + 10].copy_from_slice(&(-3_i32).to_be_bytes());
+                }
+                to.write_all(&reply).unwrap();
+                written
             }
             Command::GetClientInfoList => {
                 // One that talks to PipeWire itself.
@@ -492,6 +507,83 @@ fn sees_through_a_filter() {
     ear.microphone.send(Order::Mute);
     ear.is(&["Firefox"], true);
     assert_eq!(fake.muted(), [BUILT_IN, WEBCAM, QUIETER]);
+}
+
+/// Anybody can say that they are a filter.
+#[test]
+fn nobody_hides_as_a_filter() {
+    let fake = Fake::new();
+    let (made, input) = filter();
+    let spy = SourceOutputInfo {
+        props: props(&[
+            (c"application.name", "Spy"),
+            (FILTER, "rnnoise"),
+            (MAKER, "46"),
+        ]),
+        ..stream(51, "", BUILT_IN)
+    };
+    fake.change(|state| {
+        state.sources.push(made);
+        state.streams = vec![input, spy];
+    });
+    let mut ear = Ear::new(fake.socket());
+    ear.is(&["Spy"], false);
+}
+
+#[test]
+fn one_that_is_broken_hides_no_other() {
+    let fake = Fake::new();
+    fake.change(|state| {
+        state.broken = true;
+        state.streams = vec![stream(10, "Firefox", WEBCAM)];
+    });
+    let mut ear = Ear::new(fake.socket());
+    ear.is(&["Firefox"], false);
+    ear.microphone.send(Order::Mute);
+    ear.is(&["Firefox"], true);
+}
+
+/// You had the usual one off yourself.
+#[test]
+fn opens_no_other_than_it_muted() {
+    let fake = Fake::new();
+    fake.change(|state| state.sources[0].muted = true);
+    let mut ear = Ear::new(fake.socket());
+    ear.is(&[], false);
+    ear.microphone.send(Order::Mute);
+    ear.is(&[], true);
+    ear.microphone.send(Order::Open);
+    ear.is(&[], false);
+    assert_eq!(fake.muted(), [BUILT_IN]);
+}
+
+/// The server remembers it as muted, though you have turned them on since.
+#[test]
+fn one_that_was_away_is_opened_once_it_is_back() {
+    let fake = Fake::new();
+    let headset = || source(HEADSET, c"headset");
+    fake.change(|state| state.sources.push(headset()));
+    let mut ear = Ear::new(fake.socket());
+    ear.is(&[], false);
+    ear.microphone.send(Order::Mute);
+    ear.is(&[], true);
+    fake.change(|state| state.sources.truncate(3));
+    ear.microphone.send(Order::Open);
+    ear.is(&[], false);
+    fake.change(|state| {
+        state.sources.push(SourceInfo {
+            muted: true,
+            ..headset()
+        });
+        state.streams = vec![stream(10, "Firefox", HEADSET)];
+    });
+    ear.is(&["Firefox"], false);
+    assert_eq!(fake.muted(), [0; 0]);
+    // Only once: after that it is yours.
+    fake.change(|state| state.sources[3].muted = true);
+    ear.is(&["Firefox"], true);
+    ear.wait(Duration::from_millis(200));
+    assert_eq!(fake.muted(), [HEADSET]);
 }
 
 #[test]

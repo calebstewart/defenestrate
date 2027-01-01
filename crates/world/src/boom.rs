@@ -137,6 +137,8 @@ pub struct Visit {
     until: Duration,
     /// It shows until then that you muted it, though nobody listens.
     peeks: Duration,
+    /// That is all it is there for, until it has gone.
+    peeking: bool,
     hint: Duration,
     tag: Duration,
     /// How far in it is, from 0 to 1.
@@ -163,6 +165,7 @@ impl Visit {
                 self.bob = Some(0.0);
             }
             self.tag = now + NEWS;
+            self.peeking = false;
             self.last.clone_from(&names);
         }
         self.names = names;
@@ -177,6 +180,7 @@ impl Visit {
     /// You do not see it where you are now. It comes in again when you do.
     pub fn hide(&mut self) {
         self.up = 0.0;
+        self.peeking = false;
         self.bob = None;
     }
 
@@ -188,6 +192,7 @@ impl Visit {
     pub fn work(&mut self, now: Duration, dt: f32) {
         let by = if self.wanted(now) { dt } else { -dt };
         self.up = (self.up + by / COMES).clamp(0.0, 1.0);
+        self.peeking = self.up > 0.0 && self.peeks_only(now);
         self.bob = self.bob.map(|time| time + dt).filter(|time| *time < BOBS);
         self.shown = self.shows(now);
     }
@@ -217,9 +222,14 @@ impl Visit {
         now < self.tag
     }
 
+    fn peeks_only(&self, now: Duration) -> bool {
+        let muted = now >= self.until && now < self.peeks;
+        self.names.is_empty() && (muted || self.peeking)
+    }
+
     /// Who it is there for. Nobody, if you only muted it.
     fn about(&self, now: Duration) -> &[String] {
-        if self.names.is_empty() && now >= self.until && now < self.peeks {
+        if self.peeks_only(now) {
             &[]
         } else {
             &self.last
@@ -577,8 +587,16 @@ mod tests {
         visit.listen(names(&["Firefox"]), secs(10.0));
         visit.listen(Vec::new(), secs(20.0));
         assert_eq!(visit.tag(secs(21.0)), "Firefox");
+        visit.work(secs(25.0), 1.0);
         visit.touch(secs(30.0));
         assert_eq!(visit.tag(secs(30.0)), "Nobody is listening");
+        visit.work(secs(30.0), 1.0);
+        // Also on its way out.
+        visit.work(secs(32.1), 0.1);
+        assert!(visit.there());
+        assert_eq!(visit.tag(secs(32.1)), "Nobody is listening");
+        visit.listen(names(&["OBS"]), secs(32.2));
+        assert_eq!(visit.tag(secs(32.2)), "OBS");
     }
 
     #[test]

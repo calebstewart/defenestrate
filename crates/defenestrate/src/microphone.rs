@@ -8,8 +8,9 @@
 use crate::pulse::Line;
 use anyhow::{Context as _, Result, anyhow};
 use pulseaudio::protocol::{
-    ClientInfo, Command, Prop, Props, ServerInfo, SetDeviceMuteParams, SourceInfo,
-    SourceOutputInfo, SubscriptionMask,
+    ChannelMap, ChannelVolume, ClientInfo, Command, Prop, Props, ProtocolError, SampleSpec,
+    ServerInfo, SetDeviceMuteParams, SourceOutputInfo, SubscriptionMask, TagStructRead,
+    TagStructReader, Volume, format_info::FormatInfo,
 };
 use smithay::reexports::calloop::{
     EventLoop, Interest, LoopHandle, LoopSignal, Mode, PostAction, RegistrationToken,
@@ -220,6 +221,9 @@ struct Hold {
     on: bool,
     /// Those that were not muted before.
     ours: HashSet<CString>,
+    /// Those of them that were not there as you turned the others on, or would not. They
+    /// have yet to be.
+    owed: HashSet<CString>,
 }
 
 /// The thread's own side of it.
@@ -388,7 +392,7 @@ struct Source {
     monitor: bool,
     muted: bool,
     /// The filter that makes it out of another, if one does.
-    filter: Option<String>,
+    filter: Option<(String, String)>,
 }
 
 /// Something that records.
@@ -398,7 +402,7 @@ struct Stream {
     /// It wants nothing for now.
     paused: bool,
     rate: u32,
-    filter: Option<String>,
+    filter: Option<(String, String)>,
     who: Listener,
 }
 
@@ -416,16 +420,70 @@ fn pid(props: &Props) -> Option<u32> {
 
 /// What PipeWire calls both ends of a filter.
 const FILTER: &CStr = c"node.link-group";
+/// Who made something. The server says this, whereas anybody may claim to be a filter.
+const MAKER: &CStr = c"client.id";
 
-impl Source {
-    fn new(info: SourceInfo) -> Source {
-        Source {
-            index: info.index,
-            monitor: info.monitor_of_sink_index.is_some(),
-            muted: info.muted,
-            filter: text(&info.props, FILTER),
-            name: info.name,
+/// The same for both ends of one filter, and for nothing else.
+fn filter(props: &Props) -> Option<(String, String)> {
+    Some((text(props, FILTER)?, text(props, MAKER)?))
+}
+
+/// The crate's own `SourceInfo` knows only some of the states that one can be in, and the
+/// ports. A single one that is broken would hide all the others, and whoever listens there.
+impl TagStructRead for Source {
+    fn read(from: &mut TagStructReader<'_>, version: u16) -> Result<Source, ProtocolError> {
+        let index = from.read_u32()?;
+        let name = from.read_string_non_null()?;
+        from.read_string()?;
+        from.read::<SampleSpec>()?;
+        from.read::<ChannelMap>()?;
+        from.read_index()?;
+        from.read::<ChannelVolume>()?;
+        let muted = from.read_bool()?;
+        let monitor = from.read_index()?.is_some();
+        from.read_string()?;
+        from.read_usec()?;
+        from.read_string()?;
+        from.read_u32()?;
+        let mut props = Props::new();
+        if version >= 13 {
+            props = from.read()?;
+            from.read_usec()?;
         }
+        if version >= 15 {
+            from.read::<Volume>()?;
+            // Its state, its steps and its card.
+            for _ in 0..3 {
+                from.read_u32()?;
+            }
+        }
+        if version >= 16 {
+            for _ in 0..from.read_u32()? {
+                from.read_string()?;
+                from.read_string()?;
+                from.read_u32()?;
+                if version >= 24 {
+                    from.read_u32()?;
+                }
+                if version >= 34 {
+                    from.read_string()?;
+                    from.read_u32()?;
+                }
+            }
+            from.read_string()?;
+        }
+        if version >= 21 {
+            for _ in 0..from.read_u8()? {
+                from.read::<FormatInfo>()?;
+            }
+        }
+        Ok(Source {
+            index,
+            name,
+            monitor,
+            muted,
+            filter: filter(&props),
+        })
     }
 }
 
@@ -439,7 +497,7 @@ impl Stream {
             client: info.client_index,
             paused: info.corked,
             rate: info.sample_spec.sample_rate,
-            filter: text(&info.props, FILTER),
+            filter: filter(&info.props),
             who: Listener {
                 pid: pid(&info.props),
                 binary: say(Prop::ApplicationProcessBinary),
@@ -485,8 +543,7 @@ impl Server {
         let streams: Vec<SourceOutputInfo> = self.line.ask(&Command::GetSourceOutputInfoList)?;
         self.streams = streams.iter().map(Stream::new).collect();
         self.ask_who()?;
-        let sources: Vec<SourceInfo> = self.line.ask(&Command::GetSourceInfoList)?;
-        let sources = sources.into_iter().map(Source::new).collect();
+        let sources: Vec<Source> = self.line.list(&Command::GetSourceInfoList)?;
         let before = std::mem::replace(&mut self.sources, sources);
         self.keep_muted(&before, hold)
     }
@@ -522,7 +579,7 @@ impl Server {
         }
         self.fresh.retain(|_, since| now - *since < FRESH);
         if !hold.on {
-            return Ok(());
+            return self.pay_back(hold);
         }
         let on = |source: &&Source| !source.monitor && !source.muted;
         let (fresh, old): (Vec<&Source>, _) = self
@@ -543,6 +600,27 @@ impl Server {
             // It may have been on its way here for a while.
             if self.set(index, true)? {
                 hold.ours.insert(name);
+            }
+        }
+        Ok(())
+    }
+
+    /// Turn those on that came back, if you wanted that while they were away. The server
+    /// may take a moment to remember that they were muted.
+    fn pay_back(&mut self, hold: &mut Hold) -> Result<()> {
+        let back = |source: &&Source| !source.monitor && hold.owed.contains(&source.name);
+        let back = self.sources.iter().filter(back);
+        let back: Vec<_> = back
+            .map(|source| (source.index, source.name.clone(), source.muted))
+            .collect();
+        for (index, name, muted) in back {
+            let settled = !self.fresh.contains_key(&name);
+            if if muted {
+                self.set(index, false)?
+            } else {
+                settled
+            } {
+                hold.owed.remove(&name);
             }
         }
         Ok(())
@@ -629,6 +707,7 @@ impl Server {
     /// Mute every one of them, whether anybody listens there or not.
     fn mute(&mut self, hold: &mut Hold) -> Result<()> {
         hold.on = true;
+        hold.ours.extend(hold.owed.drain());
         let on = self.microphones().filter(|source| !source.muted);
         let on: Vec<_> = on.map(|s| (s.index, s.name.clone())).collect();
         for (index, name) in on {
@@ -641,17 +720,17 @@ impl Server {
         Ok(())
     }
 
-    /// Turn those on that we muted, and those that somebody listens to. If nobody does,
-    /// the one that an app would get.
+    /// Turn those on that we muted, and those that somebody listens to. If there are
+    /// neither, the one that an app would get.
     fn open(&mut self, hold: &mut Hold) -> Result<()> {
         hold.on = false;
         let mut wanted: Vec<&Source> = self.listening().filter_map(|(_, s)| s).collect();
+        let ours = |source: &&Source| hold.ours.contains(&source.name);
+        wanted.extend(self.microphones().filter(ours));
         if wanted.is_empty() {
             let usual = |source: &&Source| Some(&source.name) == self.default.as_ref();
             wanted.extend(self.microphones().filter(usual));
         }
-        let ours = |source: &&Source| hold.ours.contains(&source.name);
-        wanted.extend(self.microphones().filter(ours));
         let mut next = 0;
         while let Some(source) = wanted.get(next) {
             for behind in self.behind(source) {
@@ -662,11 +741,16 @@ impl Server {
             next += 1;
         }
         let off = wanted.iter().filter(|s| s.muted && !s.monitor);
-        let off: HashSet<u32> = off.map(|source| source.index).collect();
-        for index in off {
-            self.set(index, false)?;
+        let off: HashMap<u32, CString> = off.map(|s| (s.index, s.name.clone())).collect();
+        let here: HashSet<&CString> = self.microphones().map(|source| &source.name).collect();
+        hold.owed = std::mem::take(&mut hold.ours);
+        hold.owed.retain(|name| !here.contains(name));
+        for (index, name) in off {
+            if !self.set(index, false)? {
+                // It may have gone just now.
+                hold.owed.insert(name);
+            }
         }
-        hold.ours.clear();
         self.line.stale = true;
         Ok(())
     }

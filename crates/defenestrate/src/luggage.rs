@@ -617,7 +617,7 @@ impl App {
             self.carry(id);
             self.take(Item::Window(id));
         }
-        Some(if self.focus.on().is_none() {
+        Some(if let None | Some(Subject::Ladder) = self.focus.on() {
             format!("{last} is in your hands. Right-click to use it")
         } else {
             format!("{last} is in your hands")

@@ -168,6 +168,7 @@ impl App {
                 self.refused = None;
                 self.held.tapping = false;
                 self.holding = None;
+                self.drop_on_ladder();
                 // Somebody else may sit down before you are back.
                 self.forget_typed();
             }
@@ -312,6 +313,10 @@ impl App {
             if pressed {
                 self.floor_key(code);
             }
+        } else if self.focus.on() == Some(&Subject::Ladder) {
+            if pressed {
+                self.ladder_key(code);
+            }
         } else if pressed && code == KEY_SPACE && self.walking() {
             if !self.hop.in_air() {
                 self.sounds.play(Noise::Hop);
@@ -410,7 +415,8 @@ impl App {
             | Subject::Rolodex
             | Subject::Beeper
             | Subject::Walkman
-            | Subject::Floor,
+            | Subject::Floor
+            | Subject::Ladder,
         ) = self.focus.on()
         {
             let view = vec2(self.view.0 as f32, self.view.1 as f32);
@@ -423,6 +429,7 @@ impl App {
             }
             self.point_in_bag();
             self.point_at_floor();
+            self.drag_on_ladder();
         } else if self.walking() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -525,8 +532,11 @@ impl App {
             match self.focus.on() {
                 Some(Subject::Cabinet) => self.pocket(),
                 Some(Subject::Bag) => self.return_from_bag(),
+                Some(Subject::Ladder) => self.raise_on_ladder(),
                 _ => self.use_item(),
             }
+        } else if !pressed && code == LEFT_BUTTON {
+            self.let_go_on_ladder();
         } else if !pressed || code != LEFT_BUTTON {
             // Out here only those two do anything.
         } else if self.holding_up() {
@@ -553,6 +563,8 @@ impl App {
             self.click_walkman();
         } else if self.focus.on() == Some(&Subject::Floor) {
             self.click_on_floor();
+        } else if self.focus.on() == Some(&Subject::Ladder) {
+            self.press_on_ladder();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, _)) if self.window(id).is_none() => {
@@ -581,6 +593,7 @@ impl App {
                 Some(Aimed::Button) => self.press_button(),
                 Some(Aimed::Key) => self.take_key(),
                 Some(Aimed::Cord) => self.pull_cord(),
+                Some(Aimed::Clock) => self.climb_ladder(),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
                     if let Some(id) = self.keepsake_in_hand() {
                         self.refuse_keepsake(id, &at);
@@ -625,6 +638,9 @@ impl App {
         }
         if self.focus.on() == Some(&Subject::Floor) {
             return self.floor_wheel(y);
+        }
+        if self.focus.on() == Some(&Subject::Ladder) {
+            return self.wheel_on_ladder(y);
         }
         if self.focused().is_none() {
             return self.turn_wheel(y);
@@ -695,7 +711,11 @@ impl App {
         self.dismiss_menus();
         self.leave();
         self.letting_go();
-        self.focus.release(&self.camera);
+        if self.on_ladder() {
+            self.release_on_ladder();
+        } else {
+            self.focus.release(&self.camera);
+        }
         self.watch_filling();
         self.close_folder();
         self.drop_beeper();

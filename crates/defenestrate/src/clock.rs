@@ -7,9 +7,11 @@
 use anyhow::{Context as _, Result};
 use defenestrate_world::beeper::TOP_COLUMNS;
 use jiff::{
-    ZonedDateTime,
+    SignedDuration, ZonedDateTime,
     civil::{DateTime, Time, date},
+    tz::TimeZone,
 };
+use std::time::Instant;
 
 pub struct Clock {
     /// It stands still at this time, so that pictures can be compared.
@@ -45,6 +47,32 @@ impl Clock {
     pub fn now(&self) -> DateTime {
         self.still
             .unwrap_or_else(|| ZonedDateTime::now().datetime())
+    }
+
+    /// The time so much later. If the clocks change in between, this knows.
+    pub fn moved(&self, by: SignedDuration) -> ZonedDateTime {
+        let now = match self.still {
+            // Where they never do, so that pictures can be compared.
+            Some(still) => still.to_zoned_datetime(TimeZone::UTC).unwrap_or_default(),
+            None => ZonedDateTime::now(),
+        };
+        now.saturating_add(by)
+    }
+
+    /// What a clock shows by now that was put at this time then, whatever became of the
+    /// computer's.
+    pub fn since(&self, at: &ZonedDateTime, then: Instant) -> ZonedDateTime {
+        match self.still {
+            Some(_) => at.clone(),
+            None => at.saturating_add(then.elapsed()),
+        }
+    }
+
+    /// The computer's time was moved. One that stands still has to be moved with it.
+    pub fn shift(&mut self, by: SignedDuration) {
+        if let Some(still) = &mut self.still {
+            *still = still.saturating_add(by);
+        }
     }
 
     pub fn written(&self, format: &str) -> String {

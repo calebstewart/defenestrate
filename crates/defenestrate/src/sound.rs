@@ -168,6 +168,11 @@ noises! {
     Puff "puff" ["puff"],
     Sizzle "sizzle" ["sizzle"],
     Burn "burn" ["burn"],
+    Ladder "ladder" ["ladder"],
+    Plug "plug" ["plug"],
+    Tick "tick" ["tick"],
+    Whirl "whirl" ["whirl"],
+    Clatter "clatter" ["clatter"],
 }
 
 /// What goes on behind all that, wherever you are.
@@ -251,6 +256,8 @@ impl Noise {
                 | Noise::Clunk
                 | Noise::Alarm
                 | Noise::Waking
+                // You are asleep before you are down.
+                | Noise::Clatter
         )
     }
 }

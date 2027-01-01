@@ -182,6 +182,14 @@ impl Doze {
         matches!(self.eyes, Eyes::Closing(_))
     }
 
+    /// For how many seconds you have nodded off.
+    pub fn nodding_for(&self) -> Option<f32> {
+        match self.eyes {
+            Eyes::Nodding(since) => Some(since.elapsed().as_secs_f32()),
+            _ => None,
+        }
+    }
+
     /// What to say while you nod off, if anything: nothing else is said then.
     pub fn warning(&self) -> Option<Option<&'static str>> {
         match self.eyes {
@@ -512,6 +520,7 @@ impl App {
     /// This goes by the clock and not by pictures, as nobody may be asking for any.
     pub fn doze(&mut self) {
         self.watch_eyes();
+        self.mind_plug();
         self.listen();
     }
 
@@ -557,7 +566,12 @@ impl App {
             Eyes::Nodding(_) if self.busy() => self.jar(),
             Eyes::Nodding(since) if since.elapsed().as_secs_f32() >= NODDING => {
                 let in_bed = self.focus.on() == Some(&Subject::Bed);
+                let fell = self.fall_off_ladder();
                 self.fall_asleep(in_bed);
+                if fell {
+                    // Or it would be hushed with the rest.
+                    self.sounds.play(Noise::Clatter);
+                }
             }
             Eyes::Closing(since) if since.elapsed().as_secs_f32() >= CLOSING => {
                 self.fall_asleep(true);
@@ -844,7 +858,7 @@ impl App {
             let shapes = cozy::room(&self.bedroom.0, contents.light);
             (contents.props, contents.shining) = (shapes.inside, shapes.view);
             contents.shining.vertices.extend(shapes.shining.vertices);
-            cozy::hands(&mut contents.props, &self.bedroom.0, self.clock.hour());
+            self.clock_on_wall(&mut contents, &self.bedroom.0);
             contents.lids = Some(rising(time).0);
             return contents;
         }

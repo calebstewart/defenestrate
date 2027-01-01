@@ -17,6 +17,7 @@ use crate::{
     home::Rest,
     input::Held,
     keepsakes::Keepsakes,
+    ladder::Ladder,
     lamps::Lamps,
     launcher::{Cargo, Launcher},
     lens::Optics,
@@ -29,6 +30,7 @@ use crate::{
     render::{
         Contents, Mark, Pane, Scene, Sign, cozy,
         home::{bed_outline, button_label, key_label, window_label},
+        ladder::ring,
         lift::grouped,
         mesh::Colour,
         surface,
@@ -106,6 +108,8 @@ pub enum Subject {
     Beeper,
     /// The Walkman, held up to turn.
     Walkman,
+    /// The clock on the wall, from up the ladder.
+    Ladder,
 }
 
 /// What the crosshair is on.
@@ -131,6 +135,8 @@ pub enum Aimed {
     Key,
     /// What hangs from the lamp.
     Cord,
+    /// The one on the wall, near enough to climb up to.
+    Clock,
     /// The portal you opened yourself.
     Gate,
     Bed,
@@ -192,7 +198,7 @@ pub struct App {
     /// Something to say, and until when.
     pub notice: Option<(String, Instant)>,
     /// Where the mouse is on the focused window, or on the screen if that is
-    /// the cabinet, a board, the Rolodex, the floor or what is on your belt: from (0, 0) to
+    /// the cabinet, a board, the Rolodex, the floor, the clock or what is on your belt: from (0, 0) to
     /// (1, 1).
     pub cursor: Vec2,
     pub held: Held,
@@ -220,6 +226,7 @@ pub struct App {
     pub coffee: Coffee,
     pub matches: Matches,
     pub lamps: Lamps,
+    pub ladder: Ladder,
     pub trash: Trash,
     pub belt: Belt,
     pub x11: X11,
@@ -449,6 +456,9 @@ impl App {
             }
             let hit = self.room.cord().hit(at, way);
             found.extend(hit.map(|distance| (distance, Aimed::Cord)));
+            let clock = self.clock_in_reach().then(|| self.room.clock());
+            let hit = aim(&self.camera, clock);
+            found.extend(hit.map(|hit| (hit.distance, Aimed::Clock)));
             if let Some(home) = &self.room.home {
                 if let Some(distance) = home.sees_matchbox(at, way) {
                     // Also over the bed.
@@ -554,6 +564,7 @@ impl App {
             || self.boom_moving()
             || self.coffee_moving()
             || self.matches_moving()
+            || self.ladder_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -670,6 +681,7 @@ impl App {
         self.work_beeper(dt);
         self.work_coffee(dt);
         self.work_matches(dt);
+        self.work_ladder(dt);
 
         self.fly(dt);
         self.work_gun(dt);
@@ -836,7 +848,7 @@ impl App {
                 None => cozy::shut_drawer(&mut contents.props, &self.room),
             }
         }
-        cozy::hands(&mut contents.props, &self.room, self.clock.hour());
+        self.clock_contents(&mut contents, photo);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -890,6 +902,7 @@ impl App {
                 let knob = self.room.cord().facing(self.camera.at);
                 contents.rims.push((knob, Mark::Aimed));
             }
+            Some(Aimed::Clock) => ring(&mut contents.props, &self.room.clock()),
             Some(Aimed::Key) => {
                 if let Some(home) = &self.room.home {
                     contents.marks.push((home.key.raised(0.02), Mark::Aimed));
@@ -960,6 +973,10 @@ impl App {
         if matches!(aimed, Some(Aimed::Cord)) {
             caption = caption.or_else(|| Some(self.cord_hint()));
         }
+        if matches!(aimed, Some(Aimed::Clock)) {
+            caption = caption.or_else(|| Some("Click to climb up to the clock".into()));
+        }
+        caption = caption.or_else(|| self.ladder_hint());
         caption = caption.or_else(|| self.listening_hint());
         if let Some(window) = self.focused() {
             contents.pointer = self.mouse_over(window);
@@ -991,7 +1008,8 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();
-        } else if self.focus.on() == Some(&Subject::Raised) {
+        } else if let Some(Subject::Raised | Subject::Ladder) = self.focus.on() {
+            // Up there your glove is the mouse.
             contents.pointer = None;
         }
         let riding = self.trip.as_ref().and_then(Journey::ride);
@@ -1290,6 +1308,16 @@ impl App {
             .unwrap_or_else(|| "/".into())
     }
 
+    /// Show a program to our display and our bus.
+    pub fn set_up(&self, command: &mut Command) {
+        command
+            .env("WAYLAND_DISPLAY", &self.socket)
+            .env_remove("WAYLAND_SOCKET");
+        // Or apps could open on the desktop outside instead.
+        self.x11.connect(command);
+        self.belt.connect(command);
+    }
+
     /// The same in another directory, and with a token for its window to show.
     pub fn launch_in(
         &mut self,
@@ -1297,13 +1325,8 @@ impl App {
         dir: &Path,
         token: Option<&str>,
     ) -> Option<u32> {
-        command
-            .current_dir(dir)
-            .env("WAYLAND_DISPLAY", &self.socket)
-            .env_remove("WAYLAND_SOCKET");
-        // Or apps could open on the desktop outside instead.
-        self.x11.connect(&mut command);
-        self.belt.connect(&mut command);
+        command.current_dir(dir);
+        self.set_up(&mut command);
         // Toolkits differ in which they read.
         for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
             match token {

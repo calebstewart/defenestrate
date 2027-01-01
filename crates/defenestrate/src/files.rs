@@ -198,6 +198,7 @@ impl App {
         self.bring_cards(&room.id);
         self.flights.clear();
         self.leave_files();
+        self.arrive_at_clock();
         self.keepsakes.clear_tosses();
         let news = self.news.take();
         self.notice(news.unwrap_or_else(|| titled(&room.id)));
@@ -267,6 +268,7 @@ impl App {
             return Ok(());
         };
         let new = RoomId::Dir(listing.path.clone());
+        self.leave_ladder();
         if self.focus.on().is_some() {
             self.release();
         }

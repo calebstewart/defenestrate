@@ -13,6 +13,7 @@ pub mod folder;
 pub mod gun;
 pub mod hands;
 pub mod home;
+pub mod ladder;
 pub mod lens;
 pub mod lift;
 pub mod light;

@@ -23,6 +23,7 @@ mod home;
 mod input;
 mod keepsakes;
 mod kept;
+mod ladder;
 mod lamps;
 mod launcher;
 mod lens;
@@ -43,6 +44,7 @@ mod render;
 mod shutdown;
 mod sound;
 mod tablet;
+mod timedate;
 mod trash;
 mod volume;
 mod walkman;
@@ -127,6 +129,9 @@ const SUSPEND_AFTER: Duration = Duration::from_secs(15 * 60);
 /// the keyboard's microphone key mutes.
 /// The ear buds in your bag stop the background sound.
 /// Coffee from the thermos in there keeps you from nodding off for an hour.
+///
+/// Click the clock on the wall from near by to climb up to it. Pull its plug and turn
+/// its hands, and its red middle sets the computer's time. Only a session of its own can.
 ///
 /// By night the lamps are on, and their warm light falls on apps too. Click the cord
 /// under the lamp for white light, and so for true colours.
@@ -224,6 +229,12 @@ struct Args {
     #[arg(long, requires = "session")]
     login_screen: bool,
 
+    /// The program that asks for your password when something wants to change the system,
+    /// such as its time: a polkit agent. It runs for as long as the session
+    /// [default: none]
+    #[arg(long, value_name = "COMMAND", requires = "session")]
+    agent: Option<String>,
+
     /// Quit the session by itself after this long, such as 60s or 5m. For a first
     /// try on a computer
     #[arg(long, value_name = "TIME", requires = "session")]
@@ -294,6 +305,12 @@ struct Args {
     /// only pretends
     #[arg(long, value_name = "FILE", requires = "headless")]
     power_log: Option<PathBuf>,
+
+    /// Have something stand in for what sets the computer's time in a headless run, and
+    /// write down here what it was told: move by so many minutes, and sync on or off.
+    /// Without this nothing can
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    time_log: Option<PathBuf>,
 
     /// Give a headless run something to turn up, this loud in percent. It never
     /// touches the computer's own volume
@@ -583,7 +600,16 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
             Some(word) => Some(backend::headless::lock_with(&events, &mut app, word)?),
             None => None,
         };
-        backend::headless::run(events, &mut app, computer, keeper, &steps)
+        let pretence = match args.time_log {
+            Some(log) => Some(backend::headless::time_with(&events, &mut app, &log)?),
+            None => None,
+        };
+        let cast = backend::headless::Cast {
+            computer,
+            keeper,
+            timekeeper: pretence,
+        };
+        backend::headless::run(events, &mut app, cast, &steps)
     } else if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
         let wishes = Wishes {
@@ -600,6 +626,13 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         app.arm(&events.handle(), !args.login_screen, |answers| {
             host.checker(answers)
         })?;
+        app.keep_time(&events.handle(), |news| host.timekeeper(news))?;
+        if let Some(command) = args.agent {
+            let words = command.split_whitespace().map(str::to_owned).collect();
+            if let Err(error) = host.ask_with(words, &app) {
+                tracing::warn!("nothing asks for your password: {error:#}");
+            }
+        }
         backend::tty::run(events, host, &mut app)
     } else {
         let (mut host, winit, renderer) = backend::window::open(release_key.name())?;
@@ -786,6 +819,7 @@ fn start(
         coffee: Coffee::new(),
         matches: matches::Matches::default(),
         lamps: setup.lamps,
+        ladder: ladder::Ladder::default(),
         trash,
         belt,
         x11,

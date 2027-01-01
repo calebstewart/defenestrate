@@ -24,6 +24,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Our own nested backend](#our-own-nested-backend)
 - [A session of its own](#a-session-of-its-own)
 - [Turning the computer off](#turning-the-computer-off)
+- [Setting the time](#setting-the-time)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
 - [New windows](#new-windows)
@@ -48,6 +49,7 @@ portal fits, when it is night, where the lamps hang, workspaces and the rack wit
 their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
+how you get up to the clock on the wall and what its hands and its plug do there,
 how the boom mic hangs in front of you and what its tag says,
 carrying and throwing windows, where the trash can and the copier stand, and how
 the can is shaken out or its papers lie on the floor. It knows nothing about Wayland or the GPU, and has no code
@@ -82,6 +84,8 @@ that changes files.
 - `launcher.rs`: the Rolodex, and the cards that become windows
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
+- `ladder.rs`: you up at the clock on the wall, turning its hands and pulling its plug
+- `timedate.rs`: what the world knows of the computer's time and network time
 - `lamps.rs`: what light there is, and the cord on the lamp
 - `battery.rs`: how full the computer's battery is, and warning you
 - `walkman.rs`: the Walkman, and the keyboard's volume keys
@@ -109,8 +113,8 @@ that changes files.
 - `wayland/`: what apps talk to
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
-  `logind.rs` in it turns the computer off and suspends it, and `pam.rs` checks your
-  password. Nothing else does either
+  `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
+  password, and `timedate.rs` sets the time. Nothing else does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `backend/headless.rs`: running without a display, from a list of steps
 - `render/`: the scene, the cozy look, window textures and lettering
@@ -622,7 +626,7 @@ screen. It needs KVM, so it is not among the checks.
 `nix/module.nix` is `programs.defenestrate` for NixOS. It adds an entry to
 `services.displayManager.sessionPackages`, where login managers look.
 
-- **The entry** runs a script with `defenestrate --session` and `extraArgs`. It drops
+- **The entry** runs a script with `defenestrate --session`, the agent and `extraArgs`. It drops
   the `WAYLAND_DISPLAY` that an earlier desktop may have left behind, which we would
   refuse to start with, and passes on the keyboard of `services.xserver.xkb`. It ends in
   `exec`, so whoever quits gets the login screen, not a shell. `--login-screen` tells the
@@ -657,7 +661,7 @@ world gives up by itself, so it neither waits nor stays dark. zbus does a connec
 work on the thread that is in `block_on`, so that thread must not wait for orders in there.
 
 - **Leave.** We ask `CanPowerOff` or `CanSuspend` first, and name the program that is in
-  the way. polkit never asks for a password, and we override nobody, even if logind would let us. Others who are logged
+  the way. polkit never asks for a password there, and we override nobody, even if logind would let us. Others who are logged
   in do not stop logind where polkit lets whoever sits at the screen do this, as on NixOS,
   so we say that they are there.
 - **Closing the apps** is shared with logging out (`ask_to_close` in `lock.rs`). Each is
@@ -672,6 +676,37 @@ work on the thread that is in `block_on`, so that thread must not wait for order
   the computer slept. `Logind` compares two clocks for that. If it did not, the graphics
   card may still have been reset, so the screens are set up from scratch. The sound
   server may have gone meanwhile, so the next noise asks for a new stream.
+
+## Setting the time
+
+The world has a `Ladder` (`ladder.rs`) with room for a `Keeper` (`timedate.rs`). Like a
+`Machine` there are two. `Timedate` (`backend/tty/timedate.rs`) needs a `LibSeatSession`, and
+asks systemd's timedated on the system bus. The other writes down what it is told, for
+`--time-log`. Without one every wish fails at once.
+
+- **polkit may ask for a password.** This is the only thing here that lets it, so the call
+  takes as long as you do. It has a thread and a connection of its own without a time limit,
+  and the other thread still says how things are meanwhile. What comes of a wish is `News`.
+- **The time moves by so much**, and is not set to a moment. timedated adds that up once it
+  is allowed to, so that typing a password does not make the clock late.
+- **The plug believes `NTP`, not the reply**, and looks for it for five seconds at most.
+  timedated only announces what it did itself, so there is a look in every room you come into,
+  and every two seconds while you are up there.
+- **On NixOS** systemd may not change which services start with the computer. There
+  `SetNTP(false)` fails, and the service runs on. So if `/etc/systemd/system` is read-only we
+  ask systemd to stop that service (`StopUnit`), for which polkit may ask too. It is back
+  after a restart of the computer, or once you plug it in again.
+- **Somebody has to ask.** A desktop has a polkit agent for that, and the NixOS module starts
+  one (`programs.defenestrate.polkitAgent`) with `--agent`. It is a `Helper`
+  (`backend/tty/helper.rs`) as the portal is: it starts again if it crashes, and ends with
+  us. Its window is among the [prompts](#new-windows).
+- **Nothing else goes by that time.** Nodding off, the lock, coffee and noticing a suspend all
+  count with clocks that nobody can set. What you see asks `App::clock` for every picture.
+
+On the ladder the focus is `Subject::Ladder`, and `world/src/ladder.rs` says where the camera
+is. A window you raise there takes the focus, and `App::release` gives it back to the ladder.
+
+`session-test` sets the time of a virtual computer, with and without leave and a password.
 
 ## The lock
 

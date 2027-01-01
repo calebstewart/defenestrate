@@ -33,6 +33,7 @@ let
         ];
       };
       services.greetd.enable = true;
+      services.fprintd.enable = true;
       services.xserver.xkb = {
         layout = "de";
         variant = "neo";
@@ -45,6 +46,9 @@ let
 in
 assert displayManager.defaultSession == null;
 assert displayManager.sessionData.autologinSession == "other";
+# Even where fingerprints are for everything else.
+assert !system.security.pam.services.defenestrate.fprintAuth;
+assert system.environment.etc ? "pam.d/defenestrate";
 assert system.security.polkit.enable && system.hardware.graphics.enable;
 assert system.xdg.portal.enable;
 assert lib.elem pkgs.xdg-desktop-portal-gtk system.xdg.portal.extraPortals;
@@ -69,7 +73,7 @@ runCommand "defenestrate-module" { } ''
     printf '<%s>' "$@"
   }
   try() { (. ./login); }
-  args="<--session><--terminal><foot --title=it's>"
+  args="<--session><--login-screen><--terminal><foot --title=it's>"
   test "$(WAYLAND_DISPLAY=wayland-1 try)" = "none de neo caps:escape /keyboards"$'\n'"$args"
   test "$(XKB_DEFAULT_LAYOUT=fr try)" = "none fr none caps:escape /keyboards"$'\n'"$args"
   test "$(XKB_DEFAULT_OPTIONS=compose:ralt try)" = "none de neo compose:ralt /keyboards"$'\n'"$args"

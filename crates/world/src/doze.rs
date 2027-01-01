@@ -24,6 +24,8 @@ pub const UP: f32 = 0.3;
 /// For the clock to find that this does not wake you, and when the hammer hits.
 pub const CLUNKING: f32 = 1.3;
 pub const CLUNK: f32 = 0.16;
+/// When the hammer is back as far as it goes, before that.
+pub const COCKED: f32 = CLUNK * 0.7;
 /// For the clock to come out of the dark.
 pub const GLOWING: f32 = 0.3;
 /// For half a turn of its key.
@@ -124,8 +126,8 @@ impl Winding {
 /// How far the hammer is to the left (-1) or right (1) when it only clunks:
 /// back, against the bell, and to rest.
 pub fn clunking(time: f32) -> f32 {
-    let back = share(time, 0.0, CLUNK * 0.7);
-    let hit = share(time, CLUNK * 0.7, CLUNK * 0.3);
+    let back = share(time, 0.0, COCKED);
+    let hit = share(time, COCKED, CLUNK - COCKED);
     let rest = share(time, CLUNK, 0.2);
     -back + 2.0 * hit - rest
 }

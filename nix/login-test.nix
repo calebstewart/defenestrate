@@ -194,6 +194,34 @@ testers.runNixOSTest {
         machine.fail(alice("systemctl --user is-active graphical-session.target"))
         machine.fail("test -e /home/alice/other-lock-began")
 
+    def lock():
+        session = "$(loginctl show-seat seat0 -p ActiveSession --value)"
+        machine.succeed(f"loginctl lock-session {session}")
+        said("the computer: Lock")
+        machine.sleep(1)
+
+    with subtest("Its lock takes the password you logged in with"):
+        machine.fail(f"grep -q 'only pretends' {LOG}")
+        lock()
+        machine.send_chars("malice\n")
+        machine.sleep(5)
+        machine.screenshot("2-locked")
+        machine.send_key("ctrl-alt-backspace")
+        machine.sleep(1)
+        machine.succeed("pgrep -u alice foot")
+        machine.send_chars("alice\n")
+        machine.sleep(5)
+        machine.screenshot("2-unlocked")
+
+    with subtest("Killed while it is locked, it leaves nobody in"):
+        lock()
+        # Only the session, not the process that clears up after it.
+        machine.succeed("pkill -KILL -u alice -o defenestrate")
+        login_screen("2-killed")
+        log_in()
+        said("showing 1280x800")
+        machine.sleep(3)
+
     with subtest("Quitting ends at the login screen"):
         machine.send_key("ctrl-alt-backspace")
         said("the end")

@@ -13,6 +13,7 @@ mod displays;
 mod doze;
 mod files;
 mod film;
+mod guard;
 mod gun;
 mod hands;
 mod home;
@@ -80,6 +81,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use tracing_subscriber::{filter::filter_fn, layer::SubscriberExt, util::SubscriberInitExt};
 use volume::Volume;
 
 const NESTED: &str =
@@ -174,7 +176,7 @@ struct Args {
 
     /// Run as a session of its own, from a virtual terminal you logged in on, with
     /// no desktop around it. Ctrl+Alt+Backspace quits at once, and Ctrl+Alt+F1 to
-    /// F12 show another terminal. Each run leaves a log in
+    /// F12 show another terminal. While you are locked out only those do. Each run leaves a log in
     /// ~/.local/state/defenestrate
     #[arg(long, conflicts_with_all = ["headless", "monitors"])]
     session: bool,
@@ -189,10 +191,20 @@ struct Args {
     #[arg(long, value_name = "NAME", requires = "session")]
     main_display: Option<String>,
 
+    /// The login screen started this, so that nothing is left behind when it ends. From
+    /// a terminal there is a shell, and the lock says so
+    #[arg(long, requires = "session")]
+    login_screen: bool,
+
     /// Quit the session by itself after this long, such as 60s or 5m. For a first
     /// try on a computer
     #[arg(long, value_name = "TIME", requires = "session")]
     quit_after: Option<After>,
+
+    /// Have a headless run lock for real, with this word as the password. It has nothing
+    /// to do with yours
+    #[arg(long, value_name = "WORD", requires = "headless")]
+    password_is: Option<String>,
 
     /// Run without a display, as --do says
     #[arg(long)]
@@ -314,6 +326,10 @@ fn scale(text: &str) -> Result<f32> {
 }
 
 fn main() -> Result<()> {
+    // Before the log and everything else that could keep a password.
+    if env::args_os().skip(1).eq([backend::tty::pam::HELPER]) {
+        std::process::exit(backend::tty::pam::help().into());
+    }
     if env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == userbus::SWEEP)
@@ -381,15 +397,22 @@ fn alone(args: Args, log: &log::Log) -> Result<()> {
 /// Write down what happens, on standard error.
 fn trace(usual: &str, colours: bool) {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env();
-    let trace = tracing_subscriber::fmt()
-        .with_env_filter(filter.unwrap_or_else(|_| usual.into()))
-        .with_writer(std::io::stderr);
-    if colours {
-        // Unless NO_COLOR says otherwise.
-        trace.init();
-    } else {
-        trace.with_ansi(false).init();
+    let mut lines = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
+    if !colours {
+        // Else it goes by NO_COLOR.
+        lines.set_ansi(false);
     }
+    tracing_subscriber::registry()
+        .with(filter.unwrap_or_else(|_| usual.into()))
+        .with(filter_fn(tells_no_keys))
+        .with(lines)
+        .init();
+}
+
+/// Smithay can write down every key. A password is typed with those, so that stays
+/// off whatever RUST_LOG says.
+fn tells_no_keys(what: &tracing::Metadata) -> bool {
+    !what.target().starts_with("smithay::input") || *what.level() <= tracing::Level::INFO
 }
 
 /// A watchdog comes with a session of our own.
@@ -509,7 +532,11 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
             Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
             None => None,
         };
-        backend::headless::run(events, &mut app, computer, &steps)
+        let keeper = match args.password_is {
+            Some(word) => Some(backend::headless::lock_with(&events, &mut app, word)?),
+            None => None,
+        };
+        backend::headless::run(events, &mut app, computer, keeper, &steps)
     } else if let Some(watchdog) = session {
         let quit_after = args.quit_after.and_then(|After(after)| after);
         let wishes = Wishes {
@@ -522,6 +549,10 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
         let (events, mut app) = start(renderer, view, monitor, setup)?;
         // Nothing else has a computer to give.
         app.empower(&events.handle(), |news| host.machine(news))?;
+        // Nor anybody who knows your password.
+        app.arm(&events.handle(), !args.login_screen, |answers| {
+            host.checker(answers)
+        })?;
         backend::tty::run(events, host, &mut app)
     } else {
         let (mut host, winit, renderer) = backend::window::open(release_key.name())?;
@@ -713,6 +744,8 @@ fn start(
         clock: setup.clock,
         bedroom: doze::Bedroom::new(),
         porch: lock::Porch::default(),
+        guard: guard::Guard::default(),
+        plain: false,
         shutdown: shutdown::Shutdown::default(),
         power: power::Power::default(),
         quit: false,
@@ -742,4 +775,51 @@ fn start(
         app.luggage.first = app.open_terminal().map(luggage::Program::new);
     }
     Ok((events, app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io,
+        sync::{Mutex, PoisonError},
+    };
+
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Written {
+        fn write(&mut self, text: &[u8]) -> io::Result<usize> {
+            let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            all.write(text)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn no_log_has_your_keys() {
+        let written = Written::default();
+        let writer = written.clone();
+        let everything = tracing_subscriber::registry()
+            .with(tracing_subscriber::EnvFilter::new(
+                "trace,smithay::input::keyboard=trace",
+            ))
+            .with(filter_fn(tells_no_keys))
+            .with(tracing_subscriber::fmt::layer().with_writer(move || writer.clone()));
+        tracing::subscriber::with_default(everything, || {
+            tracing::trace!(target: "smithay::input::keyboard", sym = "h", "Calling input filter");
+            tracing::debug!(target: "smithay::input::keyboard", "debug");
+            tracing::info!(target: "smithay::input::keyboard", "Loaded Keymap");
+            tracing::trace!("anything else");
+        });
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("Loaded Keymap") && text.contains("anything else"));
+        assert!(
+            !text.contains("Calling") && !text.contains("debug"),
+            "{text}"
+        );
+    }
 }

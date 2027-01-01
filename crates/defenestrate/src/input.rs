@@ -14,7 +14,7 @@ use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState, Keycode},
     desktop::WindowSurfaceType,
     input::{
-        keyboard::FilterResult,
+        keyboard::{FilterResult, Keysym},
         pointer::{AxisFrame, ButtonEvent, MotionEvent},
     },
     reexports::wayland_server::protocol::wl_surface::WlSurface,
@@ -152,6 +152,8 @@ impl App {
                 self.refused = None;
                 self.held.tapping = false;
                 self.holding = None;
+                // Somebody else may sit down before you are back.
+                self.forget_typed();
             }
         }
     }
@@ -184,7 +186,7 @@ impl App {
         let serial = SERIAL_COUNTER.next_serial();
         // Everything passes through here, so that the modifiers are right
         // whoever the key is for.
-        let typed = keyboard.input::<Option<char>, _>(
+        let typed = keyboard.input::<Option<Keysym>, _>(
             self,
             Keycode::new(code + 8),
             state,
@@ -196,8 +198,7 @@ impl App {
                 } else {
                     // Shortcuts type nothing.
                     let plain = !(modifiers.ctrl || modifiers.alt || modifiers.logo);
-                    let typed = key.modified_sym().key_char().filter(|_| plain);
-                    FilterResult::Intercept(typed)
+                    FilterResult::Intercept(plain.then(|| key.modified_sym()))
                 }
             },
         );
@@ -212,11 +213,12 @@ impl App {
         let resting = self.focus.on() == Some(&Subject::Bed);
         let climbing = self.focus.on() == Some(&Subject::Sill);
         if outside {
-            let types = typed.flatten().is_some_and(|c| !c.is_control());
+            // It may have changed, with a key on the keyboard for that.
+            self.porch.lock.layout = self.layout();
             if tapped {
                 self.porch_release();
             } else if pressed {
-                self.porch_key(code, types);
+                self.porch_key(code, typed.flatten());
             }
         } else if self.asleep() {
             if tapped || (pressed && code == KEY_ESC) {
@@ -239,7 +241,8 @@ impl App {
                 self.free_mouse = true;
             }
         } else if searching {
-            self.search_key(code, typed.flatten(), pressed);
+            let typed = typed.flatten().and_then(Keysym::key_char);
+            self.search_key(code, typed, pressed);
         } else if pressed && resting {
             if code == KEY_ESC {
                 self.release();

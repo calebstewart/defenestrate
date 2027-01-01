@@ -292,6 +292,7 @@ impl App {
             return Ok(());
         };
         let show = self.show(display);
+        self.plain = self.outside();
         let gl = self.renderer.with_context(Arc::clone)?;
         self.scene.show(&gl, id, &show)?;
         if let Some(display) = self.displays.all.iter_mut().find(|d| d.id == id) {

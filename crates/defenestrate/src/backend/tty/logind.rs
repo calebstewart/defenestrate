@@ -1,7 +1,9 @@
-//! Turning the computer off and suspending it, by way of logind on the system bus.
+//! Turning the computer off and suspending it, by way of logind on the system bus, and
+//! hearing from it when to lock.
 //!
-//! This is the only code that does either. It takes the seat of a real terminal to
-//! make a [`Logind`], so nothing nested or headless can have one, nor can a test.
+//! This is the only code that turns it off or suspends it. It takes the seat of a real
+//! terminal to make a [`Logind`], so nothing nested or headless can have one, nor can a
+//! test.
 //!
 //! It works on threads of its own, as logind and polkit take their time. It never
 //! has polkit ask for a password, and never overrides a program that wants the
@@ -122,6 +124,14 @@ fn serve(
             return;
         }
     };
+    let (theirs, told) = (logind.clone(), news.clone());
+    let locks = thread::Builder::new()
+        .name("locks".into())
+        .spawn(move || zbus::block_on(watch_locks(theirs, told)));
+    match locks {
+        Ok(_) => {}
+        Err(error) => tracing::warn!("logind cannot lock this: {error}"),
+    }
     let (theirs, told) = (logind.clone(), news.clone());
     let watching = thread::Builder::new()
         .name("suspends".into())
@@ -290,6 +300,35 @@ async fn watch(logind: Proxy<'_>, hold: Hold, news: channel::Sender<News>) -> zb
     Ok(())
 }
 
+/// Say when somebody wants the session locked, as `loginctl lock-session` does. That it
+/// can also ask to unlock it is ignored: any program of yours could.
+async fn watch_locks(logind: Proxy<'_>, news: channel::Sender<News>) {
+    let watch = async || -> zbus::Result<()> {
+        let path: OwnedObjectPath = match env::var("XDG_SESSION_ID") {
+            Ok(id) => logind.call("GetSession", &(id,)).await?,
+            Err(_) => {
+                logind
+                    .call("GetSessionByPID", &(std::process::id(),))
+                    .await?
+            }
+        };
+        let session = Proxy::new(logind.connection(), NAME, path, SESSION).await?;
+        let mut locks = session.receive_signal("Lock").await?;
+        while poll_fn(|cx| Pin::new(&mut locks).poll_next(cx))
+            .await
+            .is_some()
+        {
+            if news.send(News::Lock).is_err() {
+                break;
+            }
+        }
+        Ok(())
+    };
+    if let Err(error) = watch().await {
+        tracing::warn!("logind cannot lock this: {error}");
+    }
+}
+
 async fn wait_for_us(logind: &Proxy<'_>, hold: &Hold) {
     let why = "The world has to go dark first";
     let body = ("sleep", "Defenestrate", why, "delay");
@@ -306,6 +345,8 @@ mod tests {
     use smithay::reexports::calloop::EventLoop;
     use std::{collections::VecDeque, time::Instant};
     use zbus::{fdo, interface};
+
+    const OURS: &str = "/org/freedesktop/login1/session/_1";
 
     /// What a computer was asked to do, that is none, and how it answers.
     struct Fake {
@@ -349,6 +390,16 @@ mod tests {
 
         fn list_sessions(&self) -> Vec<(String, u32, String, String, OwnedObjectPath)> {
             Vec::new()
+        }
+
+        #[zbus(name = "GetSessionByPID")]
+        fn get_session_by_pid(&self, _pid: u32) -> OwnedObjectPath {
+            self.told.lock().unwrap().push("session".into());
+            OwnedObjectPath::try_from(OURS).unwrap()
+        }
+
+        fn get_session(&self, _id: &str) -> OwnedObjectPath {
+            self.get_session_by_pid(0)
         }
 
         fn inhibit(&self, what: &str, _who: &str, _why: &str, mode: &str) -> OwnedFd {
@@ -536,6 +587,40 @@ mod tests {
         // For the next time.
         test.wait_for("inhibit sleep delay", 2);
         assert!(held(&test));
+    }
+
+    /// Only ours, and only to lock.
+    #[test]
+    fn it_says_when_to_lock() {
+        let Some(mut test) = Test::new("yes", &[]) else {
+            return;
+        };
+        test.wait_for("session", 1);
+        let send = |test: &Test, path: &str, signal: &str| {
+            let sent = (test.theirs).emit_signal(None::<&str>, path, SESSION, signal, &());
+            zbus::block_on(sent).unwrap();
+        };
+        let nap = Duration::from_millis(100);
+        let end = Instant::now() + Duration::from_secs(10);
+        // It only listens a moment later.
+        while test.news.is_empty() {
+            assert!(Instant::now() < end, "it never says so");
+            send(&test, OURS, "Lock");
+            test.events.dispatch(nap, &mut test.news).unwrap();
+        }
+        // Whatever else was on its way.
+        for _ in 0..3 {
+            test.events.dispatch(nap, &mut test.news).unwrap();
+        }
+        test.news.clear();
+        send(&test, "/org/freedesktop/login1/session/_2", "Lock");
+        send(&test, OURS, "Unlock");
+        for _ in 0..3 {
+            test.events.dispatch(nap, &mut test.news).unwrap();
+        }
+        assert!(test.news.is_empty());
+        send(&test, OURS, "Lock");
+        assert_eq!(test.next(), News::Lock);
     }
 
     #[test]

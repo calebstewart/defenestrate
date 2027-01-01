@@ -44,7 +44,9 @@ pub struct Keys {
 }
 
 impl Keys {
-    pub fn key(&mut self, code: u32, pressed: bool) -> Option<Act> {
+    /// While you are `locked` out nothing quits, or whoever finds the computer has
+    /// the shell you came from.
+    pub fn key(&mut self, code: u32, pressed: bool, locked: bool) -> Option<Act> {
         if !pressed {
             self.down.remove(&code);
             let passed = self.passed.remove(&code);
@@ -54,7 +56,7 @@ impl Keys {
         let held = |codes: [u32; 2]| codes.iter().any(|code| self.down.contains(code));
         if held(CTRL) && held(ALT) {
             match code {
-                KEY_BACKSPACE => return Some(Act::Quit),
+                KEY_BACKSPACE => return (!locked).then_some(Act::Quit),
                 KEY_F1..=KEY_F10 => return Some(Act::Switch((code - KEY_F1) as i32 + 1)),
                 KEY_F11 => return Some(Act::Switch(11)),
                 KEY_F12 => return Some(Act::Switch(12)),
@@ -71,12 +73,12 @@ impl Keys {
         self.passed.clear();
     }
 
-    pub fn act(&mut self, event: &InputEvent<LibinputInputBackend>) -> Option<Act> {
+    pub fn act(&mut self, event: &InputEvent<LibinputInputBackend>, locked: bool) -> Option<Act> {
         Some(Act::Event(match event {
             InputEvent::Keyboard { event } => {
                 // By X11 tradition, the kernel's plus 8.
                 let code = event.key_code().raw() - 8;
-                return self.key(code, event.state() == KeyState::Pressed);
+                return self.key(code, event.state() == KeyState::Pressed, locked);
             }
             InputEvent::PointerMotion { event } => Event::Motion {
                 x: event.delta_x(),
@@ -150,12 +152,12 @@ mod tests {
                 (KEY_F12, Act::Switch(12)),
             ] {
                 let mut keys = Keys::default();
-                assert_eq!(keys.key(alt, true), passed(alt, true));
-                assert_eq!(keys.key(ctrl, true), passed(ctrl, true));
-                assert_eq!(keys.key(code, true), Some(act));
+                assert_eq!(keys.key(alt, true, false), passed(alt, true));
+                assert_eq!(keys.key(ctrl, true, false), passed(ctrl, true));
+                assert_eq!(keys.key(code, true, false), Some(act));
                 // Nobody saw it go down.
-                assert_eq!(keys.key(code, false), None);
-                assert_eq!(keys.key(ctrl, false), passed(ctrl, false));
+                assert_eq!(keys.key(code, false, false), None);
+                assert_eq!(keys.key(ctrl, false, false), passed(ctrl, false));
             }
         }
     }
@@ -163,22 +165,43 @@ mod tests {
     #[test]
     fn they_are_ordinary_keys_by_themselves() {
         let mut keys = Keys::default();
-        keys.key(29, true);
-        assert_eq!(keys.key(KEY_BACKSPACE, true), passed(KEY_BACKSPACE, true));
-        assert_eq!(keys.key(KEY_BACKSPACE, false), passed(KEY_BACKSPACE, false));
-        keys.key(29, false);
-        keys.key(56, true);
-        assert_eq!(keys.key(KEY_F1, true), passed(KEY_F1, true));
+        keys.key(29, true, false);
+        assert_eq!(
+            keys.key(KEY_BACKSPACE, true, false),
+            passed(KEY_BACKSPACE, true)
+        );
+        assert_eq!(
+            keys.key(KEY_BACKSPACE, false, false),
+            passed(KEY_BACKSPACE, false)
+        );
+        keys.key(29, false, false);
+        keys.key(56, true, false);
+        assert_eq!(keys.key(KEY_F1, true, false), passed(KEY_F1, true));
     }
 
     #[test]
     fn keys_do_not_stay_down_on_another_terminal() {
         let mut keys = Keys::default();
-        keys.key(29, true);
-        keys.key(56, true);
-        assert_eq!(keys.key(KEY_F1 + 1, true), Some(Act::Switch(2)));
+        keys.key(29, true, false);
+        keys.key(56, true, false);
+        assert_eq!(keys.key(KEY_F1 + 1, true, false), Some(Act::Switch(2)));
         keys.let_go();
-        assert_eq!(keys.key(29, false), None);
-        assert_eq!(keys.key(KEY_BACKSPACE, true), passed(KEY_BACKSPACE, true));
+        assert_eq!(keys.key(29, false, false), None);
+        assert_eq!(
+            keys.key(KEY_BACKSPACE, true, false),
+            passed(KEY_BACKSPACE, true)
+        );
+    }
+
+    #[test]
+    fn nothing_quits_while_you_are_locked_out() {
+        let mut keys = Keys::default();
+        keys.key(29, true, true);
+        keys.key(56, true, true);
+        assert_eq!(keys.key(KEY_BACKSPACE, true, true), None);
+        assert_eq!(keys.key(KEY_BACKSPACE, false, true), None);
+        // This is the way out if the lock is broken.
+        assert_eq!(keys.key(KEY_F1 + 2, true, true), Some(Act::Switch(3)));
+        assert_eq!(keys.key(KEY_BACKSPACE, true, false), Some(Act::Quit));
     }
 }

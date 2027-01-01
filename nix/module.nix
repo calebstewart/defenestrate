@@ -25,7 +25,7 @@ let
     [ -v XKB_DEFAULT_MODEL ] || export XKB_DEFAULT_MODEL=${lib.escapeShellArg xkb.model}
     [ -v XKB_DEFAULT_OPTIONS ] || export XKB_DEFAULT_OPTIONS=${lib.escapeShellArg xkb.options}
     [ -v XKB_CONFIG_ROOT ] || export XKB_CONFIG_ROOT=${lib.escapeShellArg "${xkb.dir}"}
-    exec ${lib.getExe cfg.package} --session ${lib.escapeShellArgs cfg.extraArgs}
+    exec ${lib.getExe cfg.package} --session --login-screen ${lib.escapeShellArgs cfg.extraArgs}
   '';
 
   # The second name keeps the wrapper that NixOS puts around sessions, with SDDM
@@ -53,8 +53,9 @@ in
         Whether to install Defenestrate, a toy desktop you walk around in, and to
         list it on the login screen.
 
-        Its lock protects nothing: whoever is at the computer can open it
-        with any key. Log out before you walk away.
+        Its lock opens for your password, which PAM checks. Whoever is at the
+        computer can still get to another terminal with Ctrl+Alt+F1 to F12, so log
+        out on those. An account without a password cannot open the lock at all.
       '';
     };
 
@@ -87,6 +88,8 @@ in
     # Last, as the first may be what an automatic login starts.
     services.displayManager.sessionPackages = lib.mkAfter [ entry ];
     hardware.graphics.enable = lib.mkDefault true;
+    # What the lock asks. It only knows what to do with a password.
+    security.pam.services.defenestrate.fprintAuth = false;
     # logind asks it who may switch terminals.
     security.polkit.enable = lib.mkDefault true;
     # Apps ask these for a file picker, among others.

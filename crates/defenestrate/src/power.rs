@@ -52,6 +52,8 @@ pub enum News {
     /// It is about to be suspended, by us or by anybody, and waits a moment for
     /// [`Machine::ready`].
     Sleeping,
+    /// Somebody asked for the session to be locked.
+    Lock,
     /// That is over. It may not have slept at all.
     Woken { slept: bool },
 }
@@ -125,6 +127,7 @@ impl App {
             }
             News::Refused(Deed::Sleep, why) => self.not_suspended(why),
             News::Sleeping => self.before_sleep(),
+            News::Lock => self.lock_now(),
             News::Woken { slept } => self.after_sleep(slept),
         }
     }

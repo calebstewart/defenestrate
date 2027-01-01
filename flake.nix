@@ -113,6 +113,7 @@
               dbus
               ffmpeg-headless
               foot
+              xwayland-satellite
               (formatter pkgs)
             ];
             RUSTFLAGS = packages.defenestrate.rustflags;

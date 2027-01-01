@@ -101,9 +101,13 @@ impl Program {
     /// only asks for another. That was there before the command, or the bus started it
     /// for the command, and then it is none of ours.
     pub fn may_have_asked(&self, pid: Option<u32>) -> bool {
-        let older = pid.and_then(start_of).zip(self.started);
-        let asked = older.is_none_or(|(theirs, ours)| theirs < ours)
-            || pid.is_some_and(|pid| !descends(pid, std::process::id()));
+        // About a window that is nobody's there is nothing to guess.
+        let Some(pid) = pid else {
+            return false;
+        };
+        let older = start_of(pid).zip(self.started);
+        let asked =
+            older.is_none_or(|(theirs, ours)| theirs < ours) || !descends(pid, std::process::id());
         asked && self.since.elapsed() < SHARED
     }
 }
@@ -296,8 +300,40 @@ impl App {
     }
 }
 
+/// Where a new window goes.
+pub struct Place {
+    /// The card that waits for it, which knows the rest.
+    pub card: Option<Id>,
+    pub room: RoomId,
+    pub spot: Spot,
+    pub asked: Option<Instant>,
+}
+
 /// New windows.
 impl App {
+    /// Where a window of this process goes, which came from that room.
+    pub fn place_for(&mut self, pid: Option<u32>, from: &Option<RoomId>, id: Id) -> Place {
+        let mut place = Place {
+            // Only a card never has to guess.
+            card: self.card_for(pid),
+            room: self.room.id.clone(),
+            spot: Spot::Carried,
+            asked: None,
+        };
+        if place.card.is_some() {
+            // That knows where to go.
+        } else if self.is_first(pid) {
+            place.room = from.clone().unwrap_or(place.room);
+            place.spot = Spot::Wall(self.free_slot(&place.room));
+        } else {
+            place.asked = self.asked_for(pid);
+            if place.asked.is_none() && self.is_for_tablet(pid, id) {
+                place.spot = Spot::Tablet;
+            }
+        }
+        place
+    }
+
     /// Start a program for you, so that its window comes to your hands.
     pub fn ask_for(&mut self, command: Command, terminal: bool) -> bool {
         let token = self.protocols.token();

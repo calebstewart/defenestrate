@@ -352,6 +352,7 @@ impl App {
             // was for another of its windows.
             let _ = (window.toplevel().client()).send_ping(SERIAL_COUNTER.next_serial());
         }
+        self.ping_x11();
     }
 
     /// Nobody waits for the apps to close any more, because of this window.

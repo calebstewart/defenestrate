@@ -18,6 +18,7 @@ use crate::{
     },
     sound::Noise,
     windows::{AppWindow, Spot},
+    x11::Behind,
 };
 use defenestrate_world::{
     apps::{self, Entry},
@@ -768,6 +769,10 @@ impl App {
         let Some((window, name)) = window.and_then(|w| Some((w, app_id(w)?))) else {
             return;
         };
+        if window.behind.as_ref().is_some_and(Behind::is_unsure) {
+            // Its process says more, once we know that.
+            return;
+        }
         let id = window.id;
         let card = self
             .waiting()

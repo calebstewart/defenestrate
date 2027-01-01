@@ -160,7 +160,7 @@ async fn tell(connection: &Connection, socket: &str) -> Result<()> {
         ("XDG_SESSION_TYPE", "wayland"),
     ]);
     let set: Vec<String> = all.iter().map(|(a, b)| format!("{a}={b}")).collect();
-    // We have no X11, so this one is another desktop's.
+    // This one is another desktop's. Ours only goes to the apps we start.
     let body = (vec!["DISPLAY"], set);
     let systemd = systemd(connection).await?;
     let told = systemd.call::<_, _, ()>("UnsetAndSetEnvironment", &body);

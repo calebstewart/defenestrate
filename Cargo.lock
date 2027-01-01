@@ -534,6 +534,7 @@ dependencies = [
  "wayland-egl",
  "wayland-protocols",
  "winit",
+ "x11rb",
  "zbus",
 ]
 

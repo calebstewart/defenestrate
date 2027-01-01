@@ -37,6 +37,7 @@ use crate::{
     walkman::Walkman,
     wayland::Protocols,
     windows::AppWindow,
+    x11::X11,
 };
 use anyhow::Result;
 use defenestrate_world::{
@@ -208,6 +209,7 @@ pub struct App {
     pub lamps: Lamps,
     pub trash: Trash,
     pub belt: Belt,
+    pub x11: X11,
     pub walkman: Walkman,
     pub battery: Battery,
     /// Closed windows on their way out.
@@ -1199,9 +1201,9 @@ impl App {
         command
             .current_dir(dir)
             .env("WAYLAND_DISPLAY", &self.socket)
-            // Or apps could open on the desktop outside instead.
-            .env_remove("DISPLAY")
             .env_remove("WAYLAND_SOCKET");
+        // Or apps could open on the desktop outside instead.
+        self.x11.connect(&mut command);
         self.belt.connect(&mut command);
         // Toolkits differ in which they read.
         for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {

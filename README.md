@@ -79,7 +79,11 @@ There, jumping out of the window turns the computer off, and the bed suspends it
 lock only takes your password if there is a PAM service called `defenestrate`, which the
 module below sets up. Without one anything opens it, and it says so.
 
-So far it has only been tried on NixOS. Apps that need X11 do not work.
+So far it has only been tried on NixOS.
+
+Apps that need X11 run with
+[xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite), which the Nix package
+brings along. If you build it yourself outside `nix develop`, install that and Xwayland.
 
 ### On the NixOS login screen
 

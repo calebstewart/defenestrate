@@ -17,10 +17,12 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc},
     task::{Context, Waker},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const RATE: u32 = 48_000;
+/// Any number but 0.
+const SEED: u32 = 0x2545_f491;
 
 /// Halfway between the notes such beepers had.
 const PITCH: u32 = 2700;
@@ -30,6 +32,13 @@ const BEEP: u32 = 80;
 const APART: u32 = 160;
 /// Quiet enough to miss if you like.
 const LOUD: f32 = 0.06;
+
+/// How many of a hundred things that fly out of a window hit somebody, and how long
+/// everybody keeps clear after that, unless you choose how many.
+const HITS: u8 = 20;
+const CLEAR: Duration = Duration::from_secs(20);
+/// Nobody is hit while the last one may still be yelling.
+const YELLING: Duration = Duration::from_secs(6);
 
 /// How many sounds there can be at once.
 const VOICES: usize = 24;
@@ -126,6 +135,8 @@ noises! {
     PickUp "pick-up" ["pick-up"],
     Hang "hang" ["hang"],
     Throw "throw" ["throw"],
+    // The same, but it lands on somebody.
+    Hit "hit" ["hit-1", "hit-2", "hit-3", "hit-4", "hit-5"],
     BagOpen "bag-open" ["bag-open"],
     BagIn "bag-in" ["bag-in"],
     BagJiggle "bag-jiggle" ["bag-jiggle"],
@@ -250,6 +261,8 @@ pub fn passed(time: f32, dt: f32, at: f32) -> bool {
 #[derive(Debug, Clone, Copy)]
 enum Order {
     Play(Noise, f32),
+    /// This recording of `Noise::Hit`, so that a tape has the same one.
+    Hit(usize, f32),
     Start(Noise),
     Stop(Noise),
     Hush,
@@ -263,6 +276,67 @@ enum Message {
     Connected(Result<PlaybackStream>),
     /// The computer slept, and the server may have gone meanwhile.
     Slept,
+}
+
+/// Numbers that look like chance, and come again with the same seed.
+struct Dice(u32);
+
+impl Dice {
+    fn roll(&mut self) -> u32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        self.0
+    }
+
+    /// One of so many, but not the one from last time.
+    fn other(&mut self, count: usize, last: usize) -> Option<usize> {
+        match count {
+            0 => None,
+            1 => Some(0),
+            _ if last < count => Some((last + 1 + self.roll() as usize % (count - 1)) % count),
+            _ => Some(self.roll() as usize % count),
+        }
+    }
+}
+
+/// Who is below the window, and yells if something lands on them.
+pub struct Yells {
+    /// In percent.
+    chance: u8,
+    /// How long nobody is hit after somebody was.
+    clear: Duration,
+    dice: Dice,
+    hit: Option<Instant>,
+    last: usize,
+}
+
+impl Yells {
+    /// With a chance that you chose, if any. Headless nobody is there unless you chose
+    /// one, and it always goes the same way.
+    pub fn new(chosen: Option<u8>, headless: bool) -> Yells {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let seed = now.map_or(0, |now| now.subsec_nanos());
+        Yells {
+            chance: chosen.unwrap_or(if headless { 0 } else { HITS }),
+            clear: if chosen.is_some() { YELLING } else { CLEAR },
+            dice: Dice(if headless { SEED } else { (SEED ^ seed).max(1) }),
+            hit: None,
+            last: usize::MAX,
+        }
+    }
+
+    /// Whether what flies out now hits somebody, and which recording that is.
+    fn hit(&mut self, now: Instant) -> Option<usize> {
+        let clear = self.hit.is_some_and(|hit| now - hit < self.clear);
+        if clear || self.dice.roll() % 100 >= u32::from(self.chance) {
+            return None;
+        }
+        let count = RECORDINGS[Noise::Hit as usize].len();
+        self.last = self.dice.other(count, self.last)?;
+        self.hit = Some(now);
+        Some(self.last)
+    }
 }
 
 /// What the world plays its sounds on.
@@ -279,6 +353,7 @@ pub struct Sounds {
     /// The tape that runs hears all of it too, unless there is to be no sound.
     tape: RefCell<Option<mpsc::Sender<(Order, Instant)>>>,
     pub silent: bool,
+    pub yells: RefCell<Yells>,
 }
 
 impl Sounds {
@@ -296,6 +371,7 @@ impl Sounds {
             background: Cell::new(None),
             tape: RefCell::new(None),
             silent: false,
+            yells: RefCell::new(Yells::new(Some(0), true)),
         })
     }
 
@@ -313,6 +389,19 @@ impl Sounds {
         let loud = loudness(distance);
         self.write(noise.name(), loud);
         self.send(Order::Play(noise, loud));
+    }
+
+    /// Something flies out of the window, from this many metres away, and may hit somebody.
+    pub fn throw(&self, distance: f32) {
+        if self.outside.get() {
+            return;
+        }
+        let Some(which) = self.yells.borrow_mut().hit(Instant::now()) else {
+            return self.play_from(Noise::Throw, distance);
+        };
+        let loud = loudness(distance);
+        self.write(Noise::Hit.name(), loud);
+        self.send(Order::Hit(which, loud));
     }
 
     /// The lift's motor, which runs until it is told to stop.
@@ -511,7 +600,7 @@ struct Mixer {
     drones: [Drone; LOOPS.len()],
     /// The recording of each noise that played last.
     last: Vec<usize>,
-    chance: u32,
+    dice: Dice,
     /// How much of it all gets through, less than 1 after too much at once.
     gain: f32,
     /// When the server last asked for more, and when there last was any.
@@ -527,30 +616,18 @@ impl Mixer {
             library,
             voices: Vec::with_capacity(VOICES),
             drones: Default::default(),
-            chance: 0x2545_f491,
+            dice: Dice(SEED),
             gain: 1.0,
             asked: now,
             heard: now,
         }
     }
 
-    fn random(&mut self) -> u32 {
-        self.chance ^= self.chance << 13;
-        self.chance ^= self.chance >> 17;
-        self.chance ^= self.chance << 5;
-        self.chance
-    }
-
     /// One of its recordings, but not the one from last time.
     fn choose(&mut self, noise: Noise) -> Option<usize> {
         let count = self.library[noise as usize].len();
         let last = self.last[noise as usize];
-        let which = match count {
-            0 => return None,
-            1 => 0,
-            _ if last < count => (last + 1 + self.random() as usize % (count - 1)) % count,
-            _ => self.random() as usize % count,
-        };
+        let which = self.dice.other(count, last)?;
         self.last[noise as usize] = which;
         Some(which)
     }
@@ -565,10 +642,18 @@ impl Mixer {
         };
         // No foot lands quite like the other.
         let loud = if noise == Noise::Step {
-            loud * (0.8 + 0.2 * (self.random() % 100) as f32 / 100.0)
+            loud * (0.8 + 0.2 * (self.dice.roll() % 100) as f32 / 100.0)
         } else {
             loud
         };
+        self.begin(noise, which, loud);
+    }
+
+    /// Play this recording of it, if there is room and it could be read.
+    fn begin(&mut self, noise: Noise, which: usize, loud: f32) {
+        if self.voices.len() >= VOICES || which >= self.library[noise as usize].len() {
+            return;
+        }
         self.voices.push(Voice {
             noise,
             which,
@@ -611,6 +696,7 @@ impl Mixer {
     fn take(&mut self, order: Order) {
         match order {
             Order::Play(noise, loud) => self.play(noise, loud),
+            Order::Hit(which, loud) => self.begin(Noise::Hit, which, loud),
             Order::Start(noise) => self.start(noise),
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
@@ -874,7 +960,7 @@ impl Player {
                 let mut mixer = lock(&self.mixer);
                 let late = since.elapsed() > LATE;
                 let done = matches!(order, Order::Surround(..));
-                if !(done || late && matches!(order, Order::Play(..))) {
+                if !(done || late && matches!(order, Order::Play(..) | Order::Hit(..))) {
                     mixer.take(order);
                 }
                 if *paused && mixer.busy() {
@@ -1034,7 +1120,12 @@ mod tests {
             for (name, ogg) in *files {
                 let all = decode(ogg).unwrap_or_else(|e| panic!("{name}: {e:#}"));
                 let secs = all.len() as f32 / RATE as f32;
-                assert!((0.05..4.0).contains(&secs), "{name} takes {secs} s");
+                // Each yell is over by the time that the next may come.
+                let most = match noise {
+                    Noise::Hit => YELLING.as_secs_f32(),
+                    _ => 4.0,
+                };
+                assert!((0.05..most).contains(&secs), "{name} takes {secs} s");
                 let peak = all.iter().fold(0.0_f32, |a, s| a.max(s.abs()));
                 assert!((0.02..CEILING).contains(&peak), "{name} peaks at {peak}");
                 if *noise != Noise::LiftMotor {
@@ -1291,6 +1382,88 @@ mod tests {
         let all: Vec<_> = (0..200).map(|_| mixer.choose(Noise::Step)).collect();
         assert!(all.windows(2).all(|w| w[0] != w[1]));
         assert!((0..3).all(|which| all.contains(&Some(which))));
+    }
+
+    /// How many of so many throws hit somebody, this long after one another.
+    fn hits(yells: &mut Yells, throws: u32, apart: Duration) -> Vec<Option<usize>> {
+        let start = Instant::now();
+        (0..throws).map(|i| yells.hit(start + apart * i)).collect()
+    }
+
+    #[test]
+    fn as_many_are_hit_as_you_choose() {
+        let long = Duration::from_secs(60);
+        for (chosen, wanted) in [
+            (Some(100), 1000..=1000),
+            (Some(0), 0..=0),
+            (Some(60), 550..=650),
+            (None, 160..=240),
+        ] {
+            let all = hits(&mut Yells::new(chosen, false), 1000, long);
+            let count = all.iter().flatten().count();
+            assert!(wanted.contains(&count), "{count} at {chosen:?}");
+        }
+        let all = hits(&mut Yells::new(None, true), 1000, long);
+        assert_eq!(all.iter().flatten().count(), 0);
+        let same = || hits(&mut Yells::new(Some(50), true), 100, long);
+        assert_eq!(same(), same());
+    }
+
+    #[test]
+    fn nobody_yells_over_another_or_repeats_them() {
+        let second = Duration::from_secs(1);
+        let gaps = |yells: &mut Yells| {
+            let all = hits(yells, 2000, second);
+            let lines: Vec<_> = all.iter().flatten().collect();
+            assert!(lines.windows(2).all(|w| w[0] != w[1]));
+            let count = RECORDINGS[Noise::Hit as usize].len();
+            assert!((0..count).all(|which| lines.contains(&&which)));
+            let at: Vec<_> = (0..all.len()).filter(|i| all[*i].is_some()).collect();
+            at.windows(2).map(|w| w[1] - w[0]).min().unwrap()
+        };
+        assert_eq!(gaps(&mut Yells::new(Some(100), true)), 6);
+        let mut usual = Yells::new(None, true);
+        usual.chance = 100;
+        assert_eq!(gaps(&mut usual), 20);
+    }
+
+    #[test]
+    fn locking_stops_a_yell_that_is_still_to_come() {
+        let mut mixer = Mixer::new(library());
+        mixer.take(Order::Hit(0, 1.0));
+        // The whoosh is over, and nothing has landed.
+        take(&mut mixer, second());
+        assert_eq!(mixer.voices.len(), 1);
+        mixer.take(Order::Hush);
+        assert!(take(&mut mixer, second() * 5).iter().all(|s| *s == 0.0));
+        assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn a_tape_has_the_yell_that_you_heard() {
+        let (queue, notes) = mpsc::sync_channel(QUEUE);
+        let sounds = Sounds {
+            queue: Some(queue),
+            yells: RefCell::new(Yells::new(Some(100), true)),
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        let Recorded(tape) = sounds.record();
+        let _around = tape.recv().unwrap();
+        sounds.throw(8.0);
+        let Message::Order(Order::Hit(heard, loud), _) = notes.recv().unwrap() else {
+            panic!("nobody was hit");
+        };
+        assert_eq!(loud, loudness(8.0));
+        assert!(matches!(tape.recv().unwrap().0, Order::Hit(which, _) if which == heard));
+        // Out on the porch nobody is.
+        sounds.hush();
+        *sounds.yells.borrow_mut() = Yells::new(Some(100), true);
+        sounds.throw(0.0);
+        assert!(matches!(
+            notes.recv().unwrap(),
+            Message::Order(Order::Hush, _)
+        ));
+        assert!(notes.try_recv().is_err());
     }
 
     #[test]

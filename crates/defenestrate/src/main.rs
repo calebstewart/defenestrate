@@ -76,7 +76,7 @@ use smithay::{
     },
     wayland::socket::ListeningSocketSource,
 };
-use sound::Sounds;
+use sound::{Sounds, Yells};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -177,6 +177,16 @@ struct Args {
     /// Keep the beeper from making a sound
     #[arg(long)]
     no_beep: bool,
+
+    /// How many of a hundred things that fly out of a window hit somebody, who yells.
+    /// With 100 all of them do, unless the last one is still yelling [default: 20,
+    /// and nobody for 20 seconds after that, or 0 if headless]
+    #[arg(
+        long,
+        value_name = "PERCENT",
+        value_parser = clap::value_parser!(u8).range(..=100)
+    )]
+    yells: Option<u8>,
 
     /// Make no sound at all. The volume keys still work, for your apps
     #[arg(long)]
@@ -477,6 +487,7 @@ fn run(args: Args, session: Option<log::Watchdog>) -> Result<()> {
     let heard = !args.no_sound && !args.headless;
     let mut sounds = Sounds::new(heard, !args.no_beep, args.sound_log.as_deref())?;
     sounds.silent = args.no_sound;
+    *sounds.yells.get_mut() = Yells::new(args.yells, args.headless);
     let after = match args.sleep_after {
         Some(After(after)) => after,
         None => (!args.headless).then_some(SLEEP_AFTER),

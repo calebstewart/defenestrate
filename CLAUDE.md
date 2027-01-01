@@ -48,6 +48,9 @@ touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `
 `volume muted` is another program, `output Headphones 30` plugs those in, and
 `volume-is 45` waits for a level.
 
+`--yells 100` has everything that flies out of a window hit somebody, who yells: `hit` in
+`--sound-log` instead of `throw`. A headless run hits nobody without it.
+
 `--battery 72` gives a headless run a battery, which only pretends. The steps `battery 14`,
 `battery 14 charging` and `battery none` change it. Without them there is none.
 

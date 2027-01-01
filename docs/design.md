@@ -1146,6 +1146,7 @@ recordings, and a few made for this.
 | Papers on the floor | Flattening, crumpling, and a rustle for a jiggle |
 | Windows | Wood as you pick one up, and a click into a hook as it hangs |
 | Anything that flies out of the window | A whoosh, and a far-off crash two seconds later |
+| The same, one time in five | A whoosh, a thud, and somebody down there who yells |
 | The bag | Canvas, and a thump for what falls in |
 | The portal gun | A ray gun of the fifties, or a sputter if there is no room |
 | The rack and the dresser at home | Wood as you take something, and a hook as you put it back |
@@ -1168,6 +1169,14 @@ recordings, and a few made for this.
   their rhythm would tell a bystander something.
 - Typing in an app is silent, as is stepping up to a window and back, menus and
   dialogs. You do those all day.
+- **Somebody is hit** by one in five of all things that fly out of any window, whether you
+  threw them or they closed by themselves. Then nobody is for 20 seconds, so that
+  closing everything at once does not gather a crowd. There are five yells, from "Ouch!"
+  to "Get off my lawn, you punk kids!", and never the same one twice in a row. What goes
+  by itself far from you is quieter, yell and all, and locking cuts a yell off. Jumping
+  out yourself hits nobody.
+- `--yells 100` has every throw hit somebody, unless the last one is still yelling, and
+  `--yells 0` none. With a number of your own there are no 20 seconds.
 - `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what
   [the Walkman](#the-walkman) does. A mixer shows it as one stream, for anything finer.
 
@@ -1175,8 +1184,9 @@ Not chosen: left and right, or real 3D audio,
 as you face nearly everything you use; a volume for the world alone, which any mixer
 has; a click for every key in an app, which would lag behind your real
 keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
-electronic ticks for buttons. The drawers are of desks, as no filing cabinet
-turned up.
+electronic ticks for buttons; yells about what you threw, as no free recording
+has any; "Oi!", "Hey! Hey!" and "Oh my God!" from below; and the crash as well when
+somebody is hit. The drawers are of desks, as no filing cabinet turned up.
 
 ### The background
 

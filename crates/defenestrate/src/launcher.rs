@@ -406,7 +406,7 @@ impl App {
     /// It goes by itself.
     fn drop_out(&mut self, id: Id, fly: bool) {
         if let Some(from) = self.discard(id, fly) {
-            self.hear(Noise::Throw, from);
+            self.sounds.throw(self.camera.at.distance(from));
         }
     }
 
@@ -600,7 +600,7 @@ impl App {
             tracing::warn!("could not stop an app: {error}");
         }
         if self.discard(id, true).is_some() {
-            self.sounds.play(Noise::Throw);
+            self.sounds.throw(0.0);
         }
         true
     }

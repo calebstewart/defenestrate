@@ -774,6 +774,7 @@ impl App {
         self.tablet_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
+        self.flight_contents(&mut contents);
         // Your bag, your belt and your hands are not in the finder. Only the
         // corner of the bag comes up to it, when a photo drops in.
         let looking = self.looking_through();

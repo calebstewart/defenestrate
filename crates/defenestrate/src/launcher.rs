@@ -12,7 +12,9 @@ use crate::{
     files::parent_of,
     keepsakes::Sight,
     render::{
-        Contents, FRAME, HANG, Leaf, Pane, backing, leaf_edge,
+        Contents, FRAME, HANG, Leaf, Pane, backing,
+        flying::{Flyer, Front},
+        leaf_edge,
         rolodex::{Face, Note, Shows, rolodex},
         surface::Flat,
     },
@@ -22,7 +24,7 @@ use crate::{
 };
 use defenestrate_world::{
     apps::{self, Entry},
-    carry::Flight,
+    carry::{Build, Flight, Make},
     hands::Item,
     monitor::metres_per_pixel,
     rolodex::{Pull, Rolodex, front},
@@ -614,15 +616,16 @@ impl App {
         let carried = self.whereabouts(card).0 == Spot::Carried;
         // Out of the bag it always flies, or you would look for it there.
         let rest = if self.bagged().contains(&id) {
-            self.bagged_quad(id, self.card_size(card))
+            let quad = self.bagged_quad(id, self.card_size(card));
+            quad.map(|quad| (quad, leaf_edge(&quad)))
         } else {
-            self.card_rest(card).filter(|_| fly).map(|(quad, _)| quad)
+            self.card_rest(card).filter(|_| fly)
         };
         let face = card.face(self.card_size(card), self.time());
         let card = self.launcher.cards.remove(index);
         self.protocols.forget(&card.token);
-        if let Some(quad) = rest {
-            let flight = Flight::new(quad, self.room.outside);
+        if let Some((quad, edge)) = rest {
+            let flight = Flight::new(quad, framed(edge), &self.room);
             self.flights.push((flight, Cargo::Card(face)));
         }
         if carried {
@@ -630,7 +633,7 @@ impl App {
         }
         self.close_ranks();
         self.stale = true;
-        rest.map(|quad| quad.centre)
+        rest.map(|(quad, _)| quad.centre)
     }
 
     /// What there is to throw when a window goes before it has shown anything.
@@ -836,8 +839,34 @@ pub enum Cargo {
     Keepsake(Sight),
 }
 
+/// A window or a card as it starts to fly, with a frame this wide around it. Only on a
+/// wall does that have sides.
+pub fn framed(edge: f32) -> Build {
+    Build {
+        make: Make::Framed,
+        edge,
+        depth: if edge == FRAME { HANG + 0.03 } else { 0.0 },
+    }
+}
+
 /// Drawing them.
 impl App {
+    /// What is on its way out of the real window, and how far that is open.
+    pub fn flight_contents(&self, contents: &mut Contents) {
+        for (flight, cargo) in &self.flights {
+            let solid = flight.solid();
+            let front = match cargo {
+                Cargo::Window(picture) => Front::Window(picture.id()),
+                Cargo::Card(face) => Front::Face(face.clone()),
+                Cargo::Keepsake(sight) => {
+                    Front::Keepsake(sight.face.clone(), sight.print(&solid.quad))
+                }
+            };
+            contents.ajar = contents.ajar.max(flight.opening());
+            contents.flying.push(Flyer { solid, front });
+        }
+    }
+
     pub fn launcher_contents(&self, contents: &mut Contents, aimed: &Option<Aimed>) {
         let view = self.view_size();
         let launcher = &self.launcher;
@@ -901,13 +930,6 @@ impl App {
                     texture: window.and_then(|w| w.picture.as_ref()).and_then(Flat::id),
                     framed: false,
                 });
-            }
-        }
-        for (flight, cargo) in &self.flights {
-            if let Cargo::Card(face) = cargo {
-                let quad = flight.quad();
-                backing(m, &quad, leaf_edge(&quad));
-                faces.push((quad, face.clone()));
             }
         }
     }

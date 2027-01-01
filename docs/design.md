@@ -1114,6 +1114,14 @@ too, which rearranges the desktop around it.
   one. The app gets a normal close request first, so it can ask about unsaved
   work. If it does, the window goes back on the wall with the question in front.
 - A window whose app closes by itself flies out too, also from your bag.
+- What you throw is a solid thing. A window or a card is a glazed wooden frame with
+  plywood and a wire on its back, a photo is stiff paper, and a tape is a box. It
+  turns head over heels, gets small enough for the opening on the way, and keeps that
+  size. Outside it falls to the lawn, just as you hear the crash. A photo flutters.
+- The real window is shut in every room but your home. Its two halves swing out for
+  what flies out, and shut behind it.
+- Your view stays yours meanwhile. There are no speed lines and no shards: only a glint
+  on the glass.
 
 ### Menus and dialogs
 

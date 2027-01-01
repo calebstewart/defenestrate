@@ -6,6 +6,7 @@ pub mod clock;
 pub mod cozy;
 pub mod display;
 mod dots;
+pub mod flying;
 pub mod folder;
 pub mod gun;
 pub mod hands;
@@ -30,6 +31,7 @@ use defenestrate_world::{
     outlook::Outlook,
     room::{Place, Quad, Room},
 };
+use flying::{Flyer, Front};
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 use glow::HasContext;
 use light::Light;
@@ -217,6 +219,11 @@ pub struct Contents {
     /// The farthest first.
     pub leaves: Vec<Leaf>,
     pub prints: Vec<Print>,
+    /// What is on its way out of the real window.
+    pub flying: Vec<Flyer>,
+    /// How far the real window is open for it, from 0 to 1. Not for the home room's,
+    /// which always is.
+    pub ajar: f32,
     pub signs: Vec<Sign>,
     /// Cards, and where they are.
     pub faces: Vec<(Quad, Face)>,
@@ -286,7 +293,11 @@ pub struct Scene {
     room: Buffer,
     /// What in it the lamps do not light.
     shining: Buffer,
-    /// The light that those two are made for.
+    /// What is outside of its window.
+    view: Buffer,
+    /// That window, if the view is only painted on it.
+    painted: Option<Place>,
+    /// The light that those are made for.
     made_for: Light,
     /// What falls on what is drawn now.
     light: Light,
@@ -445,6 +456,8 @@ impl Scene {
                 faces: HashMap::new(),
                 room: Buffer::new(gl)?,
                 shining: Buffer::new(gl)?,
+                view: Buffer::new(gl)?,
+                painted: None,
                 made_for: Light::DAY,
                 light: Light::DAY,
                 moving: Buffer::new(gl)?,
@@ -463,7 +476,9 @@ impl Scene {
         unsafe {
             self.room.upload(gl, &shapes.inside, glow::STATIC_DRAW);
             self.shining.upload(gl, &shapes.shining, glow::STATIC_DRAW);
+            self.view.upload(gl, &shapes.view, glow::STATIC_DRAW);
         }
+        self.painted = room.home.is_none().then_some(room.outside);
         self.made_for = light;
     }
 
@@ -486,7 +501,9 @@ impl Scene {
         unsafe {
             self.sweep(gl);
             self.write_labels(gl, contents)?;
-            self.paint_faces(gl, &contents.faces)?;
+            let faces = contents.faces.iter().map(|(_, face)| face);
+            let flying = contents.flying.iter().filter_map(|f| f.front.face());
+            self.paint_faces(gl, faces.chain(flying))?;
             let mut lawns = Vec::new();
             for lawn in &contents.lawns {
                 let texture =
@@ -525,6 +542,10 @@ impl Scene {
             self.light = Light::DAY;
             self.set_view(gl, &view, true);
             if !contents.outside {
+                self.view.draw(gl);
+                self.fly(gl, &view, camera.at, contents);
+                self.light = Light::DAY;
+                self.set_view(gl, &view, true);
                 self.shining.draw(gl);
             }
             self.moving.upload(gl, &contents.shining, glow::STREAM_DRAW);
@@ -544,6 +565,11 @@ impl Scene {
                 if pane.texture.is_none() {
                     frames.fill(&place.raised(HANG), rgb(0x16181d));
                 }
+            }
+            if let Some(window) = self.painted.filter(|_| !contents.outside)
+                && contents.ajar <= 0.0
+            {
+                cozy::crossbars(&mut frames, &window);
             }
             for leaf in contents.leaves.iter().filter(|l| l.framed) {
                 backing(&mut frames, &leaf.quad, leaf_edge(&leaf.quad));
@@ -583,7 +609,9 @@ impl Scene {
             self.draw_windows(gl, &view, faces);
             let leaves = contents.leaves.iter().map(|l| (l.quad, l.texture));
             self.draw_windows(gl, &view, leaves);
-            self.draw_prints(gl, &view, &contents.prints);
+            for print in &contents.prints {
+                self.draw_print(gl, &view, self.light.on(false), print);
+            }
 
             gl.disable(glow::DEPTH_TEST);
             let flat = Mat4::orthographic_rh_gl(0.0, size.0 as f32, size.1 as f32, 0.0, -1.0, 1.0);
@@ -643,6 +671,77 @@ impl Scene {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         }
         Ok(())
+    }
+
+    /// Draw what flies out of the window, right after the view. That may only be painted
+    /// on the wall, and then what has left is in front of all of it, but behind
+    /// everything in the room. So the opening cuts it off.
+    unsafe fn fly(&mut self, gl: &glow::Context, view: &Mat4, eye: Vec3, contents: &Contents) {
+        let window = self.painted.filter(|_| contents.ajar > 0.0);
+        if contents.flying.is_empty() && window.is_none() {
+            return;
+        }
+        let mut mesh = Mesh::default();
+        for flyer in &contents.flying {
+            flying::body(&mut mesh, &flyer.solid, contents.light);
+        }
+        let mut glass = Mesh::default();
+        for flyer in &contents.flying {
+            flying::glint(&mut glass, &flyer.solid, eye);
+        }
+        if let Some(window) = window {
+            flying::sashes(&mut glass, &window, contents.ajar, contents.light);
+        }
+        unsafe {
+            if self.painted.is_some() {
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+                self.draw_flying(gl, view, contents, [&mesh, &glass]);
+                // Back to what the room is drawn around.
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+                gl.color_mask(false, false, false, false);
+                self.set_view(gl, view, false);
+                self.view.draw(gl);
+                gl.color_mask(true, true, true, true);
+                // And what is still on this side of the glass.
+                glass.vertices.clear();
+                for flyer in &contents.flying {
+                    flying::glint(&mut glass, &flyer.solid, eye);
+                }
+            }
+            self.draw_flying(gl, view, contents, [&mesh, &glass]);
+        }
+    }
+
+    unsafe fn draw_flying(
+        &mut self,
+        gl: &glow::Context,
+        view: &Mat4,
+        contents: &Contents,
+        [bodies, glass]: [&Mesh; 2],
+    ) {
+        unsafe {
+            // They know themselves how much light there is where they are.
+            self.light = Light::DAY;
+            self.set_view(gl, view, false);
+            self.moving.upload(gl, bodies, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+            for Flyer { solid, front } in &contents.flying {
+                let light = front.light(contents.light, solid.outdoors);
+                let texture = match front {
+                    Front::Window(texture) => *texture,
+                    Front::Face(face) | Front::Keepsake(face, _) => {
+                        self.faces.get(face).map(|label| label.texture)
+                    }
+                };
+                self.draw_pictures(gl, view, light, [(solid.quad, texture)].into_iter());
+                if let Front::Keepsake(_, Some(print)) = front {
+                    self.draw_print(gl, view, light, print);
+                }
+            }
+            self.set_view(gl, view, false);
+            self.moving.upload(gl, glass, glow::STREAM_DRAW);
+            self.moving.draw(gl);
+        }
     }
 
     /// Give the camcorder what is drawn so far, with its lettering on it.
@@ -733,11 +832,15 @@ impl Scene {
     }
 
     /// The same for the cards.
-    unsafe fn paint_faces(&mut self, gl: &glow::Context, faces: &[(Quad, Face)]) -> Result<()> {
+    unsafe fn paint_faces<'a>(
+        &mut self,
+        gl: &glow::Context,
+        faces: impl Iterator<Item = &'a Face>,
+    ) -> Result<()> {
         for label in self.faces.values_mut() {
             label.used = false;
         }
-        for (_, face) in faces {
+        for face in faces {
             if let Some(label) = self.faces.get_mut(face) {
                 label.used = true;
                 continue;
@@ -797,9 +900,20 @@ impl Scene {
         view: &Mat4,
         pictures: impl Iterator<Item = (Quad, Option<glow::Texture>)>,
     ) {
+        unsafe { self.draw_pictures(gl, view, self.light.on(false), pictures) }
+    }
+
+    /// The same where the light leaves this much of colours.
+    unsafe fn draw_pictures(
+        &self,
+        gl: &glow::Context,
+        view: &Mat4,
+        light: Vec3,
+        pictures: impl Iterator<Item = (Quad, Option<glow::Texture>)>,
+    ) {
         unsafe {
             gl.use_program(Some(self.window));
-            self.shine(gl, self.window, self.light.on(false));
+            self.shine(gl, self.window, light);
             gl.bind_vertex_array(Some(self.empty));
             gl.active_texture(glow::TEXTURE0);
             let uniform = |name| gl.get_uniform_location(self.window, name);
@@ -827,31 +941,29 @@ impl Scene {
         }
     }
 
-    unsafe fn draw_prints(&self, gl: &glow::Context, view: &Mat4, prints: &[Print]) {
-        for print in prints {
-            unsafe {
-                gl.use_program(Some(self.window));
-                // Lamplight that is in the picture already does not fall on it again.
-                let light = (self.light.on(false) / print.taken).min(Vec3::ONE);
-                self.shine(gl, self.window, light);
-                gl.bind_vertex_array(Some(self.empty));
-                gl.active_texture(glow::TEXTURE0);
-                let uniform = |name| gl.get_uniform_location(self.window, name);
-                let view = view.to_cols_array();
-                gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view);
-                gl.uniform_1_i32(uniform("image").as_ref(), 0);
-                gl.uniform_1_f32(uniform("shown").as_ref(), print.shown);
-                gl.bind_texture(glow::TEXTURE_2D, Some(print.texture));
-                let quad = &print.quad;
-                for (name, v) in [
-                    ("corner", quad.centre - (quad.across + quad.down) / 2.0),
-                    ("across", quad.across),
-                    ("down", quad.down),
-                ] {
-                    gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
-                }
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+    unsafe fn draw_print(&self, gl: &glow::Context, view: &Mat4, light: Vec3, print: &Print) {
+        unsafe {
+            gl.use_program(Some(self.window));
+            // Lamplight that is in the picture already does not fall on it again.
+            let light = (light / print.taken).min(Vec3::ONE);
+            self.shine(gl, self.window, light);
+            gl.bind_vertex_array(Some(self.empty));
+            gl.active_texture(glow::TEXTURE0);
+            let uniform = |name| gl.get_uniform_location(self.window, name);
+            let view = view.to_cols_array();
+            gl.uniform_matrix_4_f32_slice(uniform("view").as_ref(), false, &view);
+            gl.uniform_1_i32(uniform("image").as_ref(), 0);
+            gl.uniform_1_f32(uniform("shown").as_ref(), print.shown);
+            gl.bind_texture(glow::TEXTURE_2D, Some(print.texture));
+            let quad = &print.quad;
+            for (name, v) in [
+                ("corner", quad.centre - (quad.across + quad.down) / 2.0),
+                ("across", quad.across),
+                ("down", quad.down),
+            ] {
+                gl.uniform_3_f32(uniform(name).as_ref(), v.x, v.y, v.z);
             }
+            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
         }
     }
 

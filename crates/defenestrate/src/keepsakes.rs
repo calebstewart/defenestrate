@@ -13,7 +13,7 @@ use crate::{
     render::{Contents, Kept, Print, lens as draw, png, rolodex::Face},
 };
 use defenestrate_world::{
-    carry::Flight,
+    carry::{Build, Flight, Make},
     hands::{Item, between},
     lens::{PHOTO, TAPE, before_you},
     machines::{READY, Toss},
@@ -91,7 +91,7 @@ fn developed(negative: &Mutex<Negative>) -> io::Result<Vec<u8>> {
 /// What one looks like, on its own.
 #[derive(Clone)]
 pub struct Sight {
-    face: Face,
+    pub face: Face,
     /// The picture, and how far it has come up.
     picture: Option<(Rc<Kept>, f32)>,
 }
@@ -99,14 +99,18 @@ pub struct Sight {
 impl Sight {
     pub fn show(&self, contents: &mut Contents, quad: Quad) {
         contents.faces.push((quad, self.face.clone()));
-        if let Some((kept, shown)) = &self.picture {
-            contents.prints.push(Print {
-                quad: draw::fitted(&draw::on_photo(&quad), kept.shape),
-                texture: kept.texture,
-                taken: kept.light,
-                shown: *shown,
-            });
-        }
+        contents.prints.extend(self.print(&quad));
+    }
+
+    /// The picture on it, if it lies like this.
+    pub fn print(&self, quad: &Quad) -> Option<Print> {
+        let (kept, shown) = self.picture.as_ref()?;
+        Some(Print {
+            quad: draw::fitted(&draw::on_photo(quad), kept.shape),
+            texture: kept.texture,
+            taken: kept.light,
+            shown: *shown,
+        })
     }
 }
 
@@ -448,7 +452,15 @@ impl App {
             return self.notice("That is still on its way");
         }
         let from = self.arms.hold(&self.camera, what.shape());
-        let flight = Flight::new(from, self.room.outside);
+        let build = Build {
+            make: match what.what {
+                What::Photo { .. } => Make::Paper,
+                What::Tape { .. } => Make::Box,
+            },
+            edge: 0.0,
+            depth: 0.0,
+        };
+        let flight = Flight::new(from, build, &self.room);
         self.flights.push((flight, Cargo::Keepsake(what.sight())));
         self.sounds.throw(0.0);
         self.forget_keepsake(id);
@@ -538,11 +550,6 @@ impl App {
         for (toss, sight) in &self.keepsakes.tosses {
             if toss.flying() {
                 sight.show(contents, toss.quad());
-            }
-        }
-        for (flight, cargo) in &self.flights {
-            if let Cargo::Keepsake(sight) = cargo {
-                sight.show(contents, flight.quad());
             }
         }
     }

@@ -183,7 +183,7 @@ impl Scene {
                 Some(self.lawn(gl, id, size, show.outlook, show.light)?)
             };
             self.light = show.light;
-            self.paint_faces(gl, &show.faces)?;
+            self.paint_faces(gl, show.faces.iter().map(|(_, face)| face))?;
             let sight = self.sights.entry(id).or_default();
             if sight.picture.as_ref().is_none_or(|p| p.size != size) {
                 if let Some(old) = sight.picture.take() {

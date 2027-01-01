@@ -29,9 +29,11 @@ const SKIRTING: Colour = rgb(0x8f5d3e);
 pub struct Shapes {
     /// What its lamps light.
     pub inside: Mesh,
-    /// What they do not: the outdoors, and their own bulbs. Draw it first, as the
-    /// panes of the open window are see-through.
+    /// What they do not: their own bulbs.
     pub shining: Mesh,
+    /// The outdoors: all of it in the home room, and elsewhere a picture of it on the
+    /// wall. Draw it first, as the panes of the open window are see-through.
+    pub view: Mesh,
 }
 
 /// Everything in a room that stays put.
@@ -39,6 +41,7 @@ pub fn room(room: &Room, light: Light) -> Shapes {
     let Shapes {
         inside: mut m,
         shining: mut shines,
+        mut view,
     } = Shapes::default();
     let up = room.lift_up();
     let down = room.lift.map(|lift| lift.place);
@@ -46,7 +49,7 @@ pub fn room(room: &Room, light: Light) -> Shapes {
     let [front, left, right, back] = room.walls();
     let open = room.home.is_some().then_some(room.outside);
     if let Some(window) = &open {
-        outdoors(&mut shines, window, light);
+        outdoors(&mut view, window, light);
     }
     wall(&mut m, &front, 0xe6c294, down);
     wall(&mut m, &left, 0xd8ad80, None);
@@ -81,7 +84,7 @@ pub fn room(room: &Room, light: Light) -> Shapes {
     if open.is_some() {
         home::open_window(&mut m, &room.outside, light);
     } else {
-        outside(&mut m, &mut shines, &room.outside, light);
+        outside(&mut m, &mut view, &room.outside, light);
     }
     clock(&mut m, &room.clock());
     if let Some(at) = room.cabinet {
@@ -99,6 +102,7 @@ pub fn room(room: &Room, light: Light) -> Shapes {
     Shapes {
         inside: m,
         shining: shines,
+        view,
     }
 }
 
@@ -367,8 +371,8 @@ fn outside(frame: &mut Mesh, m: &mut Mesh, place: &Place, light: Light) {
         rgb(0x5f9e63),
     );
     light.darken(m, from);
+    // Its halves open when something flies out, so they are not part of the room.
     frame.frame(place, 0.09, 0.08, CREAM);
-    crossbars(frame, place);
 }
 
 /// Between a window's four panes.

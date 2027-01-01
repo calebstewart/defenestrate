@@ -11,7 +11,6 @@ use crate::{
     luggage::short,
     parcels::plain,
     render::{Contents, Kept, Print, lens as draw, png, rolodex::Face},
-    sound::Noise,
 };
 use defenestrate_world::{
     carry::{Build, Flight, Make},
@@ -463,7 +462,7 @@ impl App {
         };
         let flight = Flight::new(from, build, &self.room);
         self.flights.push((flight, Cargo::Keepsake(what.sight())));
-        self.sounds.play(Noise::Throw);
+        self.sounds.throw(0.0);
         self.forget_keepsake(id);
     }
 

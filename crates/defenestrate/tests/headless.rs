@@ -4074,14 +4074,15 @@ impl Heard {
 
 /// Run these steps with a file in the room and one in the trash, and listen.
 fn listen(steps: &str) -> Option<Heard> {
+    listen_with(&["--terminal", FOOT], steps)
+}
+
+fn listen_with(more: &[&str], steps: &str) -> Option<Heard> {
     let desk = Desk::with_trash("old.md");
     let log = desk.path("sounds");
-    let extra = [
-        "--sound-log",
-        &log.display().to_string(),
-        "--terminal",
-        FOOT,
-    ];
+    let log_to = log.display().to_string();
+    let mut extra = vec!["--sound-log", &log_to];
+    extra.extend(more);
     desk.run_trash(&extra, steps).then(|| Heard::read(&log))
 }
 
@@ -4165,6 +4166,51 @@ fn everything_you_do_sounds() {
         };
         let wanted = wanted.replace('*', taken);
         assert_eq!(heard.names().join(" "), wanted, "{steps}");
+    });
+}
+
+/// Whatever flies out of the window hits somebody, if it always is to.
+#[test]
+fn whatever_flies_out_can_hit_somebody() {
+    const YELLS: [&str; 4] = ["--yells", "100", "--terminal", FOOT];
+    const BRIEF: [&str; 4] = [
+        "--yells",
+        "100",
+        "--terminal",
+        "foot --config=/dev/null sleep 4",
+    ];
+    let trash = format!("{CAN}; {FLATTEN}; {DELETE}; click; wait 2500");
+    let thrown = format!("{ASK}; key q; windows 0; {LOCK}; wait 300");
+    let closes = format!("{ASK}; look -90 0; key e; windows 0; wait 300");
+    let asleep = format!("{ASK}; look -90 0; key e; wait 300; {LOCK}; windows 0; wait 300");
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            if let Some(heard) = listen_with(&YELLS, &trash) {
+                let wanted = "tip flatten button crumple hit";
+                assert_eq!(heard.names().join(" "), wanted);
+            }
+        });
+        scope.spawn(|| {
+            // Out of your hands, and then you lock.
+            if let Some(heard) = listen_with(&YELLS, &thrown) {
+                assert_eq!(heard.names()[..3], ["pick-up", "hit", "hush"]);
+                assert_eq!(heard.loud("hit"), 1.0);
+            }
+        });
+        scope.spawn(|| {
+            // Off the wall by itself, some way off.
+            if let Some(heard) = listen_with(&BRIEF, &closes) {
+                assert_eq!(heard.names().join(" "), "pick-up hang hit");
+                assert!((0.2..0.9).contains(&heard.loud("hit")));
+            }
+        });
+        scope.spawn(|| {
+            if let Some(heard) = listen_with(&BRIEF, &asleep) {
+                let names = heard.names();
+                assert!(names.contains(&"hush"));
+                assert!(!names.contains(&"hit") && !names.contains(&"throw"));
+            }
+        });
     });
 }
 

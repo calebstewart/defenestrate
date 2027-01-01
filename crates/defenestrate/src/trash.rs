@@ -735,7 +735,7 @@ impl App {
         let (busy, thrown) = (tossing.toss.busy(), tossing.toss.thrown());
         let on = tossing.toss.advance(dt);
         if tossing.toss.thrown() && !thrown {
-            self.sounds.play(Noise::Throw);
+            self.sounds.throw(0.0);
         }
         if busy {
             self.camera = tossing.toss.camera();

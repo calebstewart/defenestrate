@@ -760,11 +760,11 @@ impl App {
             && let (Some((from, build)), Some(cargo)) = (from, picture.or(face.map(Cargo::Card)))
         {
             // One that you threw is as loud from anywhere.
-            if window.thrown.is_some() {
-                self.sounds.play(Noise::Throw);
+            self.sounds.throw(if window.thrown.is_some() {
+                0.0
             } else {
-                self.hear(Noise::Throw, from.centre);
-            }
+                self.camera.at.distance(from.centre)
+            });
             self.flights
                 .push((Flight::new(from, build, &self.room), cargo));
         }

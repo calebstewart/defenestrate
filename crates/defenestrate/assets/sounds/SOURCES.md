@@ -15,6 +15,7 @@ Editorial Collection", and each one used here states CC0 1.0.
 | --- | --- | --- |
 | R19-07 | R19-07-Footsteps on wood with Leather.wav | [Red_Library_Footsteps_4](https://archive.org/details/Red_Library_Footsteps_4) |
 | R19-16 | R19-16-Male Grunts.wav | [Red_Library_Voices_Men_2](https://archive.org/details/Red_Library_Voices_Men_2) |
+| R15-29 | R15-29-Man Grunting in Pain.wav | [Red_Library_Fights](https://archive.org/details/Red_Library_Fights) |
 | R10-14 | R10-14-Quick Steps on Wooden Floor.wav | [Red_Library_Footsteps_1](https://archive.org/details/Red_Library_Footsteps_1) |
 | WIND | WIND_Steady wind_CS_USC.wav | [SSE_Library_WIND](https://archive.org/details/SSE_Library_WIND) |
 | FOLYProp | FOLYProp-BED_Man jumps into firemen?s net or onto bed_CS_USC.wav | [SSE_Library_FOLEY](https://archive.org/details/SSE_Library_FOLEY) |
@@ -55,6 +56,15 @@ From Wikimedia Commons, as stated on its pages on 2026-12-31:
 | --- | --- | --- | --- |
 | Ronflements | [Joseph Sardin - Ronflements.oga](https://commons.wikimedia.org/wiki/File:Joseph_Sardin_-_Ronflements.oga) | Joseph Sardin, [LaSonothèque](https://lasonotheque.org/ronflements-s0170.html) | CC0 1.0 |
 | Yawning | [Yawning twice.ogg](https://commons.wikimedia.org/wiki/File:Yawning_twice.ogg) | ezwa, pdsounds.org | Public domain, released by its author |
+
+From Freesound, as stated on its pages on 2026-12-31. These were cut from the
+high-quality previews there, as the originals need an account:
+
+| Name below | Page | By | Licence |
+| --- | --- | --- | --- |
+| Ouch | ["Ouch!!" sound effects](https://freesound.org/people/DontCallMeTwinky/sounds/877615/) | DontCallMeTwinky | CC0 1.0 |
+| Ouch-Ow | [Ouch! Ow! Arggh!](https://freesound.org/people/randbsoundbites/sounds/807273/) | randbsoundbites | CC0 1.0 |
+| Lawn | [You punk kids.m4a](https://freesound.org/people/HootOwl/sounds/464186/) | HootOwl | CC0 1.0 |
 
 ## The shutter
 
@@ -121,6 +131,11 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `pick-up.ogg` | R22-42 at 7.36 s for 0.12 s; R22-42 at 8.08 s for 0.35 s |
 | `hang.ogg` | R20-19 at 11.85 s for 0.42 s |
 | `throw.ogg` | R24-18 at 12.57 s for 0.7 s; G26-08 at 7.36 s for 1.1 s, muffled, after 2.3 s |
+| `hit-1.ogg` | the whoosh; the thud; Ouch at 1.86 s for 0.88 s, from the street, after 2.6 s |
+| `hit-2.ogg` | the whoosh; the thud; Ouch-Ow at 0.23 s for 0.62 s, from the street, after 2.6 s |
+| `hit-3.ogg` | the whoosh; the thud; Ouch-Ow at 1.42 s for 0.67 s, from the street, after 2.6 s |
+| `hit-4.ogg` | the whoosh; the thud; R15-29 at 17.24 s for 0.45 s, from the street, after 2.6 s |
+| `hit-5.ogg` | the whoosh; the thud; Lawn at 0.44 s for 2.35 s, from the street, after 3 s |
 | `bag-open.ogg` | R17-26 at 13.31 s for 0.23 s |
 | `bag-in.ogg` | R17-26 at 14.47 s for 0.14 s |
 | `bag-jiggle.ogg` | R17-26 at 0.26 s for 0.95 s |
@@ -147,6 +162,10 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `shutter.ogg` | shutter.wav at 1.19 s for 0.2 s; R19-49 at 20 s for 1.1 s, sped up by 1.3, after 0.22 s |
 | `tape-start.ogg` | R19-49 at 14.98 s for 0.5 s; made for this: a beep, after 0.47 s |
 | `tape-stop.ogg` | R19-49 at 74.6 s for 0.3 s; made for this: two beeps, after 0.3 s and 0.48 s |
+
+In `hit-*.ogg` the whoosh is `throw.ogg` for 0.72 s, and the thud is `land.ogg`, muffled
+above 1500 Hz, after 2.3 s. "From the street" is without what is below 250 Hz or above 2600 Hz, and
+with two faint echoes after 95 and 210 ms.
 
 ## The background
 

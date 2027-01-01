@@ -357,6 +357,13 @@ seconds, or the server stops asking for more, what was to play is dropped, one
 warning is logged, and the next noise after ten seconds tries again. After two
 silent seconds the stream is paused, and nothing wakes up until the next noise.
 
+What flies out of a window calls `sounds.throw(distance)`. That plays `throw`, or `hit` if it
+lands on somebody, which `Yells` decides. Each recording of `hit` is all of it: the whoosh, the
+silence while it falls, the thud and the yell. So nothing has to wait for the right moment, and
+the hush as you lock also stops a yell that is still to come. `Yells` chooses the recording
+too, and the note carries it, so that a tape has the same one. A headless run hits nobody
+without `--yells`, and with it always goes the same way.
+
 **The background** is five recordings that loop (`LOOPS`). They are not equally long, so they
 meet differently each time. `App::listen` says after every turn of the event loop which of
 them there should be, if any, and `Sounds::surround` passes on what changed.

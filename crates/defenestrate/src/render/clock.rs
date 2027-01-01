@@ -12,7 +12,7 @@ const BRASS: u32 = 0xc98f2a;
 const OLD_BRASS: u32 = 0x7b5b1f;
 const STEEL: u32 = 0xd9c9a4;
 const CASE: u32 = 0x7a2d24;
-const DIAL: u32 = 0x2b2440;
+pub const DIAL: u32 = 0x2b2440;
 /// It glows in the dark.
 const RADIUM: u32 = 0xa9f0c4;
 

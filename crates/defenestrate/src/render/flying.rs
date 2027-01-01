@@ -27,11 +27,13 @@ const HUB: Colour = rgb(0xf3e6c8);
 const PANE: Colour = Colour(0xcfeaf5, 0.28);
 
 /// Something in the air, and what is on its front.
+#[derive(Debug, PartialEq)]
 pub struct Flyer {
     pub solid: Solid,
     pub front: Front,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum Front {
     Window(Option<glow::Texture>),
     Face(Face),

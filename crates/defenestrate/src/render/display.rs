@@ -20,7 +20,7 @@ use glow::HasContext;
 const EDGE: f32 = 3.0;
 
 /// All there is to see on a display. One that equals the last needs no drawing.
-#[derive(Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Show {
     /// In pixels, as everything here.
     pub size: (i32, i32),
@@ -42,7 +42,7 @@ impl Show {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct Sheet {
     pub quad: Quad,
     pub texture: glow::Texture,

@@ -5,7 +5,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 
 /// Position, normal, colour: ten floats.
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Vertex {
     pub at: Vec3,
     pub normal: Vec3,
@@ -57,7 +57,7 @@ impl Colour {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
 }

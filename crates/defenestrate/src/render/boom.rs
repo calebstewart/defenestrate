@@ -30,6 +30,7 @@ const MUTED: Colour = rgb(0xc9382b);
 const STRING: Colour = rgb(0xe6d9bd);
 
 /// All of it, as you see it now.
+#[derive(Debug, PartialEq)]
 pub struct Boom {
     pub sight: Sight,
     /// Nobody can hear you.

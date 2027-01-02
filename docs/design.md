@@ -840,7 +840,8 @@ When something wants to change the system and that takes your password, **Pam** 
 office holds out a clipboard. You only ever see her arm, in the corner of your eye on the
 left. On the clipboard is a permission slip, and your password is your signature.
 
-- **It waits until you want it.** Words say who needs it. P brings it up, or Super+P while you
+- **It waits until you want it.** Her pen clicks, she [clears her throat or says "excuse me"](#sounds), and words
+  say who needs it. P brings it up, or Super+P while you
   type or do anything else. She comes along from room to room meanwhile, and nothing else
   changes. Only what you asked for at [the clock](#setting-the-time) comes up by itself.
 - **It says what you sign:** the sentence that polkit has for it, in parts if it is long, the name of
@@ -1790,7 +1791,7 @@ too, which rearranges the desktop around it.
 Chosen from a page of candidates to listen to, on 2026-12-31.
 
 What you do in the world makes a sound, quietly. They are old Hollywood
-recordings, and a few made for this.
+recordings, some voices from elsewhere, and a few made for this.
 
 | Moment | What you hear |
 | --- | --- |
@@ -1834,6 +1835,7 @@ recordings, and a few made for this.
 | The line to a balloon snaps | The twang of a thin wire |
 | The lever on the antenna's box | A ratchet, and a heavy click |
 | The permission slip | A pen as somebody needs your signature, paper as it comes up, and a stamp |
+| Pam | After the pen "ahem", a throat being cleared or "excuse me", never the same one twice in a row. After VOID a "hm", and as you refuse "oh dear" |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
 | Waking up | A wind-up alarm clock, and the springs as you get up. In your own bed, or after shutting down, a yawn |
@@ -1855,6 +1857,10 @@ recordings, and a few made for this.
   to "Get off my lawn, you punk kids!", and never the same one twice in a row. What goes
   by itself far from you is quieter, yell and all, and locking cuts a yell off. Jumping
   out yourself hits nobody.
+- **Pam speaks up once** for each time that words tell of her, also if several slips came together, and never
+  again while they wait. She says nothing of what comes up by itself, such as a password that the
+  keyring asks for again, nor of another slip while you have one in front of you: then only the pen
+  clicks. A right signature gets the stamp and no word. She never talks over herself. A tape has what you heard.
 - `--yells 100` has every throw hit somebody, unless the last one is still yelling, and
   `--yells 0` none. With a number of your own there are no 20 seconds.
 - `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what
@@ -1863,7 +1869,8 @@ recordings, and a few made for this.
 - **The antenna's radio** plays only while you hold the antenna and its lever is up, in your ear
   buds too, as it is something you do. It is the same for every network. A tape has it as well.
 
-The sounds of the roof and the antenna were chosen from a page of their own, on 2027-01-02.
+The sounds of the roof and the antenna were chosen from a page of their own, on 2027-01-02, and so was
+Pam's voice. Hers is three women who read books aloud, and one cleared throat.
 
 Not chosen: left and right, or real 3D audio,
 as you face nearly everything you use; a volume for the world alone, which any mixer
@@ -1872,7 +1879,9 @@ keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
 electronic ticks for buttons; yells about what you threw, as no free recording
 has any; "Oi!", "Hey! Hey!" and "Oh my God!" from below; and the crash as well when
 somebody is hit; and on the roof a radio with real static, whose crackle repeats, falling tones for
-disconnecting, and the springs of the bed for the lawn chair. The drawers are of desks, as no filing cabinet turned up.
+disconnecting, and the springs of the bed for the lawn chair; and for Pam a voice made by a computer,
+which could say "A signature, please?", "are you busy?", "may I come in?", a "thank you" once you have signed,
+"tut, tut", taps of the pen, and her voice instead of the pen. The drawers are of desks, as no filing cabinet turned up.
 
 ### The background
 

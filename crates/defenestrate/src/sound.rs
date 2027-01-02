@@ -179,6 +179,10 @@ noises! {
     Clatter "clatter" ["clatter"],
     Pen "pen" ["pen"],
     Stamp "stamp" ["stamp"],
+    // Pam, who speaks up after the pen or the stamp. These begin with as much silence.
+    Pam "pam" ["pam-1", "pam-2", "pam-3", "pam-4", "pam-5", "pam-6"],
+    Hm "hm" ["hm-1", "hm-2", "hm-3"],
+    OhDear "oh-dear" ["oh-dear"],
     Hatch "hatch" ["hatch"],
     LawnChair "lawn-chair" ["lawn-chair"],
     Squeak "squeak" ["squeak-1", "squeak-2", "squeak-3", "squeak-4"],
@@ -338,6 +342,8 @@ enum Order {
     Play(Noise, f32),
     /// This recording of `Noise::Hit`, so that a tape has the same one.
     Hit(usize, f32),
+    /// Pam says this recording of it, for the same reason.
+    Say(Noise, usize),
     Start(Noise),
     Stop(Noise),
     Hush,
@@ -375,6 +381,13 @@ enum Message {
 struct Dice(u32);
 
 impl Dice {
+    /// Different each time, but headless always the same.
+    fn new(headless: bool) -> Dice {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let seed = now.map_or(0, |now| now.subsec_nanos());
+        Dice(if headless { SEED } else { (SEED ^ seed).max(1) })
+    }
+
     fn roll(&mut self) -> u32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
@@ -408,12 +421,10 @@ impl Yells {
     /// With a chance that you chose, if any. Headless nobody is there unless you chose
     /// one, and it always goes the same way.
     pub fn new(chosen: Option<u8>, headless: bool) -> Yells {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let seed = now.map_or(0, |now| now.subsec_nanos());
         Yells {
             chance: chosen.unwrap_or(if headless { 0 } else { HITS }),
             clear: if chosen.is_some() { YELLING } else { CLEAR },
-            dice: Dice(if headless { SEED } else { (SEED ^ seed).max(1) }),
+            dice: Dice::new(headless),
             hit: None,
             last: usize::MAX,
         }
@@ -448,6 +459,8 @@ pub struct Sounds {
     tape: RefCell<Option<mpsc::Sender<(Order, Instant)>>>,
     pub silent: bool,
     pub yells: RefCell<Yells>,
+    /// What Pam says next, and which recording of each noise she said last.
+    pam: RefCell<(Dice, Vec<usize>)>,
 }
 
 impl Sounds {
@@ -467,6 +480,7 @@ impl Sounds {
             tape: RefCell::new(None),
             silent: false,
             yells: RefCell::new(Yells::new(Some(0), true)),
+            pam: RefCell::new((Dice::new(!heard), vec![usize::MAX; RECORDINGS.len()])),
         })
     }
 
@@ -497,6 +511,21 @@ impl Sounds {
         let loud = loudness(distance);
         self.write(Noise::Hit.name(), loud);
         self.send(Order::Hit(which, loud));
+    }
+
+    /// Pam says this, and never the same way twice in a row.
+    pub fn say(&self, noise: Noise) {
+        if self.outside.get() {
+            return;
+        }
+        let (dice, last) = &mut *self.pam.borrow_mut();
+        let last = &mut last[noise as usize];
+        let Some(which) = dice.other(RECORDINGS[noise as usize].len(), *last) else {
+            return;
+        };
+        *last = which;
+        self.write(noise.name(), 1.0);
+        self.send(Order::Say(noise, which));
     }
 
     /// The lift's motor, which runs until it is told to stop.
@@ -854,6 +883,19 @@ impl Mixer {
         }
     }
 
+    /// Pam has one voice: she does not say the same kind of thing over itself, and breaks off for
+    /// another.
+    fn say(&mut self, noise: Noise, which: usize) {
+        let talks = |v: &Voice| v.noise == noise && v.going.is_none();
+        if self.voices.iter().any(talks) {
+            return;
+        }
+        for hers in [Noise::Pam, Noise::Hm, Noise::OhDear] {
+            self.stop(Some(hers), HUSH);
+        }
+        self.begin(noise, which, 1.0);
+    }
+
     /// Play this recording of it, if there is room and it could be read.
     fn begin(&mut self, noise: Noise, which: usize, loud: f32) {
         if self.voices.len() >= VOICES || which >= self.library[noise as usize].len() {
@@ -902,6 +944,7 @@ impl Mixer {
         match order {
             Order::Play(noise, loud) => self.play(noise, loud),
             Order::Hit(which, loud) => self.hit(which, loud),
+            Order::Say(noise, which) => self.say(noise, which),
             Order::Start(noise) => self.start(noise),
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
@@ -1175,7 +1218,8 @@ impl Player {
                 let mut mixer = lock(&self.mixer);
                 let late = since.elapsed() > LATE;
                 let done = order.lasts();
-                if !(done || late && matches!(order, Order::Play(..) | Order::Hit(..))) {
+                let once = matches!(order, Order::Play(..) | Order::Hit(..) | Order::Say(..));
+                if !(done || late && once) {
                     mixer.take(order);
                 }
                 if *paused && mixer.busy() {
@@ -1769,6 +1813,76 @@ mod tests {
         mixer.take(Order::Hush);
         assert!(take(&mut mixer, second() * 5).iter().all(|s| *s == 0.0));
         assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn pam_never_repeats_herself_and_a_tape_has_what_you_heard() {
+        let (queue, notes) = mpsc::sync_channel(QUEUE);
+        let sounds = Sounds {
+            queue: Some(queue),
+            ..Sounds::new(false, true, None).unwrap()
+        };
+        let Recorded(tape) = sounds.record();
+        let _around = tape.recv().unwrap();
+        let mut said = Vec::new();
+        for _ in 0..100 {
+            sounds.say(Noise::Pam);
+            // Something else in between does not count.
+            sounds.say(Noise::Hm);
+            for noise in [Noise::Pam, Noise::Hm] {
+                let Message::Order(Order::Say(what, heard), _) = notes.recv().unwrap() else {
+                    panic!("she said nothing");
+                };
+                assert_eq!(what, noise);
+                let taped = tape.recv().unwrap().0;
+                assert!(
+                    matches!(taped, Order::Say(what, which) if (what, which) == (noise, heard))
+                );
+                if noise == Noise::Pam {
+                    said.push(heard);
+                }
+            }
+        }
+        assert!(said.windows(2).all(|w| w[0] != w[1]));
+        assert!((0..RECORDINGS[Noise::Pam as usize].len()).all(|which| said.contains(&which)));
+        // Out on the porch she says nothing.
+        sounds.hush();
+        sounds.say(Noise::Pam);
+        assert!(matches!(
+            notes.recv().unwrap(),
+            Message::Order(Order::Hush, _)
+        ));
+        assert!(notes.try_recv().is_err());
+    }
+
+    #[test]
+    fn pam_does_not_talk_over_herself() {
+        let mut mixer = Mixer::new(library());
+        mixer.take(Order::Say(Noise::Pam, 4));
+        take(&mut mixer, second() / 2);
+        mixer.take(Order::Say(Noise::Pam, 2));
+        let all: Vec<_> = mixer.voices.iter().map(|v| (v.noise, v.which)).collect();
+        assert_eq!(all, [(Noise::Pam, 4)], "she is not done yet");
+        mixer.take(Order::Say(Noise::OhDear, 0));
+        take(&mut mixer, second() / 10);
+        let all: Vec<_> = mixer.voices.iter().map(|v| v.noise).collect();
+        assert_eq!(all, [Noise::OhDear], "you were faster");
+        take(&mut mixer, second());
+        mixer.take(Order::Say(Noise::Pam, 2));
+        assert_eq!(mixer.voices.len(), 1);
+    }
+
+    /// The pen or the stamp is heard first.
+    #[test]
+    fn pam_lets_the_pen_and_the_stamp_finish() {
+        let library = library();
+        for noise in [Noise::Pam, Noise::Hm] {
+            for all in &library[noise as usize] {
+                let begins = all.iter().position(|s| s.abs() > 0.01).unwrap();
+                assert!(begins >= second() * 3 / 10, "{noise:?} begins at {begins}");
+            }
+        }
+        assert!(library[Noise::Pen as usize][0].len() < second() * 3 / 10);
     }
 
     #[test]

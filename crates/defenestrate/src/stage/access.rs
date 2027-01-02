@@ -1,7 +1,7 @@
 //! Access requests: the passwords that the keyring, the SSH agent and GnuPG want of you,
 //! which Pam asks for on a slip of their own.
 
-use super::*;
+use super::{slips::heard_of_pam, *};
 use crate::{
     app::Subject,
     render::clerk::{Band, Stamp},
@@ -115,7 +115,9 @@ fn no_app_hears_what_you_hand_over() {
 #[test]
 fn a_wrong_password_is_asked_for_again() {
     alone(|| {
-        let mut world = at_home();
+        let log = place().join("sounds");
+        let sounds = format!("--sound-log {}", log.display());
+        let mut world = with_keyring(World::at_home().with(&sounds));
         world.steps(&format!("prompt keyring; wait 800; {SUPER_P}"));
         world.steps("type wrong; key enter; wait 3000");
         assert_eq!(world.keyring(), "given 1");
@@ -124,6 +126,8 @@ fn a_wrong_password_is_asked_for_again() {
         assert_eq!(page.stamp, None);
         let warning = page.theirs.unwrap().warning;
         assert_eq!(warning, ["The unlock password was incorrect"]);
+        // You are looking at it already.
+        assert_eq!(heard_of_pam(&log), ["pen", "pam", "stamp"]);
 
         world.steps(&format!("type {WORD}; key enter; wait 3000"));
         assert_eq!(world.keyring(), "given 1, given 2");

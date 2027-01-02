@@ -138,6 +138,29 @@ pub enum Step {
     Asks(Who, String, String),
     /// What the office that `--signature` opens is like from now on.
     Office(Habit),
+    /// Something of yours wants a password of the keyring that `--keyring` makes up.
+    Prompt(Prompt),
+}
+
+/// What asks the keyring that `--keyring` makes up for something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompt {
+    /// The keyring is locked.
+    Keyring,
+    /// A key of the SSH agent is.
+    Ssh,
+    /// A key of GnuPG is.
+    Gpg,
+    /// A new keyring wants a password.
+    New,
+    /// The keyring asks whether it may keep passwords unencrypted.
+    Question,
+    /// A program that Pam does not know asks, and is refused.
+    Stranger,
+    /// Whatever asked first no longer wants it.
+    GivesUp,
+    /// What was given last is asked for again, as after a wrong one.
+    Again,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -454,11 +477,13 @@ impl Office {
         let names = ["you", "robin", "root"].into_iter().map(str::to_owned);
         self.say(clerk::News::Asks(Request {
             id,
-            message,
-            action,
+            form: clerk::Form::Permission {
+                message,
+                action,
+                signers: names.take(self.signers.get()).collect(),
+            },
             subject: Some(who),
             caller: Some(Who::Called("systemd".into())),
-            signers: names.take(self.signers.get()).collect(),
         }));
     }
 }
@@ -553,6 +578,265 @@ pub fn sign_with(
         Ok(Box::new(office))
     })?;
     given.context("no office")
+}
+
+/// A keyring whose password is a word. It unlocks nothing, but remembers what it was given.
+pub struct Keyring {
+    word: String,
+    /// Those that wait, the oldest first, and what they are.
+    waiting: RefCell<Vec<(u64, clerk::Access)>>,
+    requests: Cell<u64>,
+    /// The request of the try that is under way, its number, and the first of two typings.
+    trying: RefCell<Option<(u64, u64, Option<Secret>)>>,
+    refused: Cell<bool>,
+    /// What was given last.
+    last: RefCell<Option<(u64, clerk::Access)>>,
+    told: RefCell<Vec<String>>,
+    news: Sender<clerk::News>,
+}
+
+impl Keyring {
+    fn say(&self, news: clerk::News) {
+        let _ = self.news.send(news);
+    }
+
+    /// What it was given, and what came of it.
+    #[cfg(test)]
+    pub fn told(&self) -> String {
+        self.told.borrow().join(", ")
+    }
+
+    fn ask(&self, access: clerk::Access, program: &str) {
+        let id = self.requests.get() + 1;
+        self.requests.set(id);
+        self.waiting.borrow_mut().push((id, access.clone()));
+        self.say(clerk::News::Asks(Request {
+            id,
+            form: clerk::Form::Access(access),
+            subject: Some(Who::Called(program.into())),
+            caller: None,
+        }));
+    }
+
+    fn prompt(&self, prompt: Prompt) -> Result<()> {
+        use clerk::{Access, Asker, Kind};
+        let access = |asker, kind, words: &str, choice: Option<&str>| Access {
+            asker,
+            kind,
+            words: words.into(),
+            warning: String::new(),
+            choice: choice.map(|label| (label.into(), false)),
+            follows: None,
+        };
+        match prompt {
+            Prompt::Keyring => self.ask(
+                access(
+                    Asker::Keyring,
+                    Kind::Password,
+                    "Authentication required. An application wants access to the keyring \
+                     “Login”, but it is locked",
+                    Some("Automatically unlock this keyring whenever I’m logged in"),
+                ),
+                "gnome-keyring-daemon",
+            ),
+            Prompt::Ssh => self.ask(
+                access(
+                    Asker::SshAgent,
+                    Kind::Password,
+                    "Unlock private key. Enter password to unlock the private key \
+                     /home/pam/.ssh/id_ed25519",
+                    Some("Automatically unlock this key whenever I’m logged in"),
+                ),
+                "gcr-ssh-agent",
+            ),
+            Prompt::Gpg => self.ask(
+                access(
+                    Asker::Gnupg,
+                    Kind::Password,
+                    "Passphrase: Please enter the passphrase to unlock the OpenPGP secret key: \
+                     “Pam <pam@example.com>” 255-bit EDDSA key, ID 0123456789ABCDEF, \
+                     created 2026-12-01.",
+                    None,
+                ),
+                "pinentry-gnome3",
+            ),
+            Prompt::New => self.ask(
+                access(
+                    Asker::Keyring,
+                    Kind::NewPassword,
+                    "New Keyring Password. Choose password for new keyring. An application \
+                     wants to create a new keyring called “Work”. Choose the password you \
+                     want to use for it.",
+                    None,
+                ),
+                "gnome-keyring-daemon",
+            ),
+            Prompt::Question => self.ask(
+                access(
+                    Asker::Keyring,
+                    Kind::Question,
+                    "Store passwords unencrypted? By choosing to use a blank password, your \
+                     stored passwords will not be safely encrypted. They will be accessible \
+                     by anyone with access to your files.",
+                    None,
+                ),
+                "gnome-keyring-daemon",
+            ),
+            Prompt::Stranger => {
+                self.told.borrow_mut().push("refused a stranger".into());
+                if !self.refused.replace(true) {
+                    self.say(clerk::News::Says(
+                        "Pam will not ask for a password for seahorse".into(),
+                    ));
+                }
+            }
+            Prompt::Again => {
+                let last = self.last.borrow().clone();
+                let (id, access) = last.context("nothing was given")?;
+                self.again(id, access);
+            }
+            Prompt::GivesUp => {
+                let first = self.waiting.borrow().first().map(|(id, _)| *id);
+                let first = first.context("nobody asks for anything")?;
+                self.done("gave up", first);
+                self.say(clerk::News::Withdrawn(first));
+            }
+        }
+        Ok(())
+    }
+
+    fn again(&self, request: u64, access: clerk::Access) {
+        let again = clerk::Access {
+            warning: "The unlock password was incorrect".into(),
+            follows: Some(request),
+            ..access
+        };
+        let program = match again.asker {
+            clerk::Asker::Keyring => "gnome-keyring-daemon",
+            clerk::Asker::SshAgent => "gcr-ssh-agent",
+            clerk::Asker::Gnupg => "pinentry-gnome3",
+        };
+        self.ask(again, program);
+    }
+
+    fn done(&self, what: &str, request: u64) {
+        self.told.borrow_mut().push(format!("{what} {request}"));
+        self.waiting.borrow_mut().retain(|(id, _)| *id != request);
+        let mut trying = self.trying.borrow_mut();
+        if trying.as_ref().is_some_and(|(id, ..)| *id == request) {
+            *trying = None;
+        }
+    }
+}
+
+impl clerk::Office for Rc<Keyring> {
+    fn begin(&self, request: u64, try_: u64, _: &str) {
+        let waiting = self.waiting.borrow();
+        let Some((_, access)) = waiting.iter().find(|(id, _)| *id == request) else {
+            return;
+        };
+        let turn = match access.kind {
+            clerk::Kind::Question => Turn::Confirms,
+            clerk::Kind::NewPassword => asks("New password"),
+            clerk::Kind::Password if access.asker == clerk::Asker::Keyring => asks("Password"),
+            clerk::Kind::Password => asks("Passphrase"),
+        };
+        drop(waiting);
+        *self.trying.borrow_mut() = Some((request, try_, None));
+        self.say(clerk::News::Tried(try_, turn));
+    }
+
+    fn answer(&self, try_: u64, secret: Secret) {
+        let Some((request, trying, first)) = self.trying.borrow_mut().take() else {
+            return;
+        };
+        assert_eq!(trying, try_, "that try is over");
+        let access = self
+            .waiting
+            .borrow()
+            .iter()
+            .find(|(id, _)| *id == request)
+            .cloned();
+        let Some((_, access)) = access else {
+            return;
+        };
+        if access.kind == clerk::Kind::NewPassword {
+            match first {
+                None => {
+                    *self.trying.borrow_mut() = Some((request, try_, Some(secret)));
+                    return self.say(clerk::News::Tried(try_, asks("The same again")));
+                }
+                Some(first) if !first.same(&secret) => {
+                    self.say(clerk::News::Tried(
+                        try_,
+                        Turn::Says("The two are not the same".into()),
+                    ));
+                    return self.say(clerk::News::Tried(try_, Turn::Wrong));
+                }
+                Some(_) => {}
+            }
+        }
+        let right =
+            access.kind != clerk::Kind::Password || secret.bytes() == Some(self.word.as_bytes());
+        let ticked = access.choice.as_ref().is_some_and(|(_, ticked)| *ticked);
+        self.done(if ticked { "given, ticked" } else { "given" }, request);
+        *self.last.borrow_mut() = Some((request, access.clone()));
+        // As the keyring does: it says nothing of a wrong one but to ask again, and that may
+        // come before we hear that it has the answer.
+        if !right {
+            self.again(request, access);
+        }
+        self.say(clerk::News::Tried(try_, Turn::HandedOver));
+        self.say(clerk::News::Withdrawn(request));
+    }
+
+    fn give_up(&self, _: u64) {
+        self.trying.borrow_mut().take();
+    }
+
+    fn refuse(&self, request: u64) {
+        self.done("refused", request);
+    }
+
+    fn tick(&self, request: u64, ticked: bool) {
+        let mut waiting = self.waiting.borrow_mut();
+        if let Some((_, access)) = waiting.iter_mut().find(|(id, _)| *id == request)
+            && let Some((_, was)) = access.choice.as_mut()
+        {
+            *was = ticked;
+        }
+    }
+}
+
+fn asks(says: &str) -> Turn {
+    Turn::Asks {
+        says: says.into(),
+        hidden: true,
+    }
+}
+
+/// Have a keyring that asks for this word, as your keyring's would through its prompter.
+pub fn keyring_with(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    word: String,
+) -> Result<Rc<Keyring>> {
+    let mut given = None;
+    app.open_office(&events.handle(), |news| {
+        let keyring = Rc::new(Keyring {
+            word,
+            waiting: RefCell::default(),
+            requests: Cell::new(0),
+            trying: RefCell::default(),
+            refused: Cell::new(false),
+            last: RefCell::default(),
+            told: RefCell::default(),
+            news,
+        });
+        given = Some(keyring.clone());
+        Ok(Box::new(keyring))
+    })?;
+    given.context("no keyring")
 }
 
 const SHIFT: u32 = 42;
@@ -762,6 +1046,17 @@ impl FromStr for Step {
                     _ => bail!("an office cannot be {rest:?}"),
                 })
             }
+            ("prompt", [what]) => Step::Prompt(match *what {
+                "keyring" => Prompt::Keyring,
+                "ssh" => Prompt::Ssh,
+                "gpg" => Prompt::Gpg,
+                "new" => Prompt::New,
+                "question" => Prompt::Question,
+                "stranger" => Prompt::Stranger,
+                "gives-up" => Prompt::GivesUp,
+                "again" => Prompt::Again,
+                _ => bail!("nothing asks as {what:?}"),
+            }),
             ("lock", [mood, words @ ..]) => {
                 let words = words.join(" ");
                 Step::Lock(match (*mood, &*words) {
@@ -903,6 +1198,11 @@ impl Stage {
 
     fn pretence(&mut self) -> Result<&mut microphone::Pretence> {
         self.app.boom.pretence().context("there is no --mic")
+    }
+
+    pub fn keyring(&self) -> Result<&Rc<Keyring>> {
+        let keyring = self.cast.keyring.as_ref();
+        keyring.context("there is no --keyring")
     }
 
     pub fn office(&self) -> Result<&Rc<Office>> {
@@ -1174,6 +1474,7 @@ impl Stage {
                     habit => *office.habit.borrow_mut() = habit.clone(),
                 }
             }
+            Step::Prompt(prompt) => self.keyring()?.prompt(*prompt)?,
             Step::Power(whim) => {
                 let computer = self.cast.computer.as_ref();
                 let computer = computer.context("there is no --power-log")?;
@@ -1193,6 +1494,7 @@ pub struct Cast {
     pub keeper: Option<Rc<Keeper>>,
     pub timekeeper: Option<Rc<Timekeeper>>,
     pub office: Option<Rc<Office>>,
+    pub keyring: Option<Rc<Keyring>>,
 }
 
 pub fn run(mut stage: Stage, steps: &[Step]) -> Result<()> {

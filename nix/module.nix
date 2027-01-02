@@ -15,6 +15,8 @@ let
   arguments = [
     "--agent"
     (if cfg.polkitAgent == null then "none" else cfg.polkitAgent)
+    "--prompter"
+    (if cfg.keyringPrompter == null then "none" else cfg.keyringPrompter)
   ]
   ++ cfg.extraArgs;
 
@@ -82,6 +84,17 @@ in
         Anything else is the command of another agent, which runs for as long as the
         session, with its arguments separated by spaces. With `null` there is none, and
         whatever takes a password fails.
+      '';
+    };
+
+    keyringPrompter = lib.mkOption {
+      type = lib.types.nullOr (lib.types.enum [ "own" ]);
+      default = "own";
+      description = ''
+        Who asks for the passwords of GNOME Keyring, of SSH keys in gcr's agent and of GnuPG
+        with pinentry-gnome3. With `"own"` Pam asks for them on a slip inside the world, and
+        refuses any other program that asks. With `null` it is left to gcr-prompter, if that
+        is installed.
       '';
     };
 

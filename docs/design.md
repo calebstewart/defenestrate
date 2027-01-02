@@ -771,7 +771,9 @@ left. On the clipboard is a permission slip, and your password is your signature
   was, and the window you typed in has the keyboard again.
 - After 20 seconds without a key what you typed is wiped. So it is when you go to another
   terminal.
-- There are eight at most, one below another. Any more are refused, so nobody can bury you in them.
+- There are eight at most. Each that waits below is a sheet under the page, with the edge of its
+  band showing: red for a permission slip, blue for an [access request](#access-requests). So you see
+  how many wait, and what kind, without a word. Any more are refused, so nobody can bury you in them.
 
 **An app cannot pretend to be her.** It can draw a clipboard in its own window, but Super+P
 never reaches an app. With nobody waiting it takes you out of the window, and words say that
@@ -793,6 +795,30 @@ another, whose windows are [prompts](#prompts), or none.
 Not chosen: a letter or a phone call, which hide what it is about; a slip that always comes up by
 itself, where whatever you were typing could sign it; a time limit, which polkit does not have
 either; and a secret sign that only you know, which nobody looks for once it is missing.
+
+#### Access requests
+
+Chosen from a design with mock-ups, on 2027-01-01. Also only in a session of its own.
+
+GNOME Keyring, gcr's SSH agent and GnuPG's pinentry-gnome3 ask for passwords through the keyring's
+prompter, which is us. Then those come on Pam's clipboard as well, as an **ACCESS REQUEST** with a blue
+band. It waits for P as a permission slip does, and no app hears what you type on it.
+
+- **What it says is Pam's:** "The keyring wants a password", "The SSH agent wants the passphrase of a
+  key", "The keyring wants a new password, which you type twice" or "The keyring asks you a
+  question". It knows them by their files, which root installed. Whatever else asks is refused,
+  and words say once that Pam will not ask for a password for it.
+- **What they say is theirs.** It goes on a grey note clipped to the form, "In the words of" its
+  program, with their warning in red. Up and Down read on if it is long. Their tick box, such as to
+  unlock it whenever you log in, is under it. Tab ticks it.
+- **Enter hands it over.** A blue HANDED OVER stamp, once they have it, and she is off. Nobody says
+  whether it was right: a wrong one comes back as the same request with their warning, and comes up by
+  itself if you did nothing else meanwhile.
+- **A new password is typed twice.** If the two are not the same it is VOID, and nobody hears of it.
+- **A question has no line.** Enter says yes, and Delete says no, as Delete refuses anything else.
+- Nobody tells whether somebody waits, and so a program that asks never learns whether you are there.
+
+`--prompter none` leaves it to gcr-prompter, in a window of its own. So does another program that has it.
 
 ### The home room
 

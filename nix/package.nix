@@ -15,6 +15,7 @@
   libxkbcommon,
   linux-pam,
   mesa,
+  pinentry-gnome3,
   seatd,
   udev,
   wayland,
@@ -89,7 +90,8 @@ let
     # tests/headless.rs draws with Mesa's software renderer, which the sandbox does not
     # have by default. What we rely on of other programs has small tests of its own: dbus has
     # the bus, ffmpeg makes the tapes, and xwayland-satellite brings Xwayland. util-linux has
-    # unshare, for a test that mounts a disk.
+    # unshare, for a test that mounts a disk. pinentry-gnome3 asks the keyring's prompter, as
+    # GnuPG has it do, and shows that the secret exchange is the same as gcr's.
     tests = craneLib.cargoTest (
       checked
       // {
@@ -97,6 +99,7 @@ let
         nativeCheckInputs = [
           dbus
           ffmpeg-headless
+          pinentry-gnome3
           util-linux
           xwayland-satellite
         ];

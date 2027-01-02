@@ -105,6 +105,7 @@
               dbus
               ffmpeg-headless
               foot
+              pinentry-gnome3
               xwayland-satellite
               (formatter pkgs)
             ];

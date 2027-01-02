@@ -257,6 +257,10 @@ impl App {
             }
             return;
         }
+        // A key for anything else: what follows a slip waits for you to ask.
+        if pressed && !calls {
+            self.busy_with_else();
+        }
         if calls && !outside && !self.asleep() && !self.ending() {
             self.call_pam();
             return;
@@ -533,6 +537,9 @@ impl App {
         if pressed && (woken || self.outside() || self.slip_up()) {
             return;
         }
+        if pressed {
+            self.busy_with_else();
+        }
         // Between a window and its dialogs, a click moves the keyboard too.
         if pressed
             && self.menu_ended()
@@ -661,6 +668,7 @@ impl App {
         if self.nudged() || self.doze.closing() || self.outside() || self.slip_up() {
             return;
         }
+        self.busy_with_else();
         if self.focus.on() == Some(&Subject::Cabinet) {
             self.flick((-y * 3.0).round() as i32);
             return;

@@ -29,6 +29,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Turning the computer off](#turning-the-computer-off)
 - [Setting the time](#setting-the-time)
 - [Signing a slip](#signing-a-slip)
+- [The keyring's prompter](#the-keyrings-prompter)
 - [The lock](#the-lock)
 - [Rooms and the disk](#rooms-and-the-disk)
 - [Changing files](#changing-files)
@@ -123,7 +124,8 @@ that changes files.
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
-  password, `polkit.rs` has polkit ask you for it, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
+  password, `polkit.rs` has polkit ask you for it, `prompter.rs` has the keyring, gcr's SSH agent and
+  GnuPG do so, `timedate.rs` sets the time, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `cues.rs`: how the programs in a headless run say when they are done
@@ -856,6 +858,41 @@ Another agent from `--agent` is a `Helper` (`backend/tty/helper.rs`) as the port
 crashes, and ends with us. Its window is among the [prompts](#new-windows).
 
 The tests have a polkit and a helper of their own, on a bus of their own. No test sees the real ones.
+
+## The keyring's prompter
+
+`Prompter` (`backend/tty/prompter.rs`) is another `Office`, so that the `Clerk` has a list of them and
+each slip knows its own. It owns `org.gnome.keyring.SystemPrompter` on the user's bus, which
+`userbus.rs` has, and speaks gcr's private protocol, `org.gnome.keyring.internal.Prompter`: a caller
+begins, performs a prompt for each question with its properties, and stops. We call back
+`PromptReady` with what you said, and `PromptDone`. It runs on a thread of its own, with zbus.
+
+- **Unlike polkit, we hold the password and hand it over,** and nobody tells us whether it was right. It
+  goes across in `sx-aes-1` (`prompter/exchange.rs`), as gcr does it: Diffie-Hellman in the 1536-bit group
+  of RFC 3526, HKDF-SHA256 to 16 bytes, AES-128-CBC. The private key, the shared secret, the key and the
+  password before and after padding are each in a `Secret`. So a program that watches the bus learns
+  nothing, but one that asked does, whoever it is.
+- **So only those we know may ask.** The bus tells us the caller's process, by a descriptor when it can.
+  Its file (`/proc/PID/exe`) has to be `gnome-keyring-daemon`, `gcr-ssh-agent`, or `pinentry-gnome3`
+  started by `gpg-agent`, and it and its directory root's and writable by nobody else. NixOS's
+  `.NAME-wrapped` counts as `NAME`. That keeps out a program you did not install, not one of yours that
+  runs one of those: anything that runs as you can ask GnuPG to sign, and its pinentry then asks us.
+  The slip says for which file, and so for what.
+- **The caller's words are theirs,** on a note of its own (`render/clerk.rs`), never on the form.
+- **Each call has to come from whoever began,** by its unique name. A name that leaves stops its prompt.
+- **The client drops a `PromptReady` that comes before it has the reply to `BeginPrompting`,** so we read
+  the calls from a stream and reply to each ourselves before we call back, rather than with
+  `#[interface]`. The properties we send are in a variant twice, as gcr-prompter's are.
+- **`password-strength` is always 1.** With 0 the keyring asks whether to keep passwords unencrypted.
+- **gcr-prompter takes the name by replacing whoever has it,** so we ask for it as soon as the bus is
+  up, without letting anybody replace us. If another program has it, words say so.
+- **A follow-up** is a prompt of the same caller after you handed something over, or of a pinentry of
+  the same `gpg-agent`. `Access::follows` says so, and it comes up by itself if `App::busy_with_else`
+  was not called since: a key for anything else, a click or a scroll.
+
+The tests have a bus of their own (`bus/fake.rs`), and a client that does what gcr's does. One runs the
+real `pinentry-gnome3` on it and reads back what it got, which shows that the exchange is gcr's. A
+headless run with `--keyring WORD` has one that only pretends. No test sees the real keyring.
 
 ## The lock
 

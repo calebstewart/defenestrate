@@ -97,6 +97,39 @@ impl Secret {
         }
     }
 
+    /// One of so many bytes, which `fill` writes and then says how many of them count.
+    /// For keys and what else must not be seen, rather than for what is typed: it has no
+    /// characters. Nothing if it does not fit, or `fill` says no.
+    pub fn filled(
+        len: usize,
+        fill: impl FnOnce(&mut [u8]) -> Option<usize>,
+    ) -> io::Result<Option<Secret>> {
+        if len > PAGE {
+            return Ok(None);
+        }
+        let mut secret = Secret::new()?;
+        // SAFETY: the page is longer than that, and nobody else has it.
+        let room = unsafe { slice::from_raw_parts_mut(secret.page.as_ptr(), len) };
+        Ok(match fill(room) {
+            Some(used) if used <= len => {
+                secret.len = used;
+                Some(secret)
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether both are the same, in a time that tells nothing of where they differ.
+    pub fn same(&self, other: &Secret) -> bool {
+        match (self.bytes(), other.bytes()) {
+            (Some(one), Some(other)) if one.len() == other.len() => {
+                let differ = one.iter().zip(other).fold(0u8, |all, (a, b)| all | (a ^ b));
+                std::hint::black_box(differ) == 0
+            }
+            _ => false,
+        }
+    }
+
     fn push(&mut self, c: char) {
         let long = c.len_utf8();
         if self.spilled > 0 || self.len + long > LONGEST {

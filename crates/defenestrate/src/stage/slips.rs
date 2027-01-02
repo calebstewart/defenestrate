@@ -487,10 +487,14 @@ fn the_pile_has_an_end() {
         assert_eq!(world.office(), "refused 9, refused 10");
         assert!(world.notice().contains("8 slips"), "{}", world.notice());
         world.steps("key p; wait 700");
-        assert_eq!(world.slip().pile, Some((1, 8)));
+        assert_eq!(
+            world.seen().1.slip.unwrap().below.len(),
+            7,
+            "a sheet each below"
+        );
         world.sign();
         assert!(!world.slip_up(), "one at a time");
-        assert_eq!(world.slip().pile, Some((1, 7)));
+        assert_eq!(world.seen().1.slip.unwrap().below.len(), 6);
         // It closes, and none of them counts.
         world.steps("office closes; wait 800");
         assert!(world.seen().1.slip.is_none());
@@ -580,11 +584,13 @@ fn an_early_enter_counts_until_you_type_on() {
             let open = |tell: Sender<News>| {
                 tell.send(News::Asks(crate::clerk::Request {
                     id: 1,
-                    message: "Do it".into(),
-                    action: "org.example.do".into(),
+                    form: crate::clerk::Form::Permission {
+                        message: "Do it".into(),
+                        action: "org.example.do".into(),
+                        signers: vec!["you".into()],
+                    },
                     subject: None,
                     caller: None,
-                    signers: vec!["you".into()],
                 }))?;
                 *news.borrow_mut() = Some(tell);
                 Ok(Box::new(slow) as Box<dyn Office>)

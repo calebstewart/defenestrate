@@ -354,7 +354,7 @@ fn a_slip_has_words_but_not_on_tape() {
         let board = slip.map(|(message, signed)| clerk::Board {
             pose: arm.pose(VIEW),
             shade: 0.5,
-            below: 0,
+            below: Vec::new(),
             page: clerk::Page {
                 message: vec![message.into()],
                 ..clerk::Page::default()

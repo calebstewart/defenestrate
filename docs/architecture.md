@@ -35,6 +35,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Changing files](#changing-files)
 - [New windows](#new-windows)
 - [The home room](#the-home-room)
+- [The server room](#the-server-room)
 - [Order of work](#order-of-work)
 
 ## Choices
@@ -52,7 +53,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
-their guns, what you hold and the bag it comes from, how the map lays out the rooms with windows and unfolds, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
+their guns, what you hold and the bag it comes from, how the map lays out the rooms with windows and unfolds, which kinds of systemd units there are and where their servers stand, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
@@ -115,6 +116,7 @@ that changes files.
 - `gun.rs`: the portal guns, their portal, and the way out of a workspace
 - `rack.rs`: the rack at home that the workspaces' guns hang on
 - `home.rs`: the bed
+- `servers.rs`: the server room, the units in it, and looking for one on its floor plan
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `doze.rs`: nodding off, being asleep, and the alarm clock
 - `guard.rs`: what is typed at either lock, and who says whether it is the password
@@ -484,12 +486,14 @@ the hush as you lock also stops a yell that is still to come. `Yells` chooses th
 too, and the note carries it, so that a tape has the same one. A headless run hits nobody
 without `--yells`, and with it always goes the same way.
 
-**The background** is five recordings that loop (`LOOPS`). They are not equally long, so they
+**The background** is seven recordings that loop (`LOOPS`). They are not equally long, so they
 meet differently each time. `App::listen` says after every turn of the event loop which of
 them there should be, if any, and `Sounds::surround` passes on what changed.
 
-- Those three minutes take a moment to read. A thread of its own does so once they are first
-  wanted, and never if your ear buds are in. They stay in memory as whole numbers, 17 MB.
+- They take a moment to read. A thread of its own does so once those for a place are first
+  wanted, and never if your ear buds are in. They stay in memory as whole numbers, 21 MB in all.
+- It goes by the room alone, and not by what has your attention: the fans of the server room go on
+  at its floor plan too.
 - What there should be is kept in the mixer, not in the queue. So it goes on once a server that
   went away is back, which is at the next noise.
 - With a background the stream never pauses. That takes about 1% of a core, and our threads wake
@@ -1093,6 +1097,34 @@ really out there, behind a view that may only be painted on the wall. So
 depth of the view. The room comes after that and covers all but the opening. What is
 still indoors is drawn a second time, with the room's depth. The bars of a painted
 window are not part of the room's shapes, since its halves open.
+
+## The server room
+
+`world/src/units.rs` says what a unit is: its kind, whose it is, how it is doing and what light that
+makes. `world/src/hall.rs` has the room: rows of racks, what in them is no server, what you
+cannot walk or see through, the way to a rack, and the floor plan. Neither knows where units
+come from, and there is no D-Bus in them.
+
+`Allotment` gives each unit a place. `new` sorts them, with some open places after each kind.
+From then on `follow` only fills open places and leaves holes, so that nothing moves. With no
+place left for a kind it gets another rack, at the end. The size of the room comes from the number of
+racks (`Hall`), and if that changes while you are in there `App::refit_hall` builds it anew around you.
+`RoomId::Servers` is neither a directory nor a workspace, and its room has no `slots`, so
+whatever hangs windows has to ask whether any can (`RoomId::hangs_windows`).
+
+`servers.rs` has the units. They come from `App::units_are`, and for now only made-up ones do:
+in a window, or with `--units` in a headless run. What reads real ones will need the seat
+of a terminal, like all that touches the computer.
+
+- **A rack's front is one picture** (`Face::Bay`), painted once with all of its servers. There are
+  two: a small one without lettering for most, and one that you can read for those within 2.3 m.
+  Only a new name, tape or word on a display has one painted again.
+- **Lights are not in it.** They are shapes over it, which shine at night. Nor is a server that sticks out:
+  that is a small picture of its own in front of the rack's.
+- **Flashing** is four steps a second (`units::step`), and the units take turns in four groups. A picture is
+  asked for only at a step, and only with such a light in front of you (`App::hall_moving`). In
+  between, and in every other room, nothing is drawn for it.
+- Racks that face away or are behind you are left out.
 
 ## Order of work
 

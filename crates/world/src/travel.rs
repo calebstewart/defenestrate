@@ -36,6 +36,8 @@ pub enum Kind {
     WayOut,
     /// Out of the home room, and so out of this world.
     FrontDoor,
+    /// Beside the bed, to the server room.
+    Servers,
 }
 
 impl Room {
@@ -65,12 +67,18 @@ impl Room {
             place: home.front_door,
             kind: Kind::FrontDoor,
         });
+        let servers = self.home.iter().map(|home| Exit {
+            to: RoomId::Servers,
+            place: home.servers,
+            kind: Kind::Servers,
+        });
         let out = self.way_out.iter().map(|way| Exit {
             to: way.to.clone().into(),
             place: way.place,
             kind: Kind::WayOut,
         });
-        doors.chain(portals).chain(lift).chain(front).chain(out)
+        let ways = doors.chain(portals).chain(lift).chain(front);
+        ways.chain(servers).chain(out)
     }
 
     /// The way out you are walking into, if any.
@@ -114,8 +122,12 @@ pub fn out_of(place: &Place) -> Camera {
 /// Where you stand on arriving. Going up, you come out of the door or lift you
 /// would have gone down by. Otherwise you come in at the entrance.
 pub fn arrive(room: &Room, from: &RoomId) -> Camera {
-    if let (RoomId::Roof, Some(home)) = (from, &room.home) {
-        return home.below_hatch();
+    if let Some(home) = &room.home {
+        match from {
+            RoomId::Roof => return home.below_hatch(),
+            RoomId::Servers => return out_of(&home.servers),
+            RoomId::Dir(_) | RoomId::Workspace(_) => {}
+        }
     }
     let Some(from) = from.dir() else {
         return Camera::entering(room);

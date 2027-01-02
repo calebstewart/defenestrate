@@ -19,10 +19,6 @@ fn up(world: &mut World) {
     world.arrive_in(&RoomId::Roof);
 }
 
-fn home_room() -> RoomId {
-    RoomId::from(home().canonicalize().unwrap())
-}
-
 /// With a click or on foot, and you end up below the hatch. The ladder is there only while
 /// you are on it.
 #[test]

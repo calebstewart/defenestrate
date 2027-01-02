@@ -290,6 +290,9 @@ impl App {
     pub fn close_ranks(&mut self) {
         let here = self.room.id.clone();
         let count = self.room.slots.len();
+        if count == 0 {
+            return;
+        }
         let back = |app: &App, slot: usize| {
             let nearer = (1..).map_while(|by| slot.checked_sub(by * count));
             nearer.take_while(|slot| !app.is_taken(&here, *slot)).last()
@@ -806,7 +809,7 @@ impl App {
         // Dialogs outlive their window only by an app's mistake, or if that is another's.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
-                if carried || self.windows[index].room == RoomId::Roof {
+                if carried || !self.windows[index].room.hangs_windows() {
                     let orphan = &mut self.windows[index];
                     orphan.seen = true;
                     let id = orphan.id;
@@ -871,6 +874,10 @@ impl App {
                 self.take(Item::Window(id));
             }
             return;
+        }
+        if self.room.slots.is_empty() {
+            self.sounds.play(Noise::Refused);
+            return self.notice("No windows hang in here");
         }
         let (slot, place) = self.hanging_spot();
         if self.put_down_card(id, Spot::Wall(slot)) {

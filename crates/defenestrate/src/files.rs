@@ -117,6 +117,7 @@ pub fn called(room: &RoomId) -> String {
         RoomId::Dir(path) => pretty(path),
         RoomId::Workspace(workspace) => format!("workspace {}", workspace.number()),
         RoomId::Roof => "the roof".into(),
+        RoomId::Servers => "the server room".into(),
     }
 }
 
@@ -126,6 +127,7 @@ pub fn titled(room: &RoomId) -> String {
         RoomId::Dir(path) => pretty(path),
         RoomId::Workspace(workspace) => format!("Workspace {}", workspace.number()),
         RoomId::Roof => "The roof".into(),
+        RoomId::Servers => "Server room".into(),
     }
 }
 
@@ -146,6 +148,9 @@ impl App {
         if self.trip.is_some() {
             return;
         }
+        if exit.kind == Kind::Servers {
+            return self.go_to_servers(exit);
+        }
         // None leads anywhere else.
         let Some(to) = exit.to.dir() else {
             return;
@@ -159,9 +164,22 @@ impl App {
             Kind::LiftDown => return self.step_in(walked),
             Kind::FrontDoor => return self.log_out(),
             Kind::WayOut => return self.way_out(&exit.place, to),
-            Kind::Door | Kind::Portal | Kind::LiftUp => {}
+            Kind::Door | Kind::Portal | Kind::LiftUp | Kind::Servers => {}
         }
-        match look_in(to) {
+        let found = look_in(to).or_else(|(why, at)| {
+            // There is no other way out of there.
+            let stuck = self.room.id == RoomId::Servers;
+            let Some(above) = stuck.then(|| nearest_above(to)).flatten() else {
+                return Err((why, at));
+            };
+            if !to.exists() {
+                let (old, new) = (to.to_owned().into(), above.path.clone().into());
+                self.move_windows(&old, &new);
+            }
+            self.news = Some(why);
+            Ok(above)
+        });
+        match found {
             Ok(listing) => {
                 let room = Room::new(&listing);
                 if exit.kind == Kind::LiftUp {
@@ -203,6 +221,7 @@ impl App {
         // What came of the trash matters more than where you are, so it has the last word.
         self.leave_trash();
         self.matches.leave();
+        self.leave_servers(&room.id);
         self.camera = travel::arrive(&room, from);
         self.watch.follow(room.id.dir());
         self.drawer = 0;
@@ -215,10 +234,12 @@ impl App {
         let by_lift = last.is_some() && room.lift.is_some();
         let back = if by_lift { &room.id } else { from };
         self.refused = self.held.walking().then(|| back.clone());
-        self.furnish(room)
+        self.furnish(room)?;
+        // There may have come more units while you were on your way.
+        self.refit_hall()
     }
 
-    fn furnish(&mut self, room: Room) -> anyhow::Result<()> {
+    pub fn furnish(&mut self, room: Room) -> anyhow::Result<()> {
         let gl = self.renderer.with_context(std::sync::Arc::clone)?;
         let light = self.light();
         self.scene.enter(&gl, &room, light);

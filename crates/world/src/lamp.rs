@@ -10,7 +10,7 @@ use glam::{Vec2, Vec3, vec3};
 /// door you see the clock on one side of it, and its cord between two windows.
 const SPOT: Vec3 = vec3(0.36, HEIGHT, 1.0);
 /// The foyer's, clear of the beam there.
-const FOYER: Vec3 = vec3(0.0, HEIGHT, 10.0);
+const FOYER: Vec3 = vec3(0.0, HEIGHT, 10.5);
 
 /// How wide a shade is at its foot, and how far that is below the ceiling.
 pub const WIDE: f32 = 0.5;
@@ -48,19 +48,27 @@ impl Cord {
     }
 }
 
+/// The server room's, over the lobby. Cool tubes light the rest.
+const LOBBY: Vec3 = vec3(1.4, HEIGHT, 3.3);
+
 impl Room {
+    fn lamp(&self) -> Vec3 {
+        if self.hall.is_some() { LOBBY } else { SPOT }
+    }
+
     /// Where on the ceiling its lamps hang.
     pub fn lamps(&self) -> impl Iterator<Item = Vec3> + use<> {
-        [SPOT]
+        [self.lamp()]
             .into_iter()
             .chain(self.home.is_some().then_some(FOYER))
     }
 
-    /// In the same place in every room. There is none on the roof.
+    /// In the same place in every room but the server room. There is none on the roof.
     pub fn cord(&self) -> Cord {
+        let lamp = self.lamp();
         Cord {
-            top: SPOT - Vec3::Y * DROP,
-            knob: SPOT - Vec3::Y * CORD,
+            top: lamp - Vec3::Y * DROP,
+            knob: lamp - Vec3::Y * CORD,
         }
     }
 }

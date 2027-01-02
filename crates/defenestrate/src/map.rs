@@ -159,6 +159,8 @@ impl App {
                         RoomId::Dir(_) => Plan::of_dir(is_home, &slots, &desk),
                         // Nothing of it is on the map.
                         RoomId::Roof => Plan::of(&Room::roof(), &[], &[]),
+                        // Only on it while you are there, as no window hangs in it.
+                        RoomId::Servers => Plan::of(&self.room, &[], &[]),
                     }
                 };
                 Visit {

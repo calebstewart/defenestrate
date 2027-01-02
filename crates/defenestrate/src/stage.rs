@@ -14,6 +14,7 @@ mod map;
 mod messages;
 mod rooftop;
 mod secrets;
+mod servers;
 mod session;
 mod sleep;
 mod slips;
@@ -115,6 +116,10 @@ fn home() -> PathBuf {
     place().join("home")
 }
 
+fn home_room() -> RoomId {
+    RoomId::from(home().canonicalize().unwrap())
+}
+
 /// The same for several worlds, one after another.
 fn each<T>(cases: &[T], check: impl Fn(&T)) {
     cases.iter().for_each(check);
@@ -139,7 +144,7 @@ enum Target {
     Hatch,
     /// The one on the roof.
     Chair,
-    /// The first door to a directory in this one.
+    /// The first door to a directory in this one, or the one out of the server room.
     Door,
     /// The gun of a workspace, on the rack.
     Gun(u32),
@@ -147,6 +152,12 @@ enum Target {
     Display(usize),
     /// A room on the open map, as its tag names it: `~`, `~/a` or `Workspace 2`.
     OnMap(&'static str),
+    /// At home, to the server room.
+    ServerRoom,
+    /// The floor plan in there.
+    Placard,
+    /// The server of this unit, such as `toaster.service`.
+    Blade(&'static str),
 }
 
 /// Stands for its terminal being there from the start, where a run has `--no-terminal`.
@@ -357,6 +368,9 @@ impl World {
                 let id = app.displays.numbered(number).expect("no such display");
                 app.displays.place(id).expect("no such monitor").centre
             }
+            Target::ServerRoom => home().servers.centre,
+            Target::Placard => app.room.hall.expect("no server room").placard().centre,
+            Target::Blade(name) => app.blade(name).expect("no such server").centre,
             Target::OnMap(_) => unreachable!("that is not in the room"),
         }
     }
@@ -370,7 +384,10 @@ impl World {
             | (Target::Button, Some(Aimed::Button))
             | (Target::Portal, Some(Aimed::Gate))
             | (Target::Hatch, Some(Aimed::Hatch))
-            | (Target::Chair, Some(Aimed::Chair)) => true,
+            | (Target::Chair, Some(Aimed::Chair))
+            | (Target::Placard, Some(Aimed::Placard)) => true,
+            (Target::Blade(name), Some(Aimed::Blade(id))) => id.name == name,
+            (Target::ServerRoom, Some(Aimed::Exit(exit))) => exit.kind == Kind::Servers,
             (Target::FrontDoor, Some(Aimed::Exit(exit))) => exit.kind == Kind::FrontDoor,
             (Target::WayOut, Some(Aimed::Exit(exit))) => exit.kind == Kind::WayOut,
             (Target::Door, Some(Aimed::Exit(exit))) => self.leads_in(exit),
@@ -380,8 +397,11 @@ impl World {
         }
     }
 
-    /// Whether it leads to a directory in this one.
+    /// Whether it leads to a directory in this one, or home from the server room.
     fn leads_in(&self, exit: &Exit) -> bool {
+        if self.room().id == RoomId::Servers {
+            return exit.kind == Kind::Door;
+        }
         let above = exit.to.dir().and_then(Path::parent);
         exit.kind == Kind::Door && above == self.room().id.dir()
     }

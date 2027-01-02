@@ -14,15 +14,17 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 /// How far back the back wall is. In other rooms it is at 5.
-pub(crate) const BACK: f32 = 9.0;
+pub(crate) const BACK: f32 = 9.5;
 /// The opening between the room and the foyer.
 const ARCH: Vec2 = vec2(2.6, 2.7);
 /// How thick the wall around it is.
 const THICK: f32 = 0.12;
 const FOYER_WIDTH: f32 = 3.4;
-const FOYER_BACK: f32 = 12.2;
+const FOYER_BACK: f32 = 12.7;
 /// Where along the foyer `../` and the portal face each other.
-const ASIDE: f32 = 10.6;
+const ASIDE: f32 = 11.1;
+/// The door to the server room, between the bed and the back wall.
+const SERVERS: f32 = 8.54;
 pub(crate) const FRONT_DOOR: Vec2 = vec2(1.3, 2.34);
 const BUTTON: Vec2 = vec2(0.62, 0.62);
 const KEY: Vec2 = vec2(0.42, 0.74);
@@ -38,6 +40,8 @@ pub struct Home {
     pub button: Place,
     /// On a hook on the door's other side. It locks.
     pub key: Place,
+    /// Leads to the server room, beside the bed.
+    pub servers: Place,
     /// Where the way back opens after you come home by portal.
     pub way_back: Place,
     pub furniture: Vec<Piece>,
@@ -256,6 +260,11 @@ impl Home {
                 angle: PI,
                 size: KEY,
             },
+            servers: Place {
+                centre: vec3(5.0, DOOR.y / 2.0, SERVERS),
+                angle: -FRAC_PI_2,
+                size: DOOR,
+            },
             way_back: Place {
                 centre: vec3(half, PORTAL_MIDDLE, ASIDE),
                 angle: -FRAC_PI_2,
@@ -404,8 +413,12 @@ impl Choice {
 }
 
 impl Room {
-    /// Whether no wall is in between. Only the one with the arch can be.
+    /// Whether nothing is in between: the wall with the arch at home, or the racks in the
+    /// server room.
     pub fn in_sight(&self, from: Vec3, to: Vec3) -> bool {
+        if let Some(hall) = &self.hall {
+            return hall.stops(from, to - from).is_none_or(|t| t >= 1.0);
+        }
         let Some(home) = &self.home else {
             return true;
         };

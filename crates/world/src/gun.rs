@@ -100,9 +100,24 @@ impl Spot {
         same && along < (place.size.x + WIDTH) / 2.0
     }
 
-    /// Whether nothing the room itself has on its walls is in the way.
+    /// Whether the room has a wall or a floor there, with nothing of its own in the way.
     pub fn fits(&self, room: &Room) -> bool {
-        !obstacles(room).iter().any(|place| self.covers(place))
+        match self {
+            Spot::Wall(own) => {
+                let on = |wall: &Place| {
+                    let off = own.centre - wall.centre;
+                    own.normal().dot(wall.normal()) > 0.9
+                        && off.dot(wall.normal()).abs() < 0.01
+                        && off.dot(wall.right()).abs() < wall.size.x / 2.0
+                };
+                room.walls().iter().any(on)
+                    && !obstacles(room).iter().any(|place| self.covers(place))
+            }
+            Spot::Floor(centre) => {
+                let on = vec2(centre.x, centre.z);
+                room.floor.holds(on, Vec2::ZERO) && clear_of(&standing(room), on)
+            }
+        }
     }
 }
 
@@ -137,6 +152,8 @@ fn obstacles(room: &Room) -> Vec<Place> {
     });
     let furniture = room.home.iter().flat_map(|home| &home.furniture);
     let furniture = furniture.flat_map(|piece| in_the_way(room, &piece.floor));
+    let solids = room.hall.iter().flat_map(|hall| hall.solids());
+    let solids = solids.flat_map(|solid| in_the_way(room, &solid.floor));
     let rack = room.home.iter().map(|home| home.rack.board);
     exits
         .chain([glass])
@@ -145,6 +162,7 @@ fn obstacles(room: &Room) -> Vec<Place> {
         .chain(machines)
         .chain(arch)
         .chain(furniture)
+        .chain(solids)
         .chain(rack)
         .collect()
 }
@@ -180,6 +198,9 @@ fn in_the_way(room: &Room, floor: &Area) -> impl Iterator<Item = Place> + use<> 
 /// is room for one. `hung` are the windows on the walls.
 pub fn shoot(camera: &Camera, room: &Room, hung: &[Place]) -> (Vec3, Option<Spot>) {
     let way = camera.forward();
+    if let Some(distance) = room.hall.and_then(|hall| hall.stops(camera.at, way)) {
+        return (camera.at + way * distance, None);
+    }
     // The foyer is too small for a portal.
     let foyer = room.home.as_ref().map(|home| &home.foyer);
     let foyer = foyer.filter(|_| camera.at.z > room.floor.to.y);
@@ -248,9 +269,8 @@ pub fn arrival(room: &Room, hung: &[Place]) -> Spot {
     on_a_wall.unwrap_or_else(|| on_floor(room, vec3(0.0, 0.0, room.floor.to.y - 2.0)))
 }
 
-/// There is always room on the floor, clear of whatever stands there.
-fn on_floor(room: &Room, at: Vec3) -> Spot {
-    const STEP: f32 = 0.1;
+/// Whatever stands on the floor.
+fn standing(room: &Room) -> Vec<Area> {
     let mut taken: Vec<Area> = room.machines().map(|machine| machine.floor).collect();
     taken.extend(room.cabinet.map(|cabinet| {
         let (middle, half) = (vec2(cabinet.x, cabinet.z), vec2(CABINET.x, CABINET.z) / 2.0);
@@ -261,12 +281,23 @@ fn on_floor(room: &Room, at: Vec3) -> Spot {
     }));
     let furniture = room.home.iter().flat_map(|home| &home.furniture);
     taken.extend(furniture.map(|piece| piece.floor));
-    let clear = |on: &Vec2| {
-        let half = Vec2::splat(ACROSS / 2.0 + 0.05);
-        let apart =
-            |area: &Area| (*on - half).cmpge(area.to).any() || (*on + half).cmple(area.from).any();
-        taken.iter().all(apart)
-    };
+    let solids = room.hall.iter().flat_map(|hall| hall.solids());
+    taken.extend(solids.map(|solid| solid.floor));
+    taken
+}
+
+/// Whether a portal in the floor fits here, with a little room around it.
+fn clear_of(taken: &[Area], on: Vec2) -> bool {
+    let half = Vec2::splat(ACROSS / 2.0 + 0.05);
+    let apart =
+        |area: &Area| (on - half).cmpge(area.to).any() || (on + half).cmple(area.from).any();
+    taken.iter().all(apart)
+}
+
+/// There is always room on the floor, clear of whatever stands there.
+fn on_floor(room: &Room, at: Vec3) -> Spot {
+    const STEP: f32 = 0.1;
+    let taken = standing(room);
     let edge = Vec2::splat(ACROSS / 2.0 + 0.25);
     let (low, high) = (room.floor.from + edge, room.floor.to - edge);
     let wanted = vec2(at.x, at.z).clamp(low, high);
@@ -276,7 +307,7 @@ fn on_floor(room: &Room, at: Vec3) -> Spot {
     let on = [wanted]
         .into_iter()
         .chain(others)
-        .filter(clear)
+        .filter(|on| clear_of(&taken, *on))
         .min_by(|a, b| a.distance(wanted).total_cmp(&b.distance(wanted)));
     let on = on.unwrap_or(wanted);
     Spot::Floor(vec3(on.x, OFF_FLOOR, on.y))
@@ -416,7 +447,7 @@ mod tests {
         ] {
             for (mut camera, pitch) in all_round().flat_map(|c| [(c, 0.0), (c, -0.6), (c, -1.2)]) {
                 (camera.at, camera.pitch) = (at, pitch);
-                let Some(spot) = shoot(&camera, &room, &room.slots).1 else {
+                let Some(spot) = shoot(&camera, &room, &room.slots[1..]).1 else {
                     continue;
                 };
                 let taken = home.furniture.iter().map(|piece| piece.floor);
@@ -624,5 +655,16 @@ mod tests {
         });
         let camera = looking(FRAC_PI_2, 0.0);
         assert!(shoot(&camera, &room, &[]).0.x > 4.9);
+    }
+
+    /// Racks may come to stand on it.
+    #[test]
+    fn a_portal_in_the_floor_does_not_fit_under_a_rack() {
+        let room = crate::hall::tests::hall([9, 5]);
+        let rack = room.hall.unwrap().solids()[0].floor;
+        let middle = (rack.from + rack.to) / 2.0;
+        assert!(!Spot::Floor(vec3(middle.x, OFF_FLOOR, middle.y)).fits(&room));
+        let found = on_floor(&room, vec3(middle.x, 0.0, middle.y));
+        assert!(found.fits(&room), "{found:?}");
     }
 }

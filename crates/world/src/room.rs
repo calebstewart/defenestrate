@@ -1,6 +1,7 @@
 //! Turning a directory listing into a room.
 
 use crate::{
+    hall::Hall,
     home::{BACK, Home},
     scan::{Kind, Listing, Role, crowded},
     workspace::{RoomId, Workspace},
@@ -224,6 +225,8 @@ pub struct Room {
     pub floor: Area,
     /// Only your home directory has these.
     pub home: Option<Home>,
+    /// Only the server room has racks.
+    pub hall: Option<Hall>,
     pub lift: Option<Lift>,
     /// Everywhere the lift goes, in order of name. That includes what also has
     /// a door or a portal, so that looking for a name never fails.
@@ -392,6 +395,7 @@ impl Room {
             id: RoomId::Dir(listing.path.clone()),
             floor,
             home: listing.home.then(Home::new),
+            hall: None,
             // Kept only where there is a board to list them on.
             stops: if lift.is_some() { stops } else { Vec::new() },
             lift,
@@ -416,6 +420,7 @@ impl Room {
             id: RoomId::Workspace(which),
             floor,
             home: None,
+            hall: None,
             lift: None,
             stops: Vec::new(),
             doors: Vec::new(),
@@ -439,6 +444,36 @@ impl Room {
                 window(Wall::Back, 3.2, 2.88, 1.9),
                 window(Wall::Back, -3.2, 2.88, 1.9),
             ],
+        }
+    }
+
+    /// The server room, with so many racks. Its door leads to this directory.
+    pub fn servers(hall: Hall, home: PathBuf) -> Room {
+        let floor = hall.floor();
+        Room {
+            id: RoomId::Servers,
+            floor,
+            home: None,
+            hall: Some(hall),
+            lift: None,
+            stops: Vec::new(),
+            doors: vec![Door {
+                name: "~".into(),
+                to: home,
+                place: hall.door(),
+                lift: false,
+            }],
+            portals: Vec::new(),
+            files: Vec::new(),
+            cabinet: None,
+            way_out: None,
+            // By the door, as there are racks where it is elsewhere.
+            outside: Place {
+                centre: vec3(floor.to.x, 1.75, 3.4),
+                ..outside(&floor)
+            },
+            // The walls are for racks.
+            slots: Vec::new(),
         }
     }
 

@@ -22,6 +22,7 @@ pub mod coffee;
 pub mod doze;
 pub mod focus;
 pub mod gun;
+pub mod hall;
 pub mod hands;
 pub mod home;
 pub mod hop;
@@ -44,6 +45,7 @@ pub mod scan;
 mod search;
 pub mod trash;
 pub mod travel;
+pub mod units;
 pub mod walkman;
 pub mod workspace;
 

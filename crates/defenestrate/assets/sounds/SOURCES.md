@@ -199,3 +199,5 @@ play, and `sound.rs` has how loud that is.
 | `leaves.ogg` | G56-31 at 3 s for 22.5 s, its end faded into its own start |
 | `chirps.ogg` | R01-24 at 1.6 s for 19.3 s, its end faded into its own start |
 | `songs.ogg` | R30-40 at 2.5 s for 2.5 s, after 1.5 s; R30-38 at 2.5 s for 2.2 s, after 8 s; R04-34 at 6.4 s for 5.2 s, after 12.5 s; R30-40 at 6.6 s for 2 s, after 20.5 s; R30-38 at 5.3 s for 1.3 s, after 25.5 s; R30-40 at 10.7 s for 2.2 s, after 30 s; R04-34 at 2.2 s for 2.1 s, after 36 s; with an echo, as if farther off, 41.7 s |
+| `fans.ogg` | made for this: noise around 1100 Hz (a band-pass filter with Q 0.5), and under it five faint triangle waves at 287, 291, 433, 438 and 576 Hz, as of many small fans, 23 s |
+| `air.ogg` | made for this: the same noise around 2600 Hz (Q 1), 17 s |

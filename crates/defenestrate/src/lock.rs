@@ -206,6 +206,7 @@ impl App {
         self.stop_tape(true);
         self.hide_pam();
         self.put_map_away();
+        self.leave_placard();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();

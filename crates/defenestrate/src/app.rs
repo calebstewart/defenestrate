@@ -39,6 +39,7 @@ use crate::{
         text::Text,
     },
     roof::Hatch,
+    servers::Servers,
     shutdown::Shutdown,
     sound::{Noise, Sounds},
     tablet::Tablet,
@@ -65,6 +66,7 @@ use defenestrate_world::{
     roof::ABOVE_IT,
     room::{Look, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
+    units::UnitId,
     workspace::{RoomId, Workspace},
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -121,6 +123,8 @@ pub enum Subject {
     Ladder,
     /// The view, from the lawn chair on the roof.
     Chair,
+    /// The floor plan of the server room, as large as the view.
+    Placard,
 }
 
 /// What the crosshair is on.
@@ -155,6 +159,10 @@ pub enum Aimed {
     Hatch,
     /// The one on the roof.
     Chair,
+    /// A server in a rack of the server room.
+    Blade(UnitId),
+    /// The floor plan there.
+    Placard,
     Bed,
     /// A monitor on the desk: with a window in your hands, or no window on it.
     Display(DisplayId),
@@ -236,6 +244,7 @@ pub struct App {
     pub displays: Displays,
     pub launcher: Launcher,
     pub map: crate::map::Map,
+    pub servers: Servers,
     pub luggage: Luggage,
     pub parcels: Parcels,
     pub keepsakes: Keepsakes,
@@ -357,6 +366,7 @@ impl App {
             || self.resized.is_some()
             || self.displays_settling()
             || self.doze.leaving()
+            || self.lights_flash()
     }
 
     fn rescale(&mut self) {
@@ -453,6 +463,7 @@ impl App {
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
         found.extend(self.aimed_monitor());
+        found.extend(self.aimed_in_hall(carrying));
         let key = self.room.home.as_ref().map(|home| home.key);
         let hit = aim(&self.camera, key);
         found.extend(hit.map(|hit| (hit.distance, Aimed::Key)));
@@ -592,6 +603,7 @@ impl App {
             || self.raising()
             || self.launching()
             || self.unfolding()
+            || self.hall_moving()
             || self.unpacking()
             || self.handling_files()
             || self.optics.moving()
@@ -628,6 +640,7 @@ impl App {
         self.last_frame = ticks::now();
         self.stale = false;
         self.clock.shown();
+        self.servers.shown(self.time());
         self.watch_filling();
         self.fit_windows();
         self.plain = self.outside();
@@ -737,6 +750,7 @@ impl App {
                             | Subject::Beeper
                             | Subject::Walkman
                             | Subject::Floor
+                            | Subject::Placard
                     )
             }),
         };
@@ -753,6 +767,7 @@ impl App {
         self.work_tablet(dt);
         self.work_launcher(dt);
         self.work_map(dt);
+        self.work_placard(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
         self.work_lens(dt);
@@ -911,6 +926,7 @@ impl App {
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
         self.map_contents(&mut contents);
+        self.hall_contents(&mut contents);
         self.flight_contents(&mut contents);
         // Your bag, your belt and your hands are not in the finder. Only the
         // corner of the bag comes up to it, when a photo drops in.
@@ -999,6 +1015,10 @@ impl App {
                 let knob = self.room.cord().facing(self.camera.at);
                 contents.rims.push((knob, Mark::Aimed));
             }
+            Some(Aimed::Placard) => {
+                let placard = self.room.hall.map(|hall| hall.placard());
+                contents.rims.extend(placard.map(|at| (at, Mark::Aimed)));
+            }
             Some(Aimed::Clock) => ring(&mut contents.props, &self.room.clock()),
             Some(Aimed::Key) => {
                 if let Some(home) = &self.room.home {
@@ -1051,6 +1071,9 @@ impl App {
                     })
                 }
                 Some(Aimed::Outside) => Some("Click to throw it out"),
+                _ if self.room.slots.is_empty() => {
+                    Some("No windows hang in here. Q to throw it out")
+                }
                 _ => {
                     let (_, mut place) = self.hanging_spot();
                     if let Some(id) = self.in_hand() {
@@ -1086,6 +1109,7 @@ impl App {
         if matches!(aimed, Some(Aimed::Clock)) {
             caption = caption.or_else(|| Some("Click to climb up to the clock".into()));
         }
+        caption = caption.or_else(|| self.hall_hint(&aimed));
         caption = caption.or_else(|| self.ladder_hint());
         caption = caption.or_else(|| self.roof_hint(&aimed));
         caption = caption.or_else(|| self.listening_hint());
@@ -1119,6 +1143,9 @@ impl App {
         } else if self.at_map() {
             contents.pointer = Some(self.cursor * size);
             caption = self.map_caption();
+        } else if self.at_placard() {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.placard_caption();
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();
@@ -1292,7 +1319,13 @@ impl App {
                 let text = Text::line(what, height, (SIGN_WIDTH * SIGN_DENSITY) as u16);
                 Sign::hung(text, place, SIGN_DENSITY)
             };
+            let servers = Sign::hung(
+                text(vec![("Server room".into(), 60)]),
+                &over(&home.servers),
+                SIGN_DENSITY,
+            );
             [
+                servers,
                 label("Shut down", &window_label(&self.room.outside), 64),
                 label("Shut down", &button_label(&home.button), 56),
                 label("Lock", &key_label(&home.key), 56),

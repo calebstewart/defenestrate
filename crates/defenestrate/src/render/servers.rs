@@ -1,0 +1,1160 @@
+//! The server room: its floor, racks and cables, the fronts of the servers, and the floor
+//! plan. Fronts are measured in millimetres.
+
+use super::{
+    Sign,
+    cozy::{self, CREAM, HIGHLIGHT, INK, Shapes},
+    light::{self, Light},
+    mesh::{Colour, Mesh, rgb},
+    rolodex::{Canvas, letters},
+    text::{Text, Writer},
+};
+use defenestrate_world::{
+    hall::{self, FAILED, Fitting, Hall, Holds, MARKED, Rack, SHEET, Slot, Span, TALL, UNIT},
+    room::{Area, HEIGHT, Place, Room},
+    units::{self, Kind, Side, State, Unit, UnitId},
+};
+use glam::{Vec2, Vec3, vec2, vec3};
+use resvg::tiny_skia::Pixmap;
+use std::collections::{BTreeMap, HashSet};
+
+const DARK: Colour = rgb(0x12161b);
+const HOLE: Colour = rgb(0x0d1014);
+const PLATE: Colour = rgb(0x3a424e);
+const EDGE: Colour = rgb(0x59636f);
+const EAR: Colour = rgb(0x2b313c);
+const STEEL: Colour = rgb(0xaeb7c0);
+const GREY: Colour = rgb(0x8b95a1);
+const TAPE: Colour = rgb(0xf6f1e2);
+const LETTERS: Colour = rgb(0x1d2027);
+const GLASS: Colour = rgb(0x77837b);
+const PAPER: Colour = CREAM;
+
+/// How wide a front is, and how high a rack unit, in millimetres.
+const WIDE: f32 = hall::FRONT * 1000.0;
+const HIGH: f32 = UNIT * 1000.0;
+/// How much of a canvas a millimetre takes: of a front near by, and of one farther away.
+const NEAR: f32 = 0.6;
+const FAR: f32 = 0.125;
+
+/// What the racks of each side are trimmed with.
+fn trim(side: Side) -> Colour {
+    match side {
+        Side::System => rgb(0x3b6ea5),
+        Side::Yours => rgb(0x84538f),
+    }
+}
+
+fn glow(light: units::Light) -> Colour {
+    match light {
+        units::Light::Flashing | units::Light::Green => rgb(0x4be36f),
+        units::Light::Orange => rgb(0xffa02e),
+        units::Light::Red => rgb(0xff3b30),
+        units::Light::Dark => rgb(0x1d232b),
+    }
+}
+
+/// The middle of the light on a front.
+fn lamp(high: u8) -> Vec2 {
+    vec2(27.0, if high > 1 { 18.0 } else { 15.0 })
+}
+
+/// How far it is out of its rack.
+pub fn sticks_out(state: State, marked: bool) -> f32 {
+    match (marked, state) {
+        (true, _) => MARKED,
+        (_, State::Failed) => FAILED,
+        _ => 0.0,
+    }
+}
+
+// The fronts
+
+/// The front of a rack, or of a part of it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Bay {
+    side: Side,
+    span: Span,
+    /// Whether you can read it.
+    near: bool,
+    /// Whether any of its lights flash.
+    pub flashes: bool,
+    pieces: Vec<(Span, Piece)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Piece {
+    Fitting(Fitting),
+    Title(Kind),
+    Template(String),
+    Server {
+        kind: Kind,
+        /// What is on it, and how it says it is doing. Nobody reads that from afar.
+        says: Option<(String, &'static str)>,
+        masked: bool,
+    },
+}
+
+impl Piece {
+    fn of(unit: &Unit, near: bool) -> Piece {
+        let name = || unit.label().to_owned();
+        if unit.state == State::Template {
+            return Piece::Template(if near { name() } else { String::new() });
+        }
+        Piece::Server {
+            kind: unit.kind,
+            says: near.then(|| (name(), unit.state.words(unit.kind))),
+            masked: unit.state == State::Masked,
+        }
+    }
+}
+
+impl Bay {
+    pub fn new(rack: Rack, slots: &[&Slot], units: &BTreeMap<UnitId, Unit>, near: bool) -> Bay {
+        let fittings = rack.fittings().into_iter();
+        let mut pieces: Vec<_> = fittings
+            .map(|(fitting, span)| (span, Piece::Fitting(fitting)))
+            .collect();
+        let mut flashes = false;
+        for slot in slots {
+            let piece = match &slot.holds {
+                Holds::Title(kind) => Piece::Title(*kind),
+                Holds::Unit(id) => match units.get(id) {
+                    Some(unit) => {
+                        flashes |= unit.state.light() == Some(units::Light::Flashing);
+                        Piece::of(unit, near)
+                    }
+                    None => continue,
+                },
+                Holds::Open(_) | Holds::Left(_) => continue,
+            };
+            pieces.push((slot.span, piece));
+        }
+        Bay {
+            side: rack.side,
+            span: Span {
+                top: 0,
+                high: hall::UNITS,
+            },
+            near,
+            flashes,
+            pieces,
+        }
+    }
+
+    /// Only this one, which sticks out.
+    pub fn alone(slot: &Slot, unit: &Unit, near: bool) -> Bay {
+        Bay {
+            side: slot.rack.side,
+            span: slot.span,
+            near,
+            flashes: false,
+            pieces: vec![(slot.span, Piece::of(unit, near))],
+        }
+    }
+}
+
+/// Draws in millimetres, from the top left of one piece.
+struct Plate {
+    canvas: Canvas,
+    scale: f32,
+    top: f32,
+}
+
+impl Plate {
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: Colour) {
+        let at = vec2(x, y + self.top) * self.scale;
+        self.canvas.rect(at, vec2(w, h) * self.scale, colour);
+    }
+
+    fn dot(&mut self, at: Vec2, radius: f32, colour: Colour) {
+        let at = (at + vec2(-radius, self.top - radius)) * self.scale;
+        let size = 2.0 * radius * self.scale;
+        self.canvas.round(at, Vec2::splat(size), size / 2.0, colour);
+    }
+
+    fn write(
+        &mut self,
+        writer: &mut Writer,
+        line: &str,
+        (x, y): (f32, f32),
+        (high, width): (f32, f32),
+        [ink, under]: [Colour; 2],
+    ) {
+        let s = self.scale;
+        let line = letters(writer, line, high * s, width * s, None);
+        // Without the paper it starts with.
+        let at = vec2(x - high * 0.4, y + self.top) * s;
+        self.canvas.write(&line, at, 0.0, ink, under);
+    }
+
+    fn screw(&mut self, x: f32, y: f32) {
+        self.dot(vec2(x, y), 2.6, GREY);
+        self.rect(x - 1.8, y - 0.4, 3.6, 0.8, DARK);
+    }
+
+    /// Small holes in rows, from `x`, `y` on.
+    fn holes(&mut self, (x, y): (f32, f32), (w, h): (f32, f32)) {
+        for row in 0..(h / 4.6) as i32 {
+            let shift = (row % 2) as f32 * 2.6;
+            for hole in 0..((w - shift) / 5.2) as i32 {
+                let (x, y) = (x + shift + hole as f32 * 5.2, y + row as f32 * 4.6);
+                self.rect(x, y, 3.4, 3.2, rgb(0x171b21));
+            }
+        }
+    }
+}
+
+pub fn bay(writer: &mut Writer, bay: &Bay) -> Pixmap {
+    let scale = if bay.near { NEAR } else { FAR };
+    let size = vec2(WIDE, HIGH * f32::from(bay.span.high));
+    let mut plate = Plate {
+        canvas: Canvas::new(size * scale),
+        scale,
+        top: 0.0,
+    };
+    plate.rect(0.0, 0.0, size.x, size.y, HOLE);
+    for (span, piece) in &bay.pieces {
+        plate.top = HIGH * f32::from(span.top - bay.span.top);
+        let high = HIGH * f32::from(span.high);
+        match piece {
+            Piece::Fitting(fitting) => self::fitting(&mut plate, writer, *fitting, high, bay.near),
+            Piece::Title(kind) => {
+                plate.rect(0.0, 0.0, WIDE, high, EAR);
+                plate.rect(16.0, 6.0, WIDE - 32.0, high - 12.0, PAPER);
+                let (at, size) = ((30.0, high / 2.0 + 1.0), (24.0, WIDE - 60.0));
+                plate.write(writer, kind.title(), at, size, [INK, PAPER]);
+            }
+            Piece::Template(name) => {
+                for x in [8.0, WIDE - 13.0] {
+                    plate.rect(x, 0.0, 5.0, high, EDGE);
+                }
+                plate.rect(13.0, high - 7.0, WIDE - 26.0, 4.0, rgb(0x39424d));
+                plate.rect(40.0, 9.0, 150.0, 20.0, rgb(0xc9c6b8));
+                if bay.near {
+                    let inks = [LETTERS, rgb(0xc9c6b8)];
+                    plate.write(writer, name, (44.0, 19.5), (15.5, 146.0), inks);
+                    let says = "Template: no server in here";
+                    plate.write(writer, says, (206.0, 19.5), (14.0, 250.0), [GREY, HOLE]);
+                }
+            }
+            Piece::Server { kind, says, masked } => {
+                let says = says.as_ref().map(|(name, state)| (&**name, *state));
+                server(&mut plate, writer, *kind, span.high, trim(bay.side), says);
+                if *masked {
+                    crossed(&mut plate, high);
+                }
+            }
+        }
+    }
+    plate.canvas.pixels
+}
+
+fn fitting(p: &mut Plate, writer: &mut Writer, fitting: Fitting, high: f32, near: bool) {
+    let units = (high / HIGH).round() as i32;
+    match fitting {
+        Fitting::Patch => {
+            p.rect(0.0, 0.0, WIDE, high, rgb(0x232830));
+            for row in 0..units {
+                let y = row as f32 * HIGH;
+                for port in 0..24 {
+                    let x = port_at(port);
+                    p.rect(x, y + 17.0, 14.0, 15.0, STEEL);
+                    p.rect(x + 2.0, y + 19.5, 10.0, 10.0, rgb(0x0c0f12));
+                }
+                for strip in 0..3 {
+                    p.rect(
+                        22.0 + strip as f32 * 147.0,
+                        y + 5.0,
+                        140.0,
+                        7.0,
+                        rgb(0xdfe4de),
+                    );
+                }
+            }
+        }
+        Fitting::Guide => {
+            p.rect(0.0, 0.0, WIDE, high, rgb(0x1a1f26));
+            p.rect(0.0, 4.0, WIDE, high - 8.0, EAR);
+            for slit in 0..30 {
+                p.rect(
+                    18.0 + slit as f32 * 15.0,
+                    8.0,
+                    8.0,
+                    high - 16.0,
+                    rgb(0x14181e),
+                );
+            }
+        }
+        Fitting::Blank | Fitting::Vents => {
+            p.rect(0.0, 0.0, WIDE, high, rgb(0x343b46));
+            p.rect(0.0, 0.0, WIDE, 1.6, rgb(0x48515e));
+            if fitting == Fitting::Vents {
+                for (row, slit) in (0..units * 2).flat_map(|r| (0..44).map(move |s| (r, s))) {
+                    let (x, y) = (24.0 + slit as f32 * 10.0, 8.0 + row as f32 * 19.0);
+                    p.rect(x, y, 6.0, 12.0, rgb(0x1f252d));
+                }
+            }
+            for (x, y) in [
+                (8.0, 9.0),
+                (WIDE - 8.0, 9.0),
+                (8.0, high - 9.0),
+                (WIDE - 8.0, high - 9.0),
+            ] {
+                p.screw(x, y);
+            }
+        }
+        Fitting::Console => {
+            p.rect(0.0, 0.0, WIDE, high, EAR);
+            p.rect(0.0, 0.0, WIDE, 1.8, EDGE);
+            p.rect(14.0, 5.0, WIDE - 28.0, high - 10.0, rgb(0x353d49));
+            p.rect(150.0, 13.0, 180.0, 18.0, DARK);
+            p.rect(154.0, 15.0, 172.0, 9.0, GREY);
+            if near {
+                let inks = [rgb(0xc8f0cf), rgb(0x353d49)];
+                p.write(writer, "CONSOLE", (28.0, high / 2.0), (15.0, 116.0), inks);
+            }
+            p.screw(8.0, 8.0);
+            p.screw(WIDE - 8.0, 8.0);
+        }
+        Fitting::Battery => {
+            p.rect(0.0, 0.0, WIDE, high, rgb(0x1b2027));
+            p.rect(14.0, 10.0, WIDE - 28.0, high - 20.0, rgb(0x262d36));
+            for slit in 0..9 {
+                p.rect(30.0, 24.0 + slit as f32 * 14.0, 250.0, 6.0, rgb(0x14181e));
+            }
+            p.rect(310.0, 30.0, 140.0, 54.0, DARK);
+            p.rect(318.0, 38.0, 124.0, 38.0, rgb(0x6f8f7f));
+            if near {
+                let inks = [rgb(0x1c2a22), rgb(0x6f8f7f)];
+                p.write(writer, "ON LINE", (334.0, 57.0), (20.0, 104.0), inks);
+            }
+        }
+    }
+}
+
+/// How far along a patch panel one of its 24 ports is.
+fn port_at(port: usize) -> f32 {
+    22.0 + port as f32 * 18.0 + (port / 8) as f32 * 3.0
+}
+
+fn server(
+    p: &mut Plate,
+    writer: &mut Writer,
+    kind: Kind,
+    units: u8,
+    trim: Colour,
+    says: Option<(&str, &str)>,
+) {
+    let high = HIGH * f32::from(units);
+    p.rect(0.0, 0.0, WIDE, high, PLATE);
+    p.rect(0.0, 0.0, WIDE, 1.8, EDGE);
+    p.rect(0.0, high - 1.8, WIDE, 1.8, rgb(0x1a1f26));
+    for x in [0.0, WIDE - 15.0] {
+        p.rect(x, 0.0, 15.0, high, EAR);
+    }
+    for x in [0.0, WIDE - 4.5] {
+        p.rect(x, 0.0, 4.5, high, trim);
+    }
+    for x in [10.0, WIDE - 10.0] {
+        p.screw(x, 8.0);
+        if units > 1 {
+            p.screw(x, high - 8.0);
+        }
+    }
+    hardware(p, kind);
+    let at = lamp(units);
+    p.dot(at, 7.5, DARK);
+    p.dot(at, 5.5, rgb(0x1d232b));
+    // What it is called, and a small display.
+    let (tape, tall) = if units > 1 {
+        (262.0, 24.0)
+    } else {
+        (140.0, 22.0)
+    };
+    let glass = if units > 1 { 56.0 } else { 34.0 };
+    let (y, foot) = (7.0, if units > 1 { 9.0 } else { 5.0 });
+    p.rect(40.0, y, tape, tall, TAPE);
+    p.rect(311.5, foot - 2.5, 131.0, glass + 5.0, DARK);
+    p.rect(314.0, foot, 126.0, glass, GLASS);
+    if let Some((name, state)) = says {
+        let size = if units > 1 { 20.0 } else { 17.0 };
+        let (at, size) = ((44.0, y + tall / 2.0 + 0.5), (size, tape - 2.0));
+        p.write(writer, name, at, size, [LETTERS, TAPE]);
+        let (line, middle) = (13.0, foot + glass / 2.0);
+        p.write(
+            writer,
+            state,
+            (318.0, middle),
+            (line, 120.0),
+            [rgb(0x16211a), GLASS],
+        );
+    }
+}
+
+/// What the front of each kind has instead of a description.
+fn hardware(p: &mut Plate, kind: Kind) {
+    let inner = rgb(0x222831);
+    match kind {
+        Kind::Service => {
+            for disk in 0..8 {
+                let x = 40.0 + disk as f32 * 33.0;
+                p.rect(x, 35.0, 31.0, 47.0, rgb(0x1a1f26));
+                p.rect(x + 1.5, 36.5, 28.0, 44.0, rgb(0x4b5563));
+                p.rect(x + 4.0, 40.0, 23.0, 8.0, rgb(0x2a313b));
+                p.holes((x + 4.0, 52.0), (23.0, 20.0));
+                p.rect(x + 4.0, 75.0, 14.0, 3.0, rgb(0x9aa4ae));
+            }
+        }
+        Kind::Mount => {
+            for (i, j) in (0..4).flat_map(|i| (0..2).map(move |j| (i, j))) {
+                let (x, y) = (40.0 + i as f32 * 66.0, 34.0 + j as f32 * 25.0);
+                p.rect(x, y, 64.0, 23.0, rgb(0x1a1f26));
+                p.rect(x + 1.5, y + 1.5, 61.0, 20.0, rgb(0x56616e));
+                p.rect(x + 5.0, y + 6.0, 40.0, 10.0, rgb(0x39424d));
+                p.rect(x + 50.0, y + 4.0, 8.0, 15.0, STEEL);
+            }
+        }
+        Kind::Timer => {
+            // Ten past ten, in seven strokes each.
+            p.rect(192.0, 7.0, 62.0, 30.0, rgb(0x0c0f12));
+            let amber = rgb(0xffb84a);
+            for x in [200.0, 228.0] {
+                p.rect(x, 13.0, 3.0, 18.0, amber);
+            }
+            for (x, w, h) in [(207.0, 11.0, 3.0), (235.0, 11.0, 3.0)] {
+                p.rect(x, 13.0, w, h, amber);
+                p.rect(x, 28.0, w, h, amber);
+                p.rect(x, 13.0, 3.0, 18.0, amber);
+                p.rect(x + w - 3.0, 13.0, 3.0, 18.0, amber);
+            }
+            p.dot(vec2(222.5, 18.0), 1.4, amber);
+            p.dot(vec2(222.5, 26.0), 1.4, amber);
+            p.dot(vec2(282.0, 22.0), 13.0, STEEL);
+            p.dot(vec2(282.0, 22.0), 11.0, rgb(0x2a313b));
+            p.rect(281.0, 14.0, 2.0, 9.0, STEEL);
+            p.rect(281.0, 21.0, 7.0, 2.0, STEEL);
+        }
+        Kind::Socket => {
+            for (i, j) in (0..9).flat_map(|i| (0..2).map(move |j| (i, j))) {
+                let (x, y) = (190.0 + i as f32 * 13.0, 7.0 + j as f32 * 16.0);
+                let (hole, notch) = if j == 1 { (1.5, 9.0) } else { (3.5, 1.5) };
+                p.rect(x, y, 11.5, 13.5, STEEL);
+                p.rect(x + 1.8, y + hole, 8.0, 8.5, DARK);
+                p.rect(x + 3.8, y + notch, 4.0, 3.0, DARK);
+            }
+        }
+        Kind::Path => {
+            p.rect(190.0, 8.0, 112.0, 28.0, inner);
+            p.dot(vec2(212.0, 22.0), 12.0, STEEL);
+            p.dot(vec2(212.0, 22.0), 8.5, rgb(0x16324f));
+            p.dot(vec2(209.0, 19.0), 2.6, rgb(0x7fb6e6));
+            for i in 0..12 {
+                let y = 22.0 + (i as f32 * 1.7).sin() * 8.0;
+                p.rect(234.0 + i as f32 * 5.4, y - 1.0, 4.4, 2.0, rgb(0x7fb6e6));
+            }
+        }
+        Kind::Target => {
+            for i in 0..8 {
+                let x = 190.0 + i as f32 * 14.3;
+                let y = if i % 5 == 3 { 22.0 } else { 11.0 };
+                p.rect(x, 8.0, 12.0, 28.0, DARK);
+                p.rect(x + 2.5, y, 7.0, 11.0, rgb(0xdfe4de));
+            }
+        }
+        Kind::Automount => {
+            p.rect(190.0, 8.0, 112.0, 28.0, inner);
+            p.rect(196.0, 14.0, 80.0, 7.0, rgb(0x0c0f12));
+            p.rect(284.0, 12.0, 12.0, 10.0, STEEL);
+            for i in 0..14 {
+                let y = if i % 2 == 0 { 30.0 } else { 25.0 };
+                p.rect(197.0 + i as f32 * 6.0, y, 6.5, 2.0, rgb(0xf4c04e));
+            }
+        }
+        Kind::Swap => {
+            for i in 0..4 {
+                let x = 190.0 + i as f32 * 28.5;
+                p.rect(x, 8.0, 26.0, 28.0, rgb(0x2f6b4a));
+                for chip in 0..3 {
+                    p.rect(x + 3.0 + chip as f32 * 7.5, 12.0, 6.0, 13.0, DARK);
+                }
+                p.rect(x + 2.0, 31.0, 22.0, 4.0, rgb(0xd9b45a));
+            }
+        }
+        Kind::Scope => {
+            p.rect(186.0, 4.0, 120.0, 36.0, rgb(0x14181e));
+            p.rect(196.0, 10.0, 78.0, 26.0, GREY);
+            p.rect(200.0, 14.0, 50.0, 4.0, rgb(0x5c6675));
+            p.holes((200.0, 21.0), (68.0, 12.0));
+        }
+        Kind::Slice => {
+            for i in 0..5 {
+                let x = 190.0 + i as f32 * 23.0;
+                p.rect(x, 8.0, 20.0, 28.0, rgb(0xdfe4de));
+                p.rect(x + 5.0, 15.0, 2.6, 8.0, EAR);
+                p.rect(x + 12.0, 15.0, 2.6, 8.0, EAR);
+                p.dot(vec2(x + 10.0, 29.0), 2.4, EAR);
+            }
+        }
+        Kind::Device => {
+            for i in 0..4 {
+                let x = 190.0 + i as f32 * 18.0;
+                for (y, inside) in [(9.0, rgb(0x2f5f9a)), (25.0, DARK)] {
+                    p.rect(x, y, 14.0, 8.0, STEEL);
+                    p.rect(x + 2.0, y + 2.0, 10.0, 4.0, inside);
+                }
+            }
+            p.rect(266.0, 10.0, 36.0, 12.0, rgb(0x2f5f9a));
+            p.rect(270.0, 13.0, 28.0, 6.0, DARK);
+            p.rect(266.0, 26.0, 24.0, 8.0, DARK);
+        }
+    }
+}
+
+/// Barrier tape, for what nobody can start.
+fn crossed(p: &mut Plate, high: f32) {
+    for way in [-1.0, 1.0] {
+        for i in -22..22 {
+            let colour = if i % 2 == 0 { PAPER } else { rgb(0xc4523a) };
+            let along = i as f32 * 13.0;
+            let y = high / 2.0 + way * along * 0.07;
+            p.rect(WIDE / 2.0 + along, y - 5.0, 13.5, 10.0, colour);
+        }
+    }
+}
+
+// In the room
+
+/// A light that is on. From farther away it looks larger, or you would hardly see it.
+pub fn light(m: &mut Mesh, front: &Place, unit: &Unit, away: f32) {
+    let Some(light) = unit.state.light() else {
+        return;
+    };
+    let front = front.raised(0.002);
+    let size = vec2(WIDE, HIGH * f32::from(unit.high()));
+    let (at, half) = (lamp(unit.high()), 5.5 + (away - 2.0).clamp(0.0, 4.0) * 1.2);
+    let corners: Vec<Vec2> = match light {
+        // That one is square, for those who do not see red.
+        units::Light::Red => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .map(|(x, y)| vec2(x, y))
+            .to_vec(),
+        _ => (0..8)
+            .map(|i| Vec2::from_angle((i as f32 + 0.5) * std::f32::consts::FRAC_PI_4))
+            .collect(),
+    };
+    // A unit that was put where a larger one had been is at its top.
+    let size = vec2(size.x, front.size.y * 1000.0);
+    let corners: Vec<Vec2> = corners.iter().map(|c| (at + *c * half) / size).collect();
+    m.on(&front, &corners, glow(light));
+}
+
+/// The body of a server that sticks out, without its front.
+pub fn pulled_out(m: &mut Mesh, place: &Place, out: f32, marked: bool) {
+    m.slab(place, out - 0.001, rgb(0x343b47));
+    if marked {
+        m.frame(&place.raised(out - 0.012), 0.009, 0.014, HIGHLIGHT);
+    }
+}
+
+/// Around something on the plan.
+pub fn ringed(m: &mut Mesh, place: &Place) {
+    m.frame(place, 0.0016, 0.0012, HIGHLIGHT);
+}
+
+/// What is written over a rack.
+pub fn title(front: &Place, side: Side, title: &str) -> Sign {
+    let text = Text::line(title, 26, 560);
+    let over = Place {
+        centre: front.centre.with_y(2.0175) + front.normal() * 0.032,
+        ..*front
+    };
+    Sign {
+        paper: trim(side),
+        ink: CREAM,
+        ..Sign::hung(text, &over, 1000.0)
+    }
+}
+
+pub fn end_of_row(end: &Place, side: Side, row: usize) -> Sign {
+    let whose = match side {
+        Side::System => "SYSTEM",
+        Side::Yours => "YOURS",
+    };
+    let text = Text {
+        lines: vec![(hall::letter(row), 170), (whose.into(), 44)],
+        max_width: 280,
+        ..Text::default()
+    };
+    Sign {
+        paper: trim(side),
+        ink: CREAM,
+        ..Sign::hung(text, &end.raised(0.02), 500.0)
+    }
+}
+
+/// From the door to a rack, and down from the ceiling in front of it.
+pub fn arrows(m: &mut Mesh, hall: &Hall, rack: Rack) {
+    let way = hall.way_to(rack);
+    for pair in way.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        let (long, along) = (from.distance(to), (to - from).normalize_or_zero());
+        let side = along.perp();
+        let mut done = 0.35;
+        while done < long - 0.1 {
+            let tip = from + along * done;
+            for wing in [-1.0, 1.0] {
+                let points = [
+                    tip,
+                    tip + (side * wing - along) * 0.16,
+                    tip + (side * wing - along) * 0.16 - along * 0.09,
+                    tip - along * 0.09,
+                ];
+                m.polygon(&points.map(|p| vec3(p.x, 0.012, p.y)), Vec3::Y, HIGHLIGHT);
+            }
+            done += 0.55;
+        }
+    }
+    let front = hall.front(rack);
+    let hangs = front.raised(0.3);
+    let at = |x: f32, y: f32| hangs.centre.with_y(y) + hangs.right() * x;
+    m.bar(at(0.0, HEIGHT), at(0.0, 2.62), 0.012, GREY);
+    for (out, colour) in [(0.0, HIGHLIGHT), (-0.012, HIGHLIGHT.lit(0.8))] {
+        let push = hangs.normal() * out;
+        let stem = [
+            at(-0.05, 2.62),
+            at(0.05, 2.62),
+            at(0.05, 2.4),
+            at(-0.05, 2.4),
+        ];
+        let head = [at(-0.13, 2.4), at(0.13, 2.4), at(0.0, 2.24)];
+        m.polygon(&stem.map(|p| p + push), hangs.normal(), colour);
+        m.polygon(&head.map(|p| p + push), hangs.normal(), colour);
+    }
+}
+
+/// Everything in the server room that stays put.
+pub fn room(room: &Room, hall: &Hall, light: Light) -> Shapes {
+    let mut shapes = Shapes::default();
+    let (m, shines) = (&mut shapes.inside, &mut shapes.shining);
+    let floor = hall.floor();
+    // Raised tiles, each two feet square.
+    let size = floor.size();
+    let (wide, long) = ((size.x / 0.6).round(), (size.y / 0.6).ceil());
+    let tile = size.x / wide;
+    for (x, z) in (0..wide as i32).flat_map(|x| (0..long as i32).map(move |z| (x, z))) {
+        let from = vec2(
+            floor.from.x + x as f32 * tile,
+            floor.to.y - (z + 1) as f32 * 0.6,
+        );
+        let to = from + vec2(tile, 0.6);
+        let from = from.max(floor.from);
+        let colour = [0xb2bbb9, 0xbcc4c2][((x + z) % 2) as usize];
+        m.flat(from, to, 0.0, true, rgb(colour));
+    }
+    m.flat(floor.from, floor.to, HEIGHT, false, rgb(0xe9ebe4));
+    let [front, left, right, back] = room.walls();
+    for (wall, colour) in [
+        (&front, 0xd3dad4),
+        (&left, 0xc2cbc6),
+        (&right, 0xdbe0da),
+        (&back, 0xcbd2cc),
+    ] {
+        m.fill(wall, rgb(colour));
+        let foot = Place {
+            centre: wall.centre.with_y(0.07),
+            size: vec2(wall.size.x, 0.14),
+            ..*wall
+        };
+        m.slab(&foot, 0.03, rgb(0x66737f));
+    }
+    for door in &room.doors {
+        steel_door(m, &door.place);
+    }
+    cozy::outside(m, &mut shapes.view, &room.outside, light);
+    cozy::clock(m, &room.clock());
+
+    for rack in hall.racks() {
+        self::rack(m, hall, rack);
+    }
+    for (side, row) in Side::ALL
+        .into_iter()
+        .flat_map(|side| (0..hall.rows()).map(move |row| (side, row)))
+    {
+        if let Some(end) = hall.end_of_row(side, row) {
+            m.slab(&end, 0.016, trim(side).lit(0.72));
+        }
+        if let Some(block) = hall.block(side, row) {
+            tray(m, &block.floor);
+        }
+    }
+    if let Some(cooler) = hall.cooler() {
+        self::cooler(m, &cooler.floor, cooler.height);
+    }
+    let pillar = hall.pillar();
+    let Area { from, to } = pillar.floor;
+    let (low, high) = (vec3(from.x, 0.0, from.y), vec3(to.x, pillar.height, to.y));
+    m.block(low, high, rgb(0xaab3bd));
+    let placard = hall.placard();
+    m.frame(&placard.raised(-0.016), 0.014, 0.02, rgb(0x8a5636));
+    m.slab(&placard.raised(-0.018), 0.014, rgb(0x8a5636));
+
+    // Cool tubes, which warm up with the other lamps.
+    for (at, size) in hall.tubes() {
+        let corner = |half: Vec2, y: f32| vec3(at.x + half.x, y, at.y + half.y);
+        let (case, tube) = (size / 2.0, size / 2.0 - 0.045);
+        m.block(
+            corner(-case, HEIGHT - 0.1),
+            corner(case, HEIGHT),
+            rgb(0xaab3bd),
+        );
+        let shade =
+            rgb(0xfffef4).towards(rgb(0xffe9ae), if light.warm { light.night } else { 0.0 });
+        shines.block(
+            corner(-tube, HEIGHT - 0.13),
+            corner(tube, HEIGHT - 0.1),
+            shade,
+        );
+    }
+    light::lamps(m, shines, room, light);
+    shapes
+}
+
+/// As at home on one side and in the server room on the other.
+pub fn steel_door(m: &mut Mesh, place: &Place) {
+    cozy::door(m, place, rgb(0x8b95a1));
+    let leaf = place.raised(0.04);
+    m.rect(&leaf, vec2(0.16, 0.14), vec2(0.5, 0.4), rgb(0x2b313c));
+    for (i, colour) in [0x4be36f, 0xffa02e, 0x4be36f].into_iter().enumerate() {
+        let y = 0.2 + i as f32 * 0.06;
+        m.rect(
+            &leaf.raised(0.002),
+            vec2(0.21, y),
+            vec2(0.24, y + 0.012),
+            rgb(colour),
+        );
+        m.rect(
+            &leaf.raised(0.002),
+            vec2(0.28, y),
+            vec2(0.45, y + 0.012),
+            rgb(0x59636f),
+        );
+    }
+    m.rect(&leaf, vec2(0.0, 0.88), vec2(1.0, 0.98), rgb(0xaab3bd));
+}
+
+/// Its case and its cables. What is in it is a picture on its front.
+fn rack(m: &mut Mesh, hall: &Hall, rack: Rack) {
+    let front = hall.front(rack);
+    let depth = hall::RACK.y;
+    let case = Place {
+        centre: front.centre.with_y((0.03 + TALL) / 2.0) - front.normal() * (depth / 2.0 + 0.002),
+        size: vec2(hall::RACK.x - 0.006, TALL - 0.03),
+        ..front
+    };
+    m.cuboid(&case, depth, rgb(0x262c35));
+    let trim = trim(rack.side);
+    for side in [-1.0, 1.0] {
+        let post = Place {
+            centre: case.centre
+                + front.normal() * depth / 2.0
+                + front.right() * side * (hall::RACK.x / 2.0 - 0.012),
+            size: vec2(0.024, TALL - 0.03),
+            ..front
+        };
+        m.slab(&post, 0.03, trim);
+    }
+    let head = Place {
+        centre: front.centre.with_y(2.0175),
+        size: vec2(hall::RACK.x, 0.085),
+        ..front
+    };
+    m.slab(&head, 0.03, trim);
+    for (fitting, span) in rack.fittings() {
+        if fitting == Fitting::Patch {
+            for row in 0..span.high {
+                cables(m, &front, rack, span.top + row);
+            }
+        }
+    }
+}
+
+/// A number that is always the same for the same thing, and looks like none in particular.
+fn odd(seed: [usize; 4]) -> usize {
+    let mut all = 0x9e37_79b9u32;
+    for part in seed {
+        all = (all ^ part as u32).wrapping_mul(0x0100_0193);
+        all ^= all >> 15;
+    }
+    (all.wrapping_mul(0x85eb_ca6b) >> 4) as usize
+}
+
+/// Out of the ports of a panel, to the nearer side and down. They do nothing.
+fn cables(m: &mut Mesh, front: &Place, rack: Rack, unit: u8) {
+    const COLOURS: [u32; 7] = [
+        0x3b6ea5, 0xe0b23c, 0xc9ced2, 0x5d6b7a, 0xd98a5c, 0x3b6ea5, 0x8fb8c9,
+    ];
+    let top = front.point(Vec2::ZERO);
+    let at = |x: f32, y: f32, out: f32| {
+        top + (front.right() * x - Vec3::Y * y) / 1000.0 + front.normal() * out
+    };
+    let foot = HIGH * f32::from(hall::UNITS) - 40.0;
+    for port in 0..24 {
+        let n = odd([rack.side as usize, rack.number, unit.into(), port]);
+        if n % 10 > 6 {
+            continue;
+        }
+        let some = |shift: u32, most: usize| (n >> shift) as f32 % most as f32;
+        let colour = rgb(COLOURS[(n >> 3) % COLOURS.len()]);
+        let (x, y) = (port_at(port) + 7.0, f32::from(unit) * HIGH + 25.0);
+        let (end, pull) = if port < 12 {
+            (-22.0 + some(5, 16) - 8.0, 50.0)
+        } else {
+            (WIDE + 22.0 + some(5, 16) - 8.0, -50.0)
+        };
+        let points = [
+            vec3(x, y, 0.004),
+            vec3(x, y + 30.0 + some(7, 16), 0.05 + some(4, 30) / 1000.0),
+            vec3(end + pull, y + 34.0 + some(6, 24), 0.045),
+            vec3(
+                end,
+                foot.min(y + 330.0 + some(9, 900)),
+                0.034 + some(8, 12) / 1000.0,
+            ),
+        ];
+        let plug = at(x, y, 0.0);
+        m.slab(
+            &Place {
+                centre: plug,
+                size: vec2(0.008, 0.008),
+                ..*front
+            },
+            0.014,
+            colour,
+        );
+        let curve = |t: f32| {
+            let s = 1.0 - t;
+            let [a, b, c, d] = points;
+            let p = a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
+            at(p.x, p.y, p.z)
+        };
+        for i in 0..8 {
+            m.bar(
+                curve(i as f32 / 8.0),
+                curve((i + 1) as f32 / 8.0),
+                0.0065,
+                colour,
+            );
+        }
+    }
+}
+
+/// Over a row, for the cables that come from elsewhere.
+fn tray(m: &mut Mesh, row: &Area) {
+    let z = row.middle().y;
+    let (a, b) = (row.from.x, row.to.x);
+    m.block(
+        vec3(a, 2.38, z - 0.15),
+        vec3(b, 2.43, z + 0.15),
+        rgb(0x8b95a1),
+    );
+    for side in [-0.15, 0.14] {
+        m.block(
+            vec3(a, 2.43, z + side),
+            vec3(b, 2.5, z + side + 0.01),
+            rgb(0xaab3bd),
+        );
+    }
+}
+
+fn cooler(m: &mut Mesh, floor: &Area, height: f32) {
+    let middle = floor.middle().x;
+    for (from, to) in [(floor.from.x, middle - 0.04), (middle + 0.04, floor.to.x)] {
+        m.block(
+            vec3(from, 0.0, floor.from.y),
+            vec3(to, height, floor.to.y),
+            rgb(0xdfe4de),
+        );
+        for (z, out) in [(floor.from.y, -1.0), (floor.to.y, 1.0)] {
+            let angle = if out > 0.0 { 0.0 } else { std::f32::consts::PI };
+            let slit = |y: f32, high: f32| Place {
+                centre: vec3((from + to) / 2.0, y, z + out * 0.004),
+                angle,
+                size: vec2(to - from - 0.16, high),
+            };
+            for i in 0..9 {
+                m.fill(&slit(0.2 + i as f32 * 0.07, 0.03), rgb(0x8b95a1));
+                m.fill(&slit(1.75 + i as f32 * 0.03, 0.014), rgb(0x8b95a1));
+            }
+        }
+    }
+}
+
+// The plan
+
+/// What the plan shows besides the racks.
+pub struct Shown {
+    pub grown: bool,
+    pub typed: String,
+    pub found: HashSet<UnitId>,
+    pub marked: Option<(Rack, Span)>,
+    pub made_up: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Plan {
+    hall: Hall,
+    /// Large enough to be read.
+    grown: bool,
+    typed: String,
+    found: usize,
+    made_up: bool,
+    marked: Option<(Rack, Span)>,
+    cells: Vec<(Rack, Span, Cell)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Cell {
+    Title,
+    /// What its light is, and whether you are not looking for it.
+    Unit(Option<State>, bool),
+}
+
+impl Plan {
+    pub fn new(hall: Hall, slots: &[Slot], units: &BTreeMap<UnitId, Unit>, shown: Shown) -> Plan {
+        let cell = |slot: &Slot| {
+            let cell = match &slot.holds {
+                Holds::Title(_) => Cell::Title,
+                Holds::Unit(id) => {
+                    // The small one is not painted again for every change.
+                    let state = units.get(id).map(|unit| unit.state);
+                    let aside = !shown.typed.is_empty() && !shown.found.contains(id);
+                    Cell::Unit(state.filter(|_| shown.grown), aside)
+                }
+                Holds::Open(_) | Holds::Left(_) => return None,
+            };
+            Some((slot.rack, slot.span, cell))
+        };
+        let cells = slots.iter().filter_map(cell).collect();
+        Plan {
+            hall,
+            grown: shown.grown,
+            found: shown.found.len(),
+            typed: shown.typed,
+            made_up: shown.made_up,
+            marked: shown.marked,
+            cells,
+        }
+    }
+}
+
+/// On the plan what runs and what is merely there are told apart.
+fn tint(state: State) -> Colour {
+    match state {
+        State::There => rgb(0x3a9a55),
+        State::Off => rgb(0x77818d),
+        State::Template | State::Masked => rgb(0x4a525d),
+        other => glow(other.light().unwrap_or(units::Light::Dark)),
+    }
+}
+
+pub fn plan(writer: &mut Writer, plan: &Plan) -> Pixmap {
+    let mut c = Canvas::new(SHEET);
+    c.rect(Vec2::ZERO, SHEET, PAPER);
+    let mut write = |c: &mut Canvas, line: &str, at: Vec2, (high, before): (f32, f32), ink| {
+        let line = letters(writer, line, high, 560.0, None);
+        c.write(&line, at, before, ink, PAPER);
+    };
+    write(&mut c, "SERVER ROOM", vec2(10.0, 32.0), (34.0, 0.0), INK);
+    let middle = plan.hall.letter_on_sheet(0).x;
+    for (side, name) in [(Side::System, "SYSTEM"), (Side::Yours, "YOURS")] {
+        let racks = plan.hall.in_row(side, 0);
+        let Some((first, last)) = racks.first().zip(racks.last()) else {
+            continue;
+        };
+        let x = (plan.hall.on_sheet(*first).middle() + plan.hall.on_sheet(*last).middle()).x / 2.0;
+        // Clear of the heading and of what is at the end of the line.
+        let x = x.clamp(390.0, SHEET.x - 330.0);
+        write(&mut c, name, vec2(x, 34.0), (26.0, 0.5), trim(side));
+    }
+    if plan.made_up {
+        let at = vec2(SHEET.x - 12.0, 32.0);
+        write(&mut c, "Demonstration", at, (26.0, 1.0), rgb(0xc4523a));
+    }
+    for rack in plan.hall.racks() {
+        let at = plan.hall.on_sheet(rack);
+        c.rect(at.from, at.size(), EAR);
+        c.rect(
+            at.from - vec2(0.0, 4.0),
+            vec2(at.size().x, 4.0),
+            trim(rack.side),
+        );
+    }
+    let of = |rack: Rack, span: Span| {
+        let at = plan.hall.on_sheet(rack);
+        let unit = at.size().y / f32::from(hall::UNITS);
+        let from = at.from + vec2(0.0, unit * f32::from(span.top));
+        (from, vec2(at.size().x, unit * f32::from(span.high)))
+    };
+    for (rack, span, cell) in &plan.cells {
+        let (from, size) = of(*rack, *span);
+        let colour = match cell {
+            Cell::Title => PAPER,
+            Cell::Unit(None, _) => rgb(0x8b95a1),
+            Cell::Unit(Some(state), false) => tint(*state),
+            Cell::Unit(Some(state), true) => tint(*state).towards(EAR, 0.82),
+        };
+        c.rect(from + vec2(3.0, 0.0), size - vec2(6.0, 0.7), colour);
+    }
+    if let Some((rack, span)) = plan.marked {
+        let (from, size) = of(rack, span);
+        c.rect(from - 4.0, size + 8.0, HIGHLIGHT);
+        c.rect(from, size, rgb(0xfff2c8));
+    }
+    for row in 0..plan.hall.rows() {
+        let at = plan.hall.letter_on_sheet(row);
+        write(&mut c, &hall::letter(row), at, (36.0, 0.5), INK);
+    }
+    let foot = SHEET.y - 20.0;
+    c.round(
+        vec2(middle - 100.0, foot - 7.0),
+        Vec2::splat(14.0),
+        7.0,
+        HIGHLIGHT,
+    );
+    write(
+        &mut c,
+        "You are here",
+        vec2(middle + 8.0, foot),
+        (22.0, 0.5),
+        INK,
+    );
+    if !plan.grown {
+        return c.pixels;
+    }
+    let mut x = 10.0;
+    for (state, name) in [
+        (State::Running, "Running"),
+        (State::There, "There"),
+        (State::Changing, "Changing"),
+        (State::Failed, "Failed"),
+        (State::Off, "Off"),
+    ] {
+        c.rect(vec2(x, foot - 8.0), vec2(26.0, 16.0), EAR);
+        c.rect(vec2(x + 2.0, foot - 6.0), vec2(22.0, 12.0), tint(state));
+        write(&mut c, name, vec2(x + 24.0, foot), (19.0, 0.0), INK);
+        x += 48.0 + name.len() as f32 * 9.5;
+    }
+    let says = match (&*plan.typed, plan.found) {
+        ("", _) => "Type to search".into(),
+        (typed, found) => format!("{typed}_   {found} found"),
+    };
+    write(&mut c, &says, vec2(SHEET.x - 12.0, foot), (24.0, 1.0), INK);
+    c.pixels
+}
+
+/// What is in a rack, as a list.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Listing {
+    name: String,
+    side: Side,
+    rows: Vec<Row>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Row {
+    Title(Kind),
+    Unit(UnitId, String, State),
+}
+
+const LISTING: f32 = 300.0;
+const LISTING_HEAD: f32 = 36.0;
+const ROW: f32 = 19.5;
+
+impl Listing {
+    pub fn new(rack: Rack, slots: &[&Slot], units: &BTreeMap<UnitId, Unit>) -> Listing {
+        let rows = slots.iter().filter_map(|slot| match &slot.holds {
+            Holds::Title(kind) => Some(Row::Title(*kind)),
+            Holds::Unit(id) => {
+                let unit = units.get(id)?;
+                Some(Row::Unit(id.clone(), unit.label().to_owned(), unit.state))
+            }
+            Holds::Open(_) | Holds::Left(_) => None,
+        });
+        Listing {
+            name: rack.name(),
+            side: rack.side,
+            rows: rows.collect(),
+        }
+    }
+
+    fn size(&self) -> Vec2 {
+        vec2(LISTING, LISTING_HEAD + ROW * self.rows.len() as f32 + 6.0)
+    }
+
+    /// Where it is on the plan: right beside the rack, so that the mouse can get there.
+    pub fn area(&self, rack: &Area) -> Area {
+        let size = self.size();
+        let x = if rack.to.x + size.x < SHEET.x - 4.0 {
+            rack.to.x - 1.0
+        } else {
+            rack.from.x - size.x + 1.0
+        };
+        let y = rack.middle().y - size.y / 2.0;
+        let from = vec2(x, y.min(SHEET.y - 4.0 - size.y).max(4.0));
+        Area {
+            from,
+            to: from + size,
+        }
+    }
+
+    /// The unit this far down.
+    pub fn pick(&self, y: f32) -> Option<&UnitId> {
+        let row = (y - LISTING_HEAD) / ROW;
+        match self.rows.get(row as usize).filter(|_| row >= 0.0)? {
+            Row::Unit(id, ..) => Some(id),
+            Row::Title(_) => None,
+        }
+    }
+
+    pub fn row_of(&self, unit: &UnitId) -> Option<Area> {
+        let is = |row: &Row| matches!(row, Row::Unit(id, ..) if id == unit);
+        let row = self.rows.iter().position(is)? as f32;
+        let from = vec2(4.0, LISTING_HEAD + ROW * row);
+        Some(Area {
+            from,
+            to: from + vec2(LISTING - 8.0, ROW),
+        })
+    }
+}
+
+pub fn listing(writer: &mut Writer, listing: &Listing) -> Pixmap {
+    let size = listing.size();
+    let mut c = Canvas::new(size);
+    c.rect(Vec2::ZERO, size, trim(listing.side));
+    c.rect(vec2(3.0, 32.0), size - vec2(6.0, 35.0), PLATE);
+    let head = letters(
+        writer,
+        &format!("Rack {}", listing.name),
+        24.0,
+        LISTING - 20.0,
+        None,
+    );
+    c.write(&head, vec2(2.0, 16.0), 0.0, CREAM, trim(listing.side));
+    for (i, row) in listing.rows.iter().enumerate() {
+        let y = LISTING_HEAD + ROW * i as f32;
+        match row {
+            Row::Title(kind) => {
+                c.rect(vec2(6.0, y + 1.5), vec2(LISTING - 12.0, ROW - 3.0), PAPER);
+                let line = letters(writer, kind.title(), 14.0, LISTING - 20.0, None);
+                c.write(&line, vec2(6.0, y + ROW / 2.0), 0.0, INK, PAPER);
+            }
+            Row::Unit(_, label, state) => {
+                let at = vec2(10.0, y + ROW / 2.0 - 5.0);
+                c.round(at, Vec2::splat(10.0), 5.0, tint(*state));
+                let line = letters(writer, label, 15.0, LISTING - 34.0, None);
+                c.write(&line, vec2(22.0, y + ROW / 2.0), 0.0, CREAM, PLATE);
+            }
+        }
+    }
+    c.pixels
+}

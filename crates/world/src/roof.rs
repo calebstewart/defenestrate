@@ -28,7 +28,7 @@ pub const FLOOR: Area = Area {
 
 /// How wide the hatch is, and where its middle is: in the home room, and on the roof.
 pub const HATCH: f32 = 0.9;
-pub const BELOW: Vec2 = vec2(1.6, 7.0);
+pub const BELOW: Vec2 = vec2(1.6, 7.1);
 pub const ABOVE_IT: Vec2 = vec2(-2.6, 0.0);
 /// Its rim on the roof: how wide that is beside the hatch, and how high.
 pub const RIM: f32 = 0.1;
@@ -108,6 +108,7 @@ impl Room {
             id: RoomId::Roof,
             floor: FLOOR,
             home: None,
+            hall: None,
             lift: None,
             stops: Vec::new(),
             doors: Vec::new(),

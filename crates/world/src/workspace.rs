@@ -37,6 +37,8 @@ impl Workspace {
 pub enum RoomId {
     Dir(PathBuf),
     Workspace(Workspace),
+    /// Over your home. No window hangs there.
+    Roof,
 }
 
 impl RoomId {
@@ -44,13 +46,13 @@ impl RoomId {
     pub fn dir(&self) -> Option<&Path> {
         match self {
             RoomId::Dir(path) => Some(path),
-            RoomId::Workspace(_) => None,
+            RoomId::Workspace(_) | RoomId::Roof => None,
         }
     }
 
     pub fn workspace(&self) -> Option<Workspace> {
         match self {
-            RoomId::Dir(_) => None,
+            RoomId::Dir(_) | RoomId::Roof => None,
             RoomId::Workspace(workspace) => Some(*workspace),
         }
     }

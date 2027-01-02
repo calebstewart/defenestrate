@@ -69,7 +69,8 @@ Look at a picture rather than guessing:
     cargo run -- PATH --headless --do "windows 1; look -90 0; click; wait 600" --screenshot /tmp/shot.png
 
 `key t`, `room PATH` and `workspace N` (wait until you are there) and `look X Y` cover most of
-getting around. `nod MS` nods off as if that began so long ago: `nod 12000` is
+getting around. From the entrance at home `look 387 -286; click; roof` takes you up to the roof and
+waits until you are there. `nod MS` nods off as if that began so long ago: `nod 12000` is
 asleep, which is the quickest way to lock. `coffee MINUTES` has you hold a cup that old, and
 `coffee 60` has it wear off. The steps are listed in
 `crates/defenestrate/src/backend/headless.rs`. While walking, a typed

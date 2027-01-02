@@ -3,7 +3,6 @@
 
 use crate::{
     camera::{Camera, RUN, SPEED},
-    jump::GROUND,
     room::{Area, HEIGHT, Place, Quad, Room},
 };
 use glam::{Quat, Vec2, Vec3, vec2, vec3};
@@ -261,6 +260,8 @@ pub struct Flight {
     from: Quad,
     build: Build,
     hole: Place,
+    /// Where it lands.
+    ground: f32,
     /// The lowest and the highest corner of the room, and of where it started, if that
     /// was not all in it.
     room: (Vec3, Vec3),
@@ -272,11 +273,18 @@ impl Flight {
     /// From the wall, or from your hands.
     pub fn new(from: Quad, build: Build, room: &Room) -> Flight {
         let Area { from: a, to: b } = room.floor;
-        let (low, high) = (vec3(a.x, 0.0, a.y), vec3(b.x, HEIGHT, b.y));
+        let (mut low, mut high) = (vec3(a.x, 0.0, a.y), vec3(b.x, HEIGHT, b.y));
+        if room.is_roof() {
+            // Nothing holds it back up there.
+            (low, high) = (low - vec3(9.0, 0.0, 9.0), high + 9.0);
+        }
+        // Away from you, if you hold it.
+        let away = from.across.cross(from.down);
         let mut flight = Flight {
             from,
             build,
-            hole: room.outside,
+            hole: room.way_down(from.centre, away),
+            ground: room.ground(),
             room: (low, high),
             start: (low, high),
             time: 0.0,
@@ -289,7 +297,7 @@ impl Flight {
     /// Fly on for `dt` seconds. False once it has landed.
     pub fn advance(&mut self, dt: f32) -> bool {
         self.time += dt;
-        self.solid().quad.centre.y > GROUND
+        self.solid().quad.centre.y > self.ground
     }
 
     /// Seconds until it is in the hole.
@@ -371,7 +379,7 @@ impl Flight {
         centre.y += speed.y * (1.0 - (-4.0 * out).exp()) / 4.0;
         // It hangs in the air a little, and then drops faster and faster.
         let rest = LAND - reach;
-        let faster = (sill.y - GROUND - 4.5 * rest.powi(2)) / rest.powi(4);
+        let faster = (sill.y - self.ground - 4.5 * rest.powi(2)) / rest.powi(4);
         centre.y -= (4.5 * out.powi(2) + faster * out.powi(4)) * weight;
         if make == Make::Paper {
             // It flutters.

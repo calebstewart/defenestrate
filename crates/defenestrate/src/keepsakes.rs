@@ -492,6 +492,9 @@ impl App {
         }
         match aimed {
             Some(Aimed::Cabinet) => Some(format!("Click to save the {noun} here")),
+            Some(Aimed::Outside) if self.room.is_roof() => {
+                Some(format!("Click to throw the {noun} over the railing"))
+            }
             Some(Aimed::Outside) => Some(format!("Click to throw the {noun} out")),
             _ => None,
         }

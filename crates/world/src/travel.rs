@@ -4,6 +4,7 @@ use crate::{
     camera::{BODY, Camera, EYE, SPEED},
     hop::HEIGHT,
     lift::Ride,
+    roof::Climb,
     room::{Look, Place, Room},
     workspace::RoomId,
 };
@@ -113,6 +114,9 @@ pub fn out_of(place: &Place) -> Camera {
 /// Where you stand on arriving. Going up, you come out of the door or lift you
 /// would have gone down by. Otherwise you come in at the entrance.
 pub fn arrive(room: &Room, from: &RoomId) -> Camera {
+    if let (RoomId::Roof, Some(home)) = (from, &room.home) {
+        return home.below_hatch();
+    }
     let Some(from) = from.dir() else {
         return Camera::entering(room);
     };
@@ -200,6 +204,8 @@ impl Trip {
 pub enum Journey {
     Walk(Trip),
     Ride(Ride),
+    /// Up to the roof, or down from it.
+    Climb(Climb),
 }
 
 impl Journey {
@@ -208,6 +214,7 @@ impl Journey {
         match self {
             Journey::Walk(trip) => trip.advance(dt),
             Journey::Ride(ride) => ride.advance(dt),
+            Journey::Climb(climb) => climb.advance(dt),
         }
     }
 
@@ -216,6 +223,7 @@ impl Journey {
         match self {
             Journey::Walk(trip) => trip.camera(),
             Journey::Ride(ride) => Some(ride.camera(room)),
+            Journey::Climb(climb) => Some(climb.camera()),
         }
     }
 
@@ -223,6 +231,7 @@ impl Journey {
         match self {
             Journey::Walk(trip) => trip.darkness(),
             Journey::Ride(ride) => ride.darkness(),
+            Journey::Climb(climb) => climb.darkness(),
         }
     }
 
@@ -230,13 +239,21 @@ impl Journey {
         match self {
             Journey::Walk(trip) => trip.done(),
             Journey::Ride(ride) => ride.done(),
+            Journey::Climb(climb) => climb.done(),
         }
     }
 
     pub fn ride(&self) -> Option<&Ride> {
         match self {
-            Journey::Walk(_) => None,
+            Journey::Walk(_) | Journey::Climb(_) => None,
             Journey::Ride(ride) => Some(ride),
+        }
+    }
+
+    pub fn climb(&self) -> Option<&Climb> {
+        match self {
+            Journey::Climb(climb) => Some(climb),
+            Journey::Walk(_) | Journey::Ride(_) => None,
         }
     }
 }

@@ -29,6 +29,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The boom mic](#the-boom-mic)
   - [The permission slip](#the-permission-slip)
   - [The home room](#the-home-room)
+  - [The roof](#the-roof)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
   - [Leaving: lock or log out](#leaving-lock-or-log-out)
@@ -844,10 +845,41 @@ shut down.
   on it, and [a candle](#the-matches-and-the-candle).
 - **The rack** over the dresser holds the guns that lead to
   [workspaces](#workspaces).
+- **The hatch** in the ceiling, signed Roof Access, leads to [the roof](#the-roof).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
   door at its end logs you out, and `../` is on its side wall. If that is a
   lift, coming down in it brings you out here.
 - With no directory named, you start just inside the front door.
+
+### The roof
+
+Chosen from a design with mock-ups, on 2026-12-31. It is where the antenna for your
+[wireless network](#not-decided) is to be. For now the antenna only stands there.
+
+- **The hatch** is in the ceiling at home, between two beams near the front, with a striped
+  edge and the words ROOF ACCESS. Click it from anywhere in the room. It falls open, a ladder comes
+  down, and you climb up. The picture goes dark for a moment as you put your head through.
+- **Until then you can turn back**, with S, Esc or the release key.
+- **To get down** click the open hatch or walk into it. You stand below it, looking into
+  the room.
+- **You cannot fall off.** There is a low wall with a railing on it all around, at every edge, and
+  hopping does not get you over it. No click up there ends your session, turns the computer off
+  or locks it.
+- **You see all around**: hills, houses and trees far below, the sun and clouds. At night there are
+  stars, a moon, lit windows and a string of bulbs along the railing.
+- **Click the lawn chair to sit down.** You look around with the mouse as long as you like. A
+  step, Esc or the release key gets you up.
+- **Windows in your hands come along**, and you can use them. There is no wall to hang one on,
+  so it stays in your hands. Thrown, it flies over the railing like out of any other window.
+  One that nobody asked for goes into your bag.
+- **Programs you start there** start in your home directory.
+- The portal gun only fizzles, as there is no wall for a portal. [The map](#the-map) does not
+  show the roof, and takes you from there to any room.
+- Nod off and you wake up there. On the porch nothing tells where you were.
+
+Not chosen: a door to a stairwell, which looks like a directory; climbing out of the home room's
+window, which shuts down; jumping from the roof, for the same reason; and a place for windows up
+there, as a room you cannot see from anywhere is where they get forgotten.
 
 ### The monitors on the desk
 
@@ -1553,7 +1585,9 @@ recordings, and a few made for this.
 | Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The thermos | Coffee running into a mug |
 | The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |
-| The same, if it will not be set | A ratchet that whirls and slows down, and a clunk |
+| The hatch to the roof | The same ladder and feet, and a clunk as it falls shut |
+| The lawn chair | The springs of the bed |
+| The same clock, if it will not be set | A ratchet that whirls and slows down, and a clunk |
 | Falling off the ladder in your sleep | A great clatter |
 | The permission slip | A pen as somebody needs your signature, paper as it comes up, and a stamp |
 | The bed | Its springs, as you lie down and as you get up |
@@ -1599,6 +1633,7 @@ at first, and then were missed.
 | --- | --- |
 | Any room, a workspace, the lift | A slow piano: chords that take a minute, and a melody of 41 seconds. They only meet again after eleven minutes |
 | On the porch | Leaves, sparrows, and now and then a meadow lark |
+| On [the roof](#the-roof) | The same by day. At night only the leaves |
 | Asleep | Nothing. The piano fades as you fall asleep, and comes back as you sit up |
 | Shutting down or logging out | It fades as you jump, with the last light, or once the last app has closed |
 | At another window of the desktop around this one | Nothing, until you are back |

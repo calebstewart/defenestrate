@@ -7,11 +7,12 @@ use super::{
     light::{self, Light, NIGHT_SKY, star},
     mesh::{Colour, Mesh, rgb},
     outdoors::outdoors,
+    roof,
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, TOP_DRAWER},
     ladder::Dial,
-    room::{Area, CABINET, HEIGHT, Look, Place, Quad, Room},
+    room::{Area, CABINET, HEIGHT, Look, Place, Quad, Room, beams},
     workspace::Workspace,
 };
 use glam::{Vec2, Vec3, vec2, vec3};
@@ -39,6 +40,9 @@ pub struct Shapes {
 
 /// Everything in a room that stays put.
 pub fn room(room: &Room, light: Light) -> Shapes {
+    if room.is_roof() {
+        return roof::roof(light);
+    }
     let Shapes {
         inside: mut m,
         shining: mut shines,
@@ -60,6 +64,7 @@ pub fn room(room: &Room, light: Light) -> Shapes {
     ceiling(&mut m, &room.floor);
     if let Some(home) = &room.home {
         home::home(&mut m, &mut shines, home, up, light);
+        roof::hatch_edge(&mut m);
     }
     match room.id.workspace() {
         Some(workspace) => {
@@ -208,14 +213,11 @@ pub fn floor(m: &mut Mesh, floor: &Area) {
 
 pub fn ceiling(m: &mut Mesh, over: &Area) {
     m.flat(over.from, over.to, HEIGHT, false, rgb(0xfff3df));
-    let size = over.size();
-    let beams = (size.y / 2.0) as i32;
-    for i in 0..beams {
-        let z = over.from.y + (i as f32 + 0.5) * size.y / beams as f32;
+    for z in beams(over) {
         let beam = Place {
             centre: vec3(over.middle().x, HEIGHT - 0.07, z),
             angle: 0.0,
-            size: vec2(size.x, 0.14),
+            size: vec2(over.size().x, 0.14),
         };
         m.cuboid(&beam, 0.18, rgb(0xd8bb93));
     }

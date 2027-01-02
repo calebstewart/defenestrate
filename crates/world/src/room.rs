@@ -236,10 +236,11 @@ pub struct Room {
     pub cabinet: Option<Vec3>,
     /// Only a workspace has this one.
     pub way_out: Option<WayOut>,
-    /// The real window, to the outside.
+    /// The real window, to the outside. On the roof, which has none, the air over the
+    /// railing at its front.
     pub outside: Place,
     /// Where app windows hang, best spot first. Each is the most a window may
-    /// take up, and windows are scaled to fit.
+    /// take up, and windows are scaled to fit. Only the roof has none.
     pub slots: Vec<Place>,
 }
 
@@ -266,6 +267,13 @@ fn on_wall(floor: &Area, wall: Wall, along: f32, y: f32, size: Vec2) -> Place {
         angle,
         size,
     }
+}
+
+/// How far along +z the beams below a ceiling over this floor are.
+pub fn beams(over: &Area) -> impl Iterator<Item = f32> {
+    let (from, size) = (over.from.y, over.size().y);
+    let count = (size / 2.0) as i32;
+    (0..count).map(move |i| from + (i as f32 + 0.5) * size / count as f32)
 }
 
 /// The real window is in the same place everywhere.
@@ -435,7 +443,7 @@ impl Room {
     }
 
     /// Where the clock hangs: straight ahead as you come in, over the windows, and
-    /// in the same place in every room.
+    /// in the same place in every room. There is none on the roof.
     pub fn clock(&self) -> Place {
         on_wall(&self.floor, Wall::Front, 0.0, 3.02, Vec2::splat(CLOCK))
     }

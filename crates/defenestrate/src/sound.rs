@@ -186,6 +186,22 @@ pub enum Background {
     Indoors,
     /// Leaves and birds. They say nothing of the room.
     Porch,
+    /// The same, once the birds are asleep.
+    Night,
+}
+
+impl Background {
+    /// The one whose recordings it has.
+    fn read_as(self) -> Background {
+        match self {
+            Background::Night => Background::Porch,
+            own => own,
+        }
+    }
+
+    fn has(self, part: &Loop) -> bool {
+        part.part_of == self || (self == Background::Night && part.name == "leaves")
+    }
 }
 
 /// A recording that ends where it begins.
@@ -224,6 +240,7 @@ static UNROLLED: [OnceLock<Vec<i16>>; LOOPS.len()] = [const { OnceLock::new() };
 
 /// Read the recordings for this, unless that is done. It takes a moment.
 fn unroll(background: Background) {
+    let background = background.read_as();
     for (part, samples) in LOOPS.iter().zip(&UNROLLED) {
         if part.part_of == background {
             samples.get_or_init(|| {
@@ -240,6 +257,7 @@ fn unroll(background: Background) {
 
 /// Whether all of this has been read.
 fn unrolled(background: Background) -> bool {
+    let background = background.read_as();
     let mut parts = LOOPS.iter().zip(&UNROLLED);
     parts.all(|(part, samples)| part.part_of != background || samples.get().is_some())
 }
@@ -770,7 +788,7 @@ impl Mixer {
     fn surround(&mut self, background: Option<Background>, within: f32) {
         let by = 1.0 / (within * RATE as f32);
         for (part, drone) in LOOPS.iter().zip(&mut self.drones) {
-            let wanted = Some(part.part_of) == background;
+            let wanted = background.is_some_and(|background| background.has(part));
             drone.by = if wanted { by } else { -by };
         }
     }
@@ -1250,6 +1268,17 @@ mod tests {
             let peak = f32::from(peak) / f32::from(i16::MAX) * part.loud;
             assert!((0.005..0.06).contains(&peak), "{name} peaks at {peak}");
         }
+    }
+
+    #[test]
+    fn at_night_the_birds_are_asleep() {
+        let of = |background: Background| -> Vec<&str> {
+            let parts = LOOPS.iter().filter(|part| background.has(part));
+            parts.map(|part| part.name).collect()
+        };
+        assert_eq!(of(Background::Night), ["leaves"]);
+        let porch = of(Background::Porch);
+        assert!(porch.contains(&"leaves") && porch.len() > 1);
     }
 
     #[test]

@@ -116,6 +116,7 @@ pub fn called(room: &RoomId) -> String {
     match room {
         RoomId::Dir(path) => pretty(path),
         RoomId::Workspace(workspace) => format!("workspace {}", workspace.number()),
+        RoomId::Roof => "the roof".into(),
     }
 }
 
@@ -124,6 +125,7 @@ pub fn titled(room: &RoomId) -> String {
     match room {
         RoomId::Dir(path) => pretty(path),
         RoomId::Workspace(workspace) => format!("Workspace {}", workspace.number()),
+        RoomId::Roof => "The roof".into(),
     }
 }
 

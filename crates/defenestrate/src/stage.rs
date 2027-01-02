@@ -12,6 +12,7 @@ mod doors;
 mod locks;
 mod map;
 mod messages;
+mod rooftop;
 mod secrets;
 mod session;
 mod sleep;
@@ -37,6 +38,7 @@ use defenestrate_world::{
     camera::Camera,
     hands::Item,
     home::Choice,
+    roof,
     room::Room,
     travel::{Exit, Kind},
     workspace::{RoomId, Workspace},
@@ -133,6 +135,10 @@ enum Target {
     Portal,
     /// Of a workspace, back to the last directory.
     WayOut,
+    /// To the roof, or down from there.
+    Hatch,
+    /// The one on the roof.
+    Chair,
     /// The first door to a directory in this one.
     Door,
     /// The gun of a workspace, on the rack.
@@ -340,6 +346,12 @@ impl World {
             Target::Portal => app.gate_here().expect("no portal").spot.quad().centre,
             Target::WayOut => exit(&|exit| exit.kind == Kind::WayOut),
             Target::Door => exit(&|exit| self.leads_in(exit)),
+            Target::Hatch if app.room.is_roof() => {
+                let rim = roof::rim().middle();
+                vec3(rim.x, roof::RIM_HIGH, rim.y)
+            }
+            Target::Hatch => roof::lid().centre,
+            Target::Chair => vec3(roof::CHAIR.x, 0.45, roof::CHAIR.y),
             Target::Gun(number) => home().rack.row(workspace(number)).centre,
             Target::Display(number) => {
                 let id = app.displays.numbered(number).expect("no such display");
@@ -356,7 +368,9 @@ impl World {
             (Target::Bed, Some(Aimed::Bed))
             | (Target::Key, Some(Aimed::Key))
             | (Target::Button, Some(Aimed::Button))
-            | (Target::Portal, Some(Aimed::Gate)) => true,
+            | (Target::Portal, Some(Aimed::Gate))
+            | (Target::Hatch, Some(Aimed::Hatch))
+            | (Target::Chair, Some(Aimed::Chair)) => true,
             (Target::FrontDoor, Some(Aimed::Exit(exit))) => exit.kind == Kind::FrontDoor,
             (Target::WayOut, Some(Aimed::Exit(exit))) => exit.kind == Kind::WayOut,
             (Target::Door, Some(Aimed::Exit(exit))) => self.leads_in(exit),

@@ -38,6 +38,7 @@ pub mod night;
 pub mod outlook;
 pub mod porch;
 pub mod rolodex;
+pub mod roof;
 pub mod room;
 pub mod scan;
 mod search;

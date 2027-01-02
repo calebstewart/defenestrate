@@ -295,6 +295,10 @@ impl App {
             }
         } else if self.trash.busy() {
             // Not now.
+        } else if self.climbing()
+            && (tapped || (pressed && matches!(code, KEY_ESC | KEY_S | KEY_DOWN)))
+        {
+            self.stop_climbing();
         } else if tapped {
             if self.focus.on().is_some() {
                 self.release();
@@ -355,6 +359,10 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Ladder) {
             if pressed {
                 self.ladder_key(code);
+            }
+        } else if self.focus.on() == Some(&Subject::Chair) {
+            if pressed && (code == KEY_ESC || self.held.walking()) {
+                self.release();
             }
         } else if pressed && code == KEY_SPACE && self.walking() {
             if !self.hop.in_air() {
@@ -472,7 +480,7 @@ impl App {
             self.point_in_bag();
             self.point_at_floor();
             self.drag_on_ladder();
-        } else if self.walking() {
+        } else if self.walking() || self.sits() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
     }
@@ -643,6 +651,8 @@ impl App {
                 Some(Aimed::Key) => self.take_key(),
                 Some(Aimed::Cord) => self.pull_cord(),
                 Some(Aimed::Clock) => self.climb_ladder(),
+                Some(Aimed::Hatch) => self.use_hatch(),
+                Some(Aimed::Chair) => self.sit_down(),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
                     if let Some(id) = self.keepsake_in_hand() {
                         self.refuse_keepsake(id, &at);
@@ -767,6 +777,7 @@ impl App {
         if self.on_ladder() {
             self.release_on_ladder();
         } else {
+            self.leave_chair();
             self.focus.release(&self.camera);
         }
         self.watch_filling();

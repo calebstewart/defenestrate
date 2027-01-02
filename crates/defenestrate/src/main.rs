@@ -52,6 +52,7 @@ mod properties;
 mod pulse;
 mod rack;
 mod render;
+mod roof;
 mod shutdown;
 mod sound;
 #[cfg(test)]
@@ -974,6 +975,7 @@ fn start(
         matches: matches::Matches::default(),
         lamps: setup.lamps,
         ladder: ladder::Ladder::default(),
+        hatch: roof::Hatch::default(),
         trash,
         belt,
         x11,

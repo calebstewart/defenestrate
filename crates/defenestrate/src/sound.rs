@@ -60,6 +60,8 @@ const RECOVERY: f32 = 0.15;
 const RISE: f32 = 0.12;
 const FADE: f32 = 0.2;
 const HUSH: f32 = 0.05;
+/// How much of its hiss a radio loses as it comes in clearly.
+const CLEARS: f32 = 0.85;
 
 /// Up to here you hear all of it, half at the next, and a quarter at twice that.
 const NEAR: f32 = 1.5;
@@ -177,6 +179,14 @@ noises! {
     Clatter "clatter" ["clatter"],
     Pen "pen" ["pen"],
     Stamp "stamp" ["stamp"],
+    Hatch "hatch" ["hatch"],
+    LawnChair "lawn-chair" ["lawn-chair"],
+    Squeak "squeak" ["squeak-1", "squeak-2", "squeak-3", "squeak-4"],
+    Online "online" ["online"],
+    Offline "offline" ["offline"],
+    Snap "snap" ["snap"],
+    Tag "tag" ["tag"],
+    Lever "lever" ["lever"],
 }
 
 /// What goes on behind all that, wherever you are.
@@ -242,19 +252,38 @@ const LOOPS: [Loop; 7] = [
 /// as they come.
 static UNROLLED: [OnceLock<Vec<i16>>; LOOPS.len()] = [const { OnceLock::new() }; LOOPS.len()];
 
+/// What a radio plays, which loops too: a hiss, and the tone of somebody who sends. What it
+/// is called, the recording, and how loud that is at most.
+const RADIO: [(&str, &[u8], f32); 2] = [
+    ("hiss", include_bytes!("../assets/sounds/hiss.ogg"), 0.07),
+    ("tone", include_bytes!("../assets/sounds/tone.ogg"), 0.025),
+];
+
+static RECEIVED: [OnceLock<Vec<i16>>; RADIO.len()] = [const { OnceLock::new() }; RADIO.len()];
+
+/// Read a recording that is to stay in memory.
+fn read(name: &str, ogg: &[u8]) -> Vec<i16> {
+    let all = decode(ogg).unwrap_or_else(|error| {
+        tracing::warn!("no sound {name}: {error:#}");
+        Vec::new()
+    });
+    let whole = |s: f32| (s * f32::from(i16::MAX)) as i16;
+    all.into_iter().map(whole).collect()
+}
+
+/// The same as `unroll`, for the radio.
+fn warm_up() {
+    for ((name, ogg, _), samples) in RADIO.iter().zip(&RECEIVED) {
+        samples.get_or_init(|| read(name, ogg));
+    }
+}
+
 /// Read the recordings for this, unless that is done. It takes a moment.
 fn unroll(background: Background) {
     let background = background.read_as();
     for (part, samples) in LOOPS.iter().zip(&UNROLLED) {
         if part.part_of == background {
-            samples.get_or_init(|| {
-                let all = decode(part.ogg).unwrap_or_else(|error| {
-                    tracing::warn!("no sound {}: {error:#}", part.name);
-                    Vec::new()
-                });
-                let whole = |s: f32| (s * f32::from(i16::MAX)) as i16;
-                all.into_iter().map(whole).collect()
-            });
+            samples.get_or_init(|| read(part.name, part.ogg));
         }
     }
 }
@@ -314,6 +343,24 @@ enum Order {
     Hush,
     /// Have this in the background, or nothing, within so many seconds.
     Surround(Option<Background>, f32),
+    /// Have a radio play, this clearly from 0 to 1, or none.
+    Tune(Option<f32>),
+}
+
+impl Order {
+    /// Whether it says how things are from now on, which holds also if nobody hears it yet.
+    fn lasts(self) -> bool {
+        matches!(self, Order::Surround(..) | Order::Tune(_))
+    }
+
+    /// Have what it plays in memory, which takes a moment.
+    fn prepare(self) {
+        match self {
+            Order::Surround(Some(background), _) => unroll(background),
+            Order::Tune(Some(_)) => warm_up(),
+            _ => {}
+        }
+    }
 }
 
 enum Message {
@@ -396,6 +443,7 @@ pub struct Sounds {
     outside: Cell<bool>,
     motor: Cell<bool>,
     background: Cell<Option<Background>>,
+    radio: Cell<Option<f32>>,
     /// The tape that runs hears all of it too, unless there is to be no sound.
     tape: RefCell<Option<mpsc::Sender<(Order, Instant)>>>,
     pub silent: bool,
@@ -415,6 +463,7 @@ impl Sounds {
             outside: Cell::new(false),
             motor: Cell::new(false),
             background: Cell::new(None),
+            radio: Cell::new(None),
             tape: RefCell::new(None),
             silent: false,
             yells: RefCell::new(Yells::new(Some(0), true)),
@@ -513,6 +562,26 @@ impl Sounds {
         }
     }
 
+    /// Have the radio play from now on, this clearly from 0 to 1, or not at all. Asking for
+    /// what there is already does nothing.
+    pub fn tune(&self, clear: Option<f32>) {
+        // Finer than anybody hears, and few enough for the queue.
+        let clear = clear.map(|clear| (clear.clamp(0.0, 1.0) * 50.0).round() / 50.0);
+        let before = self.radio.get();
+        if self.silent || before == clear || !self.send(Order::Tune(clear)) {
+            return;
+        }
+        self.radio.set(clear);
+        if before.is_some() != clear.is_some() {
+            self.write("radio", if clear.is_some() { 1.0 } else { 0.0 });
+        }
+    }
+
+    #[cfg(test)]
+    pub fn tuned(&self) -> Option<f32> {
+        self.radio.get()
+    }
+
     #[cfg(test)]
     pub fn surrounded_by(&self) -> Option<Background> {
         self.background.get()
@@ -527,6 +596,9 @@ impl Sounds {
             }
             let around = Order::Surround(self.background.get(), FADE);
             let _ = tape.send((around, ticks::now()));
+            if let Some(clear) = self.radio.get() {
+                let _ = tape.send((Order::Tune(Some(clear)), ticks::now()));
+            }
             *self.tape.borrow_mut() = Some(tape);
         }
         Recorded(notes)
@@ -544,8 +616,8 @@ impl Sounds {
                 .is_ok(),
             None => true,
         };
-        // The background comes again if it was lost, and a tape needs it only once.
-        if (queued || !matches!(order, Order::Surround(..)))
+        // What lasts comes again if it was lost, and a tape needs it only once.
+        if (queued || !order.lasts())
             && let Some(tape) = &*self.tape.borrow()
         {
             let _ = tape.send((order, ticks::now()));
@@ -668,11 +740,53 @@ impl Drone {
     }
 }
 
+/// The hiss and the tone of a radio.
+#[derive(Default)]
+struct Dial {
+    at: [usize; RADIO.len()],
+    /// How loud each is, from 0 to 1, and is to be.
+    now: [f32; RADIO.len()],
+    to: [f32; RADIO.len()],
+}
+
+impl Dial {
+    fn tune(&mut self, clear: Option<f32>) {
+        self.to = clear.map_or([0.0; 2], |clear| [1.0 - CLEARS * clear, clear]);
+    }
+
+    fn runs(&self) -> bool {
+        [self.now, self.to] != [[0.0; 2]; 2]
+    }
+
+    /// The next moment of it.
+    fn next(&mut self) -> f32 {
+        if !self.runs() {
+            return 0.0;
+        }
+        // Gone as fast as all else when you lock.
+        let within = if self.to == [0.0; 2] { HUSH } else { RISE };
+        let by = 1.0 / (within * RATE as f32);
+        let mut sum = 0.0;
+        for (i, (_, _, loud)) in RADIO.iter().enumerate() {
+            let Some(samples) = RECEIVED[i].get().filter(|all| !all.is_empty()) else {
+                // It is still being read. If it goes before that, it never was there.
+                self.now[i] = 0.0;
+                continue;
+            };
+            sum += f32::from(samples[self.at[i]]) / f32::from(i16::MAX) * loud * self.now[i];
+            self.at[i] = (self.at[i] + 1) % samples.len();
+            self.now[i] += (self.to[i] - self.now[i]).clamp(-by, by);
+        }
+        sum
+    }
+}
+
 /// Adds up all that plays at once.
 struct Mixer {
     library: Library,
     voices: Vec<Voice>,
     drones: [Drone; LOOPS.len()],
+    radio: Dial,
     /// The recording of each noise that played last.
     last: Vec<usize>,
     dice: Dice,
@@ -691,6 +805,7 @@ impl Mixer {
             library,
             voices: Vec::with_capacity(VOICES),
             drones: Default::default(),
+            radio: Dial::default(),
             dice: Dice(SEED),
             gain: 1.0,
             asked: now,
@@ -791,6 +906,7 @@ impl Mixer {
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
             Order::Surround(background, within) => self.surround(background, within),
+            Order::Tune(clear) => self.radio.tune(clear),
         }
     }
 
@@ -802,10 +918,11 @@ impl Mixer {
         }
     }
 
-    /// Nobody hears any of it any more. Only the background comes again, if there is to
+    /// Nobody hears any of it any more. Only the background and the radio come again, if there is to
     /// be one by then, and as softly as the first time.
     fn cut(&mut self) {
         self.voices.clear();
+        self.radio.now = Default::default();
         for drone in &mut self.drones {
             *drone = Drone {
                 by: drone.by.max(0.0),
@@ -816,7 +933,7 @@ impl Mixer {
 
     /// Whether there is anything to hear, now or soon.
     fn busy(&self) -> bool {
-        !self.voices.is_empty() || self.drones.iter().any(Drone::runs)
+        !self.voices.is_empty() || self.drones.iter().any(Drone::runs) || self.radio.runs()
     }
 
     /// The next moment of the background.
@@ -858,7 +975,7 @@ impl Mixer {
 
     /// The next moment of all of it.
     fn next(&mut self) -> f32 {
-        let mut sum = self.drone();
+        let mut sum = self.drone() + self.radio.next();
         let library = &self.library;
         self.voices.retain_mut(|voice| {
             let samples = &library[voice.noise as usize][voice.which];
@@ -935,9 +1052,7 @@ impl Soundtrack {
                 self.next = Some((order, at));
                 break;
             }
-            if let Order::Surround(Some(background), _) = order {
-                unroll(background);
-            }
+            order.prepare();
             self.mixer.take(order);
         }
         let mut out = vec![0; count * 2];
@@ -1041,12 +1156,15 @@ impl Player {
     }
 
     fn take(&mut self, order: Order, since: Instant) {
-        if let Order::Surround(background, _) = order {
+        if order.lasts() {
             // Also if nobody listens now, so that it is there for whoever does next.
             lock(&self.mixer).take(order);
-            if let Some(background) = background {
-                let read = thread::Builder::new().name("background".into());
-                let _ = read.spawn(move || unroll(background));
+            // You turn the radio all the time, and it is read only once.
+            let tuned = matches!(order, Order::Tune(_));
+            let read = tuned && RECEIVED.iter().all(|samples| samples.get().is_some());
+            if !read {
+                let reader = thread::Builder::new().name("background".into());
+                let _ = reader.spawn(move || order.prepare());
             }
         }
         if matches!(self.line, Line::Closed(from) if Instant::now() >= from) {
@@ -1056,7 +1174,7 @@ impl Player {
             Line::Open { stream, paused } => {
                 let mut mixer = lock(&self.mixer);
                 let late = since.elapsed() > LATE;
-                let done = matches!(order, Order::Surround(..));
+                let done = order.lasts();
                 if !(done || late && matches!(order, Order::Play(..) | Order::Hit(..))) {
                     mixer.take(order);
                 }
@@ -1067,7 +1185,7 @@ impl Player {
                     *paused = false;
                 }
             }
-            Line::Dialling(_) if !matches!(order, Order::Surround(..)) => {
+            Line::Dialling(_) if !order.lasts() => {
                 self.early.push((order, since));
             }
             Line::Dialling(_) => {}
@@ -1256,7 +1374,11 @@ mod tests {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/sounds");
         let there = std::fs::read_dir(dir).unwrap().count();
         let used: usize = RECORDINGS.iter().map(|files| files.len()).sum();
-        assert_eq!(there, used + LOOPS.len() + 1, "a file nothing plays");
+        assert_eq!(
+            there,
+            used + LOOPS.len() + RADIO.len() + 1,
+            "a file nothing plays"
+        );
     }
 
     #[test]
@@ -1265,8 +1387,12 @@ mod tests {
             unroll(background);
         }
         let sources = include_str!("../assets/sounds/SOURCES.md");
-        for (part, samples) in LOOPS.iter().zip(&UNROLLED) {
-            let (name, all) = (part.name, samples.get().unwrap());
+        warm_up();
+        let parts = LOOPS.iter().map(|part| (part.name, part.loud));
+        let radio = RADIO.iter().map(|(name, _, loud)| (*name, *loud));
+        let samples = UNROLLED.iter().chain(&RECEIVED);
+        for ((name, loud), samples) in parts.chain(radio).zip(samples) {
+            let all = samples.get().unwrap();
             assert!(sources.contains(&format!("`{name}.ogg`")), "{name}");
             let steps = |from: &[i16]| -> Vec<u32> {
                 let pairs = from.windows(2);
@@ -1281,7 +1407,7 @@ mod tests {
             assert!(seam <= most, "{name} jumps by {seam}, and else by {most}");
             // Far below what you do yourself.
             let peak = all.iter().map(|s| s.unsigned_abs()).max().unwrap();
-            let peak = f32::from(peak) / f32::from(i16::MAX) * part.loud;
+            let peak = f32::from(peak) / f32::from(i16::MAX) * loud;
             assert!((0.005..0.06).contains(&peak), "{name} peaks at {peak}");
         }
     }
@@ -1333,6 +1459,56 @@ mod tests {
         take(&mut mixer, second() + 100);
         assert!(!mixer.busy());
         assert!(mixer.drones.iter().all(|drone| drone.at == 0));
+    }
+
+    /// It clears as you turn it, without a click, and ends.
+    #[test]
+    fn the_radio_glides() {
+        warm_up();
+        let mut mixer = flat(0.1);
+        mixer.take(Order::Tune(Some(0.0)));
+        assert!(mixer.busy());
+        assert_eq!(mixer.next(), 0.0);
+        for (clear, wanted) in [
+            (0.0, [1.0, 0.0]),
+            (1.0, [1.0 - CLEARS, 1.0]),
+            (0.5, [0.575, 0.5]),
+        ] {
+            mixer.take(Order::Tune(Some(clear)));
+            let mut before = mixer.radio.now;
+            for _ in 0..second() / 2 {
+                mixer.next();
+                let now = mixer.radio.now;
+                assert!(now.iter().zip(before).all(|(a, b)| (a - b).abs() < 0.001));
+                before = now;
+            }
+            let close = |(a, b): (&f32, f32)| (a - b).abs() < 0.001;
+            assert!(before.iter().zip(wanted).all(close), "{before:?}");
+        }
+        // A new server starts it softly, and locking ends it at once.
+        mixer.cut();
+        assert!(mixer.busy());
+        assert_eq!(mixer.next(), 0.0);
+        take(&mut mixer, second());
+        mixer.take(Order::Tune(None));
+        take(&mut mixer, (HUSH * RATE as f32) as usize + 10);
+        assert!(!mixer.busy());
+        assert_eq!(mixer.next(), 0.0);
+    }
+
+    #[test]
+    fn a_tape_has_the_radio() {
+        let sounds = Sounds::new(false, true, None).unwrap();
+        sounds.tune(Some(0.3));
+        let mut tape = Soundtrack::new(sounds.record());
+        let mut heard = || {
+            let bytes = tape.play(Instant::now(), second());
+            bytes.iter().any(|b| *b != 0)
+        };
+        assert!(heard());
+        sounds.tune(None);
+        heard();
+        assert!(!heard());
     }
 
     /// Or the stream would never rest.

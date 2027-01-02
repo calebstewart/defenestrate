@@ -758,7 +758,10 @@ impl Tuner for Rc<Airwaves> {
             tuner::Wish::Leave => {
                 self.write("leave");
                 if *self.weather.borrow() == Weather::Refuses {
-                    return self.say(tuner::News::Refused(tuner::Why::NotAllowed));
+                    return self.say(tuner::News::Refused(
+                        tuner::Deed::Leave,
+                        tuner::Why::NotAllowed,
+                    ));
                 }
                 self.linked().asked += 1;
                 self.link(Link::None);
@@ -766,7 +769,10 @@ impl Tuner for Rc<Airwaves> {
             tuner::Wish::Radio(on) => {
                 self.write(if on { "radio on" } else { "radio off" });
                 if *self.weather.borrow() == Weather::Refuses {
-                    return self.say(tuner::News::Refused(tuner::Why::NotAllowed));
+                    return self.say(tuner::News::Refused(
+                        tuner::Deed::Radio,
+                        tuner::Why::NotAllowed,
+                    ));
                 }
                 self.turn(Weather::Radio(if on { Radio::On } else { Radio::Off }));
             }

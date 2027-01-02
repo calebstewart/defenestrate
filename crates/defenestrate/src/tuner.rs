@@ -122,8 +122,17 @@ pub enum News {
     Failed(Net, Why),
     /// It is on this one, but will not know its password the next time.
     Unsaved(Net),
-    /// It did not turn the radio on or off, or not leave its network.
-    Refused(Why),
+    /// It did not do this.
+    Refused(Deed, Why),
+}
+
+/// What you can wish for that is about no network of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Deed {
+    /// Leave the network it is on.
+    Leave,
+    /// Turn the radio on or off.
+    Radio,
 }
 
 /// Who tunes the computer's radio. None of this waits: what comes of it arrives as

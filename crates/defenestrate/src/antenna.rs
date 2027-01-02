@@ -9,7 +9,7 @@ use crate::{
     render::{Contents, antenna as draw},
     sound::Noise,
     ticks,
-    tuner::{Link, News, Radio, Stage, Tuner, Why, Wish},
+    tuner::{Deed, Link, News, Radio, Stage, Tuner, Why, Wish},
 };
 use defenestrate_world::{
     camera::Camera,
@@ -47,6 +47,9 @@ const DROOPS: f32 = 0.7;
 const FLIPS: f32 = 0.12;
 /// Seconds for the tag to come down the line, or to go up again.
 const SLIDES: f32 = 0.3;
+/// It squeaks each time it has turned this many degrees, but not again so soon.
+const SQUEAKS: f32 = 30.0;
+const CATCHES: Duration = Duration::from_millis(600);
 /// Below this many degrees there is no sky to point at.
 const HORIZON: f32 = 3.0;
 
@@ -62,6 +65,13 @@ pub struct Mast {
     /// Which way you left it.
     points: Antenna,
     swing: Option<Swing>,
+    /// Which way it pointed a moment ago, how far it has turned since it last squeaked, and
+    /// when that was.
+    pointed: Antenna,
+    turned: f32,
+    squeaked: Option<Instant>,
+    /// You are turning the radio off, and with that goes the network.
+    silencing: bool,
     /// How far it droops, and how far the lever is down, from 0 to 1.
     droop: Option<f32>,
     lever: Option<f32>,
@@ -180,6 +190,7 @@ impl App {
         let view = self.mast.points.view();
         self.focus.snap(Subject::Antenna, &self.camera, view);
         self.mast.time = 0.0;
+        (self.mast.pointed, self.mast.turned) = (self.mast.points, 0.0);
         self.notice = None;
         self.sounds.play(Noise::PickUp);
         if let Some(tuner) = &self.mast.tuner {
@@ -382,7 +393,7 @@ impl App {
             down: 0.0,
         });
         self.notice = None;
-        self.sounds.play(Noise::CardOut);
+        self.sounds.play(Noise::Tag);
         self.stale = true;
     }
 
@@ -470,7 +481,8 @@ impl App {
                 return self.notice(other.words().unwrap_or_default());
             }
         };
-        self.sounds.play(Noise::RedPress);
+        self.sounds.play(Noise::Lever);
+        self.mast.silencing = !on;
         if let Some(tuner) = &self.mast.tuner {
             tuner.ask(Wish::Radio(on));
         }
@@ -493,6 +505,7 @@ impl App {
         let up_here = self.room.is_roof();
         match news {
             News::Radio(radio) => {
+                self.mast.silencing = false;
                 if std::mem::replace(&mut self.mast.radio, radio) == radio {
                     return;
                 }
@@ -515,9 +528,14 @@ impl App {
                 let name = net.name();
                 self.tell_of_sky(format!("You are on “{name}”, but it could not be saved"));
             }
-            News::Refused(why) => {
-                if matches!(self.mast.asked, Some(Asked::Leave(_))) {
-                    self.mast.asked = None;
+            News::Refused(deed, why) => {
+                match deed {
+                    Deed::Radio => self.mast.silencing = false,
+                    Deed::Leave => {
+                        self.mast
+                            .asked
+                            .take_if(|asked| matches!(asked, Asked::Leave(_)));
+                    }
                 }
                 self.sounds.play(Noise::Fizz);
                 self.tell_of_sky(match why {
@@ -546,7 +564,7 @@ impl App {
                 self.mast.tag.take_if(|tag| tag.net == *net);
                 self.mast.asked = None;
                 self.mast.joined = page.is_none().then(|| net.clone());
-                self.sounds.play(Noise::Tick);
+                self.sounds.play(Noise::Online);
                 self.tell_of_sky(words);
             }
             // That shows only once it has been on for a moment.
@@ -558,8 +576,20 @@ impl App {
             (Link::None, Some(Asked::Leave(net))) if before != Link::None => {
                 let words = format!("Disconnected from “{}”", net.name());
                 self.mast.asked = None;
-                self.sounds.play(Noise::Plug);
+                self.sounds.play(Noise::Offline);
                 self.tell_of_sky(words);
+            }
+            // Nobody asked for that. It may be that the computer tries again at once. Elsewhere
+            // there is no line to see.
+            (Link::None | Link::Joining(..), None)
+                if self.room.is_roof() && self.mast.radio == Radio::On =>
+            {
+                if let Link::On { net, .. } = before
+                    && !self.mast.silencing
+                {
+                    self.mast.snapped = Some((net, ticks::now()));
+                    self.sounds.play(Noise::Snap);
+                }
             }
             _ => {}
         }
@@ -578,7 +608,7 @@ impl App {
             return self.tell_of_sky(why.words(&net.name()));
         }
         self.mast.snapped = Some((net.clone(), ticks::now()));
-        self.sounds.play(Noise::Fizz);
+        self.sounds.play(Noise::Snap);
         let busy = self.mast.typing().is_some_and(|tag| tag.net != net);
         if why == Why::WrongPassword && self.holds_antenna() && !busy {
             let sent = |tag: &Tag| tag.sent && tag.net == net;
@@ -624,6 +654,14 @@ impl App {
             }
             self.camera = mast.points.view();
         }
+        let by = mast.points.apart(mast.pointed);
+        mast.pointed = mast.points;
+        mast.turned += by;
+        let soon = |last| ticks::since(last) < CATCHES;
+        if held && by > 0.0 && mast.turned >= SQUEAKS && !mast.squeaked.is_some_and(soon) {
+            (mast.turned, mast.squeaked) = (0.0, Some(ticks::now()));
+            self.sounds.play(Noise::Squeak);
+        }
         if let Some(tag) = &mut mast.tag {
             let to = if tag.sent { 0.0 } else { 1.0 };
             tag.down = towards(tag.down, to, dt / SLIDES);
@@ -644,6 +682,16 @@ impl App {
             tuner.scan();
             mast.scanned = Some(ticks::now());
         }
+    }
+
+    /// See to it that the radio plays while you hold it, and is clear where you point at a
+    /// balloon. This goes by the clock and not by pictures, like the background.
+    pub fn listen_to_sky(&mut self) {
+        let mast = &self.mast;
+        let on = mast.radio == Radio::On && self.attended() && !self.outside();
+        let plays = on && self.holds_antenna() && !self.fading();
+        let clear = || mast.sky.clearness(mast.points.az, mast.points.el);
+        self.sounds.tune(plays.then(clear));
     }
 
     /// Whether anything of it moves.
@@ -751,6 +799,8 @@ impl App {
             Link::Joining(net, _) => Some((net, draw::Line::Dashes(mast.time))),
             Link::None => None,
         };
+        // It lies there for a moment before there is a new one.
+        let line = line.filter(|(net, _)| mast.snapped.as_ref().is_none_or(|one| one.0 != **net));
         let snapped = mast.snapped.as_ref().map(|(net, since)| {
             let t = ticks::since(*since).as_secs_f32() / SNAPPED.as_secs_f32();
             (net, draw::Line::Snapped(t))

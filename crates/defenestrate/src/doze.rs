@@ -525,6 +525,7 @@ impl App {
         self.mind_slip();
         self.mind_tag();
         self.listen();
+        self.listen_to_sky();
     }
 
     fn watch_eyes(&mut self) {

@@ -10,7 +10,7 @@ use crate::{
     render::{Contents, buds as draw},
     sound::{Background, Noise},
 };
-use defenestrate_world::{hands::Item, lens::Pose, room::Quad};
+use defenestrate_world::{hands::Item, lens::Pose, room::Quad, workspace::RoomId};
 use std::path::Path;
 
 /// Seconds for the background to come or go, and for that when you fall asleep.
@@ -65,12 +65,12 @@ impl App {
 
     /// What there is to hear where you are.
     pub fn around(&self) -> Background {
-        if !self.room.is_roof() {
-            Background::Indoors
-        } else if self.light().night < 0.5 {
-            Background::Porch
-        } else {
-            Background::Night
+        match self.room.id {
+            // Whatever you do in there, its fans go on.
+            RoomId::Servers => Background::Servers,
+            RoomId::Dir(_) | RoomId::Workspace(_) => Background::Indoors,
+            RoomId::Roof if self.light().night < 0.5 => Background::Porch,
+            RoomId::Roof => Background::Night,
         }
     }
 

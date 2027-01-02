@@ -17,7 +17,7 @@ use crate::{
     microphone,
     power::{Deed, Leave, Machine, News},
     render::png,
-    ticks,
+    servers, ticks,
     timedate::{self, Keeper as _, Why, Wish},
     tuner::{self, Link, Radio, Tuner},
     volume::Output,
@@ -28,6 +28,7 @@ use defenestrate_world::{
     beeper::{Message, Urgency},
     monitor::Monitor,
     sky::{Heard, Kind as NetKind, Net},
+    units::State,
     walkman::Level,
     workspace::{RoomId, Workspace},
 };
@@ -122,6 +123,9 @@ pub enum Step {
     MicIs(bool),
     /// The battery is this full, or there is none.
     Battery(Option<Charge>),
+    /// The unit with this name is doing this from now on, which may be a new one. Or it is
+    /// gone.
+    Unit(String, Option<State>),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -1326,6 +1330,10 @@ impl FromStr for Step {
                     plugged: !plugged.is_empty(),
                 }))
             }
+            ("unit", [name, "gone"]) => Step::Unit(name.to_string(), None),
+            ("unit", [name, state]) => {
+                Step::Unit(name.to_string(), Some(servers::state_named(state)?))
+            }
             ("screenshot", [number, _, ..]) if let Ok(number) = number.parse() => {
                 let (_, path) = rest.trim().split_once(' ').context("no file")?;
                 Step::Shot(number, path.trim().into())
@@ -1753,6 +1761,7 @@ impl Stage {
                 }
             }
             Step::Battery(charge) => self.app.battery_is(*charge),
+            Step::Unit(name, state) => self.app.unit_is(name, *state)?,
             Step::VolumeIs(level) => {
                 let end = ticks::now() + Duration::from_secs(5);
                 loop {

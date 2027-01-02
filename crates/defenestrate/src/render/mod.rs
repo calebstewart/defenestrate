@@ -27,6 +27,7 @@ pub mod porch;
 pub mod reel;
 pub mod rolodex;
 pub mod roof;
+pub mod servers;
 pub mod surface;
 pub mod text;
 pub mod trash;

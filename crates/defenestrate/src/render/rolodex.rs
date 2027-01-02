@@ -6,6 +6,7 @@ use super::{
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder, lens, map,
     mesh::{Colour, Mesh, rgb},
+    servers,
     text::{Bitmap, Text, Writer},
     trash, walkman,
 };
@@ -21,7 +22,7 @@ use resvg::{
     },
     usvg,
 };
-use std::{collections::HashMap, f32::consts::TAU, fs, path::Path};
+use std::{collections::HashMap, f32::consts::TAU, fs, path::Path, rc::Rc};
 
 const PAPER: Colour = rgb(0xfdf6e6);
 const LINES: Colour = rgb(0xb9cfdc);
@@ -123,6 +124,12 @@ pub enum Face {
     MapCover(defenestrate_world::map::Fold),
     /// What hangs in the room you point at on it.
     MapTag(super::map::Tag),
+    /// What is in a rack of the server room, or one server that sticks out of it.
+    Bay(Rc<servers::Bay>),
+    /// The floor plan there.
+    Plan(Rc<servers::Plan>),
+    /// A rack on it, enlarged.
+    Listing(Rc<servers::Listing>),
 }
 
 impl Face {
@@ -356,6 +363,9 @@ impl Painter {
             Face::Map { sheet, panel } => map::panel(writer, sheet, *panel),
             Face::MapCover(fold) => map::cover(writer, *fold),
             Face::MapTag(tag) => map::tag(writer, tag),
+            Face::Bay(bay) => servers::bay(writer, bay),
+            Face::Plan(plan) => servers::plan(writer, plan),
+            Face::Listing(listing) => servers::listing(writer, listing),
         }
     }
 

@@ -248,6 +248,7 @@ impl App {
                 Ok(Room::workspace(*workspace, back))
             }
             RoomId::Roof => Ok(Room::roof()),
+            RoomId::Servers => self.server_room(),
         }
     }
 

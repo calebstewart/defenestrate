@@ -10,6 +10,7 @@ use super::{
 use defenestrate_world::{
     map::{BOOKLET, Fold, PANEL, SHEET, Sheet, Stop, TITLE},
     room::Quad,
+    workspace::RoomId,
 };
 use glam::{IVec2, Vec2, Vec3, vec2};
 use resvg::tiny_skia::Pixmap;
@@ -180,7 +181,13 @@ pub fn panel(writer: &mut Writer, sheet: &Sheet, panel: usize) -> Pixmap {
             vec2(SHEET.x - 12.0, SHEET.y - 6.0 - top),
             STRIP,
         );
-        let heading = words(writer, "Workspaces", sheet.name as f32 * 0.8, 300.0, true);
+        let all_spaces = (sheet.stops.iter()).all(|stop| stop.id != RoomId::Servers);
+        let heading = if all_spaces {
+            "Workspaces"
+        } else {
+            "Other rooms"
+        };
+        let heading = words(writer, heading, sheet.name as f32 * 0.8, 300.0, true);
         part.write(&heading, vec2(44.0, top + 20.0), 0.0, FADED, STRIP);
     }
     for path in &sheet.paths {

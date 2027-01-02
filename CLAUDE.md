@@ -135,6 +135,12 @@ tests that need one. `little_x11_app.rs` is one that needs X11, for the tests of
 `src/stage/x11.rs`, without one: `world.with_x11()`. A headless run has no X server without
 `--x11 own`.
 
+`--units 590` gives a headless run that many made-up units in the server room, and `--units FILE`
+those in a file, with lines such as `system cups.service running` or `yours tea.timer there`. Without
+it that room is shut. The step `unit cups.service failed` changes one or adds it: `running`,
+`there`, `off`, `changing`, `failed`, `template`, `masked` or `gone`. From the entrance at home
+`look 720 0; click; wait 2500` takes you there, and `look -262 50; click; wait 900` to its floor plan.
+
 `--signature WORD` gives a headless run somebody who needs your signature, which is that word:
 it only pretends. `asks clock` and `asks foot | Do it | org.example.do` (who, for what and the
 action) are slips, and `key p` or `chord super p` with `--release-key super` brings one up. The
@@ -207,6 +213,9 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   passwords over, so it refuses whatever it does not know by its file. Tests have a bus of their
   own, and run nothing but `pinentry-gnome3` on it. Never own `org.gnome.keyring.SystemPrompter`,
   or ask your keyring, `ssh-add` or `gpg` for anything, on a real computer yourself.
+- Nothing reads or controls the computer's systemd units yet. Only a session may, once it does.
+  Tests and headless runs have made-up ones (`servers.rs`), and so has a run in a window. Never
+  start, stop or restart a unit on a real computer yourself.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

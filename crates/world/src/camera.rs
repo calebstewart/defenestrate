@@ -32,8 +32,10 @@ impl Camera {
         if room.is_roof() {
             return beside_hatch();
         }
+        // At home a step farther in, where you see the front as you always have.
+        let back = if room.home.is_some() { 1.1 } else { 0.6 };
         Camera {
-            at: vec3(0.0, EYE, room.floor.to.y - 0.6),
+            at: vec3(0.0, EYE, room.floor.to.y - back),
             yaw: 0.0,
             pitch: 0.0,
         }
@@ -166,6 +168,7 @@ fn blocked(room: &Room, at: Vec2) -> bool {
         || machines.any(|machine| machine.blocks(at))
         || home.is_some_and(|h| h.furnished(at))
         || (room.is_roof() && roof::blocks(at))
+        || room.hall.is_some_and(|hall| !hall.stands_clear(at))
 }
 
 #[cfg(test)]

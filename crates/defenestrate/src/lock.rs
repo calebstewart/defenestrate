@@ -207,6 +207,7 @@ impl App {
         self.hide_pam();
         self.drop_antenna();
         self.put_map_away();
+        self.leave_placard();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();

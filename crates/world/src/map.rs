@@ -317,7 +317,7 @@ pub fn lay_out(visits: &[Visit]) -> Sheet {
     for (index, visit) in visits.iter().enumerate() {
         match &visit.id {
             RoomId::Dir(path) => trie.insert(path, index),
-            RoomId::Workspace(_) => spaces.push(index),
+            RoomId::Workspace(_) | RoomId::Servers => spaces.push(index),
             // See `rooms`.
             RoomId::Roof => {}
         }
@@ -755,6 +755,7 @@ pub fn path_of(id: &RoomId, home: Option<&Path>) -> String {
     match id {
         RoomId::Workspace(which) => format!("Workspace {}", which.number()),
         RoomId::Roof => "The roof".into(),
+        RoomId::Servers => "Server room".into(),
         RoomId::Dir(path) => match home.and_then(|home| path.strip_prefix(home).ok()) {
             Some(rest) if rest.as_os_str().is_empty() => "~".into(),
             Some(rest) => format!("~/{}", rest.display()),
@@ -779,6 +780,7 @@ mod tests {
             RoomId::Workspace(which) => Plan::of_workspace(*which, &slots),
             RoomId::Dir(path) => Plan::of_dir(path == Path::new("/home/me"), &slots, &[]),
             RoomId::Roof => unreachable!("it is on no map"),
+            RoomId::Servers => Plan::of(&crate::hall::tests::hall([9, 5]), &[], &[]),
         };
         let home = id == dir("/home/me");
         Visit {

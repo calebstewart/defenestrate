@@ -224,8 +224,11 @@ impl App {
         let away = pressed && (outside || signing);
         let forward = self.focused().is_some() && !away && !kept;
         let browsing = self.focus.on() == Some(&Subject::Cabinet);
-        // The board and the Rolodex are both for typing in.
-        let searching = matches!(self.focus.on(), Some(Subject::Board | Subject::Rolodex));
+        // All of these are for typing in.
+        let searching = matches!(
+            self.focus.on(),
+            Some(Subject::Board | Subject::Rolodex | Subject::Placard)
+        );
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
         let serial = SERIAL_COUNTER.next_serial();
         // Everything passes through here, so that the modifiers are right
@@ -468,6 +471,7 @@ impl App {
             | Subject::Bag
             | Subject::Rolodex
             | Subject::Map
+            | Subject::Placard
             | Subject::Beeper
             | Subject::Walkman
             | Subject::Floor
@@ -483,6 +487,8 @@ impl App {
                 self.point_at_rolodex();
             } else if self.at_map() {
                 self.point_at_map();
+            } else if self.at_placard() {
+                self.point_at_placard();
             }
             self.point_in_bag();
             self.point_at_floor();
@@ -595,6 +601,8 @@ impl App {
         } else if pressed && matches!(code, LEFT_BUTTON | RIGHT_BUTTON) && self.at_map() {
             // The same for a room.
             self.click_map();
+        } else if pressed && code == LEFT_BUTTON && self.at_placard() {
+            self.click_placard();
         } else if pressed && code == RIGHT_BUTTON {
             match self.focus.on() {
                 Some(Subject::Cabinet) => self.pocket(),
@@ -667,6 +675,8 @@ impl App {
                 Some(Aimed::Chair) => self.sit_down(),
                 Some(Aimed::Antenna(Part::Handles)) => self.take_antenna(),
                 Some(Aimed::Antenna(Part::Lever)) => self.pull_lever(),
+                Some(Aimed::Placard) => self.step_to_placard(),
+                Some(Aimed::Blade(id)) => self.use_blade(&id),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
                     if let Some(id) = self.keepsake_in_hand() {
                         self.refuse_keepsake(id, &at);
@@ -706,6 +716,9 @@ impl App {
         }
         if self.at_map() {
             return self.map_wheel(y);
+        }
+        if self.at_placard() {
+            return self.placard_wheel(y);
         }
         if self.focus.on() == Some(&Subject::Beeper) {
             return self.beeper_wheel(y);

@@ -1063,6 +1063,14 @@ fn from_the_console_you_can_go_on_to_a_server() {
         world.click();
         world.pass(ms(50));
         assert!(world.stage.app.at_console());
+        // Nor on its keys, which are below it. There are servers behind them.
+        for y in [0.94, 0.97, 1.0] {
+            world.stage.app.cursor = vec2(0.5, y);
+            world.frame();
+            assert!(!world.caption().contains("Click"), "{}", world.caption());
+            world.click();
+            assert!(world.stage.app.at_console());
+        }
         let servers = (0..40).flat_map(|x| (0..40).map(move |y| vec2(x as f32, y as f32) / 40.0));
         let found = servers.into_iter().any(|at| {
             world.stage.app.cursor = at;

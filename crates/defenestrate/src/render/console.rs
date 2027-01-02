@@ -6,7 +6,7 @@ use super::{
     text::{EVEN, Text, Writer, margin},
 };
 use defenestrate_world::{
-    console::{Bar, COLUMNS, Drawer, INDENT, Level, ROWS, Row},
+    console::{Bar, COLUMNS, Drawer, EDGE, INDENT, Level, ROWS, Row, TRAY},
     room::Place,
     units::Light,
 };
@@ -198,7 +198,7 @@ pub fn drawer(m: &mut Mesh, slot: &Place, open: f32) {
     m.fill(&slot.raised(0.0008), rgb(0x0d1014));
     let tray = Place {
         centre: (slot.centre + normal * drawer.out / 2.0).with_y(drawer.top - 0.008),
-        size: vec2(0.43, 0.016),
+        size: vec2(TRAY, 0.016),
         ..*slot
     };
     m.cuboid(&tray, drawer.out, rgb(0x2b313c));
@@ -238,8 +238,8 @@ pub fn drawer(m: &mut Mesh, slot: &Place, open: f32) {
     // The lid, a little larger than the screen on it.
     let screen = drawer.screen;
     let (up, across) = (-screen.down.normalize(), screen.across.normalize());
-    let half = across * (screen.across.length() / 2.0 + 0.012);
-    let rise = up * (screen.down.length() / 2.0 + 0.008);
+    let half = across * (screen.across.length() / 2.0 + EDGE.x);
+    let rise = up * (screen.down.length() / 2.0 + EDGE.y);
     let (face, back) = (-drawer.faces * 0.001, -drawer.faces * 0.013);
     let corner = |x: f32, y: f32, out: Vec3| screen.centre + half * x + rise * y + out;
     let around = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];

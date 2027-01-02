@@ -4,6 +4,7 @@
 //! Nothing here reads a log, nor knows who does.
 
 use crate::{
+    aim::along,
     clerk::{hidden, width},
     room::{Place, Quad},
 };
@@ -37,6 +38,10 @@ pub const OPENS: f32 = 0.7;
 /// How far its front comes out, and how far behind that the screen is hinged.
 const OUT: f32 = 0.41;
 const DEEP: f32 = 0.27;
+/// How wide what the keys are on is.
+pub const TRAY: f32 = 0.43;
+/// What the lid has around the screen, at the sides and above and below.
+pub const EDGE: Vec2 = vec2(0.012, 0.008);
 /// Between the hinge and the screen.
 const RIM: f32 = 0.008;
 
@@ -82,6 +87,22 @@ impl Drawer {
             },
             faces,
         }
+    }
+
+    /// Whether this way ends at the drawer, and not at what is behind it.
+    pub fn is_met(&self, slot: &Place, from: Vec3, way: Vec3) -> bool {
+        let lid = Place {
+            centre: self.screen.centre,
+            size: SCREEN + EDGE * 2.0,
+            ..*slot
+        };
+        // What the keys are on lies flat.
+        let down = (self.top - from.y) / way.y;
+        let at = from + way * down - slot.centre;
+        let tray = down > 0.0
+            && (0.0..=self.out).contains(&at.dot(slot.normal()))
+            && at.dot(slot.right()).abs() <= TRAY / 2.0;
+        tray || along(from, way, [lid, self.front]).is_some()
     }
 
     /// The screen once it is open, which is upright.
@@ -433,8 +454,12 @@ impl Log {
     /// These have come in.
     pub fn add(&mut self, lines: Vec<Line>) {
         for mut line in lines {
-            if self.lines.len() >= LIMIT && !self.shorten() {
-                self.gap = true;
+            if self.lines.len() >= LIMIT {
+                // What goes now would only be looked for again.
+                if let Some(find) = &mut self.find {
+                    find.seeks = false;
+                }
+                self.gap |= !self.shorten();
             }
             self.fresh += usize::from(self.top.is_some());
             if self.gap {
@@ -450,7 +475,8 @@ impl Log {
             }
             self.lines.push_back(line);
         }
-        if self.follows() && self.lines.len() > MOST {
+        // While it looks further back it needs what it has found so far.
+        if self.follows() && !self.is_seeking() && self.lines.len() > MOST {
             self.forget(self.lines.len() - MOST);
         }
     }
@@ -916,6 +942,35 @@ mod tests {
         assert_eq!(log.searched().unwrap(), "cup 7.!   not found");
     }
 
+    /// What was fetched is not forgotten again because of what comes in meanwhile.
+    #[test]
+    fn a_search_in_a_busy_log_comes_to_an_end() {
+        for (oldest, found) in [(30_000, true), (100_000, false)] {
+            let mut log = self::log(oldest..oldest + 500);
+            log.search();
+            "cup 7.".chars().for_each(|c| log.type_letter(c));
+            // The first letters were in the newest line, where it stood still.
+            log.follow();
+            assert!(log.is_seeking());
+            let (mut first, mut last) = (oldest, oldest + 500);
+            let mut times = 0;
+            while log.is_seeking() {
+                let before = log.wants_older().unwrap().to_owned();
+                assert_eq!(before, first.to_string());
+                log.add(lines(last..last + 1));
+                last += 1;
+                log.add_older(&before, lines(first - 1000..first), first == 1000);
+                first -= 1000;
+                times += 1;
+                assert!(times < 100 && log.lines.len() <= LIMIT + 1000);
+            }
+            assert_eq!(shown(&log).contains(&"tea: cup 7.".into()), found);
+            log.add(lines(last..last + 1));
+            let most = if found { LIMIT } else { MOST };
+            assert!(log.lines.len() <= most);
+        }
+    }
+
     #[test]
     fn a_match_goes_on_in_the_next_row() {
         let mut log = Log::default();
@@ -984,6 +1039,15 @@ mod tests {
         // No server that sticks out goes through it.
         assert!(screen.centre.z - slot.centre.z > crate::hall::MARKED + 0.01);
         assert!(screen.centre.y - SCREEN.y / 2.0 > slot.centre.y);
+        // You do not see through it, and do see past it.
+        let eye = screen.centre + Vec3::Z * 0.4;
+        let met = |x: f32, y: f32| {
+            let to = screen.centre + Vec3::new(x, y, 0.0);
+            open.is_met(&slot, eye, (to - eye).normalize())
+        };
+        assert!(met(0.0, 0.0) && met(0.0, SCREEN.y / 2.0 + 0.005));
+        assert!(met(0.0, -SCREEN.y / 2.0 - 0.02), "its keys");
+        assert!(!met(0.0, SCREEN.y / 2.0 + 0.02) && !met(SCREEN.x / 2.0 + 0.03, 0.0));
         // Nor does it take up more than the view.
         for view in [vec2(1920.0, 1080.0), vec2(800.0, 1200.0)] {
             let size = pixels(view);

@@ -37,6 +37,7 @@ const LONGEST: usize = 64 * 1024;
 
 pub(super) struct Journal {
     news: channel::Sender<News>,
+    program: OsString,
     /// Where it is, for tests. Otherwise it is the computer's.
     place: Vec<OsString>,
     reading: RefCell<Option<Reading>>,
@@ -104,28 +105,37 @@ impl Journal {
     pub(super) fn new(news: channel::Sender<News>) -> Journal {
         Journal {
             news,
+            program: PROGRAM.into(),
             place: Vec::new(),
             reading: RefCell::new(None),
         }
     }
 
     /// What all of them are told.
+    fn run(&self, lines: usize) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .args(&self.place)
+            .arg("--no-pager")
+            .arg(format!("--lines={lines}"))
+            .env("LC_ALL", "C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        command
+    }
+
+    /// Those that read what a unit has written.
     fn command(&self, unit: &UnitId, lines: usize) -> Command {
-        let mut command = Command::new(PROGRAM);
+        let mut command = self.run(lines);
         let which = match unit.side {
             Side::System => "--unit",
             Side::Yours => "--user-unit",
         };
         command
-            .args(&self.place)
-            .args(["--no-pager", "--output=export"])
+            .arg("--output=export")
             .arg("--output-fields=MESSAGE,PRIORITY,SYSLOG_IDENTIFIER,_COMM,_PID")
-            .arg(format!("--lines={lines}"))
-            .arg(format!("{which}={}", unit.name))
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .arg(format!("{which}={}", unit.name));
         command
     }
 
@@ -137,7 +147,11 @@ impl Journal {
             programs: Programs(Arc::new(Mutex::new(Some(Vec::new())))),
         };
         let mut command = self.command(unit, NEWEST);
-        command.arg("--follow");
+        // By itself the first would leave out what is from before the computer last started.
+        command.args(["--follow", "--boot=all"]);
+        // With such an output it does not say that you may not read it all. So one that shows
+        // nothing is asked about that. Your own are always yours to read.
+        let ask = (unit.side == Side::System).then(|| self.run(0));
         let (programs, side) = (reading.programs.clone(), unit.side);
         // The one before ends here.
         self.reading.replace(Some(reading));
@@ -146,7 +160,7 @@ impl Journal {
             .name("journal".into())
             .spawn(move || {
                 let tell = |page| news.send(News::Log(round, page)).is_ok();
-                if let Err(barred) = follow(&mut command, &programs, side, &tell)
+                if let Err(barred) = follow(&mut command, ask, &programs, side, &tell)
                     && !programs.is_over()
                 {
                     tell(Page::Barred(barred));
@@ -213,6 +227,7 @@ fn why(error: &io::Error) -> Barred {
 /// it end.
 fn follow(
     command: &mut Command,
+    ask: Option<Command>,
     programs: &Programs,
     side: Side,
     tell: &dyn Fn(Page) -> bool,
@@ -230,6 +245,18 @@ fn follow(
             move || may_not(errors, side, &lines)
         })
         .map_err(broken)?;
+    if let Some(mut ask) = ask {
+        let (lines, programs) = (lines.clone(), programs.clone());
+        thread::Builder::new()
+            .name("journal-may".into())
+            .spawn(move || match programs.start(&mut ask) {
+                // It says no more than that there are no entries, which fits in the pipe.
+                Ok(Some((_out, errors))) => may_not(errors, side, &lines),
+                Ok(None) => {}
+                Err(error) => tracing::warn!("could not ask {PROGRAM}: {error}"),
+            })
+            .map_err(broken)?;
+    }
     thread::Builder::new()
         .name("journal-lines".into())
         .spawn(move || {
@@ -249,10 +276,12 @@ fn follow(
         .map_err(broken)?;
 
     let mut patience = QUIET;
-    let mut barred = false;
+    let (mut barred, mut heard) = (false, false);
     loop {
         let first = match inbox.recv_timeout(patience) {
             Ok(Said::Line(line)) => line,
+            // Some of it you can see, such as what your own programs wrote.
+            Ok(Said::MayNot) if heard => continue,
             Ok(Said::MayNot) => {
                 barred = true;
                 tell(Page::Barred(Barred::NotAllowed));
@@ -268,6 +297,7 @@ fn follow(
             Err(RecvTimeoutError::Disconnected) => break,
         };
         patience = Duration::MAX;
+        heard = true;
         let mut page = vec![first];
         let end = Instant::now() + GATHER;
         loop {
@@ -416,7 +446,7 @@ fn counted(from: &mut impl BufRead) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use smithay::reexports::calloop::{EventLoop, channel::Event};
-    use std::{fs, path::PathBuf};
+    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
     const LONG: Duration = Duration::from_secs(20);
 
@@ -506,6 +536,7 @@ mod tests {
         dir: tempfile::TempDir,
         maker: PathBuf,
         written: usize,
+        boot: u32,
     }
 
     impl Fake {
@@ -517,6 +548,7 @@ mod tests {
                 dir: tempfile::tempdir().unwrap(),
                 maker: maker?,
                 written: 0,
+                boot: 1,
             })
         }
 
@@ -532,7 +564,7 @@ mod tests {
                     "__REALTIME_TIMESTAMP={time}\n__MONOTONIC_TIMESTAMP={time}\n\
                      _BOOT_ID={:032x}\n{field}={unit}\n_UID={}\nPRIORITY=6\n\
                      SYSLOG_IDENTIFIER=tea\nMESSAGE={says}\n\n",
-                    1,
+                    self.boot,
                     rustix::process::getuid().as_raw(),
                 );
                 self.written += 1;
@@ -597,6 +629,57 @@ mod tests {
 
     fn says(lines: &[Line], what: &str) -> bool {
         lines.iter().any(|line| format!("{line:?}").contains(what))
+    }
+
+    /// What it wrote before the computer last started is there, even if there is nothing since.
+    #[test]
+    fn it_finds_what_is_from_before_the_computer_started() {
+        let Some(mut fake) = Fake::new() else {
+            return;
+        };
+        fake.write("_SYSTEMD_UNIT", "tea.service", ["an old one".into()]);
+        fake.boot += 1;
+        fake.write("_SYSTEMD_UNIT", "cup.service", ["a cup".into()]);
+        let (mut listener, news) = Listener::new();
+        let mut journal = Journal::new(news);
+        journal.place = vec![format!("--file={}", fake.file().display()).into()];
+        let id = UnitId {
+            side: Side::System,
+            name: "tea.service".into(),
+        };
+        journal.read(&id, 1);
+        assert!(says(&listener.lines(1), "an old one"));
+    }
+
+    /// As somebody who is in no group, and with a part of the journal that they cannot open.
+    #[test]
+    fn it_says_if_you_may_not_read_all_of_it() {
+        let nobody = Command::new("unshare").args(["-U", "true"]).output();
+        if !nobody.is_ok_and(|done| done.status.success()) {
+            return;
+        }
+        let Some(mut fake) = Fake::new() else {
+            return;
+        };
+        fake.write("_SYSTEMD_UNIT", "cup.service", ["a cup".into()]);
+        let shut = fake.dir.path().join("shut.journal");
+        fs::copy(fake.file(), &shut).unwrap();
+        fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let (mut listener, news) = Listener::new();
+        let mut journal = Journal::new(news);
+        journal.program = "unshare".into();
+        let place = format!("--directory={}", fake.dir.path().display());
+        journal.place = ["-U", PROGRAM, &place].map(OsString::from).into();
+        let mut first = |side, name: &str| {
+            let name = name.into();
+            journal.read(&UnitId { side, name }, 1);
+            listener.next().1
+        };
+        let barred = Page::Barred(Barred::NotAllowed);
+        assert_eq!(first(Side::System, "tea.service"), barred);
+        // Yours are in a file of your own.
+        assert_eq!(first(Side::Yours, "tea.service"), Page::New(Vec::new()));
     }
 
     /// The real program, with a journal of our own.

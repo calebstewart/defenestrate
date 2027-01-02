@@ -243,7 +243,7 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   What your session hangs on keeps its cover, found by asking and not by a list of names, and what turns
   the computer off keeps its blind plate. Tests of the real thing
   have a systemd of their own on `bus/fake.rs`. Never start, stop or restart a unit on a real computer
-  yourself, nor read its journal: `journalctl` only gets a `--file` that a test made.
+  yourself, nor read its journal: `journalctl` only gets a `--file` or `--directory` that a test made.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

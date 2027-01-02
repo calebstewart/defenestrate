@@ -10,7 +10,6 @@ use crate::{
     sound::Noise,
 };
 use defenestrate_world::{
-    aim::along,
     camera::Camera,
     console::{Bar, Drawer, Level, Line, Log, OPENS, ROWS, When, pixels},
     front::writes,
@@ -411,16 +410,19 @@ impl App {
         }
     }
 
-    fn on_screen(&self) -> bool {
-        let rack = self.servers.console.as_ref().map(|console| console.rack);
-        let slot = rack.and_then(|rack| self.drawer_slot(rack));
+    /// Whether the mouse is on the console itself: its screen, its keys or what they are on.
+    fn on_console(&self) -> bool {
+        let Some(console) = &self.servers.console else {
+            return false;
+        };
         let way = self.camera.through(self.cursor, self.view_size());
-        slot.is_some_and(|slot| along(self.camera.at, way, [Drawer::screen(&slot)]).is_some())
+        self.drawer_slot(console.rack)
+            .is_some_and(|slot| Drawer::of(&slot, console.open).is_met(&slot, self.camera.at, way))
     }
 
     pub fn click_console(&mut self) {
         // Nor does the second half of a double click do anything.
-        if self.focus.gliding() || self.on_screen() {
+        if self.focus.gliding() || self.on_console() {
             return;
         }
         let own = self.servers.console.as_ref().map(|console| console.rack);
@@ -535,7 +537,7 @@ impl App {
         if let Some((news, _)) = &self.notice {
             return Some(news.clone());
         }
-        if !self.focus.gliding() && !self.on_screen() {
+        if !self.focus.gliding() && !self.on_console() {
             let own = self.servers.console.as_ref()?.rack;
             match self.beside() {
                 Some(Beside::Server(id)) => {

@@ -1226,7 +1226,8 @@ A log is read in `backend/tty/units/journal.rs`, which is part of `Units`:
   (`Log::is_torn`).
 - **Rows are numbered by their line,** and older lines get smaller numbers. So what you look at stays where
   it is, whatever comes in before or after it.
-- **If your account may not read it,** `journalctl` says so among its errors, and only there.
+- **If your account may not read it,** `journalctl` says so among its errors, but not with such an output. So a
+  second one, which shows no lines, is asked for that.
 - The tests run the real `journalctl` on a journal of their own, made with `systemd-journal-remote`.
 
 How they are drawn:

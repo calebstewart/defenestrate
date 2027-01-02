@@ -49,7 +49,7 @@ impl App {
         };
         self.trip = Some(Journey::Climb(Climb::new(&self.camera, to)));
         self.notice = None;
-        self.sounds.play(Noise::Ladder);
+        self.sounds.play(Noise::Hatch);
         self.stale = true;
     }
 
@@ -95,8 +95,7 @@ impl App {
 
     pub fn sit_down(&mut self) {
         self.focus.snap(Subject::Chair, &self.camera, sitting());
-        // Webbing creaks much like springs do.
-        self.sounds.play(Noise::Bed);
+        self.sounds.play(Noise::LawnChair);
         self.stale = true;
     }
 

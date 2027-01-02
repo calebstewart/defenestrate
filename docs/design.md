@@ -900,7 +900,8 @@ of order.
 - **Bigger is stronger**, in four sizes. The box has a dial for the one you point at.
 - **A padlock on the basket** means a password, and a card an account.
 - **Click to connect.** A dashed line goes up, and is lit and steady once you are on. You leave the
-  last network by that. If nothing comes of it the line snaps, and you hear why.
+  last network by that. If nothing comes of it the line snaps, and you hear why. It also snaps if
+  you lose the network while you are up there.
 - **Click empty sky to disconnect.** Straight up it is always empty. Just beside a balloon a click does
   nothing, as you may have meant it.
 - **A new one with a password** sends a luggage tag down the line. You type on it and press Enter. It
@@ -1685,11 +1686,16 @@ recordings, and a few made for this.
 | Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The thermos | Coffee running into a mug |
 | The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |
-| The hatch to the roof | The same ladder and feet, and a clunk as it falls shut |
-| The lawn chair | The springs of the bed |
-| The antenna | For now what other things have: a click once you are on, a plug as you leave, a fizz when the line snaps, a card for the tag and a stamp if it is wrong |
 | The same clock, if it will not be set | A ratchet that whirls and slows down, and a clunk |
 | Falling off the ladder in your sleep | A great clatter |
+| The hatch to the roof | It creaks, then the ladder and your feet, and a clunk as it falls shut |
+| The lawn chair | Canvas, and a small creak of its frame |
+| Turning the antenna | A squeaky wheel, about every 30 degrees, never the same one twice in a row |
+| Holding the antenna | A radio that hisses softly. Near a balloon it clears, and a tone comes through |
+| Connecting | A zipper and a card for the tag, a stamp if it comes back wrong, and two rising tones once you are on |
+| Disconnecting | A plug, and a breath of hiss |
+| The line to a balloon snaps | The twang of a thin wire |
+| The lever on the antenna's box | A ratchet, and a heavy click |
 | The permission slip | A pen as somebody needs your signature, paper as it comes up, and a stamp |
 | The bed | Its springs, as you lie down and as you get up |
 | Falling asleep | The springs of the bed and a rustle of blankets, then two snores in the dark |
@@ -1717,13 +1723,19 @@ recordings, and a few made for this.
 - `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what
   [the Walkman](#the-walkman) does. A mixer shows it as one stream, for anything finer.
 
+- **The antenna's radio** plays only while you hold the antenna and its lever is up, in your ear
+  buds too, as it is something you do. It is the same for every network. A tape has it as well.
+
+The sounds of the roof and the antenna were chosen from a page of their own, on 2027-01-02.
+
 Not chosen: left and right, or real 3D audio,
 as you face nearly everything you use; a volume for the world alone, which any mixer
 has; a click for every key in an app, which would lag behind your real
 keyboard; heavier doors; a hum for the lift; a cork's pop for the hop; and
 electronic ticks for buttons; yells about what you threw, as no free recording
 has any; "Oi!", "Hey! Hey!" and "Oh my God!" from below; and the crash as well when
-somebody is hit. The drawers are of desks, as no filing cabinet turned up.
+somebody is hit; and on the roof a radio with real static, whose crackle repeats, falling tones for
+disconnecting, and the springs of the bed for the lawn chair. The drawers are of desks, as no filing cabinet turned up.
 
 ### The background
 

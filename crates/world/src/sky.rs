@@ -11,6 +11,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 const AIMED: f32 = 4.0;
 /// Within this many it may be that you meant it, so nothing happens.
 const CLOSE: f32 = 7.0;
+/// From this many degrees away you begin to hear one, and here it is as clear as it gets.
+const AUDIBLE: f32 = 12.0;
+const CLEAR: f32 = 2.0;
 /// Strangers weaker than this do not show, unless they did already.
 const WEAK: u8 = 20;
 const FAINT: u8 = 10;
@@ -116,6 +119,11 @@ pub fn level(strength: u8) -> u8 {
 pub fn way(az: f32, el: f32) -> Vec3 {
     let (az, el) = (az.to_radians(), el.to_radians());
     vec3(az.cos() * el.cos(), el.sin(), az.sin() * el.cos())
+}
+
+/// How far apart two ways are. It is exact for tiny ones too, and 0 for the same.
+fn degrees(a: Vec3, b: Vec3) -> f32 {
+    a.cross(b).length().atan2(a.dot(b)).to_degrees()
 }
 
 /// The shortest way round from one to the other, to the right if it is positive.
@@ -368,6 +376,17 @@ impl Sky {
         }
     }
 
+    /// How clearly you hear any of them that way, from 0 to 1.
+    pub fn clearness(&self, az: f32, el: f32) -> f32 {
+        let to = way(az, el);
+        let each = self.balloons.iter().map(|b| {
+            let near = (AUDIBLE - degrees(way(b.az, b.el), to)) / (AUDIBLE - CLEAR);
+            let near = near.clamp(0.0, 1.0);
+            near * near * (3.0 - 2.0 * near) * b.shown
+        });
+        each.fold(0.0, f32::max)
+    }
+
     /// The next one that way. Left and Right go through all of them.
     pub fn next(&self, az: f32, el: f32, which: Next) -> Option<&Balloon> {
         let here = match self.aim(az, el) {
@@ -471,6 +490,11 @@ impl Antenna {
             az: turn(0.0, self.az + turn(self.az, to.az) * t),
             el: self.el + (to.el - self.el) * t,
         }
+    }
+
+    /// How many degrees it is turned from there.
+    pub fn apart(self, other: Antenna) -> f32 {
+        degrees(self.way(), other.way())
     }
 
     pub fn way(self) -> Vec3 {
@@ -811,6 +835,19 @@ mod tests {
         assert!(rows >= 3);
         assert!(sky.next(az, el, Next::Down).unwrap().el < el);
         assert!(Sky::default().next(0.0, 0.0, Next::Right).is_none());
+    }
+
+    #[test]
+    fn you_hear_a_balloon_before_you_are_at_it() {
+        let mut sky = Sky::default();
+        assert_eq!(sky.clearness(0.0, 20.0), 0.0);
+        sky.hear(vec![yours("one")], &[], None);
+        sky.advance(10.0, false, None);
+        let (az, el) = (sky.balloons[0].az, sky.balloons[0].el);
+        assert_eq!(sky.clearness(az, el), 1.0);
+        let all: Vec<f32> = (0..30).map(|i| sky.clearness(az, el + i as f32)).collect();
+        assert!(all.windows(2).all(|w| w[1] <= w[0]), "{all:?}");
+        assert!(all[CLOSE as usize] > 0.3 && all[13] == 0.0, "{all:?}");
     }
 
     #[test]

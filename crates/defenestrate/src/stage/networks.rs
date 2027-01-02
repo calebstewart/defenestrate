@@ -448,6 +448,124 @@ fn it_listens_while_you_hold_it() {
     });
 }
 
+/// A world that writes down what it plays, and what that was since the last time.
+fn listening() -> (Setting, impl FnMut() -> Vec<String>) {
+    let log = place().join("sounds");
+    let setting = everything().with(&format!("--sound-log {}", log.display()));
+    let mut before = 0;
+    let since = move || {
+        let all = fs::read_to_string(&log).unwrap();
+        let new: Vec<String> = all
+            .lines()
+            .skip(before)
+            .map(|line| {
+                line.split_whitespace()
+                    .skip(1)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        before += new.len();
+        new
+    };
+    (setting, since)
+}
+
+/// It squeaks as you turn it, by hand or with the arrows, and not by itself.
+#[test]
+fn it_squeaks_as_it_turns() {
+    alone(|| {
+        let (setting, mut sounds) = listening();
+        let mut world = holding(setting);
+        let squeaks = |all: Vec<String>| all.iter().filter(|s| s.contains("squeak")).count();
+        sounds();
+        world.pass(ms(5000));
+        assert_eq!(squeaks(sounds()), 0);
+        for i in 0..=90 {
+            world.turn_to(i as f32, 0.0);
+        }
+        assert!((2..=4).contains(&squeaks(sounds())));
+        world.pass(ms(3000));
+        assert_eq!(squeaks(sounds()), 0);
+        for _ in 0..8 {
+            world.steps("key right; wait 700");
+        }
+        assert!(squeaks(sounds()) > 1);
+    });
+}
+
+/// The radio clears where there is a balloon, and plays only as long as you hold it.
+#[test]
+fn you_hear_what_it_points_at() {
+    alone(|| {
+        let tuned = |world: &World| world.stage.app.sounds.tuned();
+        let mut world = beside(everything().locked());
+        assert_eq!(tuned(&world), None);
+        let again = |world: &mut World| {
+            world.click_on(Target::Antenna);
+            world.until("its handles", |w| w.stage.app.antenna_turns());
+            world.turn_to(0.0, 80.0);
+            assert_eq!(tuned(world), Some(0.0));
+        };
+        again(&mut world);
+        world.point_at_net("Home");
+        assert_eq!(tuned(&world), Some(1.0));
+        world.steps("key esc; wait 100");
+        assert_eq!(tuned(&world), None);
+
+        world.until("your feet", |w| w.stage.app.walking());
+        again(&mut world);
+        world.look_down_at_lever();
+        world.click();
+        world.pass(ms(300));
+        assert_eq!(tuned(&world), None);
+        world.click();
+        world.pass(ms(300));
+        assert!(tuned(&world).is_some());
+        world.steps("lock now; wait 100");
+        assert!(world.stage.app.outside());
+        assert_eq!(tuned(&world), None);
+    });
+}
+
+/// What you did yourself never sounds like what went wrong.
+#[test]
+fn each_end_has_a_sound_of_its_own() {
+    alone(|| {
+        let (setting, mut sounds) = listening();
+        let mut world = holding(setting);
+        let mut after = |world: &mut World, what: &str| {
+            world.pass(ms(400));
+            let names = ["online", "offline", "snap", "fizz", "tag", "lever"];
+            let mut all = sounds();
+            all.retain(|s| names.iter().any(|name| s.split(' ').next() == Some(name)));
+            let all: Vec<&str> = all.iter().map(|s| s.split(' ').next().unwrap()).collect();
+            assert_eq!(all.join(" "), what);
+        };
+        world.click_net("Home");
+        after(&mut world, "online");
+        world.turn_to(0.0, 80.0);
+        world.click();
+        after(&mut world, "offline");
+        world.click_net("Home");
+        after(&mut world, "online");
+        world.steps("sky off");
+        after(&mut world, "snap");
+        world.steps("sky far");
+        world.click_net("Home");
+        after(&mut world, "snap");
+        world.steps("sky fine");
+        world.click_net("Theirs");
+        after(&mut world, "tag");
+        world.steps("key esc; wait 100");
+        world.click_net("Home");
+        after(&mut world, "online");
+        world.look_down_at_lever();
+        world.click();
+        after(&mut world, "lever");
+    });
+}
+
 /// It stays as you left it, and you stand beside it.
 #[test]
 fn you_let_go_where_you_are() {

@@ -2,8 +2,9 @@
 
 Everything here is in the public domain, all but one recording under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as stated on the
-pages below on 2026-12-31. What we made ourselves is under the licence of the
-rest of this repository.
+pages below on 2026-12-31, and for R16-29, R18-01, R18-46, R23-47 and TOONBoing
+on 2027-01-02. What we made ourselves is under the licence of the rest of this
+repository.
 
 ## Recordings
 
@@ -56,6 +57,11 @@ Editorial Collection", and each one used here states CC0 1.0.
 | FIRESizz | FIRESizz_Fire bomb; lights and hisses; fuse_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
 | FIREWhsh | FIREWhsh_Flare whoosh_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
 | FIREBurn | FIREBurn_Heavy fire crackle_CS_USC.wav | [SSE_Library_FIRE](https://archive.org/details/SSE_Library_FIRE) |
+| R16-29 | R16-29-Squeaky Wheel.wav | [Red_Library_Metal](https://archive.org/details/Red_Library_Metal) |
+| R18-01 | R18-01-Large Ratchet Turn and Spin.wav | [Red_Library_Tools](https://archive.org/details/Red_Library_Tools) |
+| R18-46 | R18-46-Cabinet Door Squeaks.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
+| R23-47 | R23-47-Zipper being Zipped.wav | [Red_Library_Machines_2](https://archive.org/details/Red_Library_Machines_2) |
+| TOONBoing | TOONBoing_Large spring snaps with a twang_CS_USC.wav | [SSE_Library_CARTOON](https://archive.org/details/SSE_Library_CARTOON) |
 
 From Wikimedia Commons, as stated on its pages on 2026-12-31:
 
@@ -182,6 +188,17 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `clatter.ogg` | R22-42 at 13.2 s for 0.95 s; G26-08 at 0.1 s for 0.4 s, after 0.12 s; R16-44 at 12.22 s for 1.4 s, after 0.45 s; R22-42 at 24.1 s for 0.7 s, after 0.8 s; R18-26 at 7.14 s for 0.14 s, after 1.35 s |
 | `pen.ogg` | MECHClik at 8.18 s for 0.08 s, and at 10.49 s for 0.08 s, after 0.17 s and somewhat quieter |
 | `stamp.ogg` | `land.ogg`, muffled above 900 Hz; MECHClik at 19.5 s for 0.18 s, much quieter, after 0.1 s |
+| `hatch.ogg` | R18-46 at 5.68 s for 1 s; `ladder.ogg`, after 0.35 s |
+| `lawn-chair.ogg` | R17-26 at 32.65 s for 0.45 s; R18-46 at 26.9 s for 0.45 s, half as loud, after 0.3 s |
+| `squeak-1.ogg` | R16-29 at 7.05 s for 0.5 s |
+| `squeak-2.ogg` | R16-29 at 9.75 s for 0.6 s |
+| `squeak-3.ogg` | R16-29 at 13.35 s for 0.48 s |
+| `squeak-4.ogg` | R16-29 at 16.2 s for 0.42 s |
+| `online.ogg` | made for this: tones of 659 and 988 Hz that die away, 0.13 s apart |
+| `offline.ogg` | `plug.ogg`; made for this: noise around 2400 Hz (Q 0.6) that fades, after 0.05 s |
+| `snap.ogg` | TOONBoing at 6.88 s for 0.7 s, sped up by 1.35 |
+| `tag.ogg` | R23-47 at 0.33 s for 0.5 s, sped up by 1.3; `card-out.ogg`, after 0.3 s |
+| `lever.ogg` | R18-01 at 7 s for 0.14 s; `red-press.ogg`, after 0.1 s |
 
 In `hit-*.ogg` the whoosh is `throw.ogg` for 0.72 s, and the thud is `land.ogg`, muffled
 above 1500 Hz, after 2.3 s. "From the street" is without what is below 250 Hz or above 2600 Hz, and
@@ -201,3 +218,5 @@ play, and `sound.rs` has how loud that is.
 | `songs.ogg` | R30-40 at 2.5 s for 2.5 s, after 1.5 s; R30-38 at 2.5 s for 2.2 s, after 8 s; R04-34 at 6.4 s for 5.2 s, after 12.5 s; R30-40 at 6.6 s for 2 s, after 20.5 s; R30-38 at 5.3 s for 1.3 s, after 25.5 s; R30-40 at 10.7 s for 2.2 s, after 30 s; R04-34 at 2.2 s for 2.1 s, after 36 s; with an echo, as if farther off, 41.7 s |
 | `fans.ogg` | made for this: noise around 1100 Hz (a band-pass filter with Q 0.5), and under it five faint triangle waves at 287, 291, 433, 438 and 576 Hz, as of many small fans, 23 s |
 | `air.ogg` | made for this: the same noise around 2600 Hz (Q 1), 17 s |
+| `hiss.ogg` | made for this: noise around 2400 Hz (Q 0.6) that swells and ebbs 0.9 times a second, 10 s. The radio's |
+| `tone.ogg` | made for this: a tone around 660 Hz that wavers and trembles, 10 s. The radio's |

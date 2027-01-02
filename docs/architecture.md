@@ -505,13 +505,19 @@ them there should be, if any, and `Sounds::surround` passes on what changed.
   measures both, if you ask for it, with a server of your own in `PULSE_SERVER`.
 - A new tape is told what there is, and starts it from the beginning.
 
+**The antenna's radio** is two more loops (`RADIO`), a hiss and a tone. `App::listen_to_sky` says
+in the same place how clearly it is to play, if at all, which `Sky::clearness` knows. `Sounds::tune`
+passes that on in fiftieths, so that turning the antenna does not fill the queue, and the mixer glides
+there, so that nothing clicks. Like the background it is kept in the mixer, and read once it is first
+wanted: 2 MB more.
+
 `crates/world` has no sounds in it. `Arms::walk` says when a foot lands, and
 `Ride::runs` whether the car moves.
 
 `--sound-log FILE` writes down what a headless run would have played, which the
 tests read. Each line has the seconds since the start, the name and how loud it
-is. The motor and each part of the background have a second line, at 0, when they stop, and
-`hush` is where you go out on the porch:
+is. The motor, the `radio` and each part of the background have a second line, at 0, when
+they stop, and `hush` is where you go out on the porch:
 
     0.412 step         1.00
     1.204 door-open    1.00

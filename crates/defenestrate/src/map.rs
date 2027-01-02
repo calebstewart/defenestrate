@@ -280,14 +280,8 @@ impl App {
             let landing = Camera::entering(&room);
             return self.land(room, landing);
         }
-        let hung: Vec<Place> = (self.rooms_with_windows().into_iter())
-            .filter(|(id, _)| *id == room.id)
-            .flat_map(|(_, all)| all)
-            .filter_map(|(_, at)| match at {
-                Where::Wall(slot) => Some(room.slots[slot % room.slots.len()]),
-                Where::Desk(_) => None,
-            })
-            .collect();
+        // As the gun would see them there.
+        let hung = self.hanging_in(&room);
         let spot = arrival(&room, &hung);
         self.gate = Some(Gate::new(Gun::Home, room.id.clone(), spot));
         let landing = spot.after(&room);

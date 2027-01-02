@@ -52,6 +52,11 @@ impl RoomId {
         }
     }
 
+    /// Whether windows hang on its walls.
+    pub fn hangs_windows(&self) -> bool {
+        !matches!(self, RoomId::Roof | RoomId::Servers)
+    }
+
     pub fn workspace(&self) -> Option<Workspace> {
         match self {
             RoomId::Dir(_) | RoomId::Roof | RoomId::Servers => None,

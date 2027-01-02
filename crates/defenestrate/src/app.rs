@@ -750,6 +750,7 @@ impl App {
                             | Subject::Beeper
                             | Subject::Walkman
                             | Subject::Floor
+                            | Subject::Placard
                     )
             }),
         };

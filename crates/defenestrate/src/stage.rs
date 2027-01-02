@@ -116,6 +116,10 @@ fn home() -> PathBuf {
     place().join("home")
 }
 
+fn home_room() -> RoomId {
+    RoomId::from(home().canonicalize().unwrap())
+}
+
 /// The same for several worlds, one after another.
 fn each<T>(cases: &[T], check: impl Fn(&T)) {
     cases.iter().for_each(check);

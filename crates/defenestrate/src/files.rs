@@ -166,7 +166,20 @@ impl App {
             Kind::WayOut => return self.way_out(&exit.place, to),
             Kind::Door | Kind::Portal | Kind::LiftUp | Kind::Servers => {}
         }
-        match look_in(to) {
+        let found = look_in(to).or_else(|(why, at)| {
+            // There is no other way out of there.
+            let stuck = self.room.id == RoomId::Servers;
+            let Some(above) = stuck.then(|| nearest_above(to)).flatten() else {
+                return Err((why, at));
+            };
+            if !to.exists() {
+                let (old, new) = (to.to_owned().into(), above.path.clone().into());
+                self.move_windows(&old, &new);
+            }
+            self.news = Some(why);
+            Ok(above)
+        });
+        match found {
             Ok(listing) => {
                 let room = Room::new(&listing);
                 if exit.kind == Kind::LiftUp {

@@ -1,7 +1,7 @@
 //! The server room. Its units are made up.
 
 use super::*;
-use crate::{app::Subject, render::rolodex::Face, sound::Background};
+use crate::{app::Subject, luggage::Program, render::rolodex::Face, sound::Background};
 use defenestrate_world::units::{STEP, State};
 
 impl World {
@@ -297,5 +297,106 @@ fn the_room_grows_around_you() {
         assert!(world.room().floor.size().y > small.y);
         assert_eq!(world.stage.app.blade("toaster.service"), before);
         assert_eq!(world.stage.app.focus.on(), None::<&Subject>);
+    });
+}
+
+/// With nowhere to hang, the terminal that you start with goes to your bag. The map then has
+/// nothing to draw on a wall that is not there.
+#[test]
+fn a_late_first_terminal_comes_to_your_bag() {
+    alone(|| {
+        let mut world = World::at_home().with("--units 60").open();
+        // As when the program starts.
+        let app = &mut world.stage.app;
+        app.luggage.first = app.open_terminal().map(Program::new);
+        assert!(app.luggage.first.is_some() && app.windows.is_empty());
+        let room = world.stage.app.server_room().unwrap();
+        world.stage.app.enter(room, &home_room()).unwrap();
+        world.until("the terminal", |w| !w.stage.app.windows.is_empty());
+        assert_eq!(world.stage.app.windows[0].spot, Spot::Carried);
+        world.stage.app.map_sheet();
+    });
+}
+
+#[test]
+fn a_way_out_from_beyond_the_racks_leads_home() {
+    alone(|| {
+        let mut world = World::in_room(Path::new("/")).with("--units 60").open();
+        // As if you had been in there from a workspace.
+        let landing = world.stage.app.camera;
+        world.stage.app.remember(landing);
+        let room = world.stage.app.look_into(&home_room()).unwrap();
+        world
+            .stage
+            .app
+            .enter(room, &RoomId::Workspace(workspace(1)))
+            .unwrap();
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        let beyond = world.stage.app.look_into(&RoomId::Workspace(workspace(2)));
+        let back = beyond.unwrap().way_out.unwrap().to;
+        assert_eq!(RoomId::from(back), home_room());
+    });
+}
+
+/// A portal on a wall that moves away closes, rather than hang in the aisle.
+#[test]
+fn no_portal_hangs_in_the_air_once_the_room_has_grown() {
+    alone(|| {
+        let mut world = World::with_units(3);
+        world.face(0.0, 0.0);
+        world.fire();
+        let gate = world.stage.app.gate.as_ref().expect("a portal");
+        let wall = world.room().walls()[0].centre;
+        assert!((gate.spot.quad().centre.z - wall.z).abs() < 0.1);
+        for i in 0..400 {
+            let name = format!("late-{i}.service");
+            let app = &mut world.stage.app;
+            app.unit_is(&name, Some(State::Running)).unwrap();
+        }
+        assert!(world.room().walls()[0].centre.z < wall.z);
+        assert!(world.stage.app.gate.is_none());
+    });
+}
+
+/// Or it would cover what you want to read.
+#[test]
+fn a_window_in_your_hands_goes_down_at_the_plan() {
+    alone(|| {
+        let mut world = World::at_home().with("--units 60").open();
+        world.steps("key t; wait 900");
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        assert!(world.stage.app.in_hand().is_some());
+        world.read_plan();
+        world.pass(ms(1000));
+        assert!(world.stage.app.arms.away());
+        world.steps("key esc; wait 1500");
+        assert!(!world.stage.app.arms.away() && world.stage.app.in_hand().is_some());
+    });
+}
+
+/// The door then leads to what is left above it, and so does one in a room that has grown.
+#[test]
+fn there_is_a_way_out_without_a_home() {
+    alone(|| {
+        let mut world = World::at_home().with("--units 3").open();
+        world.steps("key t; windows 1; wait 700; key e; wait 500");
+        assert!(world.hangs(&world.stage.app.windows[0]));
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        let (away, here) = (place().join("moved"), home());
+        fs::rename(&here, &away).unwrap();
+        for i in 0..400 {
+            let name = format!("late-{i}.service");
+            let app = &mut world.stage.app;
+            app.unit_is(&name, Some(State::Running)).unwrap();
+        }
+        world.click_on(Target::Door);
+        world.arrive(&place());
+        let app = &world.stage.app;
+        assert_eq!(app.windows[0].room, app.room.id);
+        assert!(world.hangs(&app.windows[0]));
+        fs::rename(&away, &here).unwrap();
     });
 }

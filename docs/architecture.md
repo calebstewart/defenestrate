@@ -1110,7 +1110,7 @@ From then on `follow` only fills open places and leaves holes, so that nothing m
 place left for a kind it gets another rack, at the end. The size of the room comes from the number of
 racks (`Hall`), and if that changes while you are in there `App::refit_hall` builds it anew around you.
 `RoomId::Servers` is neither a directory nor a workspace, and its room has no `slots`, so
-whatever hangs windows has to ask whether there are any.
+whatever hangs windows has to ask whether any can (`RoomId::hangs_windows`).
 
 `servers.rs` has the units. They come from `App::units_are`, and for now only made-up ones do:
 in a window, or with `--units` in a headless run. What reads real ones will need the seat

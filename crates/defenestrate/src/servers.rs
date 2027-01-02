@@ -19,7 +19,7 @@ use defenestrate_world::{
     hall::{Allotment, Hall, Holds, Rack, SHEET, held_up, search},
     room::{Area, Place, Room},
     scan,
-    travel::{Exit, Journey, Trip},
+    travel::{Exit, Journey, Trip, out_of},
     units::{Kind, Side, State, Unit, UnitId, step},
     workspace::RoomId,
 };
@@ -344,7 +344,8 @@ impl App {
     pub fn refit_hall(&mut self) -> Result<()> {
         let hall = self.servers.allot.hall();
         if self.room.hall.is_some_and(|there| there != hall) {
-            let home = scan::home().unwrap_or_else(|| "/".into());
+            // Even if that is gone meanwhile.
+            let home = self.room.doors[0].to.clone();
             self.furnish(Room::servers(hall, home))?;
             self.keep_snapped();
         }
@@ -363,6 +364,8 @@ impl App {
     pub fn go_to_servers(&mut self, exit: &Exit) {
         match self.server_room() {
             Ok(room) => {
+                // A way out leads back here, wherever you go from in there.
+                self.remember(out_of(&exit.place));
                 let mut trip = Trip::new(&self.camera, &exit.place, room);
                 trip.shuts = true;
                 self.sounds.play(Noise::DoorOpen);

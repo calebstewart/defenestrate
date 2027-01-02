@@ -809,16 +809,10 @@ impl App {
         // Dialogs outlive their window only by an app's mistake, or if that is another's.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
-                if carried || self.windows[index].room == RoomId::Roof {
+                if carried || !self.windows[index].room.hangs_windows() {
                     let orphan = &mut self.windows[index];
                     orphan.seen = true;
                     let id = orphan.id;
-                    self.carry(id);
-                    continue;
-                }
-                if self.windows[index].room == RoomId::Servers {
-                    // No windows hang there.
-                    let id = self.windows[index].id;
                     self.carry(id);
                     continue;
                 }

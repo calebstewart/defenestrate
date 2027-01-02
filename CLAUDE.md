@@ -42,6 +42,9 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   of yours. They say what `journalctl -u` and `journalctl --user-unit` do. Scroll up until before the
   computer started, search for something old, and go on with Left and Right. Lock it with a drawer out. Once
   you leave one, `pgrep journalctl` finds nothing.
+- The clipboard: copy between Firefox, a file manager and a terminal, also an app with X11, and paste
+  after the first has quit. A password from KeePassXC is an envelope, and is gone once it clears it. Lock
+  it, and nothing of it shows or pastes.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -113,6 +116,10 @@ stands still. `Tape::open` in `tests/headless.rs` reads one.
 
 `--state DIR` lets a headless run remember whether your ear buds are in and the lamps are warm.
 Without it nothing is kept.
+
+`copies foot | Buy balloons` puts a page on the clipboard as if that app had copied it, `\n` and all.
+After the bar also `secret`, `picture PATH` or `files PATH PATH`. From the
+gun in an empty bag `scroll -1; wait 500; right-click` holds the clipboard up.
 
 `--volume 40` gives a headless run something to turn up, which only pretends: it never
 touches your volume. `key volume-up`, `volume-down` and `mute` press the keys, `volume 70` or
@@ -207,7 +214,11 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   user shakes the can out of the window, drops a lit match into it or chooses "Delete
   forever", and the original of a move to another disk, once its copy is complete.
 - A photo or a tape dropped into a cabinet becomes a new file there. Until then it
-  is in memory, or a file without a name in the cache directory.
+  is in memory, or a file without a name in the cache directory. A tape on the clipboard has a
+  name there for as long as its page is.
+- What a password manager marks as secret is never read. What is on the clipboard is never
+  logged, and no page of it is handed out while you are locked out or asleep. An app that still has its own
+  copy goes on giving that to others, which we do not see.
 - Tests that reach the disk use temporary directories and their own
   `XDG_DATA_HOME`, and never look for trashes on real disks. A headless run sees
   only your home's trash and deletes nothing for good, unless `--mounts FILE`

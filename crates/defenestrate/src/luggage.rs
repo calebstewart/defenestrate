@@ -583,7 +583,13 @@ impl App {
         let chosen = self.raised()
             || matches!(
                 self.focus.on(),
-                Some(Subject::Raised | Subject::Rolodex | Subject::Bag)
+                Some(
+                    Subject::Raised
+                        | Subject::Rolodex
+                        | Subject::Bag
+                        | Subject::Folder
+                        | Subject::Print
+                )
             );
         !chosen
             && self.trip.is_none()

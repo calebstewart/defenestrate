@@ -28,6 +28,8 @@ pub enum Item {
     Thermos,
     /// A map of the rooms with windows, folded.
     Map,
+    /// What was copied, a page each.
+    Clipboard,
     /// The camera or the camcorder.
     Lens(Lens),
     /// A box of them, and the one you struck.
@@ -59,6 +61,7 @@ impl Item {
             Item::Rolodex => Some(9),
             Item::Thermos => Some(0),
             Item::Map
+            | Item::Clipboard
             | Item::Lens(_)
             | Item::Matches
             | Item::Window(_)
@@ -80,6 +83,7 @@ pub fn items(guns: &[Workspace], lenses: &[Lens], matches: bool, more: &[Item]) 
         Item::Buds,
         Item::Thermos,
         Item::Map,
+        Item::Clipboard,
     ];
     let lenses = lenses.iter().map(|lens| Item::Lens(*lens));
     let matches = matches.then_some(Item::Matches);
@@ -286,9 +290,10 @@ mod tests {
         assert_eq!(go(&[], Item::Rolodex, 1), Item::Buds);
         assert_eq!(go(&[], Item::Buds, 1), Item::Thermos);
         assert_eq!(go(&[], Item::Thermos, 1), Item::Map);
-        assert_eq!(go(&[], Item::Map, 1), GUN);
-        assert_eq!(go(&[], GUN, -1), Item::Map);
-        assert_eq!(go(&[7, 3], Item::Map, 1), Item::Window(7));
+        assert_eq!(go(&[], Item::Map, 1), Item::Clipboard);
+        assert_eq!(go(&[], Item::Clipboard, 1), GUN);
+        assert_eq!(go(&[], GUN, -1), Item::Clipboard);
+        assert_eq!(go(&[7, 3], Item::Clipboard, 1), Item::Window(7));
         assert_eq!(go(&[7, 3], Item::Window(7), 1), Item::Window(3));
         assert_eq!(go(&[7, 3], Item::Window(3), 1), GUN);
         assert_eq!(go(&[7, 3], GUN, -1), Item::Window(3));
@@ -313,11 +318,12 @@ mod tests {
         let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
         let wanted = [6, 2, 4, 8, 9, 7, 0].map(Some);
         assert_eq!(digits[..7], wanted);
-        assert_eq!(digits[7..], [None; 5]);
+        assert_eq!(digits[7..], [None; 6]);
         assert_eq!(
             all[7..],
             [
                 Item::Map,
+                Item::Clipboard,
                 Item::Lens(Lens::Camera),
                 Item::Lens(Lens::Camcorder),
                 Item::Matches,

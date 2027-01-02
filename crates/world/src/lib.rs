@@ -18,6 +18,7 @@ pub mod cabinet;
 pub mod camera;
 pub mod carry;
 pub mod clerk;
+pub mod clipboard;
 pub mod coffee;
 pub mod console;
 pub mod doze;

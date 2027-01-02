@@ -6,7 +6,7 @@
 //! elsewhere, and going out there stops the tape first.
 
 use crate::{
-    app::{Aimed, App},
+    app::{Aimed, App, Subject},
     disk,
     film::{Film, Take, Tapes, Trouble},
     on_path,
@@ -25,6 +25,7 @@ use defenestrate_world::{
     hands::Item,
     lens::{Lens, Pose},
 };
+use glam::vec2;
 use glow::Context;
 use jiff::ZonedDateTime;
 use smithay::reexports::calloop::{
@@ -223,6 +224,11 @@ impl App {
         let item = self.hands.held();
         self.optics.raised = Some(item);
         self.notice = None;
+        if let Item::Keepsake(_) = item {
+            // With the mouse free for what is beneath it.
+            self.focus.stand(Subject::Print);
+            self.cursor = vec2(0.5, 0.5);
+        }
         if let Item::Lens(lens) = item {
             let hint = match lens {
                 Lens::Camera => "Click to take a picture, right-click to lower the camera",
@@ -241,6 +247,9 @@ impl App {
         if let Some(since) = self.optics.since.take() {
             self.beeper_again(since);
         }
+        if self.at_print() {
+            self.release();
+        }
     }
 
     /// A click while you hold something up.
@@ -256,8 +265,7 @@ impl App {
             }
             Some(Lens::Camcorder) if self.filming() => self.stop_tape(false),
             Some(Lens::Camcorder) => self.start_tape(),
-            // A photo goes down again. One on its way up is not there yet.
-            None if !matches!(self.optics.raised, Some(Item::Lens(_))) => self.lower(),
+            // On its way up.
             None => {}
         }
         self.stale = true;
@@ -265,7 +273,12 @@ impl App {
 
     /// Move all of that on by `dt` seconds.
     pub fn work_lens(&mut self, dt: f32) {
-        let busy = self.focus.on().is_some() || self.ending() || self.trash.in_arms();
+        let print = matches!(self.optics.raised, Some(Item::Keepsake(_)));
+        let busy = match self.focus.on() {
+            Some(Subject::Print) => !print,
+            on => on.is_some() || print,
+        };
+        let busy = busy || self.ending() || self.trash.in_arms();
         if self
             .optics
             .raised

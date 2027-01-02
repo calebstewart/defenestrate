@@ -1220,6 +1220,7 @@ impl App {
         if let Some(floor) = &mut trash.floor {
             floor.pile.take(id);
         }
+        self.look_after_files();
         if seen {
             self.crumple();
         }

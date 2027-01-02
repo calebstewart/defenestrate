@@ -5,7 +5,7 @@ use crate::{
     buds,
     cabinet::FOLDER,
     camera::{Camera, HALF_WIDTH},
-    coffee,
+    clipboard, coffee,
     gun::Gun,
     hands::{Item, basis},
     lens::{Lens, Pose},
@@ -106,6 +106,8 @@ fn lying(item: Item, window: Vec2) -> (Vec2, Option<f32>) {
         Item::Thermos => (coffee::THERMOS, Some(0.12)),
         // Thick enough to stay on top of windows.
         Item::Map => (map::BOOKLET * (0.14 / map::BOOKLET.x), Some(0.1)),
+        // Lower than anything else that is thick.
+        Item::Clipboard => (clipboard::SIZE * (0.19 / clipboard::SIZE.x), Some(0.094)),
         Item::Lens(lens) => {
             let (wide, height) = match lens {
                 Lens::Camera => (0.2, 0.16),
@@ -477,11 +479,11 @@ mod tests {
             let windows = toss as u32 % 13;
             let mut bag = open(windows, toss);
             let order: Vec<_> = bag.things.iter().map(|t| t.item).collect();
-            assert_eq!(order.len(), 6 + windows as usize);
+            assert_eq!(order.len(), 7 + windows as usize);
             nothing_sticks_out(&bag);
-            if let Some(newest) = bag.things[6..].last() {
+            if let Some(newest) = bag.things[7..].last() {
                 let height = |t: &Thing| t.lies.at.y;
-                let mut flat = bag.things[6..].iter().chain([&bag.things[1]]);
+                let mut flat = bag.things[7..].iter().chain([&bag.things[1]]);
                 assert!(flat.all(|t| height(t) <= height(newest)));
             }
 
@@ -511,7 +513,7 @@ mod tests {
                 seen.extend(bag.pointed(way, None));
             }
         }
-        assert_eq!(seen.len(), 14);
+        assert_eq!(seen.len(), 15);
     }
 
     #[test]
@@ -520,11 +522,11 @@ mod tests {
         let before = bag.things.clone();
         bag.add(Item::Window(9), vec2(3.3, 2.1));
         assert!(bag.moving());
-        assert_eq!(bag.things[..9], before);
-        let high = bag.quad(9, None).centre.y;
+        assert_eq!(bag.things[..10], before);
+        let high = bag.quad(10, None).centre.y;
         bag.advance(1.0);
-        assert!(bag.quad(9, None).centre.y < high - 0.1);
-        let top = bag.things[9].lies.at.y;
+        assert!(bag.quad(10, None).centre.y < high - 0.1);
+        let top = bag.things[10].lies.at.y;
         assert!(
             before
                 .iter()
@@ -532,7 +534,7 @@ mod tests {
                 .all(|t| {
                     matches!(
                         t.item,
-                        Item::Rolodex | Item::Buds | Item::Thermos | Item::Map
+                        Item::Rolodex | Item::Buds | Item::Thermos | Item::Map | Item::Clipboard
                     ) || t.lies.at.y < top
                 })
         );

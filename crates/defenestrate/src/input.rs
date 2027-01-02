@@ -355,8 +355,11 @@ impl App {
                 _ => {}
             }
         } else if self.focus.on() == Some(&Subject::Bag) {
-            if pressed {
-                self.bag_key(code);
+            match code {
+                KEY_ESC if pressed && self.reading() => self.shut_folder(),
+                KEY_G if pressed && self.reading() => self.return_open(),
+                _ if pressed && !self.reading() => self.bag_key(code),
+                _ => {}
             }
         } else if self.focus.on() == Some(&Subject::Beeper) {
             if pressed {
@@ -365,6 +368,22 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Map) {
             if pressed {
                 self.map_key(code);
+            }
+        } else if self.at_clipboard() {
+            if pressed {
+                self.clipboard_key(code);
+            }
+        } else if self.focus.on() == Some(&Subject::Folder) {
+            match code {
+                KEY_ESC if pressed => self.shut_folder(),
+                KEY_G if pressed => self.return_open(),
+                _ => {}
+            }
+        } else if self.at_print() {
+            match code {
+                KEY_ESC if pressed => self.lower(),
+                KEY_G if pressed => self.use_print(),
+                _ => {}
             }
         } else if self.focus.on() == Some(&Subject::Walkman) {
             self.walkman_key(code, pressed);
@@ -479,6 +498,9 @@ impl App {
             | Subject::Bag
             | Subject::Rolodex
             | Subject::Map
+            | Subject::Clipboard
+            | Subject::Folder
+            | Subject::Print
             | Subject::Placard
             | Subject::Server
             | Subject::Console
@@ -625,6 +647,11 @@ impl App {
         } else if pressed && code == RIGHT_BUTTON {
             match self.focus.on() {
                 Some(Subject::Cabinet) => self.pocket(),
+                Some(Subject::Folder) => self.return_open(),
+                Some(Subject::Print) => self.use_print(),
+                // Back to where it was.
+                Some(Subject::Clipboard) => self.lower_clipboard(),
+                Some(Subject::Bag) if self.reading() => self.return_open(),
                 Some(Subject::Bag) => self.return_from_bag(),
                 Some(Subject::Ladder) => self.raise_on_ladder(),
                 _ => self.use_item(),
@@ -633,6 +660,10 @@ impl App {
             self.let_go_on_ladder();
         } else if !pressed || code != LEFT_BUTTON {
             // Out here only those two do anything.
+        } else if self.at_clipboard() {
+            self.click_clipboard();
+        } else if self.at_print() {
+            self.click_print();
         } else if self.holding_up() {
             self.press_shutter();
         } else if self.reading() {
@@ -736,6 +767,9 @@ impl App {
         }
         if self.at_map() {
             return self.map_wheel(y);
+        }
+        if self.at_clipboard() {
+            return self.clipboard_wheel(y);
         }
         if self.at_placard() {
             return self.placard_wheel(y);

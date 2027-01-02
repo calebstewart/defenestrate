@@ -10,8 +10,8 @@
 use super::*;
 use smithay::{
     backend::input::{ButtonState, KeyState},
-    delegate_compositor, delegate_fractional_scale, delegate_output, delegate_seat, delegate_shm,
-    delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
+    delegate_compositor, delegate_data_device, delegate_fractional_scale, delegate_output,
+    delegate_seat, delegate_shm, delegate_viewporter, delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
         keyboard::FilterResult,
@@ -42,6 +42,14 @@ use smithay::{
             FractionalScaleHandler, FractionalScaleManagerState, with_fractional_scale,
         },
         output::OutputHandler,
+        selection::{
+            SelectionHandler, SelectionSource, SelectionTarget,
+            data_device::{
+                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
+                request_data_device_client_selection, set_data_device_focus,
+                set_data_device_selection,
+            },
+        },
         shell::xdg::{
             PopupSurface, PositionerState, ShellClient, ToplevelSurface, XdgShellHandler,
             XdgShellState, XdgToplevelSurfaceData,
@@ -51,7 +59,7 @@ use smithay::{
         viewporter::ViewporterState,
     },
 };
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, io::Read};
 
 #[path = "../../tests/little_x11_app.rs"]
 mod little_x11_app;
@@ -105,6 +113,7 @@ struct Viewer {
     compositor: CompositorState,
     shell: XdgShellState,
     shm: ShmState,
+    data_device: DataDeviceState,
     seats: SeatState<Viewer>,
     seat: Seat<Viewer>,
     x11: X11<Viewer>,
@@ -123,6 +132,8 @@ struct Viewer {
     shown: Vec<Shown>,
     gone: Vec<u32>,
     answers: Vec<u32>,
+    /// What each copy can be had as.
+    copies: Vec<Vec<String>>,
 }
 
 impl Host for Viewer {
@@ -259,8 +270,46 @@ impl SeatHandler for Viewer {
         &mut self.seats
     }
 
+    fn focus_changed(&mut self, seat: &Seat<Viewer>, focused: Option<&WlSurface>) {
+        set_data_device_focus(&self.display, seat, focused.and_then(Resource::client));
+    }
+
     fn cursor_image(&mut self, _: &Seat<Viewer>, _: CursorImageStatus) {}
 }
+
+impl DataDeviceHandler for Viewer {
+    fn data_device_state(&self) -> &DataDeviceState {
+        &self.data_device
+    }
+}
+
+impl SelectionHandler for Viewer {
+    /// The text that we have copied.
+    type SelectionUserData = &'static str;
+
+    fn new_selection(
+        &mut self,
+        _: SelectionTarget,
+        source: Option<SelectionSource>,
+        _: Seat<Viewer>,
+    ) {
+        self.copies.extend(source.map(|source| source.mime_types()));
+    }
+
+    fn send_selection(
+        &mut self,
+        _: SelectionTarget,
+        _: String,
+        fd: OwnedFd,
+        _: Seat<Viewer>,
+        text: &&'static str,
+    ) {
+        File::from(fd).write_all(text.as_bytes()).unwrap();
+    }
+}
+
+impl ClientDndGrabHandler for Viewer {}
+impl ServerDndGrabHandler for Viewer {}
 
 impl ShmHandler for Viewer {
     fn shm_state(&self) -> &ShmState {
@@ -284,6 +333,7 @@ delegate_compositor!(Viewer);
 delegate_xdg_shell!(Viewer);
 delegate_xdg_decoration!(Viewer);
 delegate_shm!(Viewer);
+delegate_data_device!(Viewer);
 delegate_seat!(Viewer);
 delegate_output!(Viewer);
 delegate_viewporter!(Viewer);
@@ -394,6 +444,7 @@ impl Stand {
                 compositor: CompositorState::new_v6::<Viewer>(&display),
                 shell: XdgShellState::new::<Viewer>(&display),
                 shm: ShmState::new::<Viewer>(&display, []),
+                data_device: DataDeviceState::new::<Viewer>(&display),
                 display,
                 seats,
                 seat,
@@ -409,6 +460,7 @@ impl Stand {
                 shown: Vec::new(),
                 gone: Vec::new(),
                 answers: Vec::new(),
+                copies: Vec::new(),
             },
             events,
             wayland,
@@ -494,6 +546,19 @@ impl Stand {
             pointer.button(viewer, &button);
         }
         pointer.frame(viewer);
+    }
+
+    /// Read what an app has copied, as text.
+    fn copied(&mut self) -> String {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let seat = self.viewer.seat.clone();
+        request_data_device_client_selection(&seat, TEXT.into(), theirs.into()).unwrap();
+        let said = RefCell::new(Vec::new());
+        self.until("the text", |_| {
+            (&ours).read_to_end(&mut said.borrow_mut()).is_ok()
+        });
+        String::from_utf8(said.take()).unwrap()
     }
 
     fn key(&mut self, window: &ToplevelSurface, code: u32) {
@@ -701,6 +766,70 @@ fn an_app_can_fill_the_screen() {
         }
         assert_eq!(stand.viewer.wishes, [true, false]);
     }
+}
+
+/// What text goes by, as the X server has it: the satellite leaves the names as they are.
+const TEXT: &str = "UTF8_STRING";
+const KEY_C: u32 = 46;
+const KEY_V: u32 = 47;
+
+/// What an app copies we can have. That it is a secret arrives with it.
+#[test]
+fn copies_arrive_with_what_they_say_of_themselves() {
+    for secret in [None, Some(("LITTLE_X11_SECRET", "1"))] {
+        let Some(mut stand) = Stand::new(1.0) else {
+            return;
+        };
+        let _app = stand.open("app", secret.as_slice());
+        let window = stand.window();
+        stand.key(&window, KEY_C);
+        stand.until("a copy", |v| !v.copies.is_empty());
+        let mut types = vec![TEXT];
+        types.extend(secret.map(|_| "x-kde-passwordManagerHint"));
+        assert_eq!(stand.viewer.copies, [types]);
+        assert_eq!(stand.copied(), "out of X11");
+    }
+}
+
+/// What we have copied an app can paste.
+#[test]
+fn an_app_pastes_what_is_ours() {
+    let Some(mut stand) = Stand::new(1.0) else {
+        return;
+    };
+    let app = stand.open("app", &[]);
+    let window = stand.window();
+    let (display, seat) = (stand.viewer.display.clone(), stand.viewer.seat.clone());
+    set_data_device_selection::<Viewer>(&display, &seat, vec![TEXT.into()], "into X11");
+    // The X server hears of it in its own time, and the first may come too early.
+    let end = Instant::now() + LONG;
+    while !app.log().iter().any(|line| line == "pasted into X11") {
+        assert!(Instant::now() < end, "{:?}", app.log());
+        let before = app.log().len();
+        stand.key(&window, KEY_V);
+        stand.until("something to be pasted", |_| {
+            let log = app.log();
+            log.len() > before && log.last().unwrap().starts_with("pasted")
+        });
+    }
+}
+
+/// Once an app that has copied something is gone, the satellite still says that it is there. But it
+/// is empty.
+#[test]
+fn a_copy_outlives_its_app_in_name_only() {
+    let Some(mut stand) = Stand::new(1.0) else {
+        return;
+    };
+    let app = stand.open("app", &[]);
+    let window = stand.window();
+    let _other = stand.open("other", &[]);
+    stand.until("both windows", |v| v.windows.len() == 2);
+    stand.key(&window, KEY_C);
+    stand.until("a copy", |v| !v.copies.is_empty());
+    drop(app);
+    stand.until("its window to go", |v| v.windows.len() == 1);
+    assert_eq!(stand.copied(), "");
 }
 
 /// Apps are told of our X server, or of none, and never of the one outside.

@@ -304,7 +304,7 @@ fn she_finds_you_everywhere() {
         ("walkman", "key v; wait 700", Some(Subject::Walkman)),
         (
             "rolodex",
-            "scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600",
+            "scroll -1; scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600",
             Some(Subject::Rolodex),
         ),
         ("tablet", "scroll 1; right-click; wait 700", None),

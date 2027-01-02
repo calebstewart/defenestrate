@@ -1,6 +1,8 @@
 //! What apps talk to: the Wayland protocols, as thin a layer over Smithay's
 //! handling of them as will do.
 
+pub mod selection;
+
 use crate::{
     app::{App, Id},
     windows::AppWindow,
@@ -24,10 +26,11 @@ use smithay::{
         pointer::{CursorImageStatus, Focus},
     },
     reexports::{
+        calloop::ping::Ping,
         wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode,
         wayland_server::{
             Client, DisplayHandle, Resource,
-            backend::{ClientData, InvalidId},
+            backend::{ClientData, ClientId, DisconnectReason, InvalidId},
             protocol::{
                 wl_buffer::WlBuffer, wl_output::WlOutput, wl_seat::WlSeat, wl_surface::WlSurface,
             },
@@ -47,11 +50,11 @@ use smithay::{
         idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
         output::{OutputHandler, OutputManagerState},
         selection::{
-            SelectionHandler,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
                 set_data_device_focus,
             },
+            ext_data_control::DataControlState,
             primary_selection::{
                 PrimarySelectionHandler, PrimarySelectionState, set_primary_focus,
             },
@@ -78,6 +81,7 @@ pub struct Protocols {
     pub seat: SeatState<App>,
     data_device: DataDeviceState,
     primary_selection: PrimarySelectionState,
+    data_control: DataControlState,
     activation: XdgActivationState,
     foreign: XdgForeignState,
     // Held only to keep them on offer.
@@ -90,6 +94,7 @@ pub struct Protocols {
 
 impl Protocols {
     pub fn new(display: &DisplayHandle, renderer: &GlowRenderer) -> Protocols {
+        let primary_selection = PrimarySelectionState::new::<App>(display);
         Protocols {
             compositor: CompositorState::new_v6::<App>(display),
             shell: XdgShellState::new::<App>(display),
@@ -97,7 +102,13 @@ impl Protocols {
             dmabuf: dmabuf(display, renderer),
             seat: SeatState::new(),
             data_device: DataDeviceState::new::<App>(display),
-            primary_selection: PrimarySelectionState::new::<App>(display),
+            // For `wl-copy` and the like, which have no window.
+            data_control: DataControlState::new::<App, _>(
+                display,
+                Some(&primary_selection),
+                |_| true,
+            ),
+            primary_selection,
             activation: XdgActivationState::new::<App>(display),
             foreign: XdgForeignState::new::<App>(display),
             _decoration: XdgDecorationState::new::<App>(display),
@@ -142,9 +153,26 @@ fn dmabuf(display: &DisplayHandle, renderer: &GlowRenderer) -> DmabufState {
 #[derive(Default)]
 pub struct ClientState {
     compositor: CompositorClientState,
+    /// Hears of it when the app goes.
+    gone: Option<Ping>,
 }
 
-impl ClientData for ClientState {}
+impl ClientState {
+    pub fn new(gone: &Ping) -> ClientState {
+        ClientState {
+            gone: Some(gone.clone()),
+            ..ClientState::default()
+        }
+    }
+}
+
+impl ClientData for ClientState {
+    fn disconnected(&self, _: ClientId, _: DisconnectReason) {
+        if let Some(gone) = &self.gone {
+            gone.ping();
+        }
+    }
+}
 
 impl CompositorHandler for App {
     fn compositor_state(&mut self) -> &mut CompositorState {
@@ -398,6 +426,7 @@ impl SeatHandler for App {
         let client = focused.and_then(|s| self.display.get_client(s.id()).ok());
         set_data_device_focus(&self.display, seat, client.clone());
         set_primary_focus(&self.display, seat, client);
+        self.see_whether_it_went();
     }
 
     /// We draw the mouse ourselves. But a video may do without.
@@ -441,10 +470,6 @@ impl PrimarySelectionHandler for App {
     fn primary_selection_state(&self) -> &PrimarySelectionState {
         &self.protocols.primary_selection
     }
-}
-
-impl SelectionHandler for App {
-    type SelectionUserData = ();
 }
 
 impl FractionalScaleHandler for App {

@@ -2238,7 +2238,7 @@ fn the_bag_gives_you_what_you_pick() {
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
         "windows 1; wait 300; look -90 0; key e; wait 3000; screenshot {};
-         key tab; wait 700; screenshot {}; key tab; wait 700; screenshot {};
+         key tab; wait 700; key space; wait 700; screenshot {}; key tab; wait 700; screenshot {};
          key tab; wait 100; key 6; wait 3500; screenshot {};
          key tab; wait 700; look -900 0; scroll -1; key enter; wait 700; screenshot {}",
         shot("before.png").display(),
@@ -2487,7 +2487,8 @@ impl Desk {
 }
 
 /// Take the Rolodex out with the wheel and open it.
-const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
+const ROLODEX: &str =
+    "scroll -1; scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
 const NO_TERMINAL: &[&str] = &["--no-terminal"];
 
 /// Locked with the Rolodex open, nothing you type reaches it, and it is as you
@@ -2837,7 +2838,7 @@ fn nothing_happens_to_a_file_before_you_drop_it() {
     let go = format!("{COPY}; {TO_A}; room {}; wait 500", desk.room_a());
     assert_files(desk.files_after(&go), same);
     // With the right button, or at its own cabinet.
-    for back in ["right-click", "click"] {
+    for back in ["right-click; wait 300; right-click", "click"] {
         let go = format!("{back}; wait 700; look 86 36; click; wait 700");
         assert_files(desk.files_after(&go), same);
     }
@@ -4602,7 +4603,7 @@ fn the_case_shows_whether_they_are_in() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; scroll -1; scroll -1; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
+        "wait 200; scroll -1; scroll -1; scroll -1; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
         shot("full.png").display(),
         shot("empty.png").display(),
     );

@@ -207,6 +207,8 @@ impl App {
         self.hide_pam();
         self.drop_antenna();
         self.put_map_away();
+        self.put_clipboard_away();
+        self.shut_folder();
         self.leave_placard();
         self.leave_server();
         self.forget_console();
@@ -274,6 +276,8 @@ impl App {
         told.extend(self.see_to_prompts());
         told.extend(self.pam_news());
         self.trash.look();
+        self.look_after_files();
+        self.read_missed_copy();
         self.check_beeper();
         let mut words = saying.into_iter().chain(told).collect::<Vec<_>>();
         if !words.is_empty() && self.filling().is_some() {

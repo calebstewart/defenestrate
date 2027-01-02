@@ -18,6 +18,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [New windows](#new-windows)
   - [The Rolodex](#the-rolodex)
   - [The map](#the-map)
+  - [The clipboard](#the-clipboard)
   - [The beeper](#the-beeper)
   - [Telling the time](#telling-the-time)
   - [Setting the time](#setting-the-time)
@@ -154,8 +155,9 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30. There was a key to lock with too,
 until 2026-12-31.
 
-You have six things with you from the start: the portal gun, a tablet, a
-Rolodex, [ear buds](#the-ear-buds), a thermos of [coffee](#the-coffee) and [a map](#the-map). Any number of windows, files, photos and tapes can join them, and
+You have seven things with you from the start: the portal gun, a tablet, a
+Rolodex, [ear buds](#the-ear-buds), a thermos of [coffee](#the-coffee), [a map](#the-map) and
+[a clipboard](#the-clipboard). Any number of windows, files, photos and tapes can join them, and
 the guns from the rack at home, the camera and the camcorder from the dresser
 below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 
@@ -167,16 +169,17 @@ below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 | Ear buds | Touches the room | Puts them in, or takes them out |
 | Thermos | Touches the room | Pours a coffee, or tops it up |
 | Map | Touches the room | Unfolds it |
+| Clipboard | Touches the room | Holds it up, to flip through what you copied |
 | Window | Hangs it up, or throws it out of the real window | Raises it to use |
-| File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
+| File | Drops it in the cabinet, the trash can or the copier; else touches the room | Opens its folder, with buttons to [add it to the clipboard](#adding-what-you-hold) or put it back |
 | Camera, camcorder | Touches the room | Raises it to your eye |
 | Matches | Touches the room; strikes one at the trash can, the candle or nothing at all | Strikes one, or shakes it out |
-| Photo, tape | Saves it in the cabinet, or throws it out of the real window; else touches the room | Holds the photo up, or plays the tape |
+| Photo, tape | Saves it in the cabinet, or throws it out of the real window; else touches the room | Holds it up, with a button to [add it to the clipboard](#adding-what-you-hold). A tape has one to play it too |
 
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the tablet, the
-  Rolodex, the ear buds, the thermos, the map, the camera and the camcorder, the
+  Rolodex, the ear buds, the thermos, the map, the clipboard, the camera and the camcorder, the
   matches, and the windows, files, photos and tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
@@ -386,6 +389,85 @@ a building in section, with a storey for each depth of directories, where cousin
 side by side; a tag with titles only, which cannot tell two browser windows apart; a room
 that grows with its windows in it, which covers its neighbours; typing to narrow it down,
 which a few dozen rooms do not need; and the portal on the back wall beside `../`.
+
+### The clipboard
+
+Chosen from a design with mock-ups, on 2027-01-02.
+
+A green board with a brass clip and lined cream paper, always in your bag. It is the system
+clipboard: whatever any app copies becomes a page, and the top page is what Ctrl+V pastes. The
+wheel finds it right after the map. It has no number.
+
+Copying makes a soft rustle and nothing else. Nothing comes up, and your hands stay as they
+are.
+
+- **Right-click or G** holds it up in front of you. Beside the page is a flag for each of the
+  others, eight at a time, and below them how many more there are.
+- **Flip** with the wheel, the arrows, Home and End, or by clicking a flag. That changes nothing
+  yet.
+- **Click the page, or press Enter,** and it goes on top: that is what you paste next. The
+  clipboard goes down.
+- **Delete** tears a page off. If it was the top one, you paste the next.
+- **Esc**, right-click, G, the release key or a click beside it lowers it, with nothing changed.
+
+| A page with | Shows | Pastes |
+| --- | --- | --- |
+| Text | Its beginning, and how many lines it has | The text, with its formatting where the app takes that |
+| A picture | The picture and its size | The picture |
+| Files | Up to six names, and where they are | The files themselves, or their paths as text |
+| A photo | The photo | A PNG |
+| A tape | The cassette and its label | An MP4 file |
+
+- **The foot of a page** says which app it is from, and when.
+- **The same thing copied twice** is one page, which moves to the top.
+- **Files are always copied**, never cut, so pasting one never takes the original away. The page
+  follows a file that you move with a cabinet. One that is no longer there is stamped GONE, and of
+  several those that are left are pasted.
+- **Something we cannot read**, such as the cells of a spreadsheet without their text, stays with its
+  app. The page says so.
+- **When its app quits** you can still paste what it copied. That ends only with the page.
+- **Too large, or from an app that does not answer:** the page says so. You can paste it for as
+  long as its app is there.
+- It has room for 30 pages and 256 MB, of 64 MB each at most. The oldest go first.
+- It is in memory, and logging out forgets it.
+
+**A password stays secret.** A password manager marks what it copies, and that never gets a page
+and is never read. A sealed envelope lies on top meanwhile, "Something secret", and you paste as
+usual. Once the password manager takes it back, or you copy something else, the envelope is gone,
+and you cannot flip back to it. A password manager that marks nothing looks like any other app.
+
+**Locked or asleep** no page is drawn or handed out. What an app copies meanwhile becomes a page
+once you are back. Programs that run already can still paste from one another, as they always could.
+
+What you select and paste with the middle button goes from app to app as ever, and never becomes a
+page. Nor does anything you type on [Pam's slips](#the-permission-slip), whose clipboard is hers.
+A run in a window has the clipboard of the apps inside it, and not that of the desktop around it.
+
+#### Adding what you hold
+
+| In your hands, or in the open bag | Right-click or G | Then |
+| --- | --- | --- |
+| A file, or a copy of one | Opens its folder in front of you | **Add to clipboard**, or **Put it back** (**Discard** for a copy) |
+| A photo | Holds it up | **Add to clipboard** |
+| A tape | Holds it up | **Play**, or **Add to clipboard** |
+
+- You still hold it afterwards. Nothing is dropped or saved, and nothing changes on disk.
+- A second right-click or G does what the first used to do before there was a clipboard: it puts the
+  file back, lowers the photo or plays the tape.
+- In the open bag right-click opens the folder of a file. The others you hold up from your hands.
+- A click on the folder opens the file in its app. Esc or a click beside it closes it, and you
+  still hold the file.
+- Once it is the top page, its button says **On your clipboard**.
+- A tape on the clipboard is a file for as long as its page is there, so that other programs can
+  read it. Save it in a cabinet to keep it.
+
+Not chosen: a clipboard that comes up with every copy, which gets in the way; a number, which mean
+the same thing for everyone already; a page for a password with its text hidden, which stays when
+the password manager takes it back; showing nothing at all for one, where the top page would not be
+what Ctrl+V pastes; taking every copy over at once, which tells its app that it has lost it, and
+breaks moving cells in a spreadsheet; pinned pages and a history on disk, which would keep what you
+forgot you copied; and a click with what you hold on the clipboard, which would have to lie
+somewhere for that.
 
 ### The beeper
 
@@ -1337,6 +1419,7 @@ Photos and tapes are yours only for now:
 | Click the real window, or press Q | It is gone |
 | Click the trash can or the copier | Nothing: those are for files |
 | Log out | It is gone. The front door says how many are not saved |
+| Right-click or G | You hold it up, with a button to [add it to the clipboard](#adding-what-you-hold). A tape has one to play it too, as does a second right-click |
 
 - The files are called `Photo 2026-12-31 14.17.05.png` and
   `Tape 2026-12-31 14.17.05.mp4`. Where that is taken they become `(copy)`.
@@ -1390,7 +1473,8 @@ kind, size, when it changed, what you may do with it, and its owner if that is n
 you. Then:
 
 - **Left click** opens the file in its usual application and closes the drawer.
-- **Right-click** puts the file in your bag. A red OUT card stands in its place.
+- **Right-click** puts the file in your bag. From there it can go [on your
+  clipboard](#adding-what-you-hold). A red OUT card stands in its place.
   Click that to return it.
 - **Esc**, or a click beside the folder, puts it back.
 
@@ -1411,8 +1495,8 @@ disk until you let go of the file.
 - The trash can and the copier stand under the far end of the window, in the same
   place in every room with a cabinet.
 - A folder in your hands says where it is from. A copy is white, with a blue tab.
-- Right-click or G returns the file you hold. Right-click does the same in the
-  open bag. A copy is discarded.
+- Right-click or G opens the folder of the file you hold, with a button to put it back, or to
+  discard a copy. A second one does the same. Right-click does so in the open bag too.
 - After a drop, the next file from your bag comes to your hands.
 - Nothing is ever overwritten. Where the name is taken, a move is refused and the
   file stays with you. A copy becomes `name (copy).ext`.
@@ -1735,6 +1819,7 @@ recordings, and a few made for this.
 | The camera | A shutter, and the motor that pushes the photo out |
 | The camcorder | The keys of a tape recorder, with a beep as it starts and two as it stops |
 | The Rolodex | Cards flicking past, and one pulled out |
+| The clipboard | A soft rustle for each copy, and a page that turns |
 | Buttons, the volume, muting the microphone, a window going on a monitor, and typing on the lift's board or in the Rolodex | Small metal clicks |
 | The thermos | Coffee running into a mug |
 | The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |

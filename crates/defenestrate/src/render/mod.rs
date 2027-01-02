@@ -5,6 +5,7 @@ pub mod beeper;
 pub mod boom;
 pub mod buds;
 pub mod clerk;
+pub mod clipboard;
 pub mod clock;
 pub mod coffee;
 pub mod console;

@@ -13,8 +13,7 @@ use smithay::reexports::calloop::EventLoop;
 use std::{
     cell::RefCell,
     fs::File,
-    io::{Read, Seek},
-    os::unix::net::UnixStream,
+    os::unix::{fs::FileExt, net::UnixStream},
     process::Command,
     rc::Rc,
     sync::Arc,
@@ -55,10 +54,12 @@ pub struct Played {
     hangs: Option<Option<Instant>>,
 }
 
-fn lines(mut file: &File) -> Vec<String> {
-    let mut all = String::new();
-    file.rewind().unwrap();
-    file.read_to_string(&mut all).unwrap();
+/// The app writes to the same open file, perhaps on a thread of its own right now. So this
+/// leaves alone how far that has got.
+fn lines(file: &File) -> Vec<String> {
+    let mut all = vec![0; file.metadata().unwrap().len() as usize];
+    file.read_exact_at(&mut all, 0).unwrap();
+    let all = String::from_utf8(all).unwrap();
     all.lines().map(str::to_owned).collect()
 }
 
@@ -77,6 +78,17 @@ impl Played {
     pub fn frames(&self) -> u64 {
         let frames = self.frames.as_ref().expect("it does not draw");
         frames.metadata().unwrap().len()
+    }
+
+    /// Have it do something by itself. See `LittleApp::cue`.
+    pub fn cue(&mut self, what: &str) {
+        let app = self.app.as_mut().expect("it has quit");
+        assert_eq!(app.cue(what), "ok");
+    }
+
+    /// It is gone at once, as if something killed it.
+    pub fn kill(&mut self) {
+        self.app = None;
     }
 
     fn hangs(&mut self) -> bool {
@@ -127,7 +139,7 @@ impl Troupe {
     /// Open one, as if the world had started it.
     pub fn open(&mut self, app: &mut App, events: &mut EventLoop<'static, App>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let state = Arc::new(wayland::ClientState::default());
+        let state = Arc::new(wayland::ClientState::new(&app.clipboard.gone));
         app.display.insert_client(ours, state).unwrap();
         let log = tempfile::tempfile().unwrap();
         let frames = self.manner.draws.then(|| tempfile::tempfile().unwrap());

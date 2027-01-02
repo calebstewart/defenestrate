@@ -18,6 +18,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [X11](#x11)
 - [The Rolodex](#the-rolodex)
 - [The map](#the-map)
+- [The clipboard](#the-clipboard)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
 - [The battery](#the-battery)
@@ -53,7 +54,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
-their guns, what you hold and the bag it comes from, how the map lays out the rooms with windows and unfolds, which kinds of systemd units there are and where their servers stand, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
+their guns, what you hold and the bag it comes from, how the map lays out the rooms with windows and unfolds, where the clipboard's page and flags are and how a page turns, which kinds of systemd units there are and where their servers stand, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
@@ -91,6 +92,9 @@ that changes files.
 - `desk.rs`: their monitors on the desk at home
 - `x11.rs`: the X server for apps that need one, and whose windows are whose
 - `launcher.rs`: the Rolodex, and the cards that become windows
+- `clipboard.rs`: the clipboard, what becomes a page of it, and holding it up.
+  `clipboard/history.rs` has the pages and what each of them pastes, and
+  `clipboard/presses.rs` the buttons beneath a folder, a photo or a tape you hold up
 - `map.rs`: the map, which rooms have windows, and going to one
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
@@ -127,7 +131,8 @@ that changes files.
 - `power.rs`: what the world knows of the computer it may turn off or suspend
 - `lift.rs`: stepping into a lift, using its board, riding
 - `files.rs`: changing rooms, following changes on disk, opening files
-- `wayland/`: what apps talk to
+- `wayland/`: what apps talk to. `selection.rs` in it reads what they copy, and hands out the
+  clipboard's pages
 - `backend/window.rs`: running nested, as a window on another desktop, or several
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
@@ -615,6 +620,49 @@ A headless run has no microphone, or one in memory with `--mic`.
 first and mutes later too. `agrees_with_a_real_server` there is for a server of your own with a
 source that goes nowhere and something that records from it.
 
+## The clipboard
+
+`clipboard/history.rs` knows nothing of Wayland: a `Copied` is text, a picture, files, a photo or a
+tape, and says which types it can be pasted as (`offers`) and what those are (`give`).
+`wayland/selection.rs` is between that and the apps.
+
+**An app's own copy stays its own** for as long as the app has it, and we only read along. Smithay
+passes the pipe from app to app, as it would without us. Our page stands in when the app's
+source is gone, or when you put another page on top. So a spreadsheet does not hear that its cells
+are no longer on the clipboard.
+
+- **Reading.** Smithay tells us of a copy just before it keeps the source, so we ask for it from an
+  idle callback. We read text, HTML, one picture (a PNG rather than another) and lists of files.
+  Each goes over a pipe that a thread of its own waits at, for 10 s without a byte at most. The next
+  copy drops it. The event loop never waits for an app, and headless runs with a clock that
+  stands still do not either.
+- **Is the source gone?** Nobody tells us. Smithay drops a dead one only as it sends the selection to
+  another client, so we have it send that to a client of our own, who is nobody, and then ask for a type
+  that does not exist. We do so when a client leaves. An X11 app's source is the satellite's, which
+  outlives it: once the last window of the process that copied is closed and
+  that process has ended, our page takes over.
+- **Secrets.** An offer with `x-kde-passwordManagerHint` is not read, whatever its value. It gets
+  through `xwayland-satellite` as well.
+- **Handing out.** A thread writes to the app that pastes, with the same patience. While you are locked
+  out or asleep nothing of ours is written. An app's own copy goes past us. Files are offered as `text/uri-list`, as what file managers
+  have for copied files (always `copy`), and as their paths.
+- **`ext-data-control-v1`** is there, so that `wl-copy` and `wl-paste` need no window. Any
+  program that runs here can read what is copied with it, also while the screen is locked.
+- **The primary selection** is Smithay's alone.
+
+A file's page remembers the file as `disk.rs` does, by device, inode and time of birth. Threads look
+again when you hold the clipboard up and when somebody pastes, as a disk may not answer. A cabinet tells it where a moved file went.
+
+A tape is a file without a name, which no other program can open later. So its page gives it one:
+`linkat` from `/proc/self/fd`, in a directory of this run in the cache directory. It goes with the page. If
+we crash it stays, and the next start removes the directories whose lock nobody holds.
+
+Pictures are read on a thread too, and a page has a small one (`Scan`). Nothing is decoded that
+claims to have more than 40 million pixels.
+
+Pam's clipboard (`clerk.rs`, `Board`, `Page`, `Slip`) has nothing to do with this one, and what
+is typed there never comes near it.
+
 ## Photos and tapes
 
 `App::draw` is the only one that hands pictures to either, in the part that draws
@@ -647,7 +695,8 @@ without a sound server.
 
 It is a file without a name in `$XDG_CACHE_HOME/defenestrate`. If we stop, however
 suddenly, it is gone. To play one that is not saved, the opener gets a link to it
-under `/proc`, in `$XDG_RUNTIME_DIR`.
+under `/proc`, in `$XDG_RUNTIME_DIR`. On [the clipboard](#the-clipboard) it has a name, for as long
+as its page is there.
 
 ## Our own nested backend
 

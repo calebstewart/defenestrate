@@ -2,7 +2,7 @@
 //! can turn into a window and look the same on the way.
 
 use super::{
-    beeper, boom, clerk, console,
+    beeper, boom, clerk, clipboard, console,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder, lens, map,
     mesh::{Colour, Mesh, rgb},
@@ -132,6 +132,12 @@ pub enum Face {
     Listing(Rc<servers::Listing>),
     /// The screen of a rack's console.
     Console(Rc<console::Screen>),
+    /// What is on a page of the clipboard.
+    Copied(Box<clipboard::Page>),
+    /// The flag of one.
+    Flag(clipboard::Flag),
+    /// A button beneath something you hold up.
+    Press(clipboard::Press),
 }
 
 impl Face {
@@ -369,6 +375,9 @@ impl Painter {
             Face::Plan(plan) => servers::plan(writer, plan),
             Face::Listing(listing) => servers::listing(writer, listing),
             Face::Console(screen) => console::screen(writer, screen),
+            Face::Copied(page) => clipboard::page(writer, page),
+            Face::Flag(flag) => clipboard::flag(writer, flag),
+            Face::Press(press) => clipboard::press(writer, press),
         }
     }
 

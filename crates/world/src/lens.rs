@@ -165,13 +165,13 @@ impl Pose {
 /// How far away something is when you hold it up to look at.
 const UP: f32 = 0.27;
 
-/// Something flat of this shape, held up in front of you.
+/// Something flat of this shape, held up in front of you, with room for a button beneath.
 pub fn before_you(camera: &Camera, view: Vec2, shape: Vec2) -> Quad {
     let [right, up, ahead] = basis(camera);
     let half = vec2(HALF_WIDTH, HALF_WIDTH * view.y / view.x) * UP;
-    let size = shape * (2.0 * half * vec2(0.8, 0.78) / shape).min_element();
+    let size = shape * (2.0 * half * vec2(0.8, 0.68) / shape).min_element();
     Quad {
-        centre: camera.at + ahead * UP + up * half.y * 0.06,
+        centre: camera.at + ahead * UP + up * half.y * 0.18,
         across: right * size.x,
         down: -up * size.y,
     }

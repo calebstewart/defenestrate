@@ -9,6 +9,7 @@ mod boom;
 mod buds;
 mod bus;
 mod clerk;
+mod clipboard;
 mod clock;
 mod coffee;
 mod cues;
@@ -888,6 +889,7 @@ fn start(
     monitor: Monitor,
     setup: Setup,
 ) -> Result<(EventLoop<'static, App>, App)> {
+    disk::clear_names();
     let events: EventLoop<App> = EventLoop::try_new()?;
     let display: Display<App> = Display::new()?;
     let handle = display.handle();
@@ -898,7 +900,7 @@ fn start(
     events
         .handle()
         .insert_source(socket, |stream, _, app| {
-            let state = Arc::new(wayland::ClientState::default());
+            let state = Arc::new(wayland::ClientState::new(&app.clipboard.gone));
             if let Err(error) = app.display.insert_client(stream, state) {
                 tracing::warn!("an app could not connect: {error}");
             }
@@ -951,12 +953,14 @@ fn start(
     let x11 = X11::open(setup.x11, &socket_name, events.handle())?;
     let walkman = walkman::Walkman::new(setup.volume, events.handle())?;
     let boom = boom::Boom::new(setup.mic, events.handle())?;
+    let clipboard = clipboard::Clipboard::new(&events.handle())?;
     let room = setup.room;
 
     let mut app = App {
         display: handle,
         events: events.handle(),
         protocols,
+        seat,
         keyboard,
         pointer,
         output,
@@ -997,6 +1001,7 @@ fn start(
         displays: displays::Displays::default(),
         launcher: launcher::Launcher::default(),
         map: map::Map::default(),
+        clipboard,
         servers: servers::Servers::default(),
         luggage: luggage::Luggage::default(),
         parcels,

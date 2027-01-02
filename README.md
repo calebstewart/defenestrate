@@ -26,6 +26,7 @@ walls. To close one, you throw it out of the window.
 | 📄 Files | Folders in the filing cabinet |
 | 🖥️ App | A window on the wall |
 | ❌ Closing an app | Defenestration |
+| 📋 The clipboard | A clipboard in your bag, with a page for everything you copied |
 | 🎤 An app that listens to you | A boom mic that gets into the picture |
 | 🔏 Something that needs your password | Pam from the front office, with a permission slip |
 
@@ -33,7 +34,7 @@ walls. To close one, you throw it out of the window.
   <tr>
     <td width="33%"><img src="site/pictures/throw.png" alt="A terminal tumbling towards the open window"></td>
     <td width="33%"><img src="site/pictures/portal.png" alt="A room at night with a moon in the window and a swirling magenta portal with a small house in it"></td>
-    <td width="33%"><img src="site/pictures/bag.png" alt="Looking down into a bag with a portal gun, a Rolodex, ear buds in their case, a thermos, a tablet and a terminal in it"></td>
+    <td width="33%"><img src="site/pictures/bag.png" alt="Looking down into a bag with a portal gun, a Rolodex, ear buds in their case, a thermos, a folded map, a clipboard, a tablet and a terminal in it"></td>
   </tr>
   <tr>
     <td align="center">Closing a terminal</td>
@@ -144,8 +145,9 @@ Click first, to capture the mouse.
 | <kbd>C</kbd> | Throw the coffee out |
 | Click the cord of the lamp | By night, choose white light instead of warm. `--night` says when night is |
 | Click the clock on the wall | Climb up to it. Pull its plug, turn its hands and click its red middle to set the computer's time, in a session of its own |
+| <kbd>Tab</kbd>, click the clipboard, right-click | Flip through what you copied. Click a page to paste it next |
 | Wheel | Switch what you hold |
-| Right-click | Use what you hold, such as the portal gun or a window |
+| Right-click | Use what you hold, such as the portal gun or a window. With a file, a photo or a tape you can add it to your clipboard |
 
 `--help` gives away some of the rest.
 

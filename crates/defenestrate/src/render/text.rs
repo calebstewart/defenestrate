@@ -61,6 +61,63 @@ impl Writer {
         }
     }
 
+    /// Break this into lines that are no wider, when written thinly and this high. Gives
+    /// so many of them at most, and how many bytes of the text are on those.
+    pub fn wrap(
+        &mut self,
+        text: &str,
+        height: u16,
+        width: u16,
+        most: usize,
+    ) -> (Vec<String>, usize) {
+        let attributes = Attrs::new()
+            .family(Family::Name("Nunito"))
+            .weight(Weight::NORMAL);
+        let size = f32::from(height);
+        let (mut lines, mut read) = (Vec::new(), 0);
+        for line in text.split_inclusive('\n') {
+            let bare = line.trim_end_matches(['\n', '\r']);
+            // As many bytes as before, so that the ends of lines are where they are in the text.
+            let clean: String = bare
+                .chars()
+                .flat_map(|c| {
+                    let breaks = c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+                    let (c, count) = if breaks { (' ', c.len_utf8()) } else { (c, 1) };
+                    std::iter::repeat_n(c, count)
+                })
+                .collect();
+            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.25));
+            buffer.set_wrap(Wrap::WordOrGlyph);
+            buffer.set_size(Some(f32::from(width) - 2.0 * margin(height)), None);
+            buffer.set_text(&clean, &attributes, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut self.fonts, false);
+            let mut from = 0;
+            let mut ends: Vec<usize> = buffer
+                .layout_runs()
+                .map(|run| run.glyphs.iter().map(|g| g.end).max().unwrap_or(0))
+                .collect();
+            // Spaces at the very end may be on no line.
+            if let Some(last) = ends.last_mut() {
+                *last = clean.len();
+            }
+            for end in ends {
+                if lines.len() == most {
+                    return (lines, read + from);
+                }
+                let end = bare.ceil_char_boundary(end.max(from));
+                let row = clean.get(from..end).unwrap_or_default().trim_end();
+                // Only the first is indented as it was.
+                lines.push(if from == 0 { row } else { row.trim_start() }.into());
+                from = end;
+            }
+            read += line.len();
+            if lines.len() == most {
+                break;
+            }
+        }
+        (lines, read)
+    }
+
     pub fn write(&mut self, text: &Text) -> Bitmap {
         let weight = if text.thin {
             Weight::NORMAL
@@ -139,6 +196,30 @@ pub(super) fn margin(size: u16) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wraps_between_words_and_says_how_far_it_got() {
+        let mut writer = Writer::new();
+        let text = "one two three four five six\n\n\tseven";
+        let (all, read) = writer.wrap(text, 30, 160, 20);
+        assert_eq!(read, text.len());
+        assert!(all.len() > 3, "{all:?}");
+        let words: Vec<&str> = all.iter().flat_map(|l| l.split_whitespace()).collect();
+        assert_eq!(words, text.split_whitespace().collect::<Vec<_>>());
+        assert!(all.contains(&String::new()), "the empty line is one too");
+        let (some, read) = writer.wrap(text, 30, 160, 2);
+        assert_eq!(some, all[..2]);
+        assert!(text[..read].starts_with("one two") && read < 27);
+        // What nobody can see may take more than a byte, and the text is cut between letters.
+        for odd in ["\u{85}", "\u{2029}", "\u{1e}", "\r"] {
+            let long = format!("{odd}{}", "ü".repeat(200));
+            let (_, read) = writer.wrap(&long, 30, 160, 3);
+            assert!(read < long.len() && long.is_char_boundary(read), "{odd:?}");
+        }
+        // One word that is too long for any line.
+        let (all, _) = writer.wrap(&"x".repeat(60), 30, 160, 20);
+        assert!(all.len() > 2 && all.concat().len() == 60, "{all:?}");
+    }
 
     fn text(line: &str) -> Text {
         Text::line(line, 40, 400)

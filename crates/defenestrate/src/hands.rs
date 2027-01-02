@@ -10,7 +10,7 @@ use defenestrate_world::{
     bag::Bag,
     gun::{Grip, Gun},
     hands::{Item, along, items},
-    lens::{Lens, Pose, TAPE},
+    lens::{Lens, Pose},
     room::Quad,
     workspace::Workspace,
 };
@@ -40,6 +40,15 @@ pub struct OpenBag {
     settled: bool,
 }
 
+impl OpenBag {
+    /// Where this lies.
+    pub fn quad_of(&self, item: Item) -> Option<Quad> {
+        let mut things = self.bag.things.iter();
+        let index = things.position(|thing| thing.item == item)?;
+        Some(self.bag.quad(index, None))
+    }
+}
+
 impl App {
     /// Do what the thing in your hands does.
     pub fn use_item(&mut self) {
@@ -57,10 +66,11 @@ impl App {
             Item::Window(id) => self.raise_window(id),
             Item::Thermos => self.use_thermos(),
             Item::Map => self.open_map(),
-            Item::File(id) => self.return_file(id),
+            Item::Clipboard => self.open_clipboard(),
+            Item::File(id) => self.open_held(id),
             Item::Lens(_) => self.hold_up(),
             Item::Matches => self.use_matches(),
-            Item::Keepsake(id) => self.use_keepsake(id),
+            Item::Keepsake(_) => self.hold_up(),
         }
     }
 
@@ -90,6 +100,10 @@ impl App {
             Item::Buds => self.say_buds(),
             Item::Thermos => self.say_thermos(),
             Item::Map => self.notice("Map: right-click to unfold it"),
+            Item::Clipboard => {
+                self.look_after_files();
+                self.notice("Clipboard: right-click to flip through it");
+            }
             Item::Lens(lens) => {
                 let name = lens.name();
                 self.notice(format!("Right-click to look through the {name}"));
@@ -97,12 +111,8 @@ impl App {
             Item::Matches => self.notice("Matches: click to strike one"),
             Item::Keepsake(id) => {
                 if let Some(name) = self.keepsake_name(id) {
-                    let look = match self.keepsakes.shape(id) {
-                        TAPE => "play it",
-                        _ => "look at it",
-                    };
                     self.notice(format!(
-                        "{name}: click a cabinet to save it, right-click to {look}"
+                        "{name}: click a cabinet to save it, right-click to hold it up"
                     ));
                 }
             }
@@ -110,7 +120,7 @@ impl App {
             Item::File(id) => {
                 if let Some(name) = self.file_name(id) {
                     let text =
-                        format!("{name}: click a cabinet to drop it, right-click to return it");
+                        format!("{name}: click a cabinet to drop it, right-click to open it");
                     self.notice(text);
                 }
             }
@@ -136,7 +146,7 @@ impl App {
     /// The wheel turned, and no app or drawer wants it.
     pub fn turn_wheel(&mut self, y: f64) {
         let in_bag = self.focus.on() == Some(&Subject::Bag);
-        if y == 0.0 || !(in_bag || self.walking()) {
+        if y == 0.0 || !(in_bag || self.walking()) || self.reading() {
             return;
         }
         let by = self.hands.turn(y);
@@ -158,6 +168,7 @@ impl App {
     pub fn open_bag(&mut self) {
         self.sounds.play(Noise::BagOpen);
         self.find_rolodex();
+        self.look_after_files();
         self.tosses += 1;
         let things: Vec<_> = (self.with_you().into_iter())
             .map(|item| (item, self.shape(item)))
@@ -278,10 +289,7 @@ impl App {
 
     /// Where a window lies in the open bag.
     pub fn lying_quad(&self, id: Id) -> Option<Quad> {
-        let bag = &self.bag.as_ref()?.bag;
-        let mut things = bag.things.iter();
-        let index = things.position(|thing| thing.item == Item::Window(id))?;
-        Some(bag.quad(index, None))
+        self.bag.as_ref()?.quad_of(Item::Window(id))
     }
 
     /// The thing in the bag under the mouse.
@@ -295,7 +303,7 @@ impl App {
     }
 
     pub fn point_in_bag(&mut self) {
-        if self.focus.on() == Some(&Subject::Bag) {
+        if self.focus.on() == Some(&Subject::Bag) && !self.reading() {
             let under = self.under_mouse();
             if let Some(open) = &mut self.bag {
                 open.picked = under;
@@ -312,13 +320,13 @@ impl App {
         self.take_out(under);
     }
 
-    /// Let go of the file under the mouse. You go on looking.
+    /// Open the folder of the file under the mouse. You go on looking once it shuts.
     pub fn return_from_bag(&mut self) {
         let under = self.under_mouse();
         let open = self.bag.as_ref();
         let thing = open.zip(under).and_then(|(b, i)| b.bag.things.get(i));
         if let Some(Item::File(id)) = thing.map(|thing| thing.item) {
-            self.return_file(id);
+            self.open_held(id);
         }
     }
 
@@ -365,6 +373,9 @@ impl App {
     pub fn bag_caption(&self) -> Option<String> {
         let open = self.bag.as_ref()?;
         let news = self.notice.as_ref().map(|(text, _)| text.clone());
+        if self.reading() {
+            return news.or_else(|| self.folder_hint());
+        }
         let Some(index) = open.picked else {
             if news.is_some() {
                 return news;
@@ -381,6 +392,7 @@ impl App {
             Item::Buds => "Ear buds".into(),
             Item::Thermos => self.thermos_name(),
             Item::Map => "Map".into(),
+            Item::Clipboard => "Clipboard".into(),
             Item::Lens(Lens::Camera) => "Camera".into(),
             Item::Lens(Lens::Camcorder) => "Camcorder".into(),
             Item::Matches => "Matches".into(),
@@ -388,7 +400,7 @@ impl App {
             Item::Window(id) => self.name_of(id)?,
             Item::File(id) => {
                 let name = self.file_name(id)?;
-                return Some(format!("{name}. Right-click to return it"));
+                return Some(format!("{name}. Right-click to open its folder"));
             }
         };
         Some(match item.digit() {
@@ -432,6 +444,7 @@ impl App {
                 Item::Buds => self.lying_buds(contents, &quad),
                 Item::Thermos => self.lying_thermos(contents, &quad),
                 Item::Map => self.lying_map(contents, &quad),
+                Item::Clipboard => self.lying_clipboard(contents, &quad),
                 Item::Lens(lens) => {
                     let runs = self.camcorder_lit(lens);
                     lens::lens(m, &Pose::lying(lens, &quad), lens, runs);

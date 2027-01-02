@@ -189,6 +189,9 @@ impl App {
 
     fn key(&mut self, code: u32, pressed: bool) {
         let tapped = self.held.key(code, pressed);
+        if code == KEY_TAB && !pressed {
+            self.cover_tag();
+        }
         if !self.held.walking() {
             self.refused = None;
         }

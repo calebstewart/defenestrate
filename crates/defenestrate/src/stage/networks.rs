@@ -524,3 +524,84 @@ fn you_hear_of_it_once_you_are_back() {
         assert!(!world.stage.app.holds_antenna());
     });
 }
+
+/// What becomes of the one before has nothing to do with the one you type for.
+#[test]
+fn news_of_another_leaves_the_tag_alone() {
+    alone(|| {
+        for how in ["sky fine", "sky far", "sky changes Home"] {
+            let mut world = holding(everything());
+            world.steps(&format!("{how}; sky slow 3000"));
+            world.click_net("Home");
+            world.click_net("Theirs");
+            world.steps("type ball; wait 4000");
+            assert!(world.notice().contains("“Home”"), "{how}");
+            assert_eq!(world.stage.app.on_tag(), Some((4, false)), "{how}");
+            world.steps("sky fine; type oons; key enter; wait 600");
+            assert_eq!(world.on().as_deref(), Some("Theirs"), "{how}");
+        }
+    });
+}
+
+/// Enter means the balloon it swings to, and not the sky on the way there.
+#[test]
+fn you_need_not_wait_for_it_to_swing() {
+    alone(|| {
+        for wait in [0, 50, 150, 250] {
+            let mut world = holding(everything());
+            world.steps("sky on Home; wait 100");
+            world.point_at_net("Home");
+            world.steps("key right; wait 400");
+            let next = world.hint();
+            world.point_at_net("Home");
+            world.steps(&format!("key right; wait {wait}; key enter; wait 400"));
+            let wishes = world.wishes();
+            assert!(!wishes.contains(&"leave".to_owned()), "after {wait} ms");
+            let asked = world.stage.app.on_tag().is_some() || world.on().as_deref() != Some("Home");
+            assert!(asked || next.contains("account"), "after {wait} ms: {next}");
+        }
+    });
+}
+
+/// It droops without a radio, and is where you see it.
+#[test]
+fn you_take_it_where_it_is() {
+    alone(|| {
+        let mut world = beside(World::at_home());
+        let points = world.stage.app.antenna_points();
+        // From the side, where the one is well above the other.
+        world.stage.app.camera.at = sky::PIVOT + sky::way(points.az + 90.0, 0.0) * 1.5;
+        let along = |el: f32| sky::PIVOT + sky::way(points.az, el) * 1.0;
+        let mut takes = |at: Vec3| {
+            let way = (at - world.stage.app.camera.at).normalize();
+            world.face(way.x.atan2(-way.z), way.y.asin());
+            world.is(Target::Antenna, &world.stage.app.aimed())
+        };
+        assert!(takes(along(sky::DROOP)));
+        assert!(!takes(along(points.el)));
+    });
+}
+
+/// Also if Pam had the keyboard as you let go of Tab.
+#[test]
+fn a_slip_does_not_leave_the_password_to_be_read() {
+    alone(|| {
+        let more = "--signature Pa55 --release-key super";
+        let mut world = holding(everything().with(more));
+        world.click_net("Theirs");
+        world.steps("type wxyzwxyz; wait 400; asks foot | Do it; wait 800");
+        let tab = |world: &mut World, pressed| {
+            world.stage.app.input(Event::Key { code: 15, pressed });
+        };
+        let shown = |w: &World| w.words().contains("|w|x|y|z|w|x|y|z");
+        tab(&mut world, true);
+        assert!(shown(&world));
+        world.steps("chord super p; wait 700");
+        assert!(world.stage.app.slip_up());
+        tab(&mut world, false);
+        world.steps("key esc; wait 1600");
+        assert!(!world.stage.app.slip_up());
+        assert_eq!(world.stage.app.on_tag(), Some((8, false)));
+        assert!(!shown(&world));
+    });
+}

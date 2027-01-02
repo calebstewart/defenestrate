@@ -132,6 +132,15 @@ impl Mast {
         if self.radio == Radio::On { 0.0 } else { 1.0 }
     }
 
+    /// Which way it points to look at, which is down if there is nothing to hear.
+    fn drawn(&self) -> Antenna {
+        let droop = self.droop.unwrap_or(self.rests());
+        Antenna {
+            el: self.points.el + (sky::DROOP - self.points.el) * droop,
+            ..self.points
+        }
+    }
+
     fn aim(&self) -> Aim<'_> {
         self.sky.aim(self.points.az, self.points.el)
     }
@@ -159,10 +168,11 @@ impl App {
         if !self.room.is_roof() || !in_reach(from) {
             return None;
         }
-        if let Some(distance) = lever_hit(self.mast.points, from, way) {
+        let drawn = self.mast.drawn();
+        if let Some(distance) = lever_hit(drawn, from, way) {
             return Some((distance, Aimed::Antenna(Part::Lever)));
         }
-        let distance = antenna_hit(self.mast.points, from, way)?;
+        let distance = antenna_hit(drawn, from, way)?;
         Some((distance, Aimed::Antenna(Part::Handles)))
     }
 
@@ -238,6 +248,13 @@ impl App {
         }
     }
 
+    /// You let go of Tab, whoever that key was for.
+    pub fn cover_tag(&mut self) {
+        if let Some(tag) = &mut self.mast.tag {
+            tag.peeks = false;
+        }
+    }
+
     /// Nobody is to find half a password. This goes by the clock and not by pictures.
     pub fn mind_tag(&mut self) {
         let tag = self.mast.tag.as_ref();
@@ -306,7 +323,7 @@ impl App {
             return;
         };
         if code == KEY_TAB {
-            tag.peeks = pressed;
+            tag.peeks |= pressed;
         } else if pressed {
             match code {
                 KEY_ESC if tag.entry.begun() => tag.entry.forget(),
@@ -373,6 +390,11 @@ impl App {
     pub fn use_antenna(&mut self) {
         if self.focus.gliding() || self.mast.typing().is_some() {
             return;
+        }
+        if let Some(swing) = self.mast.swing.take() {
+            // You meant the one it swings to, and not what it passes.
+            self.mast.points = swing.to;
+            self.camera = swing.to.view();
         }
         let (from, way) = (self.camera.at, self.camera.forward());
         if lever_hit(self.mast.points, from, way).is_some() {
@@ -515,7 +537,9 @@ impl App {
                     Some(_) => format!("“{name}” wants you to sign in"),
                     None => format!("You are on “{name}”"),
                 };
-                (self.mast.asked, self.mast.tag) = (None, None);
+                // You may be typing for another by now.
+                self.mast.tag.take_if(|tag| tag.net == *net);
+                self.mast.asked = None;
                 self.sounds.play(Noise::Tick);
                 self.tell_of_sky(words);
             }
@@ -537,7 +561,8 @@ impl App {
         self.mast.asked = None;
         self.mast.snapped = Some((net.clone(), ticks::now()));
         self.sounds.play(Noise::Fizz);
-        if why == Why::WrongPassword && self.holds_antenna() {
+        let busy = self.mast.typing().is_some_and(|tag| tag.net != net);
+        if why == Why::WrongPassword && self.holds_antenna() && !busy {
             let sent = |tag: &Tag| tag.sent && tag.net == net;
             if !self.mast.tag.as_ref().is_some_and(sent) {
                 // Yours, but it has another password by now.
@@ -549,7 +574,7 @@ impl App {
             self.sounds.play(Noise::Stamp);
             return;
         }
-        self.mast.tag = None;
+        self.mast.tag.take_if(|tag| tag.net == net);
         self.tell_of_sky(why.words(&net.name()));
     }
 }
@@ -684,11 +709,7 @@ impl App {
         let light = contents.light;
         let held = self.holds_antenna();
         let rests = mast.rests();
-        let droop = mast.droop.unwrap_or(rests);
-        let drawn = Antenna {
-            el: mast.points.el + (sky::DROOP - mast.points.el) * droop,
-            ..mast.points
-        };
+        let drawn = mast.drawn();
         let at = match mast.aim() {
             Aim::At(balloon) if held && mast.radio == Radio::On => Some(&balloon.net),
             _ => None,

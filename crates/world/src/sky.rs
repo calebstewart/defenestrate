@@ -3,7 +3,7 @@
 //!
 //! Directions are degrees: `az` to the right of the front, and `el` above the horizon.
 
-use crate::{camera::Camera, roof::ANTENNA};
+use crate::{camera::Camera, clerk::hidden, roof::ANTENNA};
 use glam::{Vec2, Vec3, vec3};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -16,6 +16,8 @@ const WEAK: u8 = 20;
 const FAINT: u8 = 10;
 /// How many strangers show at most.
 const MOST: usize = 34;
+/// Then another takes the place of the weakest, if it is stronger by this much.
+const STRONGER: u8 = 15;
 /// How many places that are not in front stay free whatever happens.
 const ROOM: usize = 8;
 /// Seconds for a balloon to come or go.
@@ -46,19 +48,17 @@ pub struct Net {
 impl Net {
     /// To be read. Somebody else chose it.
     pub fn name(&self) -> String {
-        let name = String::from_utf8_lossy(&self.ssid);
+        // What you could not see shows, or a name could read like yours and be another.
         let plain = |c: char| {
-            // Some of these would turn around what is written beside them.
-            let hidden = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-                | '\u{2060}'..='\u{2069}' | '\u{feff}');
-            (!hidden).then_some(if c.is_control() { ' ' } else { c })
+            let odd = c.is_control() || c.is_whitespace() && c != ' ' || hidden(c);
+            if odd { char::REPLACEMENT_CHARACTER } else { c }
         };
-        let name: String = name.chars().filter_map(plain).collect();
-        let name = name.trim();
-        if name.is_empty() {
+        let name = String::from_utf8_lossy(&self.ssid);
+        let name: String = name.chars().map(plain).collect();
+        if name.trim().is_empty() {
             return "?".into();
         }
-        name.into()
+        name
     }
 
     /// A number that is always the same for it. `salt` gives another.
@@ -187,6 +187,8 @@ pub struct Sky {
     pub balloons: Vec<Balloon>,
     /// How many were heard that do not show.
     pub left_out: usize,
+    /// The one that you point at, which stays.
+    looked_at: Option<Net>,
     spots: Vec<Spot>,
     front: usize,
 }
@@ -197,6 +199,7 @@ impl Default for Sky {
         Sky {
             balloons: Vec::new(),
             left_out: 0,
+            looked_at: None,
             spots,
             front,
         }
@@ -216,6 +219,18 @@ impl Sky {
         tries.into_iter().find(|spot| self.free(*spot))
     }
 
+    fn strangers(&self) -> usize {
+        self.there().filter(|balloon| !balloon.known).count()
+    }
+
+    /// The stranger to go first if there are too many, but not the one that you are `on`.
+    fn weakest(&mut self, on: Option<&Net>) -> Option<&mut Balloon> {
+        let looked_at = self.looked_at.as_ref();
+        let all = self.balloons.iter_mut().filter(|b| !b.leaves && !b.known);
+        all.filter(|b| on != Some(&b.net) && looked_at != Some(&b.net))
+            .min_by_key(|b| b.strength)
+    }
+
     /// This is what there is to hear now. `saved` are all that you have been on, near or
     /// not, so that one that is out of reach keeps its place for when it is back. Whatever
     /// happens `on` shows, if it was heard.
@@ -229,14 +244,20 @@ impl Sky {
             let now = &heard[now];
             balloon.known = now.known;
             balloon.strength = now.strength;
-            if now.known || now.strength >= FAINT || on == Some(&now.net) {
+            let kept = on == Some(&now.net) || self.looked_at.as_ref() == Some(&now.net);
+            if now.known || now.strength >= FAINT || kept {
                 (balloon.silent, balloon.leaves) = (0.0, false);
             } else {
                 balloon.leaves = true;
             }
         }
+        // Some may have been on their way out.
+        while self.strangers() > MOST
+            && let Some(weakest) = self.weakest(on)
+        {
+            weakest.leaves = true;
+        }
         let count = heard.len();
-        let stays = |sky: &Sky| sky.balloons.iter().filter(|b| !b.leaves).count();
         heard.retain(|one| self.balloons.iter().all(|b| b.net != one.net));
 
         // Yours by name, and strangers by strength.
@@ -253,10 +274,7 @@ impl Sky {
         });
         let rest = self.front..self.spots.len();
         for one in heard {
-            let beside = self.balloons.iter().filter(|b| b.spot >= self.front);
-            let (beside, strangers) = beside.fold((0, 0), |(all, strangers), balloon| {
-                (all + 1, strangers + usize::from(!balloon.known))
-            });
+            let beside = self.there().filter(|b| b.spot >= self.front).count();
             let room = beside + ROOM < rest.len();
             let hash = one.net.hash(7) as usize;
             let spot = if one.known {
@@ -264,8 +282,17 @@ impl Sky {
                 let home = home.map_or(hash % self.front, |(_, home)| *home);
                 let front = self.find(home, 0..self.front);
                 front.or_else(|| self.find(hash, rest.clone()).filter(|_| room))
-            } else if on == Some(&one.net) || (one.strength >= WEAK && strangers < MOST && room) {
+            } else if on == Some(&one.net)
+                || (one.strength >= WEAK && self.strangers() < MOST && room)
+            {
                 self.find(hash, rest.clone())
+            } else if one.strength >= WEAK
+                && let Some(spot) = self.find(hash, rest.clone())
+                && let Some(weakest) = self.weakest(on)
+                && one.strength >= weakest.strength.saturating_add(STRONGER)
+            {
+                weakest.leaves = true;
+                Some(spot)
             } else {
                 None
             };
@@ -286,7 +313,7 @@ impl Sky {
                 leaves: false,
             });
         }
-        self.left_out = count.saturating_sub(stays(self));
+        self.left_out = count.saturating_sub(self.there().count());
     }
 
     /// The radio is off, so there is nothing to hear.
@@ -300,6 +327,7 @@ impl Sky {
     /// Move on by `dt` seconds. What was not heard for long goes, if you `listen` and do
     /// not look at it just now.
     pub fn advance(&mut self, dt: f32, listens: bool, looks_at: Option<&Net>) {
+        self.looked_at = looks_at.cloned();
         for balloon in &mut self.balloons {
             if listens {
                 balloon.silent += dt;
@@ -334,6 +362,8 @@ impl Sky {
         match all.min_by(|a, b| a.0.total_cmp(&b.0)) {
             Some((off, balloon)) if off <= AIMED => Aim::At(balloon),
             Some((off, _)) if off <= CLOSE => Aim::Beside,
+            // You may have meant one that is just going.
+            _ if self.balloons.iter().any(|b| off(b) <= CLOSE) => Aim::Beside,
             _ => Aim::Empty,
         }
     }
@@ -683,10 +713,51 @@ mod tests {
         sky.clear();
         assert!(matches!(
             sky.aim(sky.balloons[0].az, sky.balloons[0].el),
-            Aim::Empty
+            Aim::Beside
         ));
         sky.advance(1.0, false, None);
         assert!(sky.balloons.is_empty());
+    }
+
+    /// A click there must not count as one on the empty sky.
+    #[test]
+    fn one_that_you_point_at_stays_however_weak() {
+        let mut sky = Sky::default();
+        sky.hear(vec![stranger("a", 30), stranger("b", 30)], &[], None);
+        let a = net("a", Kind::Password);
+        sky.advance(1.0, true, Some(&a));
+        sky.hear(vec![stranger("a", 9), stranger("b", 9)], &[], None);
+        let at = |sky: &Sky, name: &str| {
+            let net = net(name, Kind::Password);
+            let b = sky.find_net(&net).unwrap();
+            (b.az, b.el)
+        };
+        let ((az, el), b) = (at(&sky, "a"), at(&sky, "b"));
+        assert!(matches!(sky.aim(az, el), Aim::At(_)));
+        assert!(matches!(sky.aim(b.0, b.1), Aim::Beside), "it is going");
+        sky.advance(1.0, true, None);
+        assert!(matches!(sky.aim(b.0, b.1), Aim::Empty));
+    }
+
+    #[test]
+    fn a_strong_one_takes_the_place_of_the_weakest() {
+        let many = |from: u8| (0..34).map(move |i| stranger(&format!("{i}"), from + i));
+        let mut sky = Sky::default();
+        sky.hear(many(20).collect(), &[], None);
+        let first = net("0", Kind::Password);
+        sky.advance(1.0, true, Some(&first));
+        let shows = |sky: &Sky, name: &str| {
+            let net = net(name, Kind::Password);
+            sky.find_net(&net).is_some_and(|b| !b.leaves)
+        };
+        sky.hear(many(20).chain([stranger("new", 30)]).collect(), &[], None);
+        assert!(!shows(&sky, "new"), "hardly any stronger");
+        for _ in 0..2 {
+            // Also if it is heard again before the other has gone.
+            sky.hear(many(20).chain([stranger("new", 90)]).collect(), &[], None);
+            assert!(shows(&sky, "new") && shows(&sky, "0") && !shows(&sky, "1"));
+            assert_eq!((sky.strangers(), sky.left_out), (MOST, 1));
+        }
     }
 
     #[test]
@@ -752,9 +823,14 @@ mod tests {
             }
             .name()
         };
-        assert_eq!(name(b"Caf\xc3\xa9\n\x1b[31m"), "Café  [31m");
-        assert_eq!(name("a\u{202e}b\u{200b}c".as_bytes()), "abc");
-        assert_eq!(name(b"\0\0"), "?");
+        assert_eq!(name(b"Caf\xc3\xa9\n\x1b[31m"), "Café\u{fffd}\u{fffd}[31m");
+        assert_eq!(name(b"  "), "?");
+        for hidden in [
+            '\u{202e}', '\u{200b}', '\u{ad}', '\u{3164}', '\u{2029}', '\0',
+        ] {
+            let posing = format!("Ho{hidden}me");
+            assert_eq!(name(posing.as_bytes()), "Ho\u{fffd}me");
+        }
         assert_eq!(name(b"\xff!"), "\u{fffd}!");
     }
 

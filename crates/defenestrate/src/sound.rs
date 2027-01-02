@@ -188,6 +188,8 @@ pub enum Background {
     Porch,
     /// The same, once the birds are asleep.
     Night,
+    /// The fans and the air conditioning of the server room.
+    Servers,
 }
 
 impl Background {
@@ -226,12 +228,14 @@ macro_rules! part {
 
 /// Those that play together are not equally long, so that they meet differently
 /// each time.
-const LOOPS: [Loop; 5] = [
+const LOOPS: [Loop; 7] = [
     part!("chords", 0.048, Indoors),
     part!("notes", 0.052, Indoors),
     part!("leaves", 0.136, Porch),
     part!("chirps", 0.109, Porch),
     part!("songs", 0.072, Porch),
+    part!("fans", 0.065, Servers),
+    part!("air", 0.017, Servers),
 ];
 
 /// Their samples, once somebody wanted to hear them. They are long, so as small
@@ -507,6 +511,11 @@ impl Sounds {
                 self.write(part.name, loud);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub fn surrounded_by(&self) -> Option<Background> {
+        self.background.get()
     }
 
     /// Have a tape hear everything from now on, until `stop_recording`.
@@ -816,7 +825,14 @@ impl Mixer {
             return 0.0;
         }
         // The melody keeps time with the chords, so neither starts without the other.
-        let ready = [Background::Indoors, Background::Porch].map(unrolled);
+        // In the order of `Background`.
+        let all = [
+            Background::Indoors,
+            Background::Porch,
+            Background::Night,
+            Background::Servers,
+        ];
+        let ready = all.map(unrolled);
         let mut sum = 0.0;
         for ((part, samples), drone) in LOOPS.iter().zip(&UNROLLED).zip(&mut self.drones) {
             if !drone.runs() || !ready[part.part_of as usize] {
@@ -1245,7 +1261,7 @@ mod tests {
 
     #[test]
     fn the_background_has_no_seam() {
-        for background in [Background::Indoors, Background::Porch] {
+        for background in [Background::Indoors, Background::Porch, Background::Servers] {
             unroll(background);
         }
         let sources = include_str!("../assets/sounds/SOURCES.md");
@@ -1270,6 +1286,9 @@ mod tests {
         }
     }
 
+    const T: bool = true;
+    const F: bool = false;
+
     #[test]
     fn at_night_the_birds_are_asleep() {
         let of = |background: Background| -> Vec<&str> {
@@ -1285,6 +1304,7 @@ mod tests {
     fn the_background_comes_and_goes_softly() {
         unroll(Background::Indoors);
         unroll(Background::Porch);
+        unroll(Background::Servers);
         let mut mixer = flat(0.1);
         let running = |mixer: &Mixer| mixer.drones.map(|drone| drone.runs());
         assert!(!mixer.busy());
@@ -1292,7 +1312,7 @@ mod tests {
         assert!(mixer.busy());
         assert_eq!(mixer.next(), 0.0);
         take(&mut mixer, second() + 100);
-        assert_eq!(running(&mixer), [true, true, false, false, false]);
+        assert_eq!(running(&mixer), [T, T, F, F, F, F, F]);
         assert_eq!(mixer.drones[0].risen, 1.0);
 
         // Out on the porch the rest is hushed, but this only changes.
@@ -1300,11 +1320,14 @@ mod tests {
         mixer.take(Order::Hush);
         mixer.take(Order::Surround(Some(Background::Porch), 1.0));
         take(&mut mixer, second() / 2);
-        assert_eq!(running(&mixer), [true; 5]);
+        assert_eq!(running(&mixer), [T, T, T, T, T, F, F]);
         let half = mixer.drones.map(|drone| (drone.risen * 10.0).round());
-        assert_eq!(half, [5.0; 5]);
+        assert_eq!(half, [5.0, 5.0, 5.0, 5.0, 5.0, 0.0, 0.0]);
         take(&mut mixer, second() / 2 + 100);
-        assert_eq!(running(&mixer), [false, false, true, true, true]);
+        assert_eq!(running(&mixer), [F, F, T, T, T, F, F]);
+        mixer.take(Order::Surround(Some(Background::Servers), 1.0));
+        take(&mut mixer, second() + 100);
+        assert_eq!(running(&mixer), [F, F, F, F, F, T, T]);
 
         mixer.take(Order::Surround(None, 1.0));
         take(&mut mixer, second() + 100);
@@ -1354,9 +1377,10 @@ mod tests {
         unroll(Background::Porch);
         let indoors = Order::Surround(Some(Background::Indoors), 0.1);
         for (then, wanted) in [
-            (None, [false; 5]),
-            (Some(Background::Porch), [false, false, true, true, true]),
-            (Some(Background::Indoors), [true, true, false, false, false]),
+            (None, [F; 7]),
+            (Some(Background::Porch), [F, F, T, T, T, F, F]),
+            (Some(Background::Indoors), [T, T, F, F, F, F, F]),
+            (Some(Background::Servers), [F, F, F, F, F, T, T]),
         ] {
             let mut mixer = flat(0.1);
             mixer.take(indoors);

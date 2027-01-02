@@ -137,6 +137,8 @@ fn obstacles(room: &Room) -> Vec<Place> {
     });
     let furniture = room.home.iter().flat_map(|home| &home.furniture);
     let furniture = furniture.flat_map(|piece| in_the_way(room, &piece.floor));
+    let solids = room.hall.iter().flat_map(|hall| hall.solids());
+    let solids = solids.flat_map(|solid| in_the_way(room, &solid.floor));
     let rack = room.home.iter().map(|home| home.rack.board);
     exits
         .chain([glass])
@@ -145,6 +147,7 @@ fn obstacles(room: &Room) -> Vec<Place> {
         .chain(machines)
         .chain(arch)
         .chain(furniture)
+        .chain(solids)
         .chain(rack)
         .collect()
 }
@@ -180,6 +183,9 @@ fn in_the_way(room: &Room, floor: &Area) -> impl Iterator<Item = Place> + use<> 
 /// is room for one. `hung` are the windows on the walls.
 pub fn shoot(camera: &Camera, room: &Room, hung: &[Place]) -> (Vec3, Option<Spot>) {
     let way = camera.forward();
+    if let Some(distance) = room.hall.and_then(|hall| hall.stops(camera.at, way)) {
+        return (camera.at + way * distance, None);
+    }
     // The foyer is too small for a portal.
     let foyer = room.home.as_ref().map(|home| &home.foyer);
     let foyer = foyer.filter(|_| camera.at.z > room.floor.to.y);
@@ -261,6 +267,8 @@ fn on_floor(room: &Room, at: Vec3) -> Spot {
     }));
     let furniture = room.home.iter().flat_map(|home| &home.furniture);
     taken.extend(furniture.map(|piece| piece.floor));
+    let solids = room.hall.iter().flat_map(|hall| hall.solids());
+    taken.extend(solids.map(|solid| solid.floor));
     let clear = |on: &Vec2| {
         let half = Vec2::splat(ACROSS / 2.0 + 0.05);
         let apart =
@@ -416,7 +424,7 @@ mod tests {
         ] {
             for (mut camera, pitch) in all_round().flat_map(|c| [(c, 0.0), (c, -0.6), (c, -1.2)]) {
                 (camera.at, camera.pitch) = (at, pitch);
-                let Some(spot) = shoot(&camera, &room, &room.slots).1 else {
+                let Some(spot) = shoot(&camera, &room, &room.slots[1..]).1 else {
                     continue;
                 };
                 let taken = home.furniture.iter().map(|piece| piece.floor);

@@ -290,6 +290,9 @@ impl App {
     pub fn close_ranks(&mut self) {
         let here = self.room.id.clone();
         let count = self.room.slots.len();
+        if count == 0 {
+            return;
+        }
         let back = |app: &App, slot: usize| {
             let nearer = (1..).map_while(|by| slot.checked_sub(by * count));
             nearer.take_while(|slot| !app.is_taken(&here, *slot)).last()
@@ -813,6 +816,12 @@ impl App {
                     self.carry(id);
                     continue;
                 }
+                if self.windows[index].room == RoomId::Servers {
+                    // No windows hang there.
+                    let id = self.windows[index].id;
+                    self.carry(id);
+                    continue;
+                }
                 let slot = self.free_slot(&self.windows[index].room);
                 self.windows[index].spot = Spot::Wall(slot);
             }
@@ -871,6 +880,10 @@ impl App {
                 self.take(Item::Window(id));
             }
             return;
+        }
+        if self.room.slots.is_empty() {
+            self.sounds.play(Noise::Refused);
+            return self.notice("No windows hang in here");
         }
         let (slot, place) = self.hanging_spot();
         if self.put_down_card(id, Spot::Wall(slot)) {

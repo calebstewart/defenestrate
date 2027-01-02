@@ -4390,6 +4390,29 @@ fn portals_and_shut_doors_can_be_heard() {
 }
 
 #[test]
+fn the_server_room_opens_for_made_up_units() {
+    let desk = Desk::with_trash("old.md");
+    let (log, units) = (desk.path("sounds"), desk.path("units"));
+    fs::write(
+        &units,
+        "system cups.service running\nyours tea.timer there\n",
+    )
+    .unwrap();
+    let (log_is, units) = (log.display().to_string(), units.display().to_string());
+    let inside = &["door-open", "door-shut", "fans", "air"][..];
+    for (extra, wanted) in [
+        (&["--units", &units][..], inside),
+        (&["--units", "60"], inside),
+        (&[], &["refused"]),
+    ] {
+        let extra = [&["--sound-log", &log_is], extra].concat();
+        if desk.run_home(&extra, "wait 200; look 720 0; wait 60; click; wait 2500") {
+            assert_eq!(Heard::read(&log).names(), wanted, "with {extra:?}");
+        }
+    }
+}
+
+#[test]
 fn the_ways_out_can_be_heard() {
     let cases = [
         (

@@ -30,6 +30,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The permission slip](#the-permission-slip)
   - [The home room](#the-home-room)
   - [The roof](#the-roof)
+  - [The server room](#the-server-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
   - [Leaving: lock or log out](#leaving-lock-or-log-out)
@@ -64,6 +65,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
 | Broken directory symlink | A boarded-up portal that still names its target |
 | Broken file symlink | A grey folder with its name struck through |
 | Nothing | A workspace: a room with only walls for windows |
+| Nothing: systemd's units | [The server room](#the-server-room), behind a steel door at home |
 
 The lift comes with more than six subdirectories, or more than two symlinks
 to directories. Only the kind that does not fit leaves the walls.
@@ -823,7 +825,7 @@ band. It waits for P as a permission slip does, and no app hears what you type o
 
 ### The home room
 
-Your home directory is a normal room with a bedroom built onto the back, 4 m
+Your home directory is a normal room with a bedroom built onto the back, 4.5 m
 longer than any other. The front part is unchanged, and only the two window
 spots on the back wall move. The furniture stays clear of every window spot and
 of your view of it. Each way out means one thing: the bed is for sleeping, the
@@ -846,6 +848,7 @@ shut down.
 - **The rack** over the dresser holds the guns that lead to
   [workspaces](#workspaces).
 - **The hatch** in the ceiling, signed Roof Access, leads to [the roof](#the-roof).
+- **The steel door** beside the bed leads to [the server room](#the-server-room).
 - **The foyer** is a small hall behind the room, through a wide arch. The front
   door at its end logs you out, and `../` is on its side wall. If that is a
   lift, coming down in it brings you out here.
@@ -880,6 +883,58 @@ Chosen from a design with mock-ups, on 2026-12-31. It is where the antenna for y
 Not chosen: a door to a stairwell, which looks like a directory; climbing out of the home room's
 window, which shuts down; jumping from the roof, for the same reason; and a place for windows up
 there, as a room you cannot see from anywhere is where they get forgotten.
+
+### The server room
+
+Chosen from a design to walk around in, on 2027-01-01.
+
+Behind the steel door beside the bed are the racks of a real server room, and in them a
+server for every unit that systemd knows: the system's and your own. Each has a light that
+says how the unit is. There is always something flashing in there.
+
+For now its units are made up. In a window on your desktop there are sixty to look at, such as
+`toaster.service`, and the floor plan says "Demonstration". In a session of its own the door
+stays shut and says why, until it is connected to the real ones. Then come the buttons on the
+servers, and the console in each rack that shows their logs.
+
+- **The rows** stand back to back and face to face on either side of an aisle. The system's are
+  on the left, trimmed in blue, and yours on the right, in plum. Each row has a letter at its end.
+  A computer with 590 units has 43 racks in four rows. The room grows a row at a time.
+- **Racks** are 42 units high, and have servers only between your hips and your eyes. The
+  rest is blank plates, vents, batteries, and patch panels whose cables do nothing. What is in
+  a rack is written over it.
+- **Servers** look like hardware, by kind: a service has disks, a socket has ports, a timer a
+  clock. Services and mounts are two units high and all else one. Each has its name on a label,
+  and a small display that says how it is, as does the text at the bottom while you look at it.
+- **Places stay put.** They are sorted by kind and name, with open places for what may
+  come. What goes leaves a hole, and gets it back if it returns. A template is an empty pair of
+  rails, as no such server runs, and a masked unit has barrier tape across it.
+
+| Light | The unit |
+| --- | --- |
+| Flashes green | Has a program running |
+| Green | Is there, but runs nothing: a job that ended well, a mounted disk, a socket |
+| Orange | Is changing |
+| Red and square | Has failed. Its server also sticks out of the rack by 5 cm |
+| None | Is off |
+
+- **The floor plan** hangs on a pillar just inside, two feet by one. Click it, and it grows until
+  it fills the view: every rack from the front, with the servers in the colours of their lights.
+  Point at a rack and a list beside it has the names. Or type a part of a name: the others fade, and
+  the arrows and the wheel go through those found.
+- **Click a name, or Enter,** and the plan shrinks again. That server sticks out of its rack by 12 cm
+  with an orange edge, arrows on the floor lead there, and one hangs from the ceiling in front of
+  it. Click the server to take the mark off. It also goes when you leave.
+- **No windows hang in there,** as the walls are for racks. What you carry stays with you, and a
+  terminal that you open comes to your hands.
+- **The fans** of it all are [what you hear](#the-background), instead of the piano. They go on
+  whatever you do in there, at the plan or at a server. Only the ear buds help.
+
+Not chosen: racks along the walls of a room like the others, which is no server room; a list of
+units on a screen; full racks, where half of the servers are at your feet; a panel that floats in front
+of a server, when a server has a front; a place for each unit by its state, where nothing is twice
+in the same spot; fans that fade as you look at something, as real ones do not; and as their sound a
+low steady hall, an old air conditioner with its compressor, or air alone.
 
 ### The monitors on the desk
 
@@ -1632,6 +1687,7 @@ at first, and then were missed.
 | Where you are | What you hear |
 | --- | --- |
 | Any room, a workspace, the lift | A slow piano: chords that take a minute, and a melody of 41 seconds. They only meet again after eleven minutes |
+| The server room | Many small fans and the air conditioning, all the time. Two loops of 23 and 17 seconds |
 | On the porch | Leaves, sparrows, and now and then a meadow lark |
 | On [the roof](#the-roof) | The same by day. At night only the leaves |
 | Asleep | Nothing. The piano fades as you fall asleep, and comes back as you sit up |

@@ -7,7 +7,7 @@ use super::{
     light::{self, Light, NIGHT_SKY, star},
     mesh::{Colour, Mesh, rgb},
     outdoors::outdoors,
-    roof,
+    roof, servers,
 };
 use defenestrate_world::{
     cabinet::{DRAWER, Folder, TOP_DRAWER},
@@ -42,6 +42,9 @@ pub struct Shapes {
 pub fn room(room: &Room, light: Light) -> Shapes {
     if room.is_roof() {
         return roof::roof(light);
+    }
+    if let Some(hall) = &room.hall {
+        return servers::room(room, hall, light);
     }
     let Shapes {
         inside: mut m,
@@ -330,7 +333,7 @@ pub fn portal(m: &mut Mesh, place: &Place, broken: bool) {
 }
 
 /// The view painted on the wall, and the frame around it.
-fn outside(frame: &mut Mesh, m: &mut Mesh, place: &Place, light: Light) {
+pub fn outside(frame: &mut Mesh, m: &mut Mesh, place: &Place, light: Light) {
     let layer = |i: i32| place.raised(0.01 + i as f32 * 0.005);
     let (high, low) = (
         light.sky(0x8fcdea, NIGHT_SKY[1]),
@@ -390,7 +393,7 @@ const DIAL: f32 = 0.025;
 const LAYER: f32 = 0.004;
 
 /// The clock on the wall, without its hands.
-fn clock(m: &mut Mesh, place: &Place) {
+pub fn clock(m: &mut Mesh, place: &Place) {
     let middle = Vec2::splat(0.5);
     let edge = |i: usize| Vec2::from_angle(i as f32 / 28.0 * TAU);
     for (a, b) in (0..28).map(|i| (edge(i), edge(i + 1))) {

@@ -53,6 +53,7 @@ mod pulse;
 mod rack;
 mod render;
 mod roof;
+mod servers;
 mod shutdown;
 mod sound;
 #[cfg(test)]
@@ -397,6 +398,12 @@ struct Args {
     )]
     battery: Option<u8>,
 
+    /// Give a headless run a server room with this many made-up units, or with those that a
+    /// file lists: a line for each, such as `system cups.service running`. It never looks at
+    /// the computer's own
+    #[arg(long, value_name = "NUMBER|FILE", requires = "headless")]
+    units: Option<String>,
+
     /// Where a headless run keeps whether your ear buds are in and the lamps are warm,
     /// for the next one. It never touches your own [default: nowhere]
     #[arg(long, value_name = "DIRECTORY", requires = "headless")]
@@ -710,6 +717,9 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
     for (view, scale) in &args.display[1..] {
         app.plug(*view, *scale);
     }
+    if let Some(units) = &args.units {
+        app.units_are(servers::listed(units)?, true)?;
+    }
     let computer = match args.power_log {
         Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
         None => None,
@@ -790,6 +800,8 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
         let monitor = host.monitor();
         let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
         host.stand_in(&winit, &mut app, args.monitors)?;
+        // The computer's own are only for a session.
+        app.units_are(servers::made_up(servers::FEW), true)?;
         backend::window::run(host, winit, events, &mut app)
     }
 }
@@ -966,6 +978,7 @@ fn start(
         displays: displays::Displays::default(),
         launcher: launcher::Launcher::default(),
         map: map::Map::default(),
+        servers: servers::Servers::default(),
         luggage: luggage::Luggage::default(),
         parcels,
         keepsakes: keepsakes::Keepsakes::default(),

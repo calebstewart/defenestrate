@@ -32,6 +32,7 @@ pub fn home(m: &mut Mesh, shines: &mut Mesh, home: &Home, way_up: Option<Place>,
     foyer(m, home, way_up);
     front_door(m, &home.front_door, light);
     hook(m, &home.key);
+    super::servers::steel_door(m, &home.servers);
     bedside_rug(m, &home.bed().floor);
     for piece in &home.furniture {
         match piece.kind {

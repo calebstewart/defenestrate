@@ -28,6 +28,8 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
 - Your own keyring, keys and GnuPG, which ask Pam: lock the login keyring in Seahorse and open it,
   `ssh-add` a key with a passphrase, and `gpg --sign` with a wrong passphrase first. Tick the box
   once, and refuse one.
+- The server room, beside the bed: the units are those of `systemctl list-units` and `systemctl --user
+  list-units`, and `systemd-run --user sleep 20` in a terminal comes and goes on your side.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -136,7 +138,8 @@ tests that need one. `little_x11_app.rs` is one that needs X11, for the tests of
 `--x11 own`.
 
 `--units 590` gives a headless run that many made-up units in the server room, and `--units FILE`
-those in a file, with lines such as `system cups.service running` or `yours tea.timer there`. Without
+those in a file, with lines such as `system cups.service running`, `yours tea.timer there` or
+`system dev-sda.device there Fast Disk 9000`, which ends in what it is. Without
 it that room is shut. The step `unit cups.service failed` changes one or adds it: `running`,
 `there`, `off`, `changing`, `failed`, `template`, `masked` or `gone`. From the entrance at home
 `look 720 0; click; wait 2500` takes you there, and `look -262 50; click; wait 900` to its floor plan.
@@ -213,9 +216,11 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   passwords over, so it refuses whatever it does not know by its file. Tests have a bus of their
   own, and run nothing but `pinentry-gnome3` on it. Never own `org.gnome.keyring.SystemPrompter`,
   or ask your keyring, `ssh-add` or `gpg` for anything, on a real computer yourself.
-- Nothing reads or controls the computer's systemd units yet. Only a session may, once it does.
-  Tests and headless runs have made-up ones (`servers.rs`), and so has a run in a window. Never
-  start, stop or restart a unit on a real computer yourself.
+- Only a session looks at the computer's systemd units and yours, in `backend/tty/units.rs`, which needs
+  the seat of a real terminal. Nothing controls one yet, and only a session may, once it does.
+  Headless runs have made-up ones (`servers.rs`), and so has a run in a window. Tests of the real thing
+  have a systemd of their own on `bus/fake.rs`. Never start, stop or restart a unit on a real computer
+  yourself.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

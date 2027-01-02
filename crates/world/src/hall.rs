@@ -449,7 +449,12 @@ impl Allotment {
     /// Sorted afresh, by kind and then by name.
     pub fn new<'a>(units: impl IntoIterator<Item = &'a Unit>) -> Allotment {
         let mut all = Allotment::default();
-        let mut units: Vec<&Unit> = units.into_iter().collect();
+        all.settle(units.into_iter().collect());
+        all
+    }
+
+    /// The same for those of a side that has no rack yet.
+    fn settle(&mut self, mut units: Vec<&Unit>) {
         units.sort_by_cached_key(|unit| {
             let name = unit.label().to_lowercase();
             (unit.id.side, unit.kind, name, unit.id.name.clone())
@@ -464,15 +469,14 @@ impl Allotment {
             if !filler.fits_on(1 + kind.high()) {
                 filler.next_rack();
             }
-            all.put(filler.take(1), Holds::Title(kind));
+            self.put(filler.take(1), Holds::Title(kind));
             for unit in group {
-                all.put(filler.take(unit.high()), Holds::Unit(unit.id.clone()));
+                self.put(filler.take(unit.high()), Holds::Unit(unit.id.clone()));
             }
             for _ in 0..(group.len() / 20).max(2) {
-                all.put(filler.take(kind.high()), Holds::Open(kind));
+                self.put(filler.take(kind.high()), Holds::Open(kind));
             }
         }
-        all
     }
 
     fn put(&mut self, (rack, span): (Rack, Span), holds: Holds) {
@@ -484,7 +488,8 @@ impl Allotment {
         self.slots.push(Slot { rack, span, holds });
     }
 
-    /// Have exactly these units, and move none that stays.
+    /// Have exactly these units, and move none that stays. The first of a side are sorted, as
+    /// those of the other may have come before.
     pub fn follow<'a>(&mut self, units: impl IntoIterator<Item = &'a Unit>) {
         let units: Vec<&Unit> = units.into_iter().collect();
         let there: HashSet<&UnitId> = units.iter().map(|unit| &unit.id).collect();
@@ -498,7 +503,9 @@ impl Allotment {
             self.slots[slot].holds = Holds::Left(id);
             self.left.push(slot);
         }
-        let mut new: Vec<&Unit> = units;
+        let (first, mut new): (Vec<&Unit>, Vec<&Unit>) =
+            (units.into_iter()).partition(|unit| self.racks[unit.id.side as usize] == 0);
+        self.settle(first);
         new.retain(|unit| !self.of.contains_key(&unit.id));
         new.sort_by(|a, b| (a.kind, &a.id).cmp(&(b.kind, &b.id)));
         for unit in new {
@@ -751,6 +758,29 @@ pub(crate) mod tests {
                 .iter()
                 .all(|slot| racks.contains(&slot.rack))
         );
+    }
+
+    /// Whoever answers first.
+    #[test]
+    fn a_side_is_sorted_whenever_its_first_units_come() {
+        let unit = |side, i: usize| {
+            let kind = Kind::ALL[i % Kind::ALL.len()].suffix();
+            Unit::new(side, format!("u{i}.{kind}"), State::Off).unwrap()
+        };
+        let units = |side| (0..90).map(move |i| unit(side, i));
+        let both: Vec<Unit> = Side::ALL.into_iter().flat_map(units).collect();
+        let at_once = Allotment::new(&both);
+        for first in Side::ALL {
+            let mut all = Allotment::default();
+            let some: Vec<Unit> = units(first).collect();
+            all.follow(&some);
+            all.follow(&both);
+            for unit in &both {
+                let place = |all: &Allotment| all.slot_of(&unit.id).cloned();
+                assert_eq!(place(&all), place(&at_once));
+            }
+            assert_eq!(all.hall(), at_once.hall());
+        }
     }
 
     #[test]

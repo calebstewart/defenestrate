@@ -41,7 +41,7 @@ const RED: Colour = rgb(0xc4381f);
 const HIGH: f32 = 268.0;
 const WIDE: f32 = 440.0;
 /// Pixels to each of them.
-const DENSITY: f32 = 2.0;
+pub(super) const DENSITY: f32 = 2.0;
 /// The largest icon on a card.
 const ICON: f32 = 136.0;
 

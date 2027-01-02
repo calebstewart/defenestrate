@@ -790,6 +790,8 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
             host.checker(answers)
         })?;
         app.keep_time(&events.handle(), |news| host.timekeeper(news))?;
+        let yours = app.belt.users_bus().map(ToOwned::to_owned);
+        app.mind_units(&events.handle(), |news| host.units(yours, news))?;
         let asking = match args.agent {
             Agent::Own => app.open_office(&events.handle(), |news| host.office(news)),
             Agent::None => Ok(()),

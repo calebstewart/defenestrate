@@ -157,6 +157,8 @@ impl App {
                     match &id {
                         RoomId::Workspace(which) => Plan::of_workspace(*which, &slots),
                         RoomId::Dir(_) => Plan::of_dir(is_home, &slots, &desk),
+                        // Nothing of it is on the map.
+                        RoomId::Roof => Plan::of(&Room::roof(), &[], &[]),
                     }
                 };
                 Visit {

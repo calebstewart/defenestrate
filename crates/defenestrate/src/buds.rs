@@ -52,15 +52,26 @@ impl App {
     pub fn listen(&mut self) {
         let (background, within) = match &self.porch.stage {
             _ if self.buds.worn() || !self.attended() || self.fading() => (None, FADE),
-            None => (Some(Background::Indoors), FADE),
+            None => (Some(self.around()), FADE),
             // It comes back as you sit up.
-            Some(Stage::Asleep(slumber)) if slumber.rising() => (Some(Background::Indoors), FADE),
+            Some(Stage::Asleep(slumber)) if slumber.rising() => (Some(self.around()), FADE),
             Some(Stage::Asleep(_)) => (None, DOZE_OFF),
             Some(Stage::Gone { .. }) => (None, FADE),
             // Whatever is in the room, this is all that a passer-by hears.
             Some(_) => (Some(Background::Porch), FADE),
         };
         self.sounds.surround(background, within);
+    }
+
+    /// What there is to hear where you are.
+    pub fn around(&self) -> Background {
+        if !self.room.is_roof() {
+            Background::Indoors
+        } else if self.light().night < 0.5 {
+            Background::Porch
+        } else {
+            Background::Night
+        }
     }
 
     /// The case in your hands.

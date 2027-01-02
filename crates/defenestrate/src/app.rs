@@ -38,6 +38,7 @@ use crate::{
         surface,
         text::Text,
     },
+    roof::Hatch,
     shutdown::Shutdown,
     sound::{Noise, Sounds},
     tablet::Tablet,
@@ -61,6 +62,7 @@ use defenestrate_world::{
     hop::Hop,
     lens::Lens,
     monitor::Monitor,
+    roof::ABOVE_IT,
     room::{Look, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
     workspace::{RoomId, Workspace},
@@ -117,6 +119,8 @@ pub enum Subject {
     Walkman,
     /// The clock on the wall, from up the ladder.
     Ladder,
+    /// The view, from the lawn chair on the roof.
+    Chair,
 }
 
 /// What the crosshair is on.
@@ -133,7 +137,7 @@ pub enum Aimed {
     Candle,
     Cabinet,
     /// The real window: with something in your hands to throw out of it, or at
-    /// home to climb out of.
+    /// home to climb out of. On the roof, the air over the railing.
     Outside,
     /// The boom mic in front of you.
     Mic,
@@ -147,6 +151,10 @@ pub enum Aimed {
     Clock,
     /// The portal you opened yourself.
     Gate,
+    /// Up to the roof, or down from there.
+    Hatch,
+    /// The one on the roof.
+    Chair,
     Bed,
     /// A monitor on the desk: with a window in your hands, or no window on it.
     Display(DisplayId),
@@ -237,6 +245,7 @@ pub struct App {
     pub matches: Matches,
     pub lamps: Lamps,
     pub ladder: Ladder,
+    pub hatch: Hatch,
     pub trash: Trash,
     pub belt: Belt,
     pub x11: X11,
@@ -433,7 +442,13 @@ impl App {
         {
             found.push((distance, Aimed::Gate));
         }
-        if carrying || self.keepsake_in_hand().is_some() || self.room.home.is_some() {
+        let hatch = self.room.hatch(at, way);
+        found.extend(hatch.map(|distance| (distance, Aimed::Hatch)));
+        let throws = carrying || self.keepsake_in_hand().is_some();
+        if self.room.is_roof() {
+            let over = self.room.over(at, way).filter(|_| throws);
+            found.extend(over.map(|distance| (distance, Aimed::Outside)));
+        } else if throws || self.room.home.is_some() {
             let hit = aim(&self.camera, [self.room.outside]);
             found.extend(hit.map(|hit| (hit.distance, Aimed::Outside)));
         }
@@ -473,7 +488,10 @@ impl App {
                 let hit = home.candle().hit(at, way);
                 found.extend(hit.map(|distance| (distance, Aimed::Candle)));
             }
-            let hit = self.room.cord().hit(at, way);
+            let chair = self.room.chair(at, way);
+            found.extend(chair.map(|distance| (distance, Aimed::Chair)));
+            let cord = (!self.room.is_roof()).then(|| self.room.cord());
+            let hit = cord.and_then(|cord| cord.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Cord)));
             let clock = self.clock_in_reach().then(|| self.room.clock());
             let hit = aim(&self.camera, clock);
@@ -586,6 +604,7 @@ impl App {
             || self.coffee_moving()
             || self.matches_moving()
             || self.ladder_moving()
+            || self.hatch_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -705,6 +724,8 @@ impl App {
         // Anything else is in the way more often than a window is.
         let window = self.hands_full();
         let away = match ride {
+            // You need them for the rungs.
+            None if self.climbing() => true,
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
                 let up = self.raised() || matches!(on, Subject::Rolodex | Subject::Map);
@@ -741,6 +762,7 @@ impl App {
         self.work_coffee(dt);
         self.work_matches(dt);
         self.work_ladder(dt);
+        self.work_hatch(dt);
         self.work_clerk(dt);
 
         self.fly(dt);
@@ -814,6 +836,12 @@ impl App {
             return Ok(());
         }
         match self.room.walked_into(&self.camera, ahead, right) {
+            None if self.room.walked_into_hatch(&self.camera, ahead, right)
+                && self.refused != Some(RoomId::Roof) =>
+            {
+                self.use_hatch();
+                self.refused = Some(RoomId::Roof);
+            }
             Some(exit) if self.refused.as_ref() != Some(&exit.to) => {
                 self.leave_by(&exit, true);
                 self.refused = Some(exit.to);
@@ -827,12 +855,16 @@ impl App {
         Ok(())
     }
 
-    /// Whether you stand by a way out leading to `path`.
+    /// Whether you stand by a way out leading to `room`. On the roof the hatch goes by the
+    /// roof itself, as your home may have gone.
     fn near(&self, room: &RoomId) -> bool {
         let near = |at: Vec3| {
             let offset = at - self.camera.at;
             vec2(offset.x, offset.z).length() < 1.5
         };
+        if self.room.is_roof() && *room == RoomId::Roof {
+            return near(vec3(ABOVE_IT.x, 0.0, ABOVE_IT.y));
+        }
         let gate = self.gate_here();
         gate.is_some_and(|gate| gate.to == *room && near(gate.spot.quad().centre))
             || (self.room.exits()).any(|exit| exit.to == *room && near(exit.place.centre))
@@ -911,6 +943,7 @@ impl App {
             }
         }
         self.clock_contents(&mut contents, photo);
+        self.roof_contents(&mut contents, &aimed);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -938,6 +971,8 @@ impl App {
                     bed_outline(&mut contents.props, home.bed());
                 }
             }
+            // There is no frame around all that air.
+            Some(Aimed::Outside) if self.room.is_roof() => {}
             Some(Aimed::Outside) => {
                 let place = Place {
                     size: self.room.outside.size + 0.06,
@@ -1001,7 +1036,20 @@ impl App {
             caption = self.stake(aimed.is_some());
         } else if self.walking() && self.ready_to_hang() {
             let hint = match aimed {
-                Some(Aimed::Exit(_) | Aimed::Gate | Aimed::Key | Aimed::Display(_)) => None,
+                Some(
+                    Aimed::Exit(_) | Aimed::Gate | Aimed::Key | Aimed::Display(_) | Aimed::Hatch,
+                ) => None,
+                Some(Aimed::Outside) if self.room.is_roof() => {
+                    Some("Click to throw it over the railing")
+                }
+                _ if self.room.is_roof() => {
+                    let usable = self.in_hand().is_some_and(|id| !self.has_card(id));
+                    Some(if usable {
+                        "G to use it, Q to throw it over the railing"
+                    } else {
+                        "Q to throw it over the railing"
+                    })
+                }
                 Some(Aimed::Outside) => Some("Click to throw it out"),
                 _ => {
                     let (_, mut place) = self.hanging_spot();
@@ -1039,6 +1087,7 @@ impl App {
             caption = caption.or_else(|| Some("Click to climb up to the clock".into()));
         }
         caption = caption.or_else(|| self.ladder_hint());
+        caption = caption.or_else(|| self.roof_hint(&aimed));
         caption = caption.or_else(|| self.listening_hint());
         if let Some(window) = self.focused() {
             contents.pointer = self.mouse_over(window);
@@ -1073,7 +1122,7 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();
-        } else if let Some(Subject::Raised | Subject::Ladder) = self.focus.on() {
+        } else if let Some(Subject::Raised | Subject::Ladder | Subject::Chair) = self.focus.on() {
             // Up there your glove is the mouse.
             contents.pointer = None;
         }

@@ -56,6 +56,7 @@ their guns, what you hold and the bag it comes from, how the map lays out the ro
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
+how you climb through the hatch, and what stands on the roof,
 how the boom mic hangs in front of you and what its tag says,
 where Pam holds out her clipboard and what your signature looks like,
 carrying and throwing windows, where the trash can and the copier stand, and how
@@ -94,6 +95,7 @@ that changes files.
 - `clock.rs`: what time it is in here
 - `ticks.rs`: how long ago something was, and what is to happen in a moment
 - `ladder.rs`: you up at the clock on the wall, turning its hands and pulling its plug
+- `roof.rs`: the hatch to the roof, and the chair up there
 - `timedate.rs`: what the world knows of the computer's time and network time
 - `lamps.rs`: what light there is, and the cord on the lamp
 - `battery.rs`: how full the computer's battery is, and warning you
@@ -944,12 +946,20 @@ Apps in other rooms keep running but are not asked to draw, unless they are on a
 [display](#displays).
 
 Not every room is a directory. A room is known by its `RoomId`
-(`world/src/workspace.rs`): a directory or a workspace. Windows, portals and
+(`world/src/workspace.rs`): a directory, a workspace or the roof. Windows, portals and
 messages remember one of those. Whatever needs a directory asks `RoomId::dir`,
-which a workspace does not have, so nothing there is scanned, watched or written.
+which the other two do not have, so nothing there is scanned, watched or written.
 `App::dir_for_apps` says where programs start. A workspace is built anew each time
 you enter it (`Room::workspace`), and only its windows and its number tell it
 from the next. `App::left` remembers where its way out leads.
+
+The roof (`Room::roof`, `world/src/roof.rs`) is a room without walls, doors, a lamp or places for
+windows, so whatever takes one for granted asks `Room::is_roof`. It is as big as its floor, and its
+railing is what you walk into. It has coordinates of its own, and `Room::ground` says how far
+below the lawn is. Getting there is a `Climb`, one of the `Journey`s: the picture is dark while
+the rooms change places, and until then it can turn around. How far the hatch is open belongs to
+`App`, as it shuts after you have arrived. What you see from up there is the same land as from the
+home room's window (`render/outdoors.rs`), on all sides.
 
 ## Changing files
 

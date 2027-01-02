@@ -100,7 +100,10 @@ impl App {
             Gun::Home => self.room.home.is_some(),
             Gun::Workspace(workspace) => self.room.id.workspace() == Some(workspace),
         };
-        let (to, then) = if there {
+        let (to, then) = if self.room.is_roof() {
+            let to = self.camera.at + self.camera.forward() * 12.0;
+            (to, Err("There is no wall up here for a portal".into()))
+        } else if there {
             let why = match gun {
                 Gun::Home => "You are home already".into(),
                 Gun::Workspace(_) => format!("You are in {} already", called(&self.room.id)),
@@ -244,6 +247,7 @@ impl App {
                 let back = back.unwrap_or_else(|| "/".into());
                 Ok(Room::workspace(*workspace, back))
             }
+            RoomId::Roof => Ok(Room::roof()),
         }
     }
 

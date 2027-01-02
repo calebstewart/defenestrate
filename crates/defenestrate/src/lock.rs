@@ -29,6 +29,7 @@ use defenestrate_world::{
         self, INSERTED, LOCKING, OPENING, PULLING, Pose, RATTLING, TEETH, UNLOCKING, flood, share,
         swing,
     },
+    workspace::RoomId,
 };
 use smithay::{input::keyboard::Keysym, utils::SERIAL_COUNTER};
 use std::{
@@ -242,6 +243,8 @@ impl App {
             self.coffee.empty();
         }
         if !matches!(back, Back::Here) {
+            // Beside the chair, if you sat in that.
+            let floor = self.focus.floor();
             self.focus.let_go();
             self.hop = Hop::default();
             self.rest = Rest::default();
@@ -250,6 +253,7 @@ impl App {
                 (Some(home), _) => self.camera = home.at_front_door(),
                 // It went while you were away.
                 (None, _) => {
+                    self.camera.at = floor.unwrap_or(self.camera).at;
                     self.camera.at.y = EYE;
                     self.camera.settle(&self.room);
                 }
@@ -382,6 +386,8 @@ impl App {
         self.window(id).map(|window| {
             let place = if window.spot == Spot::Tablet {
                 "on your tablet".into()
+            } else if window.room == RoomId::Roof {
+                "on the roof".into()
             } else {
                 format!("in {}", crate::files::called(&window.room))
             };

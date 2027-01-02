@@ -318,6 +318,8 @@ pub fn lay_out(visits: &[Visit]) -> Sheet {
         match &visit.id {
             RoomId::Dir(path) => trie.insert(path, index),
             RoomId::Workspace(_) => spaces.push(index),
+            // See `rooms`.
+            RoomId::Roof => {}
         }
     }
     spaces.sort_by_key(|i| visits[*i].id.workspace());
@@ -740,7 +742,8 @@ pub fn rooms<'a>(
         .into_iter()
         .collect();
     for id in with_windows.into_iter().chain([here]) {
-        if !all.contains(id) {
+        // No window hangs on the roof, and it has no walls to draw.
+        if *id != RoomId::Roof && !all.contains(id) {
             all.push(id.clone());
         }
     }
@@ -751,6 +754,7 @@ pub fn rooms<'a>(
 pub fn path_of(id: &RoomId, home: Option<&Path>) -> String {
     match id {
         RoomId::Workspace(which) => format!("Workspace {}", which.number()),
+        RoomId::Roof => "The roof".into(),
         RoomId::Dir(path) => match home.and_then(|home| path.strip_prefix(home).ok()) {
             Some(rest) if rest.as_os_str().is_empty() => "~".into(),
             Some(rest) => format!("~/{}", rest.display()),
@@ -774,6 +778,7 @@ mod tests {
         let plan = match &id {
             RoomId::Workspace(which) => Plan::of_workspace(*which, &slots),
             RoomId::Dir(path) => Plan::of_dir(path == Path::new("/home/me"), &slots, &[]),
+            RoomId::Roof => unreachable!("it is on no map"),
         };
         let home = id == dir("/home/me");
         Visit {

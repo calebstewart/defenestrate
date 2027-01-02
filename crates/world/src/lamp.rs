@@ -56,7 +56,7 @@ impl Room {
             .chain(self.home.is_some().then_some(FOYER))
     }
 
-    /// In the same place in every room.
+    /// In the same place in every room. There is none on the roof.
     pub fn cord(&self) -> Cord {
         Cord {
             top: SPOT - Vec3::Y * DROP,

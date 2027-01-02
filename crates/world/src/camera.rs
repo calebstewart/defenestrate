@@ -1,6 +1,9 @@
 //! Where you stand and where you look.
 
-use crate::room::{CABINET, Place, Room};
+use crate::{
+    roof::{self, beside_hatch},
+    room::{CABINET, Place, Room},
+};
 use glam::{Mat4, Vec2, Vec3, vec2, vec3};
 
 pub const EYE: f32 = 1.65;
@@ -26,6 +29,9 @@ pub struct Camera {
 impl Camera {
     /// Just inside a room's entrance, looking in.
     pub fn entering(room: &Room) -> Camera {
+        if room.is_roof() {
+            return beside_hatch();
+        }
         Camera {
             at: vec3(0.0, EYE, room.floor.to.y - 0.6),
             yaw: 0.0,
@@ -159,6 +165,7 @@ fn blocked(room: &Room, at: Vec2) -> bool {
         || room.cabinet.is_some_and(in_cabinet)
         || machines.any(|machine| machine.blocks(at))
         || home.is_some_and(|h| h.furnished(at))
+        || (room.is_roof() && roof::blocks(at))
 }
 
 #[cfg(test)]

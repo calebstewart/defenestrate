@@ -141,7 +141,7 @@ impl App {
 
     /// Whether a click would take you up.
     pub fn clock_in_reach(&self) -> bool {
-        in_reach(&self.room.clock(), self.camera.at)
+        !self.room.is_roof() && in_reach(&self.room.clock(), self.camera.at)
     }
 
     pub fn climb_ladder(&mut self) {
@@ -469,6 +469,9 @@ impl App {
     }
 
     fn plays_at_clock(&self, noise: Noise) {
+        if self.room.is_roof() {
+            return;
+        }
         let away = self.camera.at.distance(self.room.clock().centre);
         self.sounds.play_from(noise, away);
     }
@@ -601,6 +604,9 @@ impl App {
 
     /// The same in here, and the ladder with you on it, unless this is a `photo`.
     pub fn clock_contents(&self, contents: &mut Contents, photo: bool) {
+        if self.room.is_roof() {
+            return;
+        }
         self.clock_on_wall(contents, &self.room);
         if photo {
             return;

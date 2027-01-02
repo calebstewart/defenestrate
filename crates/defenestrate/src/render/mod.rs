@@ -25,6 +25,7 @@ mod outdoors;
 pub mod porch;
 pub mod reel;
 pub mod rolodex;
+pub mod roof;
 pub mod surface;
 pub mod text;
 pub mod trash;
@@ -498,7 +499,8 @@ impl Scene {
             self.shining.upload(gl, &shapes.shining, glow::STATIC_DRAW);
             self.view.upload(gl, &shapes.view, glow::STATIC_DRAW);
         }
-        self.painted = room.home.is_none().then_some(room.outside);
+        let painted = room.home.is_none() && !room.is_roof();
+        self.painted = painted.then_some(room.outside);
         self.made_for = light;
     }
 

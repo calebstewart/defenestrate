@@ -15,6 +15,7 @@ use crate::{
 use defenestrate_world::{
     aim::{Hit, aim, along},
     carry::{Flight, IN_FRONT},
+    hands::Item,
     monitor::{metres_per_pixel, shrunk, shrunk_to_fill},
     room::{HEIGHT, Place},
     workspace::RoomId,
@@ -239,7 +240,7 @@ impl App {
         let gate = self.gate.as_ref().filter(|gate| gate.room == *room);
         let wanted = Spot::Wall(slot);
         let behind = if *room == self.room.id {
-            slot % self.room.slots.len()
+            slot % self.room.slots.len().max(1)
         } else {
             slot
         };
@@ -313,6 +314,10 @@ impl App {
     /// A numbered spot, however many the room has.
     pub fn slot(&self, slot: usize) -> Place {
         let slots = &self.room.slots;
+        if slots.is_empty() {
+            // On the roof nothing hangs.
+            return self.room.outside;
+        }
         let in_front = slot / slots.len();
         slots[slot % slots.len()].raised(in_front as f32 * 0.15)
     }
@@ -801,7 +806,7 @@ impl App {
         // Dialogs outlive their window only by an app's mistake, or if that is another's.
         for index in 0..self.windows.len() {
             if self.windows[index].spot == Spot::Over(id) {
-                if carried {
+                if carried || self.windows[index].room == RoomId::Roof {
                     let orphan = &mut self.windows[index];
                     orphan.seen = true;
                     let id = orphan.id;
@@ -850,15 +855,23 @@ impl App {
     pub fn put_down(&mut self) {
         if let Some(id) = self.in_hand() {
             match self.aimed() {
+                _ if self.room.is_roof() => self.notice("There is no wall up here to hang it on"),
                 Some(Aimed::Display(display)) => self.put_on_display(id, display),
                 _ => self.hang_up(id),
             }
         }
     }
 
-    /// Hang up a window you have with you.
+    /// Hang up a window you have with you. On the roof it stays in your hands.
     pub fn hang_up(&mut self, id: Id) {
         self.stale = true;
+        if self.room.is_roof() {
+            let window = self.window(id);
+            if window.is_none_or(|w| w.spot == Spot::Carried) {
+                self.take(Item::Window(id));
+            }
+            return;
+        }
         let (slot, place) = self.hanging_spot();
         if self.put_down_card(id, Spot::Wall(slot)) {
             self.hear(Noise::Hang, place.centre);

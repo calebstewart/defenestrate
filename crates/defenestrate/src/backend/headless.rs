@@ -73,6 +73,8 @@ pub enum Step {
     Room(PathBuf),
     /// Wait until you are in the workspace with this number.
     Workspace(u32),
+    /// Wait until you are on the roof.
+    Roof,
     /// Hold a key down for this long.
     Key(u32, Duration),
     /// Hold the first key and tap the second.
@@ -922,6 +924,7 @@ impl FromStr for Step {
             ("messages", [count]) => Step::Messages(count.parse()?),
             ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
             ("workspace", [number]) => Step::Workspace(number.parse()?),
+            ("roof", []) => Step::Roof,
             ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
             ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
@@ -1314,6 +1317,7 @@ impl Stage {
                 let workspace = Workspace::numbered(*number).context("no such workspace")?;
                 self.arrive(&RoomId::Workspace(workspace))?;
             }
+            Step::Roof => self.arrive(&RoomId::Roof)?,
             Step::Scroll(y) => self.app.input(Event::Scroll { x: 0.0, y: *y }),
             Step::Look(x, y) => self.app.input(Event::Motion { x: *x, y: *y }),
             Step::Click { shift } => self.shifted(*shift, |stage| {
@@ -1615,7 +1619,9 @@ mod tests {
                 Step::MicIs(false),
             ]
         );
+        assert_eq!(parse("roof").unwrap(), [Step::Roof]);
         for wrong in [
+            "roof 2",
             "listen",
             "mic loud",
             "mic-is slow",

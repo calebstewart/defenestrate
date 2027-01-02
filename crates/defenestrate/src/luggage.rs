@@ -350,7 +350,8 @@ impl App {
         };
         if place.card.is_some() {
             // That knows where to go.
-        } else if self.is_first(pid, id) {
+        } else if self.is_first(pid, id) && *from.as_ref().unwrap_or(&place.room) != RoomId::Roof {
+            // Nothing hangs up there, so that one comes to your bag.
             place.room = from.clone().unwrap_or(place.room);
             place.spot = Spot::Wall(self.free_slot(&place.room));
         } else {

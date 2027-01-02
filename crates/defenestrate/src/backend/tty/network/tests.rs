@@ -187,6 +187,7 @@ fn told_of(settings: &Settings) -> String {
         .filter(|(name, _)| *name != "uuid")
         .map(|(name, value)| match &**value {
             Variant::Str(text) => format!("{name}={text}"),
+            Variant::I32(number) => format!("{name}={number}"),
             Variant::Array(_) if name == "ssid" => {
                 format!(
                     "ssid={}",
@@ -341,21 +342,14 @@ impl Connected {
             // All of it, as what is left out would be gone.
             let has = |settings: &Settings| -> Vec<String> {
                 let all = settings.values().flat_map(HashMap::keys);
-                let mut all: Vec<_> = all
-                    .filter(|name| !["psk", "wep-key0"].contains(&&***name))
-                    .cloned()
-                    .collect();
+                let mut all: Vec<_> = all.filter(|name| *name != "psk").cloned().collect();
                 all.sort();
                 all
             };
             assert_eq!(has(&settings), has(&model.profiles[&self.1]));
             let has = &settings[SECURITY];
-            let key = if text(has, "key-mgmt").unwrap() == "none" {
-                "wep-key0"
-            } else {
-                "psk"
-            };
-            told += &format!(" {}", text(has, key).unwrap());
+            let [key, how] = ["psk", "key-mgmt"].map(|name| text(has, name).unwrap());
+            told += &format!(" {key} by {how}");
             model.profiles.insert(self.1, settings);
         }
         model.told.push(told);
@@ -871,14 +865,15 @@ fn a_saved_password_that_is_refused_can_be_replaced() {
     test.network.ask(Wish::Join(our_home(), secret(WORD)));
     test.gets_going();
     test.works();
-    test.until_told(&format!("update 1 1 {WORD}"));
-    let added: Vec<_> = test.told();
-    let added = added.iter().filter(|told| told.starts_with("add"));
-    assert_eq!(
-        added
-            .map(|told| told.ends_with("in volatile"))
-            .collect::<Vec<_>>(),
-        [true, true]
+    test.until_told(&format!("update 1 1 {WORD} by wpa-psk"));
+    // It is like the saved one, or you might be without its address or its firewall.
+    let added = "add autoconnect-priority=5 key-mgmt=wpa-psk mode=infrastructure \
+                 permissions=user:pam: psk=balloons! security=802-11-wireless-security ssid=Home \
+                 type=802-11-wireless on 3 at 1 in volatile";
+    assert!(
+        test.told().iter().any(|told| told == added),
+        "{:?}",
+        test.told()
     );
     // From now on that one is used again.
     test.network.ask(Wish::Leave);
@@ -911,16 +906,13 @@ fn no_address_is_no_wrong_password() {
     test.network.tell(Event::Denied([2, 0, 0, 0, 10, 1]));
     test.gives_up(17);
     assert_eq!(test.fails(), (our_home(), Why::NoAddress));
-    test.until_told(&format!("update 1 1 {WORD}"));
+    test.until_told(&format!("update 1 1 {WORD} by wpa-psk"));
 }
 
-/// As WEP has other words for it, and some are kept elsewhere.
+/// The access point may want another way in now, or the password be in somebody's keyring.
 #[test]
 fn a_new_password_goes_where_the_old_one_was() {
-    for (management, flags, told) in [
-        ("none", 0u32, Some("update 1 1 balloons!")),
-        ("wpa-psk", 1, None),
-    ] {
+    for (management, flags) in [("sae", 0u32), ("wpa-psk", 1)] {
         let mut test = Test::held();
         let mut model = lock(&test.model);
         let mut old = saved("Home", Some(management));
@@ -934,19 +926,36 @@ fn a_new_password_goes_where_the_old_one_was() {
         test.network.ask(Wish::Join(our_home(), secret(WORD)));
         test.gets_going();
         test.works();
-        test.until("being on it", |news| {
-            matches!(news, News::Link(Link::On { .. }))
-        });
-        match told {
-            Some(told) => test.until_told(told),
-            None => {
-                // Whatever it was to do is done by then.
-                test.network.ask(Wish::Leave);
-                test.until_told("disconnect");
-                assert!(!test.told().iter().any(|told| told.starts_with("update")));
-            }
+        if flags == 0 {
+            test.until_told(&format!("update 1 1 {WORD} by wpa-psk"));
+        } else {
+            test.until("that", |news| *news == News::Unsaved(our_home()));
+            assert!(!test.told().iter().any(|told| told.starts_with("update")));
         }
     }
+}
+
+/// It has more keys than one, and the agent still has what you type.
+#[test]
+fn wep_is_asked_for_as_ever() {
+    let mut test = Test::held();
+    test.change(|model| {
+        model.points = vec![("Old", 50, PRIVACY, 0, INFRASTRUCTURE)];
+        model.profiles = BTreeMap::from([(1, saved("Old", Some("none")))]);
+    });
+    let old = net("Old", Kind::Password);
+    test.signal(&profile_path(1), PROFILE, "Updated", &());
+    test.until(
+        "that one",
+        |news| matches!(news, News::Heard(_, saved) if saved.contains(&net("Old", Kind::Password))),
+    );
+    test.network.ask(Wish::Join(old.clone(), None));
+    test.gets_going();
+    test.gives_up(53);
+    assert_eq!(test.fails(), (old.clone(), Why::Unmoved));
+    test.network.ask(Wish::Join(old, secret("12345")));
+    test.gets_going();
+    assert!(!test.told().iter().any(|told| told.starts_with("add")));
 }
 
 /// It is as it was unless the new one got us in.

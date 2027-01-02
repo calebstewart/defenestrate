@@ -1,8 +1,10 @@
 //! The server room. Its units are made up.
 
 use super::*;
+use crate::servers::{News, Watcher, made_up};
 use crate::{app::Subject, luggage::Program, render::rolodex::Face, sound::Background};
-use defenestrate_world::units::{STEP, State};
+use defenestrate_world::units::{STEP, Side, State, Unit};
+use std::{cell::RefCell, rc::Rc};
 
 impl World {
     /// At home, by the bed, with so many made-up units behind the steel door.
@@ -398,5 +400,124 @@ fn there_is_a_way_out_without_a_home() {
         assert_eq!(app.windows[0].room, app.room.id);
         assert!(world.hangs(&app.windows[0]));
         fs::rename(&away, &here).unwrap();
+    });
+}
+
+/// Somebody who tells of both sides, and writes down when to.
+struct Pretend(Rc<RefCell<Vec<bool>>>);
+
+impl Watcher for Pretend {
+    fn sides(&self) -> Vec<Side> {
+        Side::ALL.to_vec()
+    }
+
+    fn watch(&self, on: bool) {
+        self.0.borrow_mut().push(on);
+    }
+}
+
+fn of(side: Side) -> Vec<Unit> {
+    let mut units = made_up(590);
+    units.retain(|unit| unit.id.side == side);
+    units
+}
+
+/// As in a session: the door opens at once, and the racks fill up as each of the two answers.
+/// Nothing that stands there moves for the other.
+#[test]
+fn the_racks_fill_up_once_systemd_answers() {
+    alone(|| {
+        let mut world = World::at_home().open();
+        let asked = Rc::<RefCell<Vec<bool>>>::default();
+        let handle = world.stage.events.handle();
+        let watcher = Box::new(Pretend(asked.clone()));
+        let app = &mut world.stage.app;
+        app.mind_units(&handle, |_| Ok(watcher)).unwrap();
+        assert_eq!(*asked.borrow(), [true]);
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        let note = |w: &World| w.stage.app.servers.note();
+        assert_eq!(note(&world), Some("Waiting for systemd"));
+        let small = world.room().floor.size().y;
+
+        world
+            .stage
+            .app
+            .unit_news(News::Are(Side::System, of(Side::System)));
+        world.pass(ms(100));
+        assert_eq!(note(&world), Some("Waiting for systemd"));
+        assert!(world.room().floor.size().y > small);
+        let toaster = world.stage.app.blade("toaster.service").unwrap();
+        world
+            .stage
+            .app
+            .unit_news(News::Are(Side::Yours, of(Side::Yours)));
+        world.pass(ms(100));
+        assert_eq!(note(&world), None);
+        assert_eq!(world.stage.app.blade("toaster.service"), Some(toaster));
+        assert!(world.stage.app.blade("tea.service").is_some());
+
+        // Hung, it takes nothing away.
+        world.stage.app.unit_news(News::Silent(Side::System));
+        assert_eq!(note(&world), Some("systemd does not answer"));
+        assert!(world.stage.app.blade("toaster.service").is_some());
+        world
+            .stage
+            .app
+            .unit_news(News::Are(Side::System, of(Side::System)));
+        assert_eq!(note(&world), None);
+
+        world.click_on(Target::Door);
+        world.arrive(&home());
+        world.stage.app.skip().unwrap();
+        let before = world.stage.app.stale;
+        let mut units = of(Side::System);
+        units[0].state = State::Failed;
+        world.stage.app.unit_news(News::Are(Side::System, units));
+        assert_eq!(world.stage.app.stale, before, "you cannot see it from here");
+        assert!(asked.borrow().iter().all(|on| *on));
+        let room = world
+            .stage
+            .app
+            .look_into(&RoomId::Workspace(workspace(1)))
+            .unwrap();
+        world.stage.app.enter(room, &home_room()).unwrap();
+        assert_eq!(asked.borrow().last(), Some(&false));
+    });
+}
+
+/// Units come and go while you read the plan, and what you picked is still the same.
+#[test]
+fn your_pick_stays_when_others_come_and_go() {
+    alone(|| {
+        let mut world = World::at_home().open();
+        let handle = world.stage.events.handle();
+        let watcher = Box::new(Pretend(Rc::default()));
+        let app = &mut world.stage.app;
+        app.mind_units(&handle, |_| Ok(watcher)).unwrap();
+        let scopes = |names: &[&str]| {
+            let unit = |name| Unit::new(Side::Yours, format!("app-{name}.scope"), State::Running);
+            News::Are(
+                Side::Yours,
+                names.iter().copied().filter_map(unit).collect(),
+            )
+        };
+        app.unit_news(scopes(&["b", "c", "d"]));
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        world.read_plan();
+        world.steps("type app-; key down; wait 50");
+        assert!(world.caption().contains("app-c.scope"));
+        for others in [&["a", "b", "c", "d"][..], &["c"], &["b", "c"]] {
+            world.stage.app.unit_news(scopes(others));
+            world.pass(ms(50));
+            assert!(world.caption().contains("app-c.scope"), "{others:?}");
+        }
+        // It has gone itself, and there is another to pick.
+        world.stage.app.unit_news(scopes(&["b"]));
+        world.pass(ms(50));
+        assert!(world.caption().contains("app-b.scope"));
+        world.steps("key enter");
+        assert_eq!(world.marks(), Some("app-b.scope"));
     });
 }

@@ -131,7 +131,8 @@ that changes files.
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
   password, `polkit.rs` has polkit ask you for it, `prompter.rs` has the keyring, gcr's SSH agent and
-  GnuPG do so, `timedate.rs` sets the time, `network.rs` tunes the Wi-Fi, and `userbus.rs` uses your D-Bus bus. Nothing else
+  GnuPG do so, `timedate.rs` sets the time, `network.rs` tunes the Wi-Fi, `units.rs` looks at
+  systemd's units, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `cues.rs`: how the programs in a headless run say when they are done
@@ -1152,16 +1153,30 @@ makes. `world/src/hall.rs` has the room: rows of racks, what in them is no serve
 cannot walk or see through, the way to a rack, and the floor plan. Neither knows where units
 come from, and there is no D-Bus in them.
 
-`Allotment` gives each unit a place. `new` sorts them, with some open places after each kind.
-From then on `follow` only fills open places and leaves holes, so that nothing moves. With no
+`Allotment` gives each unit a place. The first units of a side are sorted, with some open places
+after each kind. From then on `follow` only fills open places and leaves holes, so that nothing moves. With no
 place left for a kind it gets another rack, at the end. The size of the room comes from the number of
 racks (`Hall`), and if that changes while you are in there `App::refit_hall` builds it anew around you.
 `RoomId::Servers` is neither a directory nor a workspace, and its room has no `slots`, so
 whatever hangs windows has to ask whether any can (`RoomId::hangs_windows`).
 
-`servers.rs` has the units. They come from `App::units_are`, and for now only made-up ones do:
-in a window, or with `--units` in a headless run. What reads real ones will need the seat
-of a terminal, like all that touches the computer.
+`servers.rs` has the units. Made-up ones come from `App::units_are`: in a window, or with `--units`
+in a headless run. Real ones come from a `Watcher`, and there is one only in a session. `Units`
+(`backend/tty/units.rs`) needs a `LibSeatSession`, like all that touches the computer. It reads and
+changes nothing.
+
+- **The system and you have a thread and a connection each**, so that one that hangs holds up
+  neither the other nor the world. Yours is on your own bus, so without that there are only the
+  system's. All of a side's units come at once as `News`, and only if something is different.
+- **It reads both lists again** rather than follow each signal: `ListUnits` 100 ms after the first
+  change, which takes a few milliseconds. `ListUnitFiles` keeps systemd busy for a fifth of a second. So
+  that one is only asked for as it connects, and when systemd says that files have changed.
+- **It rests while you are away.** `App::watch_units` tells it whether you are at home or in the
+  server room. A minute after you left it hangs up, and systemd announces nothing for our sake.
+- Each side is sorted when its first units come, whichever that is.
+- The tests have a systemd of their own on a bus of their own.
+
+How they are drawn:
 
 - **A rack's front is one picture** (`Face::Bay`), painted once with all of its servers. There are
   two: a small one without lettering for most, and one that you can read for those within 2.3 m.

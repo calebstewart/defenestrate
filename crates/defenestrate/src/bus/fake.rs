@@ -85,6 +85,11 @@ impl Fake {
         }
     }
 
+    /// How many are on it.
+    pub fn connections(&self) -> usize {
+        lock(&self.state).peers.len()
+    }
+
     /// What somebody had it give to services.
     pub fn environment(&self) -> HashMap<String, String> {
         lock(&self.state).environment.clone()

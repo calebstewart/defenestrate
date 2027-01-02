@@ -6,8 +6,8 @@ use super::{
     cozy::{self, CREAM, HIGHLIGHT, INK, Shapes},
     light::{self, Light},
     mesh::{Colour, Mesh, rgb},
-    rolodex::{Canvas, letters},
-    text::{Text, Writer},
+    rolodex::{Canvas, DENSITY, letters},
+    text::{Bitmap, Text, Writer},
 };
 use defenestrate_world::{
     hall::{self, FAILED, Fitting, Hall, Holds, MARKED, Rack, SHEET, Slot, Span, TALL, UNIT},
@@ -183,8 +183,8 @@ impl Plate {
     ) {
         let s = self.scale;
         let line = letters(writer, line, high * s, width * s, None);
-        // Without the paper it starts with.
-        let at = vec2(x - high * 0.4, y + self.top) * s;
+        // Without the paper it starts with, which is less if it had to be smaller.
+        let at = vec2(x, y + self.top) * s - Vec2::X * paper(&line);
         self.canvas.write(&line, at, 0.0, ink, under);
     }
 
@@ -331,6 +331,11 @@ fn fitting(p: &mut Plate, writer: &mut Writer, fitting: Fitting, high: f32, near
             }
         }
     }
+}
+
+/// How much paper there is before the letters of a line, for its size.
+fn paper(line: &Bitmap) -> f32 {
+    line.height as f32 / DENSITY * 0.32
 }
 
 /// How far along a patch panel one of its 24 ports is.
@@ -772,7 +777,7 @@ fn rack(m: &mut Mesh, hall: &Hall, rack: Rack) {
     for (fitting, span) in rack.fittings() {
         if fitting == Fitting::Patch {
             for row in 0..span.high {
-                cables(m, &front, rack, span.top + row);
+                cables(m, &front, rack, span.top + row, span.end());
             }
         }
     }
@@ -788,64 +793,63 @@ fn odd(seed: [usize; 4]) -> usize {
     (all.wrapping_mul(0x85eb_ca6b) >> 4) as usize
 }
 
-/// Out of the ports of a panel, to the nearer side and down. They do nothing.
-fn cables(m: &mut Mesh, front: &Place, rack: Rack, unit: u8) {
+/// Out of the ports of a panel, through the guide below it to the nearer side, and down beside
+/// the servers, as in a rack that somebody cares for. They do nothing.
+fn cables(m: &mut Mesh, front: &Place, rack: Rack, unit: u8, guide: u8) {
     const COLOURS: [u32; 7] = [
         0x3b6ea5, 0xe0b23c, 0xc9ced2, 0x5d6b7a, 0xd98a5c, 0x3b6ea5, 0x8fb8c9,
     ];
     let top = front.point(Vec2::ZERO);
-    let at = |x: f32, y: f32, out: f32| {
-        top + (front.right() * x - Vec3::Y * y) / 1000.0 + front.normal() * out
-    };
-    let foot = HIGH * f32::from(hall::UNITS) - 40.0;
+    let at = |p: Vec3| top + (front.right() * p.x - Vec3::Y * p.y + front.normal() * p.z) / 1000.0;
     for port in 0..24 {
         let n = odd([rack.side as usize, rack.number, unit.into(), port]);
         if n % 10 > 6 {
             continue;
         }
-        let some = |shift: u32, most: usize| (n >> shift) as f32 % most as f32;
         let colour = rgb(COLOURS[(n >> 3) % COLOURS.len()]);
-        let (x, y) = (port_at(port) + 7.0, f32::from(unit) * HIGH + 25.0);
-        let (end, pull) = if port < 12 {
-            (-22.0 + some(5, 16) - 8.0, 50.0)
-        } else {
-            (WIDE + 22.0 + some(5, 16) - 8.0, -50.0)
-        };
-        let points = [
-            vec3(x, y, 0.004),
-            vec3(x, y + 30.0 + some(7, 16), 0.05 + some(4, 30) / 1000.0),
-            vec3(end + pull, y + 34.0 + some(6, 24), 0.045),
-            vec3(
-                end,
-                foot.min(y + 330.0 + some(9, 900)),
-                0.034 + some(8, 12) / 1000.0,
-            ),
-        ];
-        let plug = at(x, y, 0.0);
+        let way = route(port, unit, guide, n >> 4);
         m.slab(
             &Place {
-                centre: plug,
+                centre: at(way[0].with_z(0.0)),
                 size: vec2(0.008, 0.008),
                 ..*front
             },
             0.014,
             colour,
         );
-        let curve = |t: f32| {
-            let s = 1.0 - t;
-            let [a, b, c, d] = points;
-            let p = a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
-            at(p.x, p.y, p.z)
-        };
-        for i in 0..8 {
-            m.bar(
-                curve(i as f32 / 8.0),
-                curve((i + 1) as f32 / 8.0),
-                0.0065,
-                colour,
-            );
+        for ends in way.windows(2) {
+            m.bar(at(ends[0]), at(ends[1]), 0.0065, colour);
         }
     }
+}
+
+/// The way of the cable in this port, in millimetres from the top left of the rack's front, and
+/// out of it. `n` is any number, so that no two lie alike.
+fn route(port: usize, unit: u8, guide: u8, n: usize) -> [Vec3; 8] {
+    let some = |shift: u32, most: usize| ((n >> shift) % most) as f32;
+    let (x, y) = (port_at(port) + 7.0, f32::from(unit) * HIGH + 25.0);
+    // Those from farther in lie lower in the guide and closer to the servers.
+    let left = port < 12;
+    let inwards = if left { port } else { 23 - port } as f32 / 11.0;
+    let level = (f32::from(guide) + 0.25 + 0.5 * inwards) * HIGH;
+    let out = 16.0 + some(0, 18);
+    let beside = 40.0 - 28.0 * inwards - some(5, 4);
+    let (end, back) = if left {
+        (-beside, 1.0)
+    } else {
+        (WIDE + beside, -1.0)
+    };
+    let foot = HIGH * f32::from(hall::UNITS) - 20.0;
+    [
+        vec3(x, y, 4.0),
+        vec3(x, y + 5.0, out + 6.0),
+        vec3(x, level - 12.0, out + 6.0),
+        vec3(x - back * 12.0, level, out),
+        vec3(end + back * 16.0, level, out),
+        vec3(end + back * 5.0, level + 5.0, out),
+        vec3(end, level + 18.0, out),
+        vec3(end, foot, out),
+    ]
 }
 
 /// Over a row, for the cables that come from elsewhere.
@@ -897,7 +901,8 @@ pub struct Shown {
     pub typed: String,
     pub found: HashSet<UnitId>,
     pub marked: Option<(Rack, Span)>,
-    pub made_up: bool,
+    /// At the end of the heading.
+    pub note: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -907,7 +912,7 @@ pub struct Plan {
     grown: bool,
     typed: String,
     found: usize,
-    made_up: bool,
+    note: Option<&'static str>,
     marked: Option<(Rack, Span)>,
     cells: Vec<(Rack, Span, Cell)>,
 }
@@ -940,7 +945,7 @@ impl Plan {
             grown: shown.grown,
             found: shown.found.len(),
             typed: shown.typed,
-            made_up: shown.made_up,
+            note: shown.note,
             marked: shown.marked,
             cells,
         }
@@ -976,9 +981,9 @@ pub fn plan(writer: &mut Writer, plan: &Plan) -> Pixmap {
         let x = x.clamp(390.0, SHEET.x - 330.0);
         write(&mut c, name, vec2(x, 34.0), (26.0, 0.5), trim(side));
     }
-    if plan.made_up {
+    if let Some(note) = plan.note {
         let at = vec2(SHEET.x - 12.0, 32.0);
-        write(&mut c, "Demonstration", at, (26.0, 1.0), rgb(0xc4523a));
+        write(&mut c, note, at, (21.0, 1.0), rgb(0xc4523a));
     }
     for rack in plan.hall.racks() {
         let at = plan.hall.on_sheet(rack);
@@ -1157,4 +1162,39 @@ pub fn listing(writer: &mut Writer, listing: &Listing) -> Pixmap {
         }
     }
     c.pixels
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Or you could not read those.
+    #[test]
+    fn cables_hang_beside_the_servers_and_not_in_front_of_them() {
+        for side in Side::ALL {
+            for rack in (0..12).map(|number| Rack { side, number }) {
+                let fittings = rack.fittings();
+                for (_, span) in fittings.iter().filter(|(f, _)| *f == Fitting::Patch) {
+                    let guide = (
+                        Fitting::Guide,
+                        Span {
+                            top: span.end(),
+                            high: 1,
+                        },
+                    );
+                    assert!(fittings.contains(&guide));
+                    for (port, n) in (0..24).flat_map(|port| [0, 77, 54321].map(|n| (port, n))) {
+                        let way = route(port, span.top, span.end(), n);
+                        let below = f32::from(span.end() + 1) * HIGH;
+                        for ends in way.windows(2).filter(|ends| ends[1].y > below) {
+                            let beside = |x: f32| x < -4.0 || x > WIDE + 4.0;
+                            assert!(beside(ends[0].x) && beside(ends[1].x), "{port}: {ends:?}");
+                            // And within the rack.
+                            assert!(ends[1].x > -55.0 && ends[1].x < WIDE + 55.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

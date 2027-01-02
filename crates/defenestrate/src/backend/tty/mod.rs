@@ -22,6 +22,7 @@ mod prompter;
 pub mod round;
 pub mod screen;
 mod timedate;
+mod units;
 pub mod userbus;
 
 pub use screen::{Scale, Wishes};
@@ -33,6 +34,7 @@ use crate::{
     guard::{Answer, Checker},
     log::Watchdog,
     power::{Machine, News},
+    servers::{self, Watcher},
     ticks,
     timedate::{self as time, Keeper},
     tuner::{self, Tuner},
@@ -73,6 +75,7 @@ use std::{
     time::Duration,
 };
 use timedate::Timedate;
+use units::Units;
 use userbus::{Broom, Claim};
 
 /// How long our terminal may take to come to the screen. A login screen may only
@@ -244,6 +247,15 @@ impl Host {
     /// Who tunes its radio. Only a session has that, too.
     pub fn tuner(&self, news: channel::Sender<tuner::News>) -> Result<Box<dyn Tuner>> {
         Ok(Box::new(Network::new(&self.round.seat.session, news)?))
+    }
+
+    /// What systemd runs for the computer, and on your bus for you. Only a session may look.
+    pub fn units(
+        &self,
+        yours: Option<String>,
+        news: channel::Sender<servers::News>,
+    ) -> Result<Box<dyn Watcher>> {
+        Ok(Box::new(Units::new(&self.round.seat.session, yours, news)?))
     }
 
     /// Who has slips for you to sign when polkit wants your password. Only a session does:

@@ -331,7 +331,14 @@ fn may_not(errors: impl Read, side: Side, tell: &SyncSender<Said>) {
     for line in BufReader::new(errors).lines().map_while(Result::ok) {
         tracing::info!("{PROGRAM}: {line}");
         // Your own are always yours to read.
-        let system = side == Side::System && line.contains("not seeing messages from");
+        // Once it was refused a file it looks for who may read them, and that may fail as well:
+        // without the group or the directory of the journal.
+        let hints = [
+            "not seeing messages from",
+            "Failed to check if we are in the",
+            "Failed to search journal ACL",
+        ];
+        let system = side == Side::System && hints.iter().any(|hint| line.contains(hint));
         if system || line.contains("insufficient permissions") {
             let _ = tell.send(Said::MayNot);
         }
@@ -505,10 +512,15 @@ mod tests {
     fn it_hears_that_you_may_not() {
         let hint = "Hint: You are currently not seeing messages from other users and the system.\n\
             \x20     Users in groups 'adm', 'systemd-journal', 'wheel' can see all messages.\n";
+        let alone = "Failed to check if we are in the 'systemd-journal' group: No such process\n";
+        let lost = "Failed to search journal ACL: No such file or directory\n";
         let none = "No journal files were opened due to insufficient permissions.\n";
         for (text, side, expected) in [
             (hint, Side::System, true),
             (hint, Side::Yours, false),
+            (alone, Side::System, true),
+            (lost, Side::System, true),
+            (lost, Side::Yours, false),
             (none, Side::System, true),
             (none, Side::Yours, true),
             ("Something else\n", Side::System, false),

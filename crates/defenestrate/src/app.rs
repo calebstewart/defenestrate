@@ -62,6 +62,7 @@ use defenestrate_world::{
     hop::Hop,
     lens::Lens,
     monitor::Monitor,
+    roof::ABOVE_IT,
     room::{Look, Place, Room, SIGN_WIDTH},
     travel::{Exit, Journey, Kind},
     workspace::{RoomId, Workspace},
@@ -854,12 +855,16 @@ impl App {
         Ok(())
     }
 
-    /// Whether you stand by a way out leading to `path`.
+    /// Whether you stand by a way out leading to `room`. On the roof the hatch goes by the
+    /// roof itself, as your home may have gone.
     fn near(&self, room: &RoomId) -> bool {
         let near = |at: Vec3| {
             let offset = at - self.camera.at;
             vec2(offset.x, offset.z).length() < 1.5
         };
+        if self.room.is_roof() && *room == RoomId::Roof {
+            return near(vec3(ABOVE_IT.x, 0.0, ABOVE_IT.y));
+        }
         let gate = self.gate_here();
         gate.is_some_and(|gate| gate.to == *room && near(gate.spot.quad().centre))
             || (self.room.exits()).any(|exit| exit.to == *room && near(exit.place.centre))

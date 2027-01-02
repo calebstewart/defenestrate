@@ -1,8 +1,17 @@
 //! On the roof over your home, and the way there.
 
 use super::{cards::install_little, *};
-use crate::sound::Background;
+use crate::{backend::Event, sound::Background};
 use defenestrate_world::camera::EYE;
+use defenestrate_world::travel::Journey;
+
+/// As the kernel numbers them.
+const W: u32 = 17;
+const S: u32 = 31;
+
+fn hold(world: &mut World, code: u32, pressed: bool) {
+    world.stage.app.input(Event::Key { code, pressed });
+}
 
 /// Up there, and out of the hatch.
 fn up(world: &mut World) {
@@ -234,17 +243,66 @@ fn the_map_leads_home_from_there() {
     });
 }
 
-/// With your home gone meanwhile, the hatch leads to what is left above it.
+/// With your home gone meanwhile, the hatch leads to what is left above it, and that is
+/// where your windows are.
 #[test]
 fn there_is_a_way_down_without_a_home() {
     alone(|| {
         let mut world = World::at_home().open();
+        world.steps("key t; windows 1; wait 700; key e; wait 500");
+        assert!(world.hangs(&world.stage.app.windows[0]));
         up(&mut world);
         let (away, here) = (place().join("moved"), home());
         fs::rename(&here, &away).unwrap();
         world.click_on(Target::Hatch);
         world.arrive(&place());
+        let app = &world.stage.app;
+        assert_eq!(app.windows[0].room, app.room.id);
+        assert!(world.hangs(&app.windows[0]));
         fs::rename(&away, &here).unwrap();
+    });
+}
+
+/// Turning back is not undone by the key that you still hold.
+#[test]
+fn you_stay_up_there_if_you_turn_back() {
+    alone(|| {
+        let mut world = World::at_home().open();
+        up(&mut world);
+        world.look_at(Target::Hatch);
+        hold(&mut world, W, true);
+        world.until("climbing", |w| w.stage.app.climbing());
+        world.steps("wait 100; key esc 20");
+        world.until("the rim", |w| w.stage.app.walking());
+        world.pass(ms(1000));
+        assert!(world.stage.app.walking(), "down again");
+        assert_eq!(world.room().id, RoomId::Roof);
+        // Once you let go it is a new try.
+        hold(&mut world, W, false);
+        world.pass(ms(100));
+        hold(&mut world, W, true);
+        world.arrive_in(&home_room());
+    });
+}
+
+/// Nor does backing out of the hatch take you down again, whenever you began to.
+#[test]
+fn you_can_arrive_walking_backwards() {
+    alone(|| {
+        for there in [false, true] {
+            let mut world = World::at_home().open();
+            world.click_on(Target::Hatch);
+            // Too late to turn back.
+            world.until("the dark", |w| {
+                let climb = w.stage.app.trip.as_ref().and_then(Journey::climb);
+                climb.is_some_and(|climb| climb.darkness() > 0.5) && w.room().is_roof() == there
+            });
+            hold(&mut world, S, true);
+            world.arrive_in(&RoomId::Roof);
+            world.pass(ms(1000));
+            assert!(world.stage.app.walking(), "{there}");
+            assert_eq!(world.room().id, RoomId::Roof);
+        }
     });
 }
 

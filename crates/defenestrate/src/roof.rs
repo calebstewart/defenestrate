@@ -21,6 +21,9 @@ use std::env;
 pub struct Hatch {
     /// How far it is open, from 0 to 1, and its ladder down.
     open: f32,
+    /// The room below, as you left it. Once its directory is gone nothing else says which
+    /// it was.
+    home: Option<RoomId>,
 }
 
 impl App {
@@ -39,7 +42,9 @@ impl App {
                 return;
             };
             // So that a way out leads back here, wherever you go from up there.
-            self.remember(home.below_hatch());
+            let below = home.below_hatch();
+            self.hatch.home = Some(self.room.id.clone());
+            self.remember(below);
             Room::roof()
         };
         self.trip = Some(Journey::Climb(Climb::new(&self.camera, to)));
@@ -60,10 +65,14 @@ impl App {
             Ok(_) => "That is not your home any more".into(),
             Err(why) => why,
         };
+        let gone = self.hatch.home.take().filter(|_| !home.exists());
         match nearest_above(&home) {
             Some(listing) => {
                 self.news = Some(why);
                 let room = Room::new(&listing);
+                if let Some(old) = gone {
+                    self.move_windows(&old, &room.id);
+                }
                 let landing = Camera::entering(&room);
                 self.land(room, landing);
             }
@@ -114,6 +123,10 @@ impl App {
         let climb = self.trip.as_ref().and_then(Journey::climb);
         if climb.is_some_and(|climb| climb.on_rung(dt)) {
             self.sounds.play(Noise::Step);
+        }
+        // Or what you still hold, as you arrive or turn back, would take you down at once.
+        if climb.is_some() && self.room.is_roof() && self.held.walking() {
+            self.refused = Some(RoomId::Roof);
         }
         let by = if climb.is_some() { dt } else { -dt } / OPENS;
         let was = self.hatch.open;

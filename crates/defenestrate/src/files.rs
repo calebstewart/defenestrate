@@ -270,9 +270,19 @@ impl App {
         if self.focus.on().is_some() {
             self.release();
         }
+        self.move_windows(&old, &new);
+        self.trip = None;
+        self.gate.take_if(|gate| gate.room == old);
+        self.enter(Room::new(&listing), &old)?;
+        self.notice(format!("{} is gone", called(&old)));
+        Ok(())
+    }
+
+    /// The windows of a room that is gone, and its cards, hang in another from now on.
+    pub fn move_windows(&mut self, old: &RoomId, new: &RoomId) {
         for index in 0..self.windows.len() {
-            if self.windows[index].room == old {
-                let slot = self.free_slot(&new);
+            if self.windows[index].room == *old {
+                let slot = self.free_slot(new);
                 let window = &mut self.windows[index];
                 window.room = new.clone();
                 if matches!(window.spot, Spot::Wall(_) | Spot::Display(_)) {
@@ -280,12 +290,7 @@ impl App {
                 }
             }
         }
-        self.evacuate_cards(&old, &new);
-        self.trip = None;
-        self.gate.take_if(|gate| gate.room == old);
-        self.enter(Room::new(&listing), &old)?;
-        self.notice(format!("{} is gone", called(&old)));
-        Ok(())
+        self.evacuate_cards(old, new);
     }
 
     /// Slide the top drawer open and look in. With a file in your hands, drop

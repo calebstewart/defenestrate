@@ -901,8 +901,8 @@ servers, and the console in each rack that shows their logs.
   on the left, trimmed in blue, and yours on the right, in plum. Each row has a letter at its end.
   A computer with 590 units has 43 racks in four rows. The room grows a row at a time.
 - **Racks** are 42 units high, and have servers only between your hips and your eyes. The
-  rest is blank plates, vents, batteries, and patch panels whose cables do nothing. What is in
-  a rack is written over it.
+  rest is blank plates, vents, batteries, and patch panels whose cables do nothing. Those
+  hang beside the servers and never in front of one. What is in a rack is written over it.
 - **Servers** look like hardware, by kind: a service has disks, a socket has ports, a timer a
   clock. Services and mounts are two units high and all else one. Each has its name on a label,
   and a small display that says how it is, as does the text at the bottom while you look at it.

@@ -7,6 +7,7 @@ use crate::{
     boom::Boom,
     buds::Buds,
     clerk::Clerk,
+    clipboard::Clipboard,
     clock::Clock,
     coffee::Coffee,
     cues::Cues,
@@ -74,7 +75,7 @@ use glam::{Vec2, Vec3, vec2, vec3};
 use smithay::{
     backend::renderer::glow::GlowRenderer,
     desktop::{PopupGrab, PopupManager, utils::with_surfaces_surface_tree},
-    input::{keyboard::KeyboardHandle, pointer::PointerHandle},
+    input::{Seat, keyboard::KeyboardHandle, pointer::PointerHandle},
     output::Output,
     reexports::calloop::LoopHandle,
     reexports::wayland_server::{DisplayHandle, protocol::wl_surface::WlSurface},
@@ -116,6 +117,12 @@ pub enum Subject {
     Rolodex,
     /// The map, unfolded in front of you.
     Map,
+    /// The clipboard, held up.
+    Clipboard,
+    /// The folder of a file you hold, open in front of you.
+    Folder,
+    /// A photo or a tape, held up.
+    Print,
     /// The beeper, held up to read.
     Beeper,
     /// The Walkman, held up to turn.
@@ -192,6 +199,7 @@ pub struct App {
     pub display: DisplayHandle,
     pub events: LoopHandle<'static, App>,
     pub protocols: Protocols,
+    pub seat: Seat<App>,
     pub keyboard: KeyboardHandle<App>,
     pub pointer: PointerHandle<App>,
     pub output: Output,
@@ -254,6 +262,7 @@ pub struct App {
     pub displays: Displays,
     pub launcher: Launcher,
     pub map: crate::map::Map,
+    pub clipboard: Clipboard,
     pub servers: Servers,
     pub luggage: Luggage,
     pub parcels: Parcels,
@@ -619,6 +628,7 @@ impl App {
             || self.raising()
             || self.launching()
             || self.unfolding()
+            || self.clipboard_moving()
             || self.hall_moving()
             || self.unpacking()
             || self.handling_files()
@@ -713,7 +723,7 @@ impl App {
 
     /// Whether threads of ours are still at work on something that the world waits for.
     pub fn working(&self) -> bool {
-        self.trash.looking() || self.unfinished().is_some()
+        self.trash.looking() || self.unfinished().is_some() || self.clipboard.working()
     }
 
     /// Move on by all the time that has passed since the last picture, without
@@ -758,7 +768,15 @@ impl App {
             None if self.climbing() => true,
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
-                let up = self.raised() || matches!(on, Subject::Rolodex | Subject::Map);
+                let up = self.raised()
+                    || matches!(
+                        on,
+                        Subject::Rolodex
+                            | Subject::Map
+                            | Subject::Clipboard
+                            | Subject::Folder
+                            | Subject::Print
+                    );
                 !(window || up)
                     || matches!(
                         on,
@@ -786,6 +804,7 @@ impl App {
         self.work_tablet(dt);
         self.work_launcher(dt);
         self.work_map(dt);
+        self.work_clipboard(dt);
         self.work_placard(dt);
         self.work_front();
         self.work_console(dt);
@@ -948,6 +967,7 @@ impl App {
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
         self.map_contents(&mut contents);
+        self.clipboard_contents(&mut contents);
         self.hall_contents(&mut contents);
         self.flight_contents(&mut contents);
         // Your bag, your belt and your hands are not in the finder. Only the
@@ -1168,6 +1188,16 @@ impl App {
         } else if self.at_map() {
             contents.pointer = Some(self.cursor * size);
             caption = self.map_caption();
+        } else if self.at_clipboard() {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.clipboard_caption();
+        } else if self.focus.on() == Some(&Subject::Folder) {
+            contents.pointer = Some(self.cursor * size);
+            // It says what you have done with it.
+            caption = caption.or_else(|| self.folder_hint());
+        } else if self.at_print() {
+            contents.pointer = Some(self.cursor * size);
+            caption = caption.or_else(|| self.print_hint());
         } else if self.at_placard() {
             contents.pointer = Some(self.cursor * size);
             caption = self.placard_caption();

@@ -785,6 +785,7 @@ impl App {
         let waits = window.thrown.is_none() && self.give_back(id);
         let face = self.take_face(id);
         let window = self.windows.remove(index);
+        self.copier_closed(&window);
         if carried && !waits {
             self.lose_window(id);
             if !held && window.seen && !self.outside() {

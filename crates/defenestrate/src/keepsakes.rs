@@ -66,7 +66,7 @@ enum What {
 
 /// The whole picture. It takes up less room as a PNG, and making one takes a
 /// moment.
-enum Negative {
+pub enum Negative {
     Raw { size: (u32, u32), rows: Vec<u8> },
     Png(Vec<u8>),
 }
@@ -83,7 +83,7 @@ impl Negative {
     }
 }
 
-fn developed(negative: &Mutex<Negative>) -> io::Result<Vec<u8>> {
+pub fn developed(negative: &Mutex<Negative>) -> io::Result<Vec<u8>> {
     let mut negative = negative.lock().unwrap_or_else(PoisonError::into_inner);
     negative.develop().map(<[u8]>::to_vec)
 }
@@ -344,13 +344,66 @@ impl App {
         self.keepsakes.get(id).map(Keepsake::name)
     }
 
-    /// Look at a photo, or play a tape.
-    pub fn use_keepsake(&mut self, id: u32) {
-        match self.keepsakes.get(id).map(|what| &what.what) {
-            Some(What::Photo { .. }) => self.hold_up(),
-            Some(What::Tape { .. }) => self.play_tape(id),
-            None => {}
+    /// The one you hold up, once it is there.
+    fn print(&self) -> Option<&Keepsake> {
+        let up = self.at_print() && self.held_up() >= 1.0;
+        self.keepsakes.get(self.keepsake_in_hand().filter(|_| up)?)
+    }
+
+    /// Where it is, for its buttons.
+    pub fn print_quad(&self) -> Option<Quad> {
+        let shape = self.print()?.shape();
+        Some(before_you(&self.camera, self.view_size(), shape))
+    }
+
+    /// Whether it is this that would be pasted now. And whether it can be played.
+    pub fn print_is(&self) -> Option<(bool, bool)> {
+        Some(match &self.print()?.what {
+            What::Photo { negative, .. } => (self.is_on_top(|on| on.is_photo(negative)), false),
+            What::Tape { file, .. } => (self.is_on_top(|on| on.is_tape(file)), true),
+        })
+    }
+
+    /// A second right click: a photo goes down again, and a tape plays.
+    pub fn use_print(&mut self) {
+        match self.keepsake_in_hand() {
+            Some(id) if self.keepsakes.shape(id) == TAPE => {
+                self.lower();
+                self.play_tape(id);
+            }
+            _ => self.lower(),
         }
+    }
+
+    /// Something beneath it, or it goes down again.
+    pub fn click_print(&mut self) {
+        // Nor does the second half of a double click.
+        if self.held_up() >= 1.0 && !self.press_beneath() {
+            self.lower();
+        }
+    }
+
+    pub fn copy_print(&mut self) {
+        let Some(print) = self.print() else {
+            return;
+        };
+        let (place, name) = (print.place.clone(), print.file_name());
+        match &print.what {
+            What::Photo { negative, .. } => self.copy_photo(negative.clone(), place),
+            What::Tape { file, length, .. } => {
+                let date = print.taken.strftime("%b %-d %Y, %H:%M").to_string();
+                let label = [place, date, length_of(*length)];
+                self.copy_tape(file.clone(), name, label);
+            }
+        }
+    }
+
+    pub fn print_hint(&self) -> Option<String> {
+        let noun = self.print()?.noun();
+        Some(match noun {
+            "tape" => "Right-click to play the tape, Esc to lower it".into(),
+            _ => format!("Click anywhere else to lower the {noun}"),
+        })
     }
 
     fn play_tape(&mut self, id: u32) {

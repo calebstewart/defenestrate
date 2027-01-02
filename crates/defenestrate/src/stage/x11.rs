@@ -21,6 +21,11 @@ impl Ping for Server {
     }
 }
 
+/// One that nobody asks anything.
+pub(super) fn server() -> Arc<dyn Ping> {
+    Arc::new(Server::default())
+}
+
 impl World {
     /// Have every window that opens from now on be that of an app that needs X11.
     fn with_x11(&mut self) -> Arc<Server> {

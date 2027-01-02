@@ -5,7 +5,8 @@
 //!
 //! A photo or a tape dropped into a cabinet becomes a new file there. Until then a
 //! photo is only in memory, and a tape a file in the cache directory that has no
-//! name.
+//! name. A tape on the clipboard has one there for as long as its page is, or nothing
+//! could paste it.
 //!
 //! - It never overwrites: the kernel is asked to put a file under a name only if
 //!   that is free, instead of looking first and writing then.
@@ -20,9 +21,9 @@ pub mod trash;
 use rustix::{
     fd::BorrowedFd,
     fs::{
-        Access, AtFlags, CWD, Mode, OFlags, RenameFlags, Statx, StatxFlags, Timespec, Timestamps,
-        XattrFlags, access, copy_file_range, fchmod, fgetxattr, flistxattr, fsetxattr, futimens,
-        linkat, open, renameat_with, statx, unlinkat,
+        Access, AtFlags, CWD, FlockOperation, Mode, OFlags, RenameFlags, Statx, StatxFlags,
+        Timespec, Timestamps, XattrFlags, access, copy_file_range, fchmod, fgetxattr, flistxattr,
+        flock, fsetxattr, futimens, linkat, open, renameat_with, statx, unlinkat,
     },
     io::Errno,
     process::getuid,
@@ -207,6 +208,39 @@ impl Original {
 
     fn dir(&self) -> &Path {
         self.path.parent().unwrap_or(Path::new("/"))
+    }
+}
+
+/// Something that was copied, or a directory: only to be told from another later. Nothing
+/// can be done to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub path: PathBuf,
+    /// None if it was not there to begin with.
+    identity: Option<Identity>,
+}
+
+impl Seen {
+    pub fn look(path: &Path) -> Seen {
+        Seen {
+            path: path.to_owned(),
+            identity: stat(path).ok().map(|stat| identity(&stat)),
+        }
+    }
+
+    /// Whether it is still there, and still itself.
+    pub fn is_there(&self) -> bool {
+        let now = stat(&self.path).ok().map(|stat| identity(&stat));
+        now.is_some() && now == self.identity
+    }
+}
+
+impl From<&Original> for Seen {
+    fn from(original: &Original) -> Seen {
+        Seen {
+            path: original.path.clone(),
+            identity: Some(original.identity),
+        }
     }
 }
 
@@ -669,6 +703,121 @@ impl Drop for Link {
     }
 }
 
+/// What the directories for the names below are called, each followed by who made it.
+const NAMED: &str = "clipboard-";
+
+/// A directory of this run in the cache directory, for files that need a name. While it is
+/// there it is locked, so that the next run can tell it from one that was left behind.
+pub struct Names {
+    dir: PathBuf,
+    next: AtomicU64,
+    /// Held only for its lock.
+    _lock: File,
+}
+
+impl Names {
+    pub fn new() -> io::Result<Names> {
+        Names::new_in(&cache().ok_or(io::ErrorKind::NotFound)?)
+    }
+
+    fn new_in(cache: &Path) -> io::Result<Names> {
+        fs::create_dir_all(cache)?;
+        for n in 0..NAMES {
+            let dir = cache.join(format!("{NAMED}{}-{n}", std::process::id()));
+            match DirBuilder::new().mode(0o700).create(&dir) {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                result => result?,
+            }
+            // Another run may just have taken it for one that was left behind.
+            if let Ok(lock) = File::open(&dir)
+                && flock(&lock, FlockOperation::NonBlockingLockExclusive).is_ok()
+                && stat(&dir).is_ok()
+            {
+                return Ok(Names {
+                    dir,
+                    next: AtomicU64::new(0),
+                    _lock: lock,
+                });
+            }
+        }
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+
+    /// Give a tape a name, in a directory of its own. That is no copy, if the disk can do
+    /// without one.
+    pub fn name(self: &Arc<Names>, file: &File, name: &str) -> io::Result<Named> {
+        let number = self.next.fetch_add(1, Relaxed);
+        let dir = self.dir.join(number.to_string());
+        DirBuilder::new().mode(0o700).create(&dir)?;
+        let named = Named {
+            path: dir.join(name),
+            _names: self.clone(),
+        };
+        let from = format!("/proc/self/fd/{}", file.as_raw_fd());
+        if linkat(CWD, &from, CWD, &named.path, AtFlags::SYMLINK_FOLLOW).is_err() {
+            let mut options = OpenOptions::new();
+            let to = options.write(true).create_new(true).mode(0o600);
+            let to = to.open(&named.path)?;
+            let copied = pour(&File::open(from)?, &to, &Control::default());
+            copied.map_err(|trouble| match trouble {
+                Trouble::Io(error) => error,
+                other => io::Error::other(format!("{other:?}")),
+            })?;
+        }
+        Ok(named)
+    }
+}
+
+impl Drop for Names {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.dir);
+    }
+}
+
+/// A name for a tape, which goes along with this.
+pub struct Named {
+    pub path: PathBuf,
+    _names: Arc<Names>,
+}
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        // Whoever pasted it may have moved it away.
+        let _ = fs::remove_file(&self.path);
+        if let Some(dir) = self.path.parent() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+/// Remove the names that a run left behind which was stopped too suddenly to do that.
+pub fn clear_names() {
+    if let Some(cache) = cache() {
+        clear_names_in(&cache);
+    }
+}
+
+fn clear_names_in(cache: &Path) {
+    let Ok(all) = fs::read_dir(cache) else {
+        return;
+    };
+    for entry in all.flatten() {
+        let ours = entry.file_name().as_bytes().starts_with(NAMED.as_bytes());
+        // Not through a symlink, whoever made it.
+        if !ours || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(dir) = File::open(entry.path()) else {
+            continue;
+        };
+        if flock(&dir, FlockOperation::NonBlockingLockExclusive).is_ok()
+            && let Err(error) = fs::remove_dir_all(entry.path())
+        {
+            tracing::warn!("{} stays: {error}", entry.path().display());
+        }
+    }
+}
+
 /// Move a file to the trash that file managers show, as
 /// <https://specifications.freedesktop.org/trash-spec/> says.
 fn trash(file: &Original, home: Option<&Path>) -> Outcome<PathBuf> {
@@ -1011,6 +1160,62 @@ mod tests {
             let saved = save_as(Source::File(Arc::new(file)), dir.path(), "Tape.mp4");
             assert_eq!(fs::read(saved.unwrap()).unwrap(), b"all of it");
         }
+    }
+
+    #[test]
+    fn a_tape_on_the_clipboard_has_a_name_as_long_as_its_page() {
+        let cache = tempfile::tempdir().unwrap();
+        for how in [OFlags::TMPFILE, OFlags::DIRECTORY] {
+            let mut file = nameless_in(cache.path(), how).unwrap();
+            file.write_all(b"all of it").unwrap();
+            let names = Arc::new(Names::new_in(cache.path()).unwrap());
+            let named = names.name(&file, "Tape.mp4").unwrap();
+            let again = names.name(&file, "Tape.mp4").unwrap();
+            assert_eq!(fs::read(&named.path).unwrap(), b"all of it");
+            assert_ne!(named.path, again.path);
+            // Another run leaves it alone.
+            clear_names_in(cache.path());
+            assert!(named.path.exists());
+            let path = named.path.clone();
+            drop(named);
+            assert!(!path.exists() && again.path.exists());
+            drop((again, names));
+            assert_eq!(fs::read_dir(cache.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn names_that_were_left_behind_go_and_nothing_else() {
+        let cache = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        fs::write(elsewhere.path().join("mine"), "").unwrap();
+        let left = cache.path().join("clipboard-1-0/3");
+        fs::create_dir_all(&left).unwrap();
+        fs::write(left.join("Tape.mp4"), "").unwrap();
+        fs::write(cache.path().join("else"), "").unwrap();
+        symlink(elsewhere.path(), cache.path().join("clipboard-2-0")).unwrap();
+        clear_names_in(cache.path());
+        assert!(!cache.path().join("clipboard-1-0").exists());
+        assert!(cache.path().join("else").exists());
+        assert!(elsewhere.path().join("mine").exists());
+    }
+
+    #[test]
+    fn another_file_by_that_name_is_not_what_was_copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a");
+        assert!(!Seen::look(&path).is_there());
+        fs::write(&path, "one").unwrap();
+        let (seen, folder) = (Seen::look(&path), Seen::look(dir.path()));
+        assert!(seen.is_there() && folder.is_there());
+        fs::write(&path, "changed").unwrap();
+        assert!(seen.is_there());
+        let other = dir.path().join("b");
+        fs::write(&other, "two").unwrap();
+        fs::rename(other, &path).unwrap();
+        assert!(!seen.is_there());
+        fs::remove_file(path).unwrap();
+        assert!(!seen.is_there());
     }
 
     #[test]

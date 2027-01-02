@@ -4,7 +4,7 @@
 
 use crate::{
     app::{Aimed, App, Subject},
-    disk::{Control, Job, Original, Report, Source, Trouble, Worker, trash::Thing},
+    disk::{Control, Job, Original, Report, Seen, Source, Trouble, Worker, trash::Thing},
     files::pretty,
     properties::{Properties, properties},
     render::{Contents, folder, rolodex::Face},
@@ -40,7 +40,7 @@ struct Parcel {
     id: u32,
     original: Original,
     name: String,
-    look: Look,
+    file: File,
     copy: bool,
     work: Option<Work>,
 }
@@ -63,19 +63,21 @@ impl Parcel {
         Face::Folder {
             name: self.name.clone(),
             from: pretty(self.from()),
-            look: self.look,
+            look: self.file.look,
             copy: self.copy,
             percent: share.map(|share| (share * 100.0) as u8),
         }
     }
 }
 
-/// The folder that lies open in front of you, while you are at the drawer.
+/// The folder that lies open in front of you: one from the drawer, or of a file that you
+/// have with you.
 struct Open {
     file: File,
     original: Original,
+    held: Option<u32>,
     properties: Properties,
-    /// Where it stood in the drawer.
+    /// Where it was before.
     card: Quad,
     time: f32,
 }
@@ -266,6 +268,7 @@ impl App {
             card: folder.card.quad(),
             file,
             original,
+            held: None,
             time: 0.0,
         });
         self.stale = true;
@@ -283,24 +286,33 @@ impl App {
         self.parcels.open.is_some()
     }
 
-    /// The file it is of, as long as that is in this room.
+    /// The file it is of, as long as that is in this room or with you.
     pub fn check_folder(&mut self) {
-        let here = |open: &Open| self.room.files.contains(&open.file);
-        let at_drawer = self.focus.on() == Some(&Subject::Cabinet);
-        if self
-            .parcels
-            .open
-            .as_ref()
-            .is_some_and(|open| !at_drawer || !here(open))
-        {
-            self.close_folder();
+        let on = self.focus.on();
+        let there = |open: &Open| match open.held {
+            None => on == Some(&Subject::Cabinet) && self.room.files.contains(&open.file),
+            // And it is not on its way either.
+            Some(id) => match on {
+                Some(Subject::Folder) => self.hands.held() == Item::File(id),
+                on => on == Some(&Subject::Bag) && self.parcels.has(id),
+            },
+        };
+        if !self.parcels.open.as_ref().is_none_or(there) {
+            self.shut_folder();
         }
     }
 
     /// A click opens the file, or puts the folder back if it is beside that.
     pub fn click_folder(&mut self) {
         let way = self.camera.through(self.cursor, self.view_size());
-        let quad = spread(&self.camera, self.view_size());
+        let Some(open) = &self.parcels.open else {
+            return;
+        };
+        let quad = self.spread_of(open);
+        // Nor does the second half of a double click do anything.
+        if open.held.is_some() && (open.time < OPENING || self.press_beneath()) {
+            return;
+        }
         let Some(open) = &self.parcels.open else {
             return;
         };
@@ -308,7 +320,7 @@ impl App {
             let file = open.file.clone();
             self.open_file(&file);
         } else {
-            self.close_folder();
+            self.shut_folder();
         }
     }
 
@@ -324,7 +336,7 @@ impl App {
             id,
             original: open.original,
             name: open.file.name.display().to_string(),
-            look: open.file.look,
+            file: open.file,
             copy: false,
             work: None,
         };
@@ -363,6 +375,88 @@ impl App {
 
     pub fn file_face(&self, id: u32) -> Option<Face> {
         self.parcels.get(id).map(Parcel::face)
+    }
+
+    /// Open the folder of a file you have with you. There you can let go of it too, which
+    /// stops one that is on its way.
+    pub fn open_held(&mut self, id: u32) {
+        let Some(parcel) = self.parcels.get(id) else {
+            return;
+        };
+        if parcel.work.is_some() || matches!(parcel.original.check(), Err(Trouble::Gone)) {
+            return self.return_file(id);
+        }
+        let (file, original) = (parcel.file.clone(), parcel.original.clone());
+        let lying = self
+            .bag
+            .as_ref()
+            .and_then(|bag| bag.quad_of(Item::File(id)));
+        self.parcels.open = Some(Open {
+            properties: properties(&file),
+            card: lying.unwrap_or_else(|| self.arms.hold(&self.camera, FOLDER)),
+            file,
+            original,
+            held: Some(id),
+            time: 0.0,
+        });
+        if lying.is_none() {
+            self.focus.stand(Subject::Folder);
+            self.cursor = vec2(0.5, 0.5);
+        }
+        self.notice = None;
+        self.sounds.play(Noise::FolderOut);
+        self.stale = true;
+    }
+
+    /// Shut it, and hold the file again if it is of one.
+    pub fn shut_folder(&mut self) {
+        if self.focus.on() == Some(&Subject::Folder) {
+            self.release();
+        } else {
+            self.close_folder();
+        }
+    }
+
+    /// Where the open folder is, with room for its buttons if it has any.
+    fn spread_of(&self, open: &Open) -> Quad {
+        let mut quad = spread(&self.camera, self.view_size());
+        if open.held.is_some() {
+            quad.centre -= quad.down * 0.08;
+        }
+        quad
+    }
+
+    /// Where the open folder of a file you have is, what that is, and whether it is a copy.
+    pub fn held_folder(&self) -> Option<(Quad, Seen, bool)> {
+        let open = self.parcels.open.as_ref()?;
+        let copy = self.parcels.get(open.held?)?.copy;
+        let quad = self.spread_of(open);
+        let there = open.time >= OPENING;
+        there.then(|| (quad, Seen::from(&open.original), copy))
+    }
+
+    /// Put the file of the open folder on your clipboard.
+    pub fn copy_folder(&mut self) {
+        let Some(open) = &self.parcels.open else {
+            return;
+        };
+        let parcel = open.held.and_then(|id| self.parcels.get(id));
+        if let (Some(parcel), Err(trouble)) = (parcel, open.original.check()) {
+            let text = explain(parcel, &Job::Trash, &trouble);
+            self.sounds.play(Noise::Refused);
+            return self.notice(text);
+        }
+        let file = Seen::from(&open.original);
+        self.copy_file(file);
+    }
+
+    /// Let go of the file of the open folder.
+    pub fn return_open(&mut self) {
+        let held = self.parcels.open.as_ref().and_then(|open| open.held);
+        if let Some(id) = held {
+            self.shut_folder();
+            self.return_file(id);
+        }
     }
 
     /// Let go of a file: on disk nothing happens. One that is on its way stops
@@ -430,7 +524,7 @@ impl App {
         if parcel.copy {
             return self.notice(format!("This is a copy of {name} already"));
         }
-        if parcel.look == Look::Broken {
+        if parcel.file.look == Look::Broken {
             return self.notice(format!("{name} leads nowhere, so there is nothing to copy"));
         }
         if let Err(trouble) = parcel.original.check() {
@@ -476,6 +570,11 @@ impl App {
             return;
         };
         let done = matches!(result, Ok(_) | Err(Trouble::Kept));
+        // It is pasted from where it is now.
+        let moved = match (&result, &job) {
+            (Ok(to), Job::Move(_)) => Some((Seen::from(&parcel.original), to.clone())),
+            _ => None,
+        };
         let text = match (&result, &job) {
             (Err(trouble), _) => explain(parcel, &job, trouble),
             (Ok(_), Job::Trash) => format!("{} is in the trash", parcel.name),
@@ -502,6 +601,10 @@ impl App {
             if held {
                 self.take_next_file();
             }
+        }
+        match moved {
+            Some((from, to)) => self.follow_file(&from, &to),
+            None => self.look_after_files(),
         }
         self.tell(text);
     }
@@ -742,8 +845,19 @@ impl App {
 
     /// What you can do with the open folder.
     pub fn folder_hint(&self) -> Option<String> {
-        let file = &self.parcels.open.as_ref()?.file;
+        let open = self.parcels.open.as_ref()?;
+        let file = &open.file;
         let name = file.name.display();
+        if let Some(parcel) = open.held.and_then(|id| self.parcels.get(id)) {
+            let away = match parcel.copy {
+                true => "discard the copy",
+                false => "put it back",
+            };
+            return Some(match file.look {
+                Look::Broken => format!("{name} leads nowhere. Right-click to {away}"),
+                _ => format!("Click to open {name}, right-click to {away}"),
+            });
+        }
         Some(if file.look == Look::Broken {
             format!("{name} leads nowhere. Right-click to put it in your bag")
         } else {
@@ -759,6 +873,7 @@ impl App {
     pub fn parcel_contents(&self, contents: &mut Contents) {
         if let Item::File(id) = self.hands.shown()
             && !self.arms.away()
+            && self.focus.on() != Some(&Subject::Folder)
             && let Some(face) = self.file_face(id)
         {
             let quad = self.arms.hold(&self.camera, FOLDER);
@@ -773,7 +888,7 @@ impl App {
             folder::copier_light(&mut contents.props, &copier, time / SWEEP);
         }
         if let Some(open) = &self.parcels.open {
-            let quad = spread(&self.camera, self.view_size());
+            let quad = self.spread_of(open);
             let quad = between(&open.card, &quad, (open.time / OPENING).min(1.0));
             let face = Face::Spread {
                 name: open.file.name.display().to_string(),
@@ -782,6 +897,7 @@ impl App {
             };
             contents.faces.push((quad, face));
         }
+        self.press_contents(contents);
     }
 
     /// The outline around the trash can or the copier.

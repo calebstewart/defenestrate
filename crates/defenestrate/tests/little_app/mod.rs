@@ -16,6 +16,9 @@
 //! What it does by itself it does on cue, see `LittleApp::cue`. As a program it gets those
 //! from the run that started it, over a socket (`src/cues.rs`), and says when it is done.
 
+mod copies;
+
+use copies::Copies;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     env,
@@ -145,6 +148,7 @@ struct State {
     colour: u32,
     stripes: bool,
     exporter: ZxdgExporterV2,
+    copies: Copies,
     /// Where to write down the name that other apps can use for its window.
     handle: Option<PathBuf>,
 }
@@ -324,7 +328,9 @@ impl LittleApp {
         let seat: WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
         let pointer = seat.get_pointer(&handle, ());
         seat.get_keyboard(&handle, ());
+        let copies = Copies::new(&globals, &handle, &seat);
         let state = State {
+            copies,
             compositor: globals.bind(&handle, 1..=4, ()).unwrap(),
             shell: globals.bind(&handle, 1..=3, ()).unwrap(),
             shm: globals.bind(&handle, 1..=1, ()).unwrap(),
@@ -409,6 +415,7 @@ impl LittleApp {
     /// - `where`: write down the directory it is in
     /// - `env NAME`: write down what its environment says of this
     /// - `exit CODE`
+    /// - what has to do with copying: see `LittleApp::copies`
     ///
     /// Programs can also `hang` and `wake`.
     pub fn cue(&mut self, what: &str) -> String {
@@ -444,6 +451,7 @@ impl LittleApp {
                 self.state.say(format!("{name} is {value}"));
             }
             ["exit", code] => std::process::exit(code.parse().unwrap()),
+            _ if self.copies(&words) => {}
             _ => return format!("no, what is {what:?}?"),
         }
         "ok".into()

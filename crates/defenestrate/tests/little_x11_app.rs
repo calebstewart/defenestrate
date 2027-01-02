@@ -1,6 +1,6 @@
 //! The little app again, as one that needs X11: a blue window, a green menu
 //! wherever you click it, and a red dialog when you press D. F asks for the
-//! whole screen and G gives it back. It writes what happens to it to a log, a line each.
+//! whole screen and G gives it back. C copies some text and V pastes. It writes what happens to it to a log, a line each.
 
 use std::{env, fs::File, io::Write, time::Duration};
 use x11rb::{
@@ -10,7 +10,8 @@ use x11rb::{
         Event,
         xproto::{
             AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, CreateWindowAux,
-            EventMask, PropMode, Rectangle, WindowClass,
+            EventMask, PropMode, Rectangle, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+            SelectionRequestEvent, WindowClass,
         },
     },
     rust_connection::RustConnection,
@@ -24,6 +25,10 @@ const RED: u32 = 0xff0000;
 const KEY_D: u8 = 40;
 const KEY_F: u8 = 41;
 const KEY_G: u8 = 42;
+const KEY_C: u8 = 54;
+const KEY_V: u8 = 55;
+/// What it copies.
+const COPIED: &str = "out of X11";
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -36,6 +41,10 @@ x11rb::atom_manager! {
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DIALOG,
         UTF8_STRING,
+        CLIPBOARD,
+        TARGETS,
+        PASTED,
+        HINT: b"x-kde-passwordManagerHint",
     }
 }
 
@@ -145,6 +154,58 @@ impl Little {
         x.send_event(false, self.root, mask, event).unwrap();
     }
 
+    /// What it copied, for whoever asks. With `LITTLE_X11_SECRET` it says that it is one.
+    fn hand_out(&self, asked: &SelectionRequestEvent) {
+        let (x, atoms) = (&self.connection, &self.atoms);
+        let secret = env::var_os("LITTLE_X11_SECRET").is_some();
+        let (window, mut property) = (asked.requestor, asked.property);
+        if asked.target == atoms.TARGETS {
+            let mut all = vec![atoms.TARGETS, atoms.UTF8_STRING];
+            all.extend(secret.then_some(atoms.HINT));
+            x.change_property32(PropMode::REPLACE, window, property, AtomEnum::ATOM, &all)
+                .unwrap();
+        } else if asked.target == atoms.UTF8_STRING || asked.target == atoms.HINT && secret {
+            let what = if asked.target == atoms.HINT {
+                "secret"
+            } else {
+                COPIED
+            };
+            let bytes = what.as_bytes();
+            x.change_property8(PropMode::REPLACE, window, property, asked.target, bytes)
+                .unwrap();
+        } else {
+            property = x11rb::NONE;
+        }
+        let answer = SelectionNotifyEvent {
+            response_type: SELECTION_NOTIFY_EVENT,
+            sequence: 0,
+            time: asked.time,
+            requestor: window,
+            selection: asked.selection,
+            target: asked.target,
+            property,
+        };
+        x.send_event(false, window, EventMask::NO_EVENT, answer)
+            .unwrap();
+    }
+
+    /// What it asked for when it pasted.
+    fn pasted(&self, answer: &SelectionNotifyEvent) -> String {
+        if answer.property == x11rb::NONE {
+            return "nothing".into();
+        }
+        let x = &self.connection;
+        let asked = x.get_property(
+            true,
+            answer.requestor,
+            answer.property,
+            AtomEnum::ANY,
+            0,
+            1000,
+        );
+        String::from_utf8(asked.unwrap().reply().unwrap().value).unwrap()
+    }
+
     /// Every other column red, from edge to edge.
     fn stripe(&self, window: u32) {
         let x = &self.connection;
@@ -214,10 +275,30 @@ pub fn run(mut log: File) {
                     (Part::Window, KEY_D) => little.open(Part::Dialog, (0, 0), (300, 200)),
                     (Part::Window, KEY_F) => little.fill(event.event, true),
                     (Part::Window, KEY_G) => little.fill(event.event, false),
+                    (Part::Window, KEY_C) => {
+                        let clipboard = little.atoms.CLIPBOARD;
+                        (little.connection)
+                            .set_selection_owner(event.event, clipboard, event.time)
+                            .unwrap();
+                    }
+                    (Part::Window, KEY_V) => {
+                        let atoms = &little.atoms;
+                        (little.connection)
+                            .convert_selection(
+                                event.event,
+                                atoms.CLIPBOARD,
+                                atoms.UTF8_STRING,
+                                atoms.PASTED,
+                                event.time,
+                            )
+                            .unwrap();
+                    }
                     (Part::Dialog, KEY_D) => little.close(Part::Dialog),
                     _ => {}
                 }
             }
+            Event::SelectionRequest(asked) => little.hand_out(&asked),
+            Event::SelectionNotify(answer) => say(format!("pasted {}", little.pasted(&answer))),
             Event::ClientMessage(mut event) => {
                 let what = event.data.as_data32()[0];
                 if what == little.atoms._NET_WM_PING {

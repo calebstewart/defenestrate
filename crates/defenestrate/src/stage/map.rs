@@ -4,7 +4,7 @@ use super::*;
 use crate::render::rolodex::Face;
 
 /// Take it out with the wheel, with nothing else in the bag, and unfold it.
-const MAP: &str = "scroll -1; wait 500; right-click; wait 800";
+const MAP: &str = "scroll -1; scroll -1; wait 500; right-click; wait 800";
 /// Start a terminal and hang it where you look.
 const HANG: &str = "key t; wait 900; key e; wait 500";
 
@@ -108,7 +108,7 @@ fn a_room_on_the_map_is_a_portal_away() {
         world.take_gun(2);
         world.steps("look 60 0");
         world.fire();
-        world.steps("scroll -1; scroll -1");
+        world.steps("scroll -1; scroll -1; scroll -1");
         world.until("the map", |w| w.stage.app.hands.held() == Item::Map);
         world.steps("wait 600; right-click; wait 800");
         world.until("the map to open", |w| w.stage.app.map_open() >= 1.0);

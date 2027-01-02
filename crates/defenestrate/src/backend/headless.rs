@@ -10,13 +10,15 @@ use super::Event;
 use crate::{
     app::App,
     clerk::{self, Request, Turn, Who},
+    clipboard::history::Copied,
+    disk::Seen,
     display,
     displays::DisplayId,
     files::called,
     guard::{Answer, Checker, Secret, Verdict},
     microphone,
     power::{Deed, Leave, Machine, News},
-    render::png,
+    render::{clipboard::Scan, png},
     servers, ticks,
     timedate::{self, Keeper as _, Why, Wish},
     tuner::{self, Link, Radio, Tuner},
@@ -157,10 +159,22 @@ pub enum Step {
     Cue(String, String),
     /// Somebody needs your signature: who, for what, and the action.
     Asks(Who, String, String),
+    /// This app, or something in your hands, has copied something: a page for your clipboard.
+    Copies(String, Copy),
     /// What the office that `--signature` opens is like from now on.
     Office(Habit),
     /// Something of yours wants a password of the keyring that `--keyring` makes up.
     Prompt(Prompt),
+}
+
+/// What an app copied.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Copy {
+    Text(String),
+    Picture(PathBuf),
+    Files(Vec<PathBuf>),
+    /// It says that nobody is to keep it.
+    Secret,
 }
 
 /// What asks the keyring that `--keyring` makes up for something.
@@ -1237,10 +1251,10 @@ fn named_key(name: &str) -> Result<u32> {
         "enter" => 28,
         "backspace" => 14,
         "delete" => 111,
-        "page-up" => 104,
-        "page-down" => 109,
         "home" => 102,
         "end" => 107,
+        "page-up" => 104,
+        "page-down" => 109,
         "esc" => 1,
         "tab" => 15,
         "space" => 57,
@@ -1432,6 +1446,20 @@ impl FromStr for Step {
                     _ => bail!("expected WHO | MESSAGE [| ACTION]"),
                 };
                 Step::Asks(Who::Called(who.into()), message.into(), action.into())
+            }
+            ("copies", [_, ..]) => {
+                let (from, what) = rest.split_once('|').context("expected APP | TEXT")?;
+                let what = what.trim();
+                let words: Vec<&str> = what.split_whitespace().collect();
+                let copy = match words[..] {
+                    ["secret"] => Copy::Secret,
+                    ["picture", path] => Copy::Picture(path.into()),
+                    ["files", ref paths @ ..] => {
+                        Copy::Files(paths.iter().map(PathBuf::from).collect())
+                    }
+                    _ => Copy::Text(what.replace("\\n", "\n")),
+                };
+                Step::Copies(from.trim().into(), copy)
             }
             ("office", [habit, words @ ..]) => {
                 let words = words.join(" ");
@@ -1900,6 +1928,28 @@ impl Stage {
                     }
                     habit => *office.habit.borrow_mut() = habit.clone(),
                 }
+            }
+            Step::Copies(from, copy) => {
+                let what = match copy {
+                    Copy::Secret => {
+                        self.app.seal(true);
+                        return Ok(());
+                    }
+                    Copy::Text(text) => Copied::text(text.as_bytes(), None),
+                    Copy::Files(paths) => {
+                        Copied::files(paths.iter().map(|path| Seen::look(path)).collect())
+                    }
+                    Copy::Picture(path) => {
+                        let file = Arc::new(std::fs::read(path)?);
+                        Copied::Picture {
+                            mime: "image/png".into(),
+                            scan: Scan::read(&file),
+                            file,
+                        }
+                    }
+                };
+                let at = self.app.clock.written("%-H:%M");
+                self.app.add_page(what, from, &at);
             }
             Step::Prompt(prompt) => self.keyring()?.prompt(*prompt)?,
             Step::Power(whim) => {

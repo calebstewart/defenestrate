@@ -390,3 +390,65 @@ fn a_slip_has_words_but_not_on_tape() {
     easel.draw(&camera, &Contents::default());
     assert!(!kept(&easel));
 }
+
+/// The clipboard shows its page, a flag beside it, and whether that page is gone.
+#[test]
+fn a_clipboard_shows_its_page_and_flags() {
+    use super::clipboard::{Flag, Kind, Page, Shows, board};
+    use defenestrate_world::carry::Arms;
+
+    let Some(mut easel) = Easel::new() else {
+        return;
+    };
+    let room = room();
+    easel.scene.enter(&easel.gl.clone(), &room, Light::DAY);
+    let camera = Camera::entering(&room);
+    let pose = Arms::default().hold_clipboard(&camera, 1.0, VIEW);
+    let page = |shows| {
+        let foot = "foot in ~/plans, 10:10".into();
+        Face::Copied(Box::new(Page { shows, foot }))
+    };
+    let text = |start: &str| {
+        let start = start.to_owned();
+        page(Shows::Text { start, lines: 1 })
+    };
+    let file = |gone| {
+        page(Shows::Files {
+            names: vec![("menu.txt".into(), gone)],
+            below: "In ~/plans".into(),
+            gone,
+        })
+    };
+    let mut look = |shown: Option<Face>, flag: Option<Flag>| {
+        let mut contents = Contents::default();
+        if let Some(face) = shown {
+            board(&mut contents.props, &pose, false);
+            contents.faces.push((pose.page(), face));
+        }
+        if let Some(flag) = flag {
+            contents.faces.push((pose.flag(0, false), Face::Flag(flag)));
+        }
+        easel.draw(&camera, &contents)
+    };
+    let empty = look(None, None);
+    let pages = [
+        page(Shows::Nothing),
+        page(Shows::Secret),
+        text("Buy balloons"),
+        text("Sell balloons"),
+        file(false),
+        file(true),
+    ];
+    let pages = pages.map(|page| look(Some(page), None));
+    for (i, seen) in pages.iter().enumerate() {
+        assert!(*seen != empty, "page {i}");
+        assert!(!pages[..i].contains(seen), "page {i} looks like another");
+    }
+    let flag = Flag {
+        says: "Buy balloons".into(),
+        kind: Kind::Text,
+        now: false,
+        hot: false,
+    };
+    assert!(look(Some(text("Buy balloons")), Some(flag)) != pages[2]);
+}

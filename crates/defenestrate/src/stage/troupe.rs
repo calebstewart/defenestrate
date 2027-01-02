@@ -79,6 +79,17 @@ impl Played {
         frames.metadata().unwrap().len()
     }
 
+    /// Have it do something by itself. See `LittleApp::cue`.
+    pub fn cue(&mut self, what: &str) {
+        let app = self.app.as_mut().expect("it has quit");
+        assert_eq!(app.cue(what), "ok");
+    }
+
+    /// It is gone at once, as if something killed it.
+    pub fn kill(&mut self) {
+        self.app = None;
+    }
+
     fn hangs(&mut self) -> bool {
         if let Some(Some(until)) = self.hangs
             && ticks::now() >= until
@@ -127,7 +138,7 @@ impl Troupe {
     /// Open one, as if the world had started it.
     pub fn open(&mut self, app: &mut App, events: &mut EventLoop<'static, App>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
-        let state = Arc::new(wayland::ClientState::default());
+        let state = Arc::new(wayland::ClientState::new(&app.clipboard.gone));
         app.display.insert_client(ours, state).unwrap();
         let log = tempfile::tempfile().unwrap();
         let frames = self.manner.draws.then(|| tempfile::tempfile().unwrap());

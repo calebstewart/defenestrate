@@ -8,6 +8,7 @@
 mod access;
 mod apps;
 mod cards;
+mod clipboard;
 mod doors;
 mod locks;
 mod map;

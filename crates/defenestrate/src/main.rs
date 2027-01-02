@@ -262,6 +262,16 @@ struct Args {
     )]
     agent: Agent,
 
+    /// Who asks for the keyring's passwords and those of your keys, for gnome-keyring, gcr's
+    /// SSH agent and GnuPG: own for Pam, or none for whatever the bus starts, gcr-prompter
+    #[arg(
+        long,
+        value_name = "own|none",
+        default_value = "own",
+        requires = "session"
+    )]
+    prompter: Prompter,
+
     /// Quit the session by itself after this long, such as 60s or 5m. For a first
     /// try on a computer
     #[arg(long, value_name = "TIME", requires = "session")]
@@ -276,6 +286,11 @@ struct Args {
     /// nothing to do with yours
     #[arg(long, value_name = "WORD", requires = "headless")]
     signature: Option<String>,
+
+    /// Let a headless run have a keyring that asks for passwords, of which this word is the
+    /// right one. It has nothing to do with yours
+    #[arg(long, value_name = "WORD", requires = "headless")]
+    keyring: Option<String>,
 
     /// Run without a display, as --do says
     #[arg(long)]
@@ -388,6 +403,13 @@ struct Args {
     /// Save the last headless picture as a PNG
     #[arg(long, value_name = "FILE", requires = "headless")]
     screenshot: Option<PathBuf>,
+}
+
+/// Who asks for the keyring's passwords.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum Prompter {
+    Own,
+    None,
 }
 
 /// Who asks for your password on behalf of polkit.
@@ -702,11 +724,16 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
         Some(word) => Some(backend::headless::sign_with(&events, &mut app, word)?),
         None => None,
     };
+    let keyring = match args.keyring {
+        Some(word) => Some(backend::headless::keyring_with(&events, &mut app, word)?),
+        None => None,
+    };
     let cast = backend::headless::Cast {
         computer,
         keeper,
         timekeeper,
         office,
+        keyring,
     };
     Ok(backend::headless::Stage::new(events, app, cast))
 }
@@ -746,6 +773,14 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
         if let Err(error) = asking {
             tracing::warn!("nothing asks for your password: {error:#}");
             app.notice("Nothing can ask for your password here. The log says why");
+        }
+        // Only on your bus, which the keyring is on.
+        if let (Prompter::Own, Some(bus)) = (args.prompter, app.belt.users_bus()) {
+            let bus = bus.to_owned();
+            let prompting = app.open_office(&events.handle(), |news| host.prompter(bus, news));
+            if let Err(error) = prompting {
+                tracing::warn!("gcr-prompter asks for the keyring's passwords: {error:#}");
+            }
         }
         backend::tty::run(events, host, &mut app)
     } else {

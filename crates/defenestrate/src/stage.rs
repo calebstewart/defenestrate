@@ -5,6 +5,7 @@
 //! world itself, or at what it gives the renderer to draw. `render/tests.rs` is about
 //! whether that is drawn. What needs real programs or a whole run is in `tests/`.
 
+mod access;
 mod apps;
 mod cards;
 mod doors;

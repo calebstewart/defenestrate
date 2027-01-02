@@ -25,6 +25,9 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
 - The clock on the wall and the button that turns the computer off.
 - `pkcheck -u -p $$ -a org.freedesktop.policykit.exec` in a terminal, which only asks, and Super+P:
   sign it, sign it wrong, refuse it, and lock the computer while it waits.
+- Your own keyring, keys and GnuPG, which ask Pam: lock the login keyring in Seahorse and open it,
+  `ssh-add` a key with a passphrase, and `gpg --sign` with a wrong passphrase first. Tick the box
+  once, and refuse one.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -138,6 +141,12 @@ step `office` says what it is like: `office slow 900`, `mute`, `broken`, `says T
 `finger`, `code 123` (a second question), `signers 3` or `fine`, and `office withdraws` and
 `office closes` happen now.
 
+`--keyring WORD` gives a headless run a keyring whose password is that word, which asks through Pam
+as the real one would: it only pretends. `prompt keyring`, `ssh`, `gpg`, `new` (typed twice) and
+`question` are access requests. A wrong word asks again with a warning, and so does `prompt again`
+for the last one given. `prompt stranger` is a program that she refuses, and `prompt gives-up` has
+the first that asked no longer want it.
+
 `--power-log FILE` gives a headless run something that stands in for the computer: it
 writes down `off` and `sleep`. The step `power` says what it is like, such as
 `power refuses A cake is in the oven`, `power battery` or `power lid`.
@@ -185,6 +194,10 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   helper of its own. Never register one, or call `pkexec` or `pkcheck`, on a real computer yourself. What
   an app says of itself, such as a title, never goes on a slip. Keys typed on one never reach
   an app, and nothing outside tells that one waits.
+- Only a session is the keyring's prompter, in `backend/tty/prompter.rs`, on your bus. It hands
+  passwords over, so it refuses whatever it does not know by its file. Tests have a bus of their
+  own, and run nothing but `pinentry-gnome3` on it. Never own `org.gnome.keyring.SystemPrompter`,
+  or ask your keyring, `ssh-add` or `gpg` for anything, on a real computer yourself.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

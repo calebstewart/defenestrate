@@ -165,6 +165,13 @@ impl Line {
         Ok(())
     }
 
+    /// Your own bus, if it is ours to use.
+    pub fn users_bus(&self) -> Option<&str> {
+        self._claimed
+            .as_ref()
+            .map(|claimed| claimed.address.as_str())
+    }
+
     /// Show a program which bus to use.
     pub fn connect(&self, command: &mut Command) {
         const NAME: &str = "DBUS_SESSION_BUS_ADDRESS";
@@ -206,6 +213,11 @@ pub struct Belt {
 }
 
 impl Belt {
+    /// Your own bus, if it is ours to use.
+    pub fn users_bus(&self) -> Option<&str> {
+        self.line.users_bus()
+    }
+
     pub fn new(line: Line, timers: LoopHandle<'static, App>) -> Belt {
         Belt {
             beeper: Beeper::default(),

@@ -2,8 +2,12 @@
 //! clipboard with a permission slip, and the password is your signature.
 //!
 //! Nothing here knows polkit, nor whether a signature is right: until somebody gives the
-//! world an [`Office`], nobody ever asks. The only one that means it is
-//! `backend/tty/polkit.rs`, which cannot be made without a session of our own.
+//! world an [`Office`], nobody ever asks. Those that mean it are `backend/tty/polkit.rs`,
+//! for permission slips, and `backend/tty/prompter.rs`, for access requests: the keyring's
+//! passwords, and those of keys. Neither can be made without a session of our own.
+//!
+//! What an access request says is Pam's. What its caller wrote goes on a note of its own,
+//! clipped to it, and never on the form.
 //!
 //! While a slip is up every key is for that, and no app gets one. What you had before
 //! you still have after: the focus stays where it is, and only the keyboard goes.
@@ -17,7 +21,10 @@ use crate::{
     launcher::descends,
     render::{
         Contents,
-        clerk::{Board, COLUMNS, LINES, NOTE_COLUMNS, NOTE_LINES, Page, Stamp},
+        clerk::{
+            Band, Board, COLUMNS, LINES, NOTE_COLUMNS, NOTE_LINES, Page, Stamp, THEIR_COLUMNS,
+            THEIR_LINES, Theirs,
+        },
     },
     sound::Noise,
     ticks,
@@ -41,6 +48,7 @@ use std::{
 pub const KEY_P: u32 = 25;
 const KEY_ESC: u32 = 1;
 const KEY_BACKSPACE: u32 = 14;
+const KEY_TAB: u32 = 15;
 const KEY_ENTER: u32 = 28;
 const KEY_KEYPAD_ENTER: u32 = 96;
 const KEY_UP: u32 = 103;
@@ -76,15 +84,115 @@ pub enum Who {
 /// Something that needs your signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
-    /// No two have the same.
+    /// No two of an office have the same.
     pub id: u64,
-    pub message: String,
-    pub action: String,
+    pub form: Form,
     /// The process that wants it, and the one that asked on its behalf.
     pub subject: Option<Who>,
     pub caller: Option<Who>,
-    /// Who may sign, by login name. You come first, if you are among them.
-    pub signers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Form {
+    /// polkit's: the sentence of its policy, the action, and who may sign, by login name.
+    /// You come first, if you are among them.
+    Permission {
+        message: String,
+        action: String,
+        signers: Vec<String>,
+    },
+    /// The keyring's prompter's.
+    Access(Access),
+}
+
+/// A password that something of yours wants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    pub asker: Asker,
+    pub kind: Kind,
+    /// What the caller says, and what it warns of. Its own words, which go on its note.
+    pub words: String,
+    pub warning: String,
+    /// What the tick box says, in the caller's words, and whether it is ticked.
+    pub choice: Option<(String, bool)>,
+    /// The request of the same office that this one follows, such as the same question
+    /// after a wrong answer.
+    pub follows: Option<u64>,
+}
+
+/// Who it is that asks, as Pam knows them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asker {
+    Keyring,
+    SshAgent,
+    Gnupg,
+}
+
+impl Asker {
+    fn name(self) -> &'static str {
+        match self {
+            Asker::Keyring => "The keyring",
+            Asker::SshAgent => "The SSH agent",
+            Asker::Gnupg => "GnuPG",
+        }
+    }
+
+    fn short(self) -> &'static str {
+        match self {
+            Asker::Keyring => "gnome-keyring",
+            Asker::SshAgent => "ssh",
+            Asker::Gnupg => "gnupg",
+        }
+    }
+
+    /// What the secret is called, and what it is of.
+    fn secret(self) -> (&'static str, &'static str) {
+        match self {
+            Asker::Keyring => ("password", "the keyring"),
+            Asker::SshAgent | Asker::Gnupg => ("passphrase", "the key"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Password,
+    /// One to be, which you type twice.
+    NewPassword,
+    /// Yes or no.
+    Question,
+}
+
+impl Access {
+    /// What Pam has to say of it.
+    fn sentence(&self) -> String {
+        let (name, (secret, _)) = (self.asker.name(), self.asker.secret());
+        let of = match self.asker {
+            Asker::Keyring => "a",
+            _ => "the",
+        };
+        let key = if self.asker == Asker::Keyring {
+            ""
+        } else {
+            " of a key"
+        };
+        match self.kind {
+            Kind::Password => format!("{name} wants {of} {secret}{key}"),
+            Kind::NewPassword => format!("{name} wants a new {secret}, which you type twice"),
+            Kind::Question => {
+                format!("{name} asks you a question. Enter says yes, Delete says no")
+            }
+        }
+    }
+
+    fn kind_line(&self) -> String {
+        let kind = match self.kind {
+            Kind::Password => self.asker.secret().0,
+            Kind::NewPassword => "new password",
+            Kind::Question => "yes or no",
+        };
+        format!("{} · {kind}", self.asker.short())
+    }
 }
 
 /// What comes of a try.
@@ -100,6 +208,10 @@ pub enum Turn {
     Wrong,
     /// Nobody could tell.
     Broken,
+    /// It wants a yes or a no, and not something typed.
+    Confirms,
+    /// It has what you gave it. Whether that was right it may not know.
+    HandedOver,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +226,8 @@ pub enum News {
     Forgotten,
     /// Nobody will ask from now on, and why, in a sentence.
     Closed(&'static str),
+    /// Something you should know, in a sentence of the office's own.
+    Says(String),
 }
 
 /// Who Pam works for. None of this waits: what comes of it arrives as [`News`].
@@ -124,10 +238,14 @@ pub trait Office {
     /// Nothing is to come of this try any more. The request goes on waiting.
     fn give_up(&self, try_: u64);
     fn refuse(&self, request: u64);
+    /// You ticked the box of a request, or not.
+    fn tick(&self, _request: u64, _ticked: bool) {}
 }
 
 /// One of the pile.
 struct Slip {
+    /// Whose it is.
+    office: usize,
     request: Request,
     /// Who it is for, and who asked on their behalf.
     wanted_by: String,
@@ -148,6 +266,8 @@ struct Try {
     thinks: bool,
     /// It had one before.
     answered: bool,
+    /// It wants a yes or a no.
+    yes_no: bool,
 }
 
 /// The slip in front of you, which is the first of the pile.
@@ -168,13 +288,13 @@ struct Up {
 
 impl Up {
     fn approved(&self) -> bool {
-        matches!(self.stamp, Some((Stamp::Approved, _)))
+        matches!(self.stamp, Some((Stamp::Approved | Stamp::HandedOver, _)))
     }
 }
 
 #[derive(Default)]
 pub struct Clerk {
-    office: Option<Box<dyn Office>>,
+    offices: Vec<Box<dyn Office>>,
     /// The oldest first.
     pile: VecDeque<Slip>,
     up: Option<Up>,
@@ -189,6 +309,9 @@ pub struct Clerk {
     waited: u64,
     /// What happened while you were out.
     untold: Option<&'static str>,
+    /// The office and the request of the slip you gave away last, as long as nothing else
+    /// happened since.
+    just: Option<(usize, u64)>,
 }
 
 impl App {
@@ -199,14 +322,16 @@ impl App {
         office: impl FnOnce(channel::Sender<News>) -> Result<Box<dyn Office>>,
     ) -> Result<()> {
         let (news, inbox) = channel::channel();
+        let which = self.clerk.offices.len();
+        let office = office(news)?;
         events
-            .insert_source(inbox, |event, _, app| {
+            .insert_source(inbox, move |event, _, app| {
                 if let Event::Msg(news) = event {
-                    app.office_news(news);
+                    app.office_news(which, news);
                 }
             })
             .map_err(|e| anyhow!("event loop: {}", e.error))?;
-        self.clerk.office = Some(office(news)?);
+        self.clerk.offices.push(office);
         Ok(())
     }
 }
@@ -277,6 +402,11 @@ impl App {
     }
 }
 
+/// What the caller of an access request says, in lines for its note.
+fn their_lines(access: &Access) -> Vec<String> {
+    wrap(&plain(&access.words, SENTENCE), THEIR_COLUMNS)
+}
+
 /// The user who started a process, and the one that it can do things as.
 fn users_of(pid: u32) -> Option<[u32; 2]> {
     let status = fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
@@ -287,28 +417,37 @@ fn users_of(pid: u32) -> Option<[u32; 2]> {
 
 /// What the office says.
 impl App {
-    fn office_news(&mut self, news: News) {
+    fn office_news(&mut self, office: usize, news: News) {
         match news {
-            News::Asks(request) => self.hand_in(request),
-            News::Withdrawn(id) => self.withdraw(id),
+            News::Asks(request) => self.hand_in(office, request),
+            News::Withdrawn(id) => self.withdraw(office, id),
             News::Tried(number, turn) => self.tried(number, turn),
-            News::Forgotten => self.forget_slips(),
+            News::Forgotten => self.forget_slips(office),
             News::Closed(why) => {
                 if self.outside() {
                     self.clerk.untold = Some(why);
                 } else {
                     self.notice_for(why, TOLD);
                 }
-                self.forget_slips();
+                self.forget_slips(office);
+            }
+            News::Says(what) => {
+                if !self.outside() {
+                    self.notice_for(what, TOLD);
+                }
             }
         }
         self.stale = true;
     }
 
-    fn hand_in(&mut self, request: Request) {
+    fn hand_in(&mut self, office: usize, request: Request) {
         if self.clerk.pile.len() >= MOST {
-            tracing::warn!("refused {}: too much to sign", request.action);
-            if let Some(office) = &self.clerk.office {
+            let what = match &request.form {
+                Form::Permission { action, .. } => action.as_str(),
+                Form::Access(access) => access.asker.short(),
+            };
+            tracing::warn!("refused {what}: too much to sign");
+            if let Some(office) = self.clerk.offices.get(office) {
                 office.refuse(request.id);
             }
             return;
@@ -322,22 +461,35 @@ impl App {
         };
         let other = request.caller.is_some() && request.caller != request.subject;
         let by_way_of = other.then(|| App::program_named(&request.caller));
+        // The same again, for you who just gave it, as long as you did nothing else.
+        let follows = match &request.form {
+            Form::Access(access) => access.follows,
+            Form::Permission { .. } => None,
+        };
+        let follows = follows.is_some_and(|id| self.clerk.just == Some((office, id)));
         self.clerk.pile.push_back(Slip {
+            office,
             wanted_by,
             by_way_of,
             since: ticks::now(),
-            told: false,
-            comes: clock,
+            told: follows,
+            comes: clock || follows,
             request,
         });
     }
 
-    fn withdraw(&mut self, id: u64) {
+    /// Something else happened than giving away a slip, so that the next is no longer
+    /// what follows it.
+    pub fn busy_with_else(&mut self) {
+        self.clerk.just = None;
+    }
+
+    fn withdraw(&mut self, office: usize, id: u64) {
         let at = self
             .clerk
             .pile
             .iter()
-            .position(|slip| slip.request.id == id);
+            .position(|slip| slip.office == office && slip.request.id == id);
         let Some(at) = at else {
             return;
         };
@@ -348,10 +500,15 @@ impl App {
                 // That is why.
                 return;
             }
-            let name = self.clerk.pile[0].wanted_by.clone();
+            let slip = &self.clerk.pile[0];
+            let what = match &slip.request.form {
+                Form::Permission { .. } => "your signature".to_owned(),
+                Form::Access(access) => format!("a {}", access.asker.secret().0),
+            };
+            let name = slip.wanted_by.clone();
             self.drop_slip();
             self.notice(format!(
-                "{} no longer needs your signature",
+                "{} no longer needs {what}",
                 crate::app::capital(&name)
             ));
             // After that, as it may have something more important to say.
@@ -363,12 +520,16 @@ impl App {
         }
     }
 
-    fn forget_slips(&mut self) {
-        if self.slip_up() {
+    /// Those of one office.
+    fn forget_slips(&mut self, office: usize) {
+        let up = self.clerk.pile.front().map(|slip| slip.office);
+        if self.slip_up() && up == Some(office) {
             self.put_slip_away();
         }
-        self.clerk.pile.clear();
-        self.clerk.wanted = false;
+        self.clerk.pile.retain(|slip| slip.office != office);
+        if self.clerk.pile.is_empty() {
+            self.clerk.wanted = false;
+        }
     }
 
     fn tried(&mut self, number: u64, turn: Turn) {
@@ -386,7 +547,7 @@ impl App {
                     up.eager = false;
                 }
                 trying.question = Some((plain(&says, SENTENCE), hidden));
-                trying.thinks = false;
+                (trying.thinks, trying.yes_no) = (false, false);
                 up.given = 0;
                 if std::mem::take(&mut up.eager) {
                     self.sign();
@@ -398,11 +559,25 @@ impl App {
                     up.notes.push(says);
                 }
             }
-            Turn::Right => {
+            Turn::Confirms => {
+                up.entry.forget();
+                up.eager = false;
+                trying.question = None;
+                (trying.thinks, trying.yes_no) = (false, true);
+            }
+            Turn::Right | Turn::HandedOver => {
                 up.trying = None;
                 up.entry.forget();
-                up.stamp = Some((Stamp::Approved, ticks::now()));
+                let stamp = if turn == Turn::Right {
+                    Stamp::Approved
+                } else {
+                    Stamp::HandedOver
+                };
+                up.stamp = Some((stamp, ticks::now()));
                 self.sounds.play(Noise::Stamp);
+                if let Some(slip) = self.clerk.pile.front() {
+                    self.clerk.just = Some((slip.office, slip.request.id));
+                }
             }
             Turn::Wrong | Turn::Broken => {
                 self.void(match turn {
@@ -467,6 +642,7 @@ impl App {
     fn lift_slip(&mut self) {
         // Whatever there is now, and nothing that comes later.
         self.clerk.wanted = false;
+        self.clerk.just = None;
         if self.slip_up() {
             return;
         }
@@ -511,16 +687,21 @@ impl App {
     /// Ask for a new try, if there is none.
     fn begin_to_sign(&mut self) {
         let clerk = &mut self.clerk;
-        let (Some(up), Some(slip), Some(office)) =
-            (&mut clerk.up, clerk.pile.front(), &clerk.office)
-        else {
+        let (Some(up), Some(slip)) = (&mut clerk.up, clerk.pile.front()) else {
+            return;
+        };
+        let Some(office) = clerk.offices.get(slip.office) else {
             return;
         };
         if up.trying.is_some() {
             return;
         }
-        let Some(signer) = slip.request.signers.get(up.signer) else {
-            return;
+        let signer = match &slip.request.form {
+            Form::Permission { signers, .. } => match signers.get(up.signer) {
+                Some(signer) => signer.as_str(),
+                None => return,
+            },
+            Form::Access(_) => "",
         };
         clerk.tries += 1;
         up.trying = Some(Try {
@@ -528,6 +709,7 @@ impl App {
             question: None,
             thinks: false,
             answered: false,
+            yes_no: false,
         });
         up.stamp = None;
         up.given = 0;
@@ -544,7 +726,11 @@ impl App {
         up.entry.forget();
         up.eager = false;
         up.given = 0;
-        if let (Some(trying), Some(office)) = (up.trying.take(), &clerk.office) {
+        let office = clerk
+            .pile
+            .front()
+            .and_then(|slip| clerk.offices.get(slip.office));
+        if let (Some(trying), Some(office)) = (up.trying.take(), office) {
             office.give_up(trying.number);
         }
     }
@@ -622,8 +808,24 @@ impl App {
         if up.approved() {
             return;
         }
-        let parts = wrap(&plain(&slip.request.message, SENTENCE), COLUMNS);
-        let parts = parts.len().div_ceil(LINES).max(1);
+        let parts = match &slip.request.form {
+            Form::Permission { message, .. } => wrap(&plain(message, SENTENCE), COLUMNS)
+                .len()
+                .div_ceil(LINES),
+            Form::Access(access) => their_lines(access).len().div_ceil(THEIR_LINES),
+        };
+        let parts = parts.max(1);
+        let signers = match &slip.request.form {
+            Form::Permission { signers, .. } => signers.len(),
+            Form::Access(_) => 0,
+        };
+        let question = matches!(
+            &slip.request.form,
+            Form::Access(Access {
+                kind: Kind::Question,
+                ..
+            })
+        );
         match code {
             KEY_ESC if up.entry.begun() => self.forget_signature(),
             KEY_ESC => self.put_slip_away(),
@@ -635,8 +837,24 @@ impl App {
             }
             KEY_PAGE_DOWN => up.part = (up.part + 1).min(parts - 1),
             KEY_PAGE_UP => up.part = up.part.saturating_sub(1),
+            KEY_TAB => {
+                let id = slip.request.id;
+                let office = slip.office;
+                if let Some(slip) = clerk.pile.front_mut()
+                    && let Form::Access(Access {
+                        choice: Some((_, ticked)),
+                        ..
+                    }) = &mut slip.request.form
+                {
+                    *ticked = !*ticked;
+                    if let Some(office) = clerk.offices.get(office) {
+                        office.tick(id, *ticked);
+                    }
+                }
+            }
+            _ if question => {}
             KEY_UP | KEY_DOWN => {
-                let all = slip.request.signers.len();
+                let all = signers;
                 if all > 1 {
                     let by = if code == KEY_DOWN { 1 } else { all - 1 };
                     up.signer = (up.signer + by) % all;
@@ -666,6 +884,19 @@ impl App {
         let Some(trying) = &mut up.trying else {
             return self.begin_to_sign();
         };
+        let office = clerk
+            .pile
+            .front()
+            .and_then(|slip| clerk.offices.get(slip.office));
+        if trying.yes_no && !trying.thinks {
+            // Nothing is typed for a yes.
+            if let (Ok(yes), Some(office)) = (Secret::new(), office) {
+                trying.thinks = true;
+                office.answer(trying.number, yes);
+            }
+            self.stale = true;
+            return;
+        }
         let hidden = match &trying.question {
             _ if trying.thinks => return,
             None => {
@@ -690,7 +921,7 @@ impl App {
                 (trying.thinks, trying.answered) = (true, true);
                 trying.question = None;
                 up.notes.clear();
-                if let Some(office) = &clerk.office {
+                if let Some(office) = office {
                     office.answer(trying.number, secret);
                 }
             }
@@ -710,7 +941,7 @@ impl App {
     fn refuse_slip(&mut self) {
         self.put_slip_away();
         if let Some(slip) = self.clerk.pile.pop_front()
-            && let Some(office) = &self.clerk.office
+            && let Some(office) = self.clerk.offices.get(slip.office)
         {
             office.refuse(slip.request.id);
         }
@@ -757,10 +988,15 @@ impl App {
             .filter(|slip| !slip.told)
             .map(|slip| {
                 slip.told = true;
-                slip.wanted_by.clone()
+                let what = match &slip.request.form {
+                    Form::Permission { .. } => "your signature".to_owned(),
+                    Form::Access(access) => format!("a {}", access.asker.secret().0),
+                };
+                (what, slip.wanted_by.clone())
             })
             .collect();
-        let last = fresh.last()?;
+        let (what, last) = fresh.last()?;
+        let signing_only = fresh.iter().all(|(what, _)| what == "your signature");
         self.sounds.play(Noise::Pen);
         let key = match (self.focus.on(), self.held.release_key()) {
             (None, _) => "P".to_owned(),
@@ -768,15 +1004,16 @@ impl App {
             (Some(_), key) => format!("{}, then P,", key.name()),
         };
         Some(match fresh.len() {
-            1 => format!("Pam needs your signature for {last}. {key} to read it"),
-            n => format!("Pam has {n} slips for you to sign. {key} to read them"),
+            1 => format!("Pam needs {what} for {last}. {key} to read it"),
+            n if signing_only => format!("Pam has {n} slips for you to sign. {key} to read them"),
+            n => format!("Pam has {n} slips for you. {key} to read them"),
         })
     }
 
     /// Move her on by `dt` seconds.
     pub fn work_clerk(&mut self, dt: f32) {
         let stamp = self.clerk.up.as_ref().and_then(|up| up.stamp);
-        if let Some((Stamp::Approved, since)) = stamp
+        if let Some((Stamp::Approved | Stamp::HandedOver, since)) = stamp
             && ticks::since(since).as_secs_f32() >= STAMPED
         {
             self.put_slip_away();
@@ -833,10 +1070,7 @@ impl App {
     fn page(&self) -> Option<(Page, usize, bool)> {
         let slip = self.clerk.pile.front()?;
         let up = self.clerk.up.as_ref();
-        let pile = self.clerk.pile.len();
-        let lines = wrap(&plain(&slip.request.message, SENTENCE), COLUMNS);
-        let (part, parts) = (up.map_or(0, |up| up.part), lines.len().div_ceil(LINES));
-        let message = lines.into_iter().skip(part * LINES).take(LINES).collect();
+        let part = up.map_or(0, |up| up.part);
         let minutes = ticks::since(slip.since).as_secs() / 60;
         let waits = match minutes {
             0 => "less than a minute".into(),
@@ -847,48 +1081,90 @@ impl App {
         let mut rows = vec![("For", slip.wanted_by.clone())];
         rows.extend(slip.by_way_of.clone().map(|by| ("By way of", by)));
         rows.push(("Waiting", waits));
-        let signers = &slip.request.signers;
         let signer = up.map_or(0, |up| up.signer);
         let mut page = Page {
-            pile: (pile > 1).then_some((1, pile)),
-            message,
-            part: (parts > 1).then_some((part + 1, parts)),
-            action: plain(&slip.request.action, 2 * NAME),
             rows,
-            signer: signers
-                .get(signer)
-                .map_or(String::new(), |s| plain(s, NAME)),
-            signers: (signers.len() > 1).then_some((signer + 1, signers.len())),
             ..Page::default()
         };
+        let mut question = false;
+        match &slip.request.form {
+            Form::Permission {
+                message,
+                action,
+                signers,
+            } => {
+                let lines = wrap(&plain(message, SENTENCE), COLUMNS);
+                let parts = lines.len().div_ceil(LINES);
+                page.message = lines.into_iter().skip(part * LINES).take(LINES).collect();
+                page.part = (parts > 1).then_some((part + 1, parts));
+                page.action = plain(action, 2 * NAME);
+                let name = signers
+                    .get(signer)
+                    .map_or(String::new(), |s| plain(s, NAME));
+                page.over_line = format!("Signature of {name}");
+                page.signers = (signers.len() > 1).then_some((signer + 1, signers.len()));
+            }
+            Form::Access(access) => {
+                page.band = Band::Access;
+                page.message = wrap(&access.sentence(), COLUMNS);
+                page.action = access.kind_line();
+                let lines = their_lines(access);
+                let parts = lines.len().div_ceil(THEIR_LINES);
+                let by = App::program_named(&slip.request.subject);
+                page.theirs = Some(Theirs {
+                    by,
+                    lines: lines
+                        .into_iter()
+                        .skip(part * THEIR_LINES)
+                        .take(THEIR_LINES)
+                        .collect(),
+                    warning: wrap(&plain(&access.warning, SENTENCE), THEIR_COLUMNS)
+                        .into_iter()
+                        .take(2)
+                        .collect(),
+                });
+                page.part = (parts > 1).then_some((part + 1, parts));
+                page.choice = (access.choice.as_ref())
+                    .map(|(label, ticked)| (plain(label, SENTENCE / 10), *ticked));
+                let (secret, of) = access.asker.secret();
+                page.over_line = match access.kind {
+                    Kind::Password => format!("{} of {of}", crate::app::capital(secret)),
+                    Kind::NewPassword => format!("New {secret} of {of}"),
+                    Kind::Question => String::new(),
+                };
+                question = access.kind == Kind::Question;
+            }
+        }
         let Some(up) = up else {
             return Some((page, 0, false));
         };
         let notes = up.notes.join(". ");
         page.note = wrap(&notes, NOTE_COLUMNS);
         page.stamp = up.stamp.map(|(stamp, _)| stamp);
-        let question = up
-            .trying
-            .as_ref()
-            .and_then(|trying| trying.question.as_ref());
         let asked = up
             .trying
             .as_ref()
-            .is_some_and(|t| t.question.is_some() || t.thinks);
-        page.pad = up.trying.is_some() && !asked && !up.notes.is_empty();
+            .and_then(|trying| trying.question.as_ref());
+        let waits = up
+            .trying
+            .as_ref()
+            .is_some_and(|t| t.question.is_some() || t.thinks || t.yes_no);
+        page.pad = up.trying.is_some() && !waits && !up.notes.is_empty();
         if page.pad {
             // Beside the ink pad there is less room.
             page.note = wrap(&notes, NOTE_COLUMNS * 3 / 4);
         }
         page.note.truncate(NOTE_LINES);
         let void = matches!(up.stamp, Some((Stamp::Void, _)));
-        let mut label = match (&up.trying, question) {
+        let mut label = match (&up.trying, asked) {
+            _ if question => String::new(),
             (_, Some((says, _))) => says.trim_end_matches([':', ' ']).to_owned(),
             (Some(trying), _) if trying.thinks => "Pam is checking".into(),
+            (None, _) if void && page.band == Band::Access => "Type to try again".into(),
             (None, _) if void => "Type to sign again".into(),
             _ => String::new(),
         };
-        if question.is_some_and(|(_, hidden)| *hidden) || void {
+        if asked.is_some_and(|(_, hidden)| *hidden) || void {
             if self.keyboard.modifier_state().caps_lock {
                 label += ". Caps Lock is on";
             }
@@ -897,16 +1173,23 @@ impl App {
             }
         }
         page.label = label;
-        let seen = question.is_some_and(|(_, hidden)| !*hidden);
+        let seen = asked.is_some_and(|(_, hidden)| !*hidden);
         page.answer = seen.then(|| up.entry.legible());
         if !up.approved() {
-            page.hints = vec![
-                "Enter signs, Delete refuses".into(),
-                "Esc puts it away for later".into(),
-            ];
+            let first = match page.band {
+                _ if question => "Enter says yes, Delete says no",
+                Band::Permission => "Enter signs, Delete refuses",
+                Band::Access => "Enter hands it over, Delete refuses",
+            };
+            let later = match &page.choice {
+                Some((_, true)) => "Esc puts it away for later, Tab unticks the box",
+                Some(_) => "Esc puts it away for later, Tab ticks the box",
+                None => "Esc puts it away for later",
+            };
+            page.hints = vec![first.into(), later.into()];
         }
         let signed = match up.entry.count() {
-            _ if seen => 0,
+            _ if seen || question => 0,
             0 => up.given,
             count => count,
         };
@@ -923,10 +1206,18 @@ impl App {
         let Some((page, signed, struck)) = page.or_else(|| self.page()) else {
             return;
         };
+        let below = clerk
+            .pile
+            .iter()
+            .skip(1)
+            .map(|slip| match slip.request.form {
+                Form::Permission { .. } => Band::Permission,
+                Form::Access(_) => Band::Access,
+            });
         contents.slip = Some(Board {
             pose: clerk.arm.pose(self.view_size()),
             shade: SHADE * clerk.arm.up(),
-            below: clerk.pile.len().saturating_sub(1),
+            below: below.collect(),
             page,
             signed,
             struck,

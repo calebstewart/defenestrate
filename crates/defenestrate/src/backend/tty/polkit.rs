@@ -10,7 +10,7 @@
 //! for anybody, which we leave alone: see `--agent` for another agent.
 
 use crate::{
-    clerk::{News, Office, Request, Turn, Who},
+    clerk::{Form, News, Office, Request, Turn, Who},
     guard::{Secret, locale},
 };
 use anyhow::{Result, bail};
@@ -371,11 +371,13 @@ impl Agent {
         lock(&desk.requests).insert(id, waiting);
         desk.tell(News::Asks(Request {
             id,
-            message,
-            action: action_id,
+            form: Form::Permission {
+                message,
+                action: action_id,
+                signers,
+            },
             subject: process("polkit.subject-pid"),
             caller: process("polkit.caller-pid"),
-            signers,
         }));
         if end.wait().await {
             Ok(())
@@ -838,18 +840,26 @@ mod tests {
         assert_eq!(registered.2, AGENT);
 
         let (request, answer) = test.asked("cookie-1");
-        assert_eq!(request.message, "Set the time");
-        assert_eq!(request.action, "org.a.b");
+        let Form::Permission {
+            message,
+            action,
+            signers,
+        } = &request.form
+        else {
+            panic!("{request:?}");
+        };
+        assert_eq!(message, "Set the time");
+        assert_eq!(action, "org.a.b");
         assert_eq!(request.subject, Some(Who::Process(12)));
         assert_eq!(request.caller, None, "that is no number");
         let us = login_name(rustix::process::getuid().as_raw());
-        assert_eq!(request.signers.first(), us.as_ref());
+        assert_eq!(signers.first(), us.as_ref());
 
         // Each try is a call of its own to the helper, with the same cookie.
         for (try_, word, says) in [(5, "wrong", "FAILURE"), (6, "né\"", "SUCCESS")] {
-            test.office.begin(request.id, try_, &request.signers[0]);
+            test.office.begin(request.id, try_, &signers[0]);
             let mut helper = test.helped();
-            assert_eq!(helper.hears(), request.signers[0]);
+            assert_eq!(helper.hears(), signers[0]);
             assert_eq!(helper.hears(), "cookie-1");
             helper.says("PAM_TEXT_INFO F\\303\\274r \\\"dich\\\"\\n");
             helper.says("PAM_PROMPT_ECHO_OFF Password: ");

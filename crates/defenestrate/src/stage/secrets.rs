@@ -262,11 +262,13 @@ fn nothing_is_left_of_a_signature() {
         let strict = |news: Sender<News>| {
             news.send(News::Asks(Request {
                 id: 1,
-                message: "Do it".into(),
-                action: "org.example.do".into(),
+                form: crate::clerk::Form::Permission {
+                    message: "Do it".into(),
+                    action: "org.example.do".into(),
+                    signers: vec!["you".into()],
+                },
                 subject: None,
                 caller: None,
-                signers: vec!["you".into()],
             }))?;
             Ok(Box::new(Strict {
                 word: word.clone(),
@@ -290,6 +292,86 @@ fn nothing_is_left_of_a_signature() {
         assert_eq!(stamp(&world), Some(Stamp::Approved));
         world.pass(ms(3000));
         assert!(!world.stage.app.slip_up());
+        assert_nothing_left(&word, &log);
+    });
+}
+
+/// It takes a password for the keyring, and knows only a scrambled one. A wrong one it
+/// asks for again, as the keyring does.
+struct Keyring {
+    word: Vec<u8>,
+    news: Sender<News>,
+}
+
+fn for_the_keyring(id: u64) -> News {
+    use crate::clerk::{Access, Asker, Form, Kind};
+    News::Asks(Request {
+        id,
+        form: Form::Access(Access {
+            asker: Asker::Keyring,
+            kind: Kind::Password,
+            words: "An application wants access to the keyring".into(),
+            warning: String::new(),
+            choice: None,
+            follows: (id > 1).then_some(id - 1),
+        }),
+        subject: Some(crate::clerk::Who::Called("gnome-keyring-daemon".into())),
+        caller: None,
+    })
+}
+
+impl Office for Keyring {
+    fn begin(&self, _: u64, try_: u64, _: &str) {
+        let says = "Password".into();
+        let turn = Turn::Asks { says, hidden: true };
+        self.news.send(News::Tried(try_, turn)).unwrap();
+    }
+
+    fn answer(&self, try_: u64, secret: Secret) {
+        let bytes = secret.bytes().unwrap().iter();
+        let right = bytes
+            .map(|byte| byte ^ SCRAMBLE)
+            .eq(self.word.iter().copied());
+        self.news.send(News::Tried(try_, Turn::HandedOver)).unwrap();
+        self.news.send(News::Withdrawn(try_)).unwrap();
+        if !right {
+            self.news.send(for_the_keyring(try_ + 1)).unwrap();
+        }
+    }
+
+    fn give_up(&self, _: u64) {}
+
+    fn refuse(&self, _: u64) {}
+}
+
+/// The same of what the keyring wants, right and wrong.
+#[test]
+fn nothing_is_left_of_a_keyring_password() {
+    alone(|| {
+        let log = write_everything_down();
+        let word = invent();
+        let mut world = World::at_home().open();
+        let events = world.stage.events.handle();
+        let keyring = |news: Sender<News>| {
+            news.send(for_the_keyring(1))?;
+            Ok(Box::new(Keyring {
+                word: word.clone(),
+                news,
+            }) as Box<dyn Office>)
+        };
+        world.stage.app.open_office(&events, keyring).unwrap();
+        world.steps("wait 800; key p; wait 700");
+        assert!(world.stage.app.slip_up());
+        type_it(&mut world, &nearly(&word));
+        world.pass(ms(3000));
+        assert!(world.stage.app.slip_up(), "it asks again");
+        type_it(&mut world, &word);
+        world.pass(ms(100));
+        let stamp = |world: &World| world.seen().1.slip.unwrap().page.stamp;
+        assert_eq!(stamp(&world), Some(Stamp::HandedOver));
+        world.pass(ms(3000));
+        assert!(!world.stage.app.slip_up());
+        assert!(world.seen().1.slip.is_none());
         assert_nothing_left(&word, &log);
     });
 }

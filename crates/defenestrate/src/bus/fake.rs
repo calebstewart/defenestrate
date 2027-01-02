@@ -381,6 +381,19 @@ impl State {
                 let who = sockopt::socket_peercred(&self.peers[&owner].stream).unwrap();
                 self.answer(header, &(who.pid.as_raw_nonzero().get() as u32));
             }
+            // The spec leaves out what a bus does not know. This one knows no pidfd, and no
+            // security label.
+            Some("GetConnectionCredentials") => {
+                let name: String = body.deserialize().map_err(wrong)?;
+                let owner = self.owner(&name).ok_or_else(|| nobody(&name))?;
+                let who = sockopt::socket_peercred(&self.peers[&owner].stream).unwrap();
+                let pid = who.pid.as_raw_nonzero().get() as u32;
+                let credentials = HashMap::from([
+                    ("ProcessID", zbus::Variant::from(pid)),
+                    ("UnixUserID", zbus::Variant::from(who.uid.as_raw())),
+                ]);
+                self.answer(header, &credentials);
+            }
             Some("AddMatch") => {
                 let rule: String = body.deserialize().map_err(wrong)?;
                 let rule = OwnedMatchRule::try_from(rule.as_str());

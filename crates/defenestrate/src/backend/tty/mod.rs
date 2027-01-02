@@ -17,6 +17,7 @@ mod input;
 mod logind;
 pub mod pam;
 mod polkit;
+mod prompter;
 pub mod round;
 pub mod screen;
 mod timedate;
@@ -41,6 +42,7 @@ use helper::Helper;
 use logind::Logind;
 use pam::Pam;
 use polkit::Polkit;
+use prompter::Prompter;
 use round::{Happening, Next, Round, Seat};
 use rustix::time::{ClockId, clock_gettime};
 use screen::Card;
@@ -240,6 +242,19 @@ impl Host {
     /// a desktop around us has somebody of its own.
     pub fn office(&self, news: channel::Sender<clerk::News>) -> Result<Box<dyn Office>> {
         Ok(Box::new(Polkit::new(&self.round.seat.session, news)?))
+    }
+
+    /// Who asks for the keyring's passwords and those of keys, on `bus`, which is yours.
+    pub fn prompter(
+        &self,
+        bus: String,
+        news: channel::Sender<clerk::News>,
+    ) -> Result<Box<dyn Office>> {
+        Ok(Box::new(Prompter::new(
+            &self.round.seat.session,
+            bus,
+            news,
+        )?))
     }
 
     /// Run another program for that instead.

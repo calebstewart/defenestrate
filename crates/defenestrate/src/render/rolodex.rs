@@ -104,7 +104,7 @@ pub enum Face {
         high: u16,
     },
     /// What Pam has for you to sign.
-    Slip(clerk::Page),
+    Slip(Box<clerk::Page>),
     /// A paper out of the trash, smoothed out.
     Sheet(trash::Sheet),
     /// The paper of a photo: where it was taken, and when.
@@ -238,10 +238,27 @@ pub(super) fn letters(
     width: f32,
     mark: Mark,
 ) -> Bitmap {
+    fitted(writer, line, high, width, mark, false)
+}
+
+/// The same with thin strokes, which is not how our own words look.
+pub(super) fn thin_letters(writer: &mut Writer, line: &str, high: f32, width: f32) -> Bitmap {
+    fitted(writer, line, high, width, None, true)
+}
+
+fn fitted(
+    writer: &mut Writer,
+    line: &str,
+    high: f32,
+    width: f32,
+    mark: Mark,
+    thin: bool,
+) -> Bitmap {
     let max = (width * DENSITY).max(1.0) as u16;
     let mut write = |size: f32, max| {
         writer.write(&Text {
             marked: mark,
+            thin,
             ..Text::line(line, (size * DENSITY) as u16, max)
         })
     };

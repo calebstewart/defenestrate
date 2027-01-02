@@ -156,6 +156,7 @@ impl Model {
                 ("WpaFlags", owned(0u32)),
                 ("RsnFlags", owned(*takes)),
                 ("Mode", owned(*mode)),
+                ("HwAddress", owned(format!("02:00:00:00:0a:{i:02X}"))),
             ];
             add(point, ACCESS_POINT, has);
         }
@@ -246,6 +247,12 @@ impl Manager {
         Ok((object_path(profile_path(number)), active, Props::new()))
     }
 
+    fn deactivate_connection(&self, active: OwnedObjectPath) {
+        let mut model = lock(&self.0);
+        model.told.push(format!("stop {}", last(&active)));
+        (model.active, model.state) = (None, 30);
+    }
+
     #[zbus(property)]
     fn wireless_enabled(&self) -> bool {
         !lock(&self.0).off
@@ -327,9 +334,21 @@ impl Connected {
     }
 
     fn update2(&self, settings: Settings, flags: u32, args: Props) -> Result<Props, No> {
-        assert!(settings.is_empty() && args.is_empty());
-        let told = format!("update {} {flags}", self.1);
+        assert!(args.is_empty());
         let mut model = lock(&self.0);
+        let mut told = format!("update {} {flags}", self.1);
+        if !settings.is_empty() {
+            // All of it, as what is left out would be gone.
+            let has = |settings: &Settings| -> Vec<String> {
+                let all = settings.values().flat_map(HashMap::keys);
+                let mut all: Vec<_> = all.filter(|name| *name != "psk").cloned().collect();
+                all.sort();
+                all
+            };
+            assert_eq!(has(&settings), has(&model.profiles[&self.1]));
+            told += &format!(" {}", text(&settings[SECURITY], "psk").unwrap());
+            model.profiles.insert(self.1, settings);
+        }
         model.told.push(told);
         if model.full {
             return Err(No::PermissionDenied("no room".into()));
@@ -742,6 +761,58 @@ fn a_wrong_password_leaves_nothing_behind() {
     });
 }
 
+/// WPA3: the access point says so at once, and NetworkManager never does.
+#[test]
+fn a_refused_password_is_wrong_at_once() {
+    let mut test = Test::held();
+    let newest = net("Newest", Kind::Password);
+    test.network
+        .ask(Wish::Join(newest.clone(), secret("wrong one")));
+    test.gets_going();
+    test.gets_to(50, 0);
+    // Somebody else's.
+    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 2]));
+    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
+    assert_eq!(test.fails(), (newest.clone(), Why::WrongPassword));
+    test.until_told("delete 2");
+    // It tried once more before it heard that.
+    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
+    test.network.ask(Wish::Join(newest, secret(WORD)));
+    test.until("the next", |news| {
+        matches!(news, News::Link(Link::Joining(..)))
+    });
+    test.works();
+    test.until("being on it", |news| {
+        matches!(news, News::Link(Link::On { .. }))
+    });
+}
+
+/// It has changed since it was saved. What you type is used, and kept only if it works.
+#[test]
+fn a_saved_password_that_is_refused_can_be_replaced() {
+    let mut test = Test::held();
+    let denied = || Event::Denied([2, 0, 0, 0, 10, 0]);
+    test.network.ask(Wish::Join(our_home(), None));
+    test.gets_going();
+    test.network.tell(denied());
+    assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
+    test.until_told("stop 1");
+    test.network
+        .ask(Wish::Join(our_home(), secret("wrong one")));
+    test.until_told("update 1 2 wrong one");
+    test.gets_going();
+    test.network.tell(denied());
+    assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
+    test.until_told("stop 2");
+    assert!(!test.told().contains(&"update 1 1".to_owned()));
+    test.network.ask(Wish::Join(our_home(), secret(WORD)));
+    test.until_told(&format!("update 1 2 {WORD}"));
+    test.gets_going();
+    test.works();
+    test.until_told("update 1 1");
+    assert!(!test.told().iter().any(|told| told.starts_with("delete")));
+}
+
 impl Test {
     /// Wait until a connection is under way.
     fn gets_going(&self) {
@@ -789,7 +860,8 @@ fn it_says_why_it_did_not_work() {
         (7, Why::WrongPassword),
         (17, Why::NoAddress),
         (5, Why::NoAddress),
-        (53, Why::OutOfReach),
+        // It says that it is not there, but we hear it.
+        (53, Why::Unmoved),
         (11, Why::Other),
     ] {
         let mut test = Test::held();
@@ -799,6 +871,15 @@ fn it_says_why_it_did_not_work() {
         assert_eq!(test.fails(), (our_home(), why), "{reason}");
     }
     let mut test = Test::held();
+    test.network.ask(Wish::Join(our_home(), None));
+    test.gets_going();
+    test.change(|model| model.points.clear());
+    test.until(
+        "nothing",
+        |news| matches!(news, News::Heard(heard, _) if heard.is_empty()),
+    );
+    test.gives_up(53);
+    assert_eq!(test.fails(), (our_home(), Why::OutOfReach));
     let gone = net("Gone", Kind::Password);
     test.network.ask(Wish::Join(gone.clone(), secret(WORD)));
     assert_eq!(test.fails(), (gone, Why::OutOfReach));

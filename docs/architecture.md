@@ -878,6 +878,14 @@ What `Network` does with NetworkManager:
   answers nobody but NetworkManager, only for the network you asked for, and with what you typed. That is
   also how a known network gets a new password. A password that another desktop keeps in its own
   keyring is not ours to read. You have to type it, and we do not save it.
+- **With WPA3 it never asks.** The access point refuses a wrong password within a tenth of a second.
+  NetworkManager 1.58 tries again for 25 seconds, and then says that it did not find the network. So
+  `network/refusals.rs` listens to the kernel (nl80211), which passes on what the access point answered
+  (SAE, status 15) to anybody. Then we stop the try at once. A known network would also get its old
+  password again and again. So once that was refused, what you type goes into its profile, in memory
+  (`Update2`), and to the disk once it works.
+- **Without such a refusal** a network that it did not find, but that we hear, may be too far away
+  or want another password. The world says both (`Why::Unmoved`).
 - **A password is never logged.** It goes from its `Secret` straight into the message. zbus does not wipe
   that, and nor do the bus or NetworkManager.
 

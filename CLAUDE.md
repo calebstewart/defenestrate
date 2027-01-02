@@ -30,7 +30,8 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   once, and refuse one.
 - The Wi-Fi, from the antenna on the roof, after a change to `backend/tty/network.rs`: your networks are
   there, connect to one and disconnect, a new one with a wrong password first, the lever, and the
-  airplane key. Lock it while it connects.
+  airplane key. Lock it while it connects. A wrong password has to come back within seconds, with WPA3
+  and with WPA2, and so has a saved one that the access point has changed since.
 - The server room, beside the bed: the units are those of `systemctl list-units` and `systemctl --user
   list-units`, and `systemd-run --user sleep 20` in a terminal comes and goes on your side.
 - Its buttons: turn off a `systemd-run --user --unit=nap sleep 999`, without a signature. Turn something

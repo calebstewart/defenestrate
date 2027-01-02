@@ -12,8 +12,13 @@
 //! good. It answers only for the network that you asked for, and with what you typed. Being
 //! asked for another is how we learn that a password was wrong.
 //!
+//! With WPA3 it never asks, whatever the password. There the access point refuses it, which the
+//! kernel tells us ([`refusals`]).
+//!
 //! A password stays in its [`Secret`] but for the message that takes it to NetworkManager.
 //! It is never logged.
+
+mod refusals;
 
 use super::polkit::login_name;
 use crate::{
@@ -93,6 +98,7 @@ const FULL: u32 = 4;
 const REQUEST_NEW: u32 = 0x2;
 /// `NMSettingsUpdate2Flags`.
 const TO_DISK: u32 = 0x1;
+const IN_MEMORY: u32 = 0x2;
 
 const WIFI_SETTINGS: &str = "802-11-wireless";
 const SECURITY: &str = "802-11-wireless-security";
@@ -120,7 +126,18 @@ impl Network {
     /// The session is proof that this is one.
     pub fn new(_: &LibSeatSession, news: channel::Sender<News>) -> Result<Network> {
         let user = login_name(rustix::process::getuid().as_raw());
-        Network::on(Builder::system, news, user)
+        let network = Network::on(Builder::system, news, user)?;
+        let events = network.events.clone();
+        // It ends with the program, or with the first refusal after us.
+        thread::Builder::new()
+            .name("network-refusals".into())
+            .spawn(move || {
+                let tell = |who| events.send(Event::Denied(who)).is_ok();
+                if let Err(error) = refusals::listen(tell) {
+                    tracing::warn!("wrong passwords may take a while to show: {error}");
+                }
+            })?;
+        Ok(network)
     }
 
     fn on(
@@ -196,6 +213,8 @@ enum Event {
     Over(String),
     /// The agent was asked for a password that it does not have, for the try with this number.
     Lacking(u64),
+    /// This access point says that the password is wrong.
+    Denied(refusals::Address),
     /// What came of the try with this number.
     Began(u64, Result<Begun, Why>),
     Refused(Deed, Why),
@@ -220,6 +239,8 @@ enum Job {
         number: u64,
         device: String,
         profile: String,
+        /// Another password for it. It goes on the disk once it works.
+        secret: Option<Secret>,
     },
     JoinNew(u64, String, Box<New>),
     Leave(String),
@@ -227,6 +248,8 @@ enum Job {
     /// It works, so it goes on the disk.
     Keep(String, Net),
     Forget(String),
+    /// Do not try any longer.
+    Stop(String),
 }
 
 struct New {
@@ -340,6 +363,8 @@ impl Profile {
 /// An access point.
 struct Point {
     path: String,
+    /// Its hardware address, in capitals.
+    address: String,
     net: Net,
     strength: u8,
     /// How to get in with a new profile, as `key-mgmt` has it.
@@ -369,6 +394,7 @@ impl Point {
         };
         Some(Point {
             path: path.to_owned(),
+            address: text(props, "HwAddress").unwrap_or_default().to_uppercase(),
             net: Net { ssid, kind },
             strength: number(props, "Strength").min(100) as u8,
             security,
@@ -478,8 +504,12 @@ struct Try {
     uuid: Option<String>,
     profile: Option<String>,
     active: Option<String>,
+    /// The profile that it knew, and that has another password now.
+    changed: Option<String>,
     /// Somebody wanted to know another password.
     wrong: bool,
+    /// The access point refused the one there is. Nobody waits for more.
+    denied: bool,
 }
 
 struct Ear {
@@ -495,6 +525,8 @@ struct Ear {
     profiles: HashMap<String, Option<Profile>>,
     /// New ones that do not count, as they have not worked.
     unproven: HashSet<String>,
+    /// Those whose saved password an access point refused. NetworkManager would use it again.
+    outdated: HashSet<Net>,
     tries: u64,
     trying: Option<Try>,
     /// Since the last try: why the device gave up, and which connections are over.
@@ -556,6 +588,7 @@ async fn connect(
         seen: Seen::nothing(Radio::Silent),
         profiles: HashMap::new(),
         unproven: HashSet::new(),
+        outdated: HashSet::new(),
         tries: 0,
         trying: None,
         reason: None,
@@ -819,6 +852,7 @@ impl Ear {
                     trying.wrong = true;
                 }
             }
+            Event::Denied(who) => return self.denied(who),
             Event::Began(number, result) => self.began(number, result, news),
             Event::Refused(deed, why) => {
                 let _ = news.send(News::Refused(deed, why));
@@ -875,6 +909,20 @@ impl Ear {
         }
     }
 
+    /// An access point refused a password. Whether that is news to us.
+    fn denied(&mut self, who: refusals::Address) -> bool {
+        let who = who.map(|byte| format!("{byte:02X}")).join(":");
+        let Some(trying) = self.trying.as_mut().filter(|one| !one.denied) else {
+            return false;
+        };
+        let points = &self.seen.points;
+        trying.denied = trying.net.kind == Kind::Password
+            && points
+                .iter()
+                .any(|one| one.address == who && one.net == trying.net);
+        trying.denied
+    }
+
     /// Whatever you asked for before does not count any more.
     fn give_up(&mut self) {
         if let Some(old) = self.trying.take()
@@ -912,7 +960,16 @@ impl Ear {
                             uuid,
                             profile: None,
                             active: None,
+                            changed: match &job {
+                                Job::Join {
+                                    profile,
+                                    secret: Some(_),
+                                    ..
+                                } => Some(profile.clone()),
+                                _ => None,
+                            },
                             wrong: false,
+                            denied: false,
                         };
                         (job, Some(trying))
                     }
@@ -954,12 +1011,15 @@ impl Ear {
         let known = profiles.max_by_key(|(path, profile)| (profile.used, *path));
         let known = known.map(|(path, _)| path.clone());
         if let Some(profile) = known {
-            lock(&self.desk).serve(number, net.ssid, secret);
+            // Others ask the agent, once they know that the one they have is wrong.
+            let new = secret.as_ref().filter(|_| self.outdated.contains(&net));
             let job = Job::Join {
                 number,
                 device,
                 profile,
+                secret: new.and_then(copy),
             };
+            lock(&self.desk).serve(number, net.ssid, secret);
             return Ok((job, None));
         }
         let Some(point) = point else {
@@ -1097,17 +1157,33 @@ impl Ear {
             if let Some(uuid) = done.uuid {
                 self.unproven.remove(&uuid);
             }
-            let keep = done.profile.map(|profile| Job::Keep(profile, done.net));
+            self.outdated.remove(&done.net);
+            let profile = done.profile.or(done.changed);
+            let keep = profile.map(|profile| Job::Keep(profile, done.net));
             let _ = keep.map(|job| self.jobs.send(job));
             lock(&self.desk).clear();
             return None;
         }
-        if !self.over.contains(&active) {
+        let trying = self.trying.as_ref()?;
+        if !trying.denied && !self.over.contains(&active) {
             return None;
         }
-        let trying = self.trying.as_ref()?;
-        let (net, wrong) = (trying.net.clone(), trying.wrong);
-        let why = why_not(net.kind, wrong, self.reason);
+        let (net, wrong) = (trying.net.clone(), trying.wrong || trying.denied);
+        if trying.denied && trying.uuid.is_none() {
+            self.outdated.insert(net.clone());
+            // A new one goes with its profile.
+            let _ = self.jobs.send(Job::Stop(active));
+        }
+        let why = match why_not(net.kind, wrong, self.reason) {
+            // NetworkManager says so, but there it is.
+            Why::OutOfReach
+                if net.kind == Kind::Password
+                    && self.seen.points.iter().any(|one| one.net == net) =>
+            {
+                Why::Unmoved
+            }
+            why => why,
+        };
         tracing::info!("no connection: {why:?}, for reason {:?}", self.reason);
         self.give_up();
         Some((net, why))
@@ -1319,9 +1395,15 @@ async fn perform(
     let nowhere = zbus::ObjectPath::try_from("/")?;
     match job {
         Job::Join {
-            device, profile, ..
+            device,
+            profile,
+            secret,
+            ..
         } => {
             tracing::info!("asking NetworkManager for a network that it knows");
+            if let Some(secret) = secret {
+                change(connection, profile, secret).await?;
+            }
             let (profile, device) = (path(profile)?, path(device)?);
             let body = (profile, device, nowhere);
             let active: OwnedObjectPath = manager.call("ActivateConnection", &body).await?;
@@ -1377,7 +1459,30 @@ async fn perform(
             profile.call::<_, _, ()>("Delete", &()).await?;
             Ok(None)
         }
+        Job::Stop(active) => {
+            let body = (path(active)?,);
+            manager
+                .call::<_, _, ()>("DeactivateConnection", &body)
+                .await?;
+            Ok(None)
+        }
     }
+}
+
+/// Give a profile another password, in memory. The one on the disk stays as it is.
+async fn change(connection: &Connection, profile: &str, secret: &Secret) -> zbus::Result<()> {
+    let profile = proxy(connection, profile, PROFILE).await?;
+    let settings: HashMap<String, Props> = profile.call("GetSettings", &()).await?;
+    let password = Variant::from(words(secret).unwrap_or_default());
+    let mut all: HashMap<&str, HashMap<&str, &Variant<'_>>> = HashMap::new();
+    for (name, has) in &settings {
+        let has = has.iter().map(|(name, value)| (&**name, &**value));
+        all.insert(name, has.collect());
+    }
+    all.entry(SECURITY).or_default().insert("psk", &password);
+    let none = HashMap::<&str, Variant<'_>>::new();
+    let _: Props = profile.call("Update2", &(all, IN_MEMORY, none)).await?;
+    Ok(())
 }
 
 fn path(path: &str) -> zbus::Result<zbus::ObjectPath<'_>> {

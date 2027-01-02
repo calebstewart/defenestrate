@@ -1775,7 +1775,7 @@ recordings, some voices from elsewhere, and a few made for this.
 - **Pam speaks up once** for each time that words tell of her, also if several slips came together, and never
   again while they wait. She says nothing of what comes up by itself, such as a password that the
   keyring asks for again, nor of another slip while you have one in front of you: then only the pen
-  clicks. A right signature gets the stamp and no word. A tape has what you heard.
+  clicks. A right signature gets the stamp and no word. She never talks over herself. A tape has what you heard.
 - `--yells 100` has every throw hit somebody, unless the last one is still yelling, and
   `--yells 0` none. With a number of your own there are no 20 seconds.
 - `--no-sound` turns all of it off, and `--no-beep` only the beeper. Neither changes what

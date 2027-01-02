@@ -883,6 +883,19 @@ impl Mixer {
         }
     }
 
+    /// Pam has one voice: she does not say the same kind of thing over itself, and breaks off for
+    /// another.
+    fn say(&mut self, noise: Noise, which: usize) {
+        let talks = |v: &Voice| v.noise == noise && v.going.is_none();
+        if self.voices.iter().any(talks) {
+            return;
+        }
+        for hers in [Noise::Pam, Noise::Hm, Noise::OhDear] {
+            self.stop(Some(hers), HUSH);
+        }
+        self.begin(noise, which, 1.0);
+    }
+
     /// Play this recording of it, if there is room and it could be read.
     fn begin(&mut self, noise: Noise, which: usize, loud: f32) {
         if self.voices.len() >= VOICES || which >= self.library[noise as usize].len() {
@@ -931,7 +944,7 @@ impl Mixer {
         match order {
             Order::Play(noise, loud) => self.play(noise, loud),
             Order::Hit(which, loud) => self.hit(which, loud),
-            Order::Say(noise, which) => self.begin(noise, which, 1.0),
+            Order::Say(noise, which) => self.say(noise, which),
             Order::Start(noise) => self.start(noise),
             Order::Stop(noise) => self.stop(Some(noise), FADE),
             Order::Hush => self.stop(None, HUSH),
@@ -1840,6 +1853,23 @@ mod tests {
             Message::Order(Order::Hush, _)
         ));
         assert!(notes.try_recv().is_err());
+    }
+
+    #[test]
+    fn pam_does_not_talk_over_herself() {
+        let mut mixer = Mixer::new(library());
+        mixer.take(Order::Say(Noise::Pam, 4));
+        take(&mut mixer, second() / 2);
+        mixer.take(Order::Say(Noise::Pam, 2));
+        let all: Vec<_> = mixer.voices.iter().map(|v| (v.noise, v.which)).collect();
+        assert_eq!(all, [(Noise::Pam, 4)], "she is not done yet");
+        mixer.take(Order::Say(Noise::OhDear, 0));
+        take(&mut mixer, second() / 10);
+        let all: Vec<_> = mixer.voices.iter().map(|v| v.noise).collect();
+        assert_eq!(all, [Noise::OhDear], "you were faster");
+        take(&mut mixer, second());
+        mixer.take(Order::Say(Noise::Pam, 2));
+        assert_eq!(mixer.voices.len(), 1);
     }
 
     /// The pen or the stamp is heard first.

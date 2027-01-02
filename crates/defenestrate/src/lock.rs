@@ -208,6 +208,7 @@ impl App {
         self.drop_antenna();
         self.put_map_away();
         self.leave_placard();
+        self.leave_server();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();
@@ -266,6 +267,7 @@ impl App {
         self.return_keyboard();
         let mut told: Vec<String> = self.untold().into_iter().collect();
         told.extend(self.ladder.untold());
+        told.extend(self.servers.untold());
         told.extend(self.mast.untold());
         told.extend(self.displays.news());
         told.extend(self.see_to_prompts());

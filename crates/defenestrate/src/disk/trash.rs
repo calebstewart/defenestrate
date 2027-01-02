@@ -122,7 +122,7 @@ const NOT_DISKS: [&[u8]; 22] = [
 ];
 
 /// Where something is mounted, and what kind it is, by the kernel's table.
-fn mounted(table: &[u8]) -> impl Iterator<Item = (PathBuf, &[u8])> {
+pub fn mounted(table: &[u8]) -> impl Iterator<Item = (PathBuf, &[u8])> {
     table.split(|b| *b == b'\n').filter_map(|line| {
         let mut fields = line.split(|b| *b == b' ');
         let top = fields.nth(4)?;

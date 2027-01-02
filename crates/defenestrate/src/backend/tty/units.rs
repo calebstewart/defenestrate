@@ -1,29 +1,38 @@
 //! How the computer's units and yours are doing, by way of systemd on the system bus and on
-//! yours. It only looks: nothing in here starts, stops or changes one.
+//! yours, and having one started or stopped for you, in `units/closely.rs`.
 //!
-//! This is the only code that does. It takes the seat of a real terminal to make [`Units`], so
+//! This is the only code that does either. It takes the seat of a real terminal to make [`Units`], so
 //! nothing nested or headless can have them, nor can a test.
 //!
 //! Each of the two has a thread and a connection of its own, so that one that hangs holds up
 //! neither the world nor the other. Once you have been away for a while they hang up, and then
 //! systemd announces nothing for our sake.
 
-use crate::servers::{News, Watcher};
+mod closely;
+
+use crate::servers::{News, Watcher, Wish};
 use anyhow::Result;
-use defenestrate_world::units::{Kind, Side, State, Unit};
+use closely::Ours;
+use defenestrate_world::{
+    front::{Outcome, Why},
+    units::{Kind, Side, State, Unit, UnitId},
+};
 use smithay::{backend::session::libseat::LibSeatSession, reexports::calloop::channel};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     future::poll_fn,
     pin::{Pin, pin},
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::{
+        Arc,
+        mpsc::{self, RecvTimeoutError},
+    },
     task::Poll,
     thread,
     time::{Duration, Instant},
 };
 use zbus::{
-    Connection, MatchRule, MessageStream, OwnedObjectPath, Proxy, connection::Builder,
-    export::futures_core::Stream, message::Type, proxy::CacheProperties,
+    Connection, DBusError as _, MatchRule, MessageStream, OwnedObjectPath, Proxy,
+    connection::Builder, export::futures_core::Stream, message::Type, proxy::CacheProperties,
 };
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
@@ -56,6 +65,9 @@ const USUAL: Patience = Patience {
     again: Duration::from_secs(10),
 };
 
+/// Connects to one of the two.
+type Bus = Arc<dyn Fn() -> Builder<'static> + Send + Sync>;
+
 /// What a thread is told.
 enum Note {
     Watch(bool),
@@ -68,6 +80,16 @@ enum Note {
 
 pub struct Units {
     threads: Vec<(Side, mpsc::Sender<Note>)>,
+    hands: BTreeMap<Side, Hand>,
+    news: channel::Sender<News>,
+}
+
+/// For one unit at a time of one side.
+struct Hand {
+    bus: Bus,
+    ours: Arc<Ours>,
+    patience: Patience,
+    looks: mpsc::Sender<UnitId>,
 }
 
 impl Units {
@@ -77,25 +99,45 @@ impl Units {
         yours: Option<String>,
         news: channel::Sender<News>,
     ) -> Result<Units> {
-        let mut units = Units {
-            threads: Vec::new(),
-        };
-        units.follow(Side::System, Builder::system, USUAL, news.clone())?;
-        if let Some(address) = yours {
-            let bus = move || Builder::address(&*address);
-            units.follow(Side::Yours, bus, USUAL, news)?;
+        let mut units = Units::none(news);
+        let yours = yours.map(|address| -> Bus { Arc::new(move || Builder::address(&*address)) });
+        let ours = Arc::new(Ours::new(yours.clone()));
+        units.mind(Side::System, Arc::new(Builder::system), &ours, USUAL)?;
+        if let Some(bus) = yours {
+            units.mind(Side::Yours, bus, &ours, USUAL)?;
         }
         Ok(units)
     }
 
-    fn follow(
-        &mut self,
-        side: Side,
-        bus: impl Fn() -> Builder<'static> + Send + 'static,
-        patience: Patience,
-        news: channel::Sender<News>,
-    ) -> Result<()> {
+    fn none(news: channel::Sender<News>) -> Units {
+        Units {
+            threads: Vec::new(),
+            hands: BTreeMap::new(),
+            news,
+        }
+    }
+
+    /// Everything there is to do for one side.
+    fn mind(&mut self, side: Side, bus: Bus, ours: &Arc<Ours>, patience: Patience) -> Result<()> {
+        self.follow(side, bus.clone(), patience)?;
+        let (looks, inbox) = mpsc::channel();
+        let (theirs, needed, news) = (bus.clone(), ours.clone(), self.news.clone());
+        thread::Builder::new()
+            .name("units-looks".into())
+            .spawn(move || closely::look(side, &theirs, &needed, patience, &inbox, &news))?;
+        let hand = Hand {
+            bus,
+            ours: ours.clone(),
+            patience,
+            looks,
+        };
+        self.hands.insert(side, hand);
+        Ok(())
+    }
+
+    fn follow(&mut self, side: Side, bus: Bus, patience: Patience) -> Result<()> {
         let (notes, inbox) = mpsc::channel();
+        let news = self.news.clone();
         let follower = Follower {
             side,
             bus,
@@ -129,6 +171,35 @@ impl Watcher for Units {
             let _ = notes.send(Note::Watch(on));
         }
     }
+
+    fn look(&self, unit: &Unit) {
+        let sent = match self.hands.get(&unit.id.side) {
+            Some(hand) => hand.looks.send(unit.id.clone()).is_ok(),
+            None => false,
+        };
+        if !sent {
+            let _ = self.news.send(News::Unknown(unit.id.clone()));
+        }
+    }
+
+    /// Each has a thread of its own, as the one before may still wait for your signature.
+    fn ask(&self, wish: Wish) {
+        let (news, failed) = (self.news.clone(), wish.clone());
+        let started = self.hands.get(&wish.id.side).map(|hand| {
+            let (bus, ours) = (hand.bus.clone(), hand.ours.clone());
+            let patience = hand.patience;
+            thread::Builder::new()
+                .name("units-wish".into())
+                .spawn(move || {
+                    let outcome = closely::switch(&bus, &ours, patience, &wish);
+                    let _ = news.send(News::Ended(wish, outcome));
+                })
+        });
+        if !matches!(started, Some(Ok(_))) {
+            let outcome = Outcome::Failed(Why::Silent);
+            let _ = self.news.send(News::Ended(failed, outcome));
+        }
+    }
 }
 
 impl Drop for Units {
@@ -139,9 +210,9 @@ impl Drop for Units {
     }
 }
 
-struct Follower<B> {
+struct Follower {
     side: Side,
-    bus: B,
+    bus: Bus,
     patience: Patience,
     /// For who listens to systemd.
     notes: mpsc::Sender<Note>,
@@ -163,7 +234,7 @@ enum Over {
     End,
 }
 
-impl<B: Fn() -> Builder<'static>> Follower<B> {
+impl Follower {
     fn run(mut self) {
         loop {
             match self.inbox.recv() {
@@ -330,6 +401,16 @@ async fn within<T>(time: Duration, work: impl Future<Output = zbus::Result<T>>) 
         Poll::Pending
     })
     .await
+}
+
+/// What an error on the bus is called there.
+fn by_name(error: &zbus::Error) -> String {
+    match error {
+        zbus::Error::MethodError(name, ..) => name.as_str().to_owned(),
+        // Those that everybody knows come as these.
+        zbus::Error::FDO(error) => error.name().to_string(),
+        _ => String::new(),
+    }
 }
 
 /// What systemd announces.
@@ -583,11 +664,9 @@ mod tests {
                     }
                 })
                 .unwrap();
-            let mut units = Units {
-                threads: Vec::new(),
-            };
-            let bus_of = move || Builder::address(&*address);
-            units.follow(Side::Yours, bus_of, patience, news).unwrap();
+            let mut units = Units::none(news);
+            let bus_of: super::Bus = Arc::new(move || Builder::address(&*address));
+            units.follow(Side::Yours, bus_of, patience).unwrap();
             Test {
                 bus,
                 computer,
@@ -738,8 +817,8 @@ mod tests {
         // It may have tried more than once.
         loop {
             match test.next() {
-                News::Silent(_) => {}
                 News::Are(_, units) => break assert_eq!(units.len(), 2),
+                other => assert_eq!(other, News::Silent(Side::Yours)),
             }
         }
         // Or the whole bus goes.
@@ -766,11 +845,9 @@ mod tests {
         let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
         let address = format!("unix:path={}", crate::bus::escaped(&path));
         let (news, inbox) = channel::channel();
-        test.units.threads.clear();
-        let bus = move || Builder::address(&*address);
-        test.units
-            .follow(Side::System, bus, patience, news)
-            .unwrap();
+        test.units = Units::none(news);
+        let bus: super::Bus = Arc::new(move || Builder::address(&*address));
+        test.units.follow(Side::System, bus, patience).unwrap();
         test.units.watch(true);
         for _ in 0..2 {
             test.until("silent", |_| {

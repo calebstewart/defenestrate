@@ -930,10 +930,10 @@ Behind the steel door beside the bed are the racks of a real server room, and in
 server for every unit that systemd knows: the system's and your own. Each has a light that
 says how the unit is. There is always something flashing in there.
 
-In a session of its own they are the real ones, as they are right now. So far you can only look.
-Still to come are the buttons on the servers, and the console in each rack that shows their logs. In
-a window on your desktop there are sixty made-up ones, such as `toaster.service`, and the floor
-plan says "Demonstration".
+In a session of its own they are the real ones, as they are right now, and you can switch them. Still
+to come is the console in each rack that shows their logs. In a window on your desktop there are
+sixty made-up ones, such as `toaster.service`, which you can switch as you like. The floor plan and
+every display say "Demonstration" there.
 
 - **What counts as one:** everything that is loaded or installed. An alias does not, nor does a second
   name of the same device, or a name that something refers to and nobody installed. A device has
@@ -950,7 +950,7 @@ plan says "Demonstration".
   hang beside the servers and never in front of one. What is in a rack is written over it.
 - **Servers** look like hardware, by kind: a service has disks, a socket has ports, a timer a
   clock. Services and mounts are two units high and all else one. Each has its name on a label,
-  and a small display that says how it is, as does the text at the bottom while you look at it.
+  a small display and its buttons. The text at the bottom says how it is while you look at it.
 - **Places stay put.** They are sorted by kind and name, with open places for what may
   come. What goes leaves a hole, and gets it back if it returns. A template is an empty pair of
   rails, as no such server runs, and a masked unit has barrier tape across it.
@@ -969,7 +969,38 @@ plan says "Demonstration".
   the arrows and the wheel go through those found.
 - **Click a name, or Enter,** and the plan shrinks again. That server sticks out of its rack by 12 cm
   with an orange edge, arrows on the floor lead there, and one hangs from the ceiling in front of
-  it. Click the server to take the mark off. It also goes when you leave.
+  it. The mark goes once you step up to it, or leave.
+- **Click a server to step up to it,** as to a window. All there is to it is on its own front, and
+  nothing floats in the air. Its neighbours are still around it, and a click on one takes you there. Esc
+  or the release key takes you back to where you stood.
+- **The display** says how it is first, and then what it is, what it uses, when it starts, what
+  starts it and its file. The wheel, the arrow keys and two small buttons go through the lines.
+- **The large button** turns it off, or on if it is off. **The small one** restarts it. Point at one
+  and the text at the bottom says what it would do, to which unit, and how many others would come or
+  go with it. There is no further question. For the first half second they do nothing, so that a
+  double click that brings you there switches nothing.
+
+| Kind | Large button | Small button |
+| --- | --- | --- |
+| Service, socket, timer, path | On and off | Restart |
+| Target | On and off | None |
+| Mount, automount, swap | On and off, which mounts and unmounts | None |
+| Scope, slice | Off | None |
+| Device, template, masked unit | None | None |
+
+- **It shows what systemd says,** and never only what you asked for: orange while it changes. Pam comes by
+  herself with the slip for one of the system's. Yours need no signature. You can walk away
+  meanwhile, and a notice says how it ended.
+- **If it does not work out** the display turns amber and says why: that you were not allowed
+  to, that its program ended with an error, that something it needs failed, or that systemd ended it
+  as it took too long. It also says if a socket or timer will start it again.
+- **A striped cover** is over the buttons of whatever your session hangs on, such as the message bus, what
+  handles logins, or the disk with your files. The first click lifts it, and the display says what would
+  end. The second does it. It falls shut when you step back. If nobody can tell what hangs on a unit, it
+  has one too.
+- **A blind plate** is in the place of a button that is not for you: where systemd says that it cannot
+  be switched by hand, and for whatever would turn the computer off, put it to sleep, or end your session
+  by starting. The red button and the bed are for that.
 - **No windows hang in there,** as the walls are for racks. What you carry stays with you, and a
   terminal that you open comes to your hands.
 - **The fans** of it all are [what you hear](#the-background), instead of the piano. They go on
@@ -977,7 +1008,8 @@ plan says "Demonstration".
 
 Not chosen: racks along the walls of a room like the others, which is no server room; a list of
 units on a screen; full racks, where half of the servers are at your feet; a panel that floats in front
-of a server, when a server has a front; a place for each unit by its state, where nothing is twice
+of a server, when a server has a front; a question before each unit that you turn off; a list of names that
+get a cover, as it would be wrong on the next computer; a place for each unit by its state, where nothing is twice
 in the same spot; fans that fade as you look at something, as real ones do not; and as their sound a
 low steady hall, an old air conditioner with its compressor, or air alone.
 

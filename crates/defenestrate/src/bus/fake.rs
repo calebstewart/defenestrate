@@ -382,6 +382,11 @@ impl State {
             }
             Some("GetConnectionUnixProcessID") => {
                 let name: String = body.deserialize().map_err(wrong)?;
+                if name == BUS {
+                    // It knows itself, too.
+                    self.answer(header, &std::process::id());
+                    return Ok(());
+                }
                 let owner = self.owner(&name).ok_or_else(|| nobody(&name))?;
                 let who = sockopt::socket_peercred(&self.peers[&owner].stream).unwrap();
                 self.answer(header, &(who.pid.as_raw_nonzero().get() as u32));

@@ -1,9 +1,12 @@
 //! The server room. Its units are made up.
 
 use super::*;
-use crate::servers::{News, Watcher, made_up};
+use crate::servers::{News, Watcher, Wish, made_up};
 use crate::{app::Subject, luggage::Program, render::rolodex::Face, sound::Background};
-use defenestrate_world::units::{STEP, Side, State, Unit};
+use defenestrate_world::{
+    front::Part,
+    units::{STEP, Side, State, Unit},
+};
 use std::{cell::RefCell, rc::Rc};
 
 impl World {
@@ -28,6 +31,44 @@ impl World {
         let camera = &mut self.stage.app.camera;
         camera.at = (front.centre + front.normal() * 0.8).with_y(camera.at.y);
         self.look_at(Target::Blade(name));
+    }
+
+    /// Step up to this unit's server and wait until you may press something.
+    fn step_up(&mut self, name: &'static str) {
+        self.go_to(name);
+        self.click();
+        assert!(self.stage.app.at_server(), "{name}");
+        self.pass(ms(700));
+        assert!(!self.stage.app.focus.gliding());
+    }
+
+    /// Put the mouse on part of a front.
+    fn point_on(&mut self, name: &str, part: Part) {
+        let app = &self.stage.app;
+        let at = app.on_blade(name, part).expect("no such server");
+        let view = app.camera.view_projection(app.view_size());
+        let ndc = view.project_point3(at);
+        let at = vec2(ndc.x + 1.0, 1.0 - ndc.y) / 2.0;
+        let by = (at - app.cursor) * app.view_size();
+        self.stage.app.input(Event::Motion {
+            x: by.x.into(),
+            y: by.y.into(),
+        });
+        self.frame();
+    }
+
+    fn press_on(&mut self, name: &str, part: Part) {
+        self.point_on(name, part);
+        self.click();
+        self.frame();
+    }
+
+    fn state_of(&self, name: &str) -> State {
+        self.stage.app.state_of(name).expect("no such unit")
+    }
+
+    fn display(&self) -> String {
+        self.stage.app.display()
     }
 
     fn marks(&self) -> Option<&str> {
@@ -101,6 +142,8 @@ fn the_plan_finds_a_server_and_arrows_lead_to_it() {
         world.go_to("toaster.service");
         world.click();
         assert_eq!(world.marks(), None);
+        assert!(world.stage.app.at_server(), "found");
+        world.steps("key esc; wait 900");
 
         world.stage.app.camera = defenestrate_world::camera::Camera::entering(world.room());
         world.read_plan();
@@ -414,6 +457,10 @@ impl Watcher for Pretend {
     fn watch(&self, on: bool) {
         self.0.borrow_mut().push(on);
     }
+
+    fn look(&self, _: &Unit) {}
+
+    fn ask(&self, _: Wish) {}
 }
 
 fn of(side: Side) -> Vec<Unit> {
@@ -519,5 +566,301 @@ fn your_pick_stays_when_others_come_and_go() {
         assert!(world.caption().contains("app-b.scope"));
         world.steps("key enter");
         assert_eq!(world.marks(), Some("app-b.scope"));
+    });
+}
+
+const KETTLE: &str = "kettle.service";
+
+/// You read its display, switch it off and on again, and come back to where you stood.
+#[test]
+fn a_server_is_switched_by_its_buttons() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.go_to(KETTLE);
+        let stood = world.stage.app.camera;
+        world.step_up(KETTLE);
+        assert!(world.display().starts_with("Running Demonstration"));
+        world.point_on(KETTLE, Part::Again);
+        assert_eq!(world.caption(), "Restart kettle.service");
+        world.point_on(KETTLE, Part::Power);
+        assert_eq!(world.caption(), "Power off kettle.service");
+        world.click();
+        world.frame();
+        // It is what systemd says, not what you asked for.
+        world.until("it to change", |w| w.state_of(KETTLE) == State::Changing);
+        assert!(world.display().starts_with("Changing Asked to stop"));
+        world.click();
+        world.until("off", |w| w.state_of(KETTLE) == State::Off);
+        world.pass(ms(600));
+        assert!(world.display().starts_with("Off Demonstration"));
+        world.press_on(KETTLE, Part::Again);
+        assert_eq!(world.caption(), "kettle.service is off");
+        assert_eq!(world.state_of(KETTLE), State::Off);
+        world.press_on(KETTLE, Part::Power);
+        world.until("on", |w| w.state_of(KETTLE) == State::Running);
+        world.steps("key esc; wait 900");
+        assert!(world.stage.app.walking());
+        let back = world.stage.app.camera;
+        assert!(back.at.distance(stood.at) < 0.01 && (back.yaw - stood.yaw).abs() < 0.01);
+    });
+}
+
+/// The click that brings you there, and a second by mistake, switch nothing.
+#[test]
+fn a_double_click_switches_nothing() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.go_to(KETTLE);
+        world.click();
+        world.press_on(KETTLE, Part::Power);
+        world.pass(ms(2000));
+        assert_eq!(world.state_of(KETTLE), State::Running);
+        assert!(world.stage.app.at_server());
+
+        world.steps("unit kettle.service covered; unit kettle.service running; wait 100");
+        world.point_on(KETTLE, Part::Power);
+        world.click();
+        world.click();
+        world.pass(ms(2000));
+        assert_eq!(world.stage.app.cover_lifted(), Some(true));
+        assert_eq!(world.state_of(KETTLE), State::Running);
+    });
+}
+
+/// Even if it is off before you click again.
+#[test]
+fn a_double_click_does_not_undo_itself() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.steps("systemd slow 20");
+        world.step_up(KETTLE);
+        world.press_on(KETTLE, Part::Power);
+        world.until("off", |w| w.state_of(KETTLE) == State::Off);
+        for _ in 0..3 {
+            world.pass(ms(50));
+            world.click();
+        }
+        world.pass(ms(400));
+        assert_eq!(world.state_of(KETTLE), State::Off);
+        world.click();
+        world.until("on", |w| w.state_of(KETTLE) == State::Running);
+    });
+}
+
+/// What your session hangs on has a cover. Lifting it says what would end, and it falls shut
+/// once you step back.
+#[test]
+fn a_cover_has_to_be_lifted_first() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.steps("unit kettle.service covered");
+        world.step_up(KETTLE);
+        world.press_on(KETTLE, Part::Power);
+        assert_eq!(world.stage.app.cover_lifted(), Some(true));
+        assert!(world.display().starts_with("Your session hangs on this"));
+        assert_eq!(world.state_of(KETTLE), State::Running);
+        world.steps("key esc; wait 900");
+        world.step_up(KETTLE);
+        assert_eq!(world.stage.app.cover_lifted(), Some(false));
+        world.point_on(KETTLE, Part::Again);
+        assert!(world.caption().starts_with("Lift the cover"));
+        world.click();
+        world.pass(ms(600));
+        world.press_on(KETTLE, Part::Power);
+        assert_eq!(world.stage.app.cover_lifted(), Some(false));
+        world.until("off", |w| w.state_of(KETTLE) == State::Off);
+
+        // One that came on since you last heard is on all the same.
+        world.steps("unit kettle.service bare; unit kettle.service running; wait 600");
+        world.steps("unit kettle.service covered");
+        world.press_on(KETTLE, Part::Power);
+        world.pass(ms(1000));
+        assert_eq!(world.state_of(KETTLE), State::Running);
+        assert!(world.display().contains("It has a cover"));
+    });
+}
+
+#[test]
+fn what_nobody_should_press_has_no_button() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        for (name, says) in [
+            ("bedtime.target", "cannot be switched from here"),
+            ("dev-teapot.device", "Unplug it"),
+            ("vacuum.service", "is masked"),
+        ] {
+            let before = world.state_of(name);
+            world.step_up(name);
+            world.press_on(name, Part::Power);
+            assert!(world.caption().contains(says), "{}", world.caption());
+            world.pass(ms(1000));
+            assert_eq!(world.state_of(name), before);
+            world.steps("key esc; wait 900");
+        }
+    });
+}
+
+/// Whatever goes wrong, its display says so, or a notice once you have walked on.
+#[test]
+fn it_says_why_it_was_not_done() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.step_up(KETTLE);
+        for (mood, says) in [
+            ("refuses", "You were not allowed to stop kettle"),
+            (
+                "no agent",
+                "Nothing here can ask for your password, so kettle goes on",
+            ),
+            ("fails", "kettle took too long to stop, so systemd ended it"),
+        ] {
+            world.steps(&format!("systemd {mood}"));
+            world.press_on(KETTLE, Part::Power);
+            world.pass(ms(1300));
+            assert!(world.display().starts_with(says), "{}", world.display());
+        }
+        world.press_on(KETTLE, Part::Power);
+        world.pass(ms(1300));
+        let says = "kettle did not start: its program ended with error 1";
+        assert!(world.display().starts_with(says), "{}", world.display());
+        assert_eq!(world.state_of(KETTLE), State::Failed);
+
+        world.steps("systemd slow 3000");
+        world.press_on(KETTLE, Part::Power);
+        world.steps("key esc; wait 900");
+        world.until("the news", |w| w.notice() == "kettle has started");
+
+        world.steps("systemd silent; unit kettle.service running");
+        world.step_up(KETTLE);
+        assert!(world.display().starts_with("systemd does not answer"));
+        world.press_on(KETTLE, Part::Power);
+        world.pass(ms(1000));
+        assert_eq!(world.state_of(KETTLE), State::Running);
+    });
+}
+
+/// A socket starts its service again, which you should know.
+#[test]
+fn it_says_what_will_start_it_again() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.step_up("doorbell.service");
+        world.press_on("doorbell.service", Part::Power);
+        world.pass(ms(1000));
+        let says = "doorbell is off, but doorbell.socket starts it again when somebody calls";
+        assert!(world.display().starts_with(says), "{}", world.display());
+    });
+}
+
+/// The display has more to say than fits, for the wheel, the keys and two small buttons.
+#[test]
+fn the_display_can_be_gone_through() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.steps("systemd fails");
+        // That one has three lines.
+        let name = "doorbell.socket";
+        world.step_up(name);
+        world.press_on(name, Part::Power);
+        world.pass(ms(1000));
+        let pictures = |w: &World| {
+            let faces = w.seen().1.faces;
+            let front = faces.into_iter().rev().find_map(|(_, face)| match face {
+                Face::Bay(bay) => Some(bay),
+                _ => None,
+            });
+            front.expect("no front")
+        };
+        world.point_on(name, Part::Later);
+        let first = pictures(&world);
+        world.steps("key down; wait 50");
+        let second = pictures(&world);
+        assert_ne!(first, second);
+        world.steps("key up; wait 50");
+        assert_eq!(first, pictures(&world));
+        world.click();
+        world.frame();
+        assert_eq!(second, pictures(&world));
+        // And no further than it goes.
+        world.steps("key page-down; key page-down; key page-down; key page-down; wait 50");
+        let last = pictures(&world);
+        world.steps("key down; wait 50");
+        assert_eq!(last, pictures(&world));
+    });
+}
+
+/// From one to the next without stepping back in between, and then back to where you stood.
+#[test]
+fn a_click_on_the_next_one_takes_you_there() {
+    const FAN: &str = "attic-fan.service";
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.go_to(FAN);
+        let stood = world.stage.app.camera.at;
+        world.step_up(FAN);
+        let next = world.stage.app.below(FAN).expect("nothing below it");
+        world.press_on(&next, Part::Power);
+        world.pass(ms(700));
+        assert!(world.stage.app.at_server());
+        let front = world.stage.app.blade(&next).unwrap().centre;
+        assert!((world.stage.app.camera.at.y - front.y).abs() < 0.01);
+        world.steps("key esc; wait 900");
+        assert!(world.stage.app.camera.at.distance(stood) < 0.01);
+    });
+}
+
+/// One that fails sticks out of its rack, and you stay as far away from it. One that is gone
+/// leaves you nothing to stand in front of.
+#[test]
+fn you_follow_the_server_in_front_of_you() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.step_up(KETTLE);
+        let before = world.stage.app.camera.at;
+        world.steps("unit kettle.service failed; wait 900");
+        let moved = world.stage.app.camera.at.distance(before);
+        assert!((moved - 0.05).abs() < 0.001, "{moved}");
+        world.steps("unit kettle.service gone; wait 900");
+        assert!(world.stage.app.walking());
+        assert_eq!(world.notice(), "kettle.service is gone");
+    });
+}
+
+/// Pam comes by herself with the slip for what you have just pressed, and what you do not
+/// see because the computer is locked you hear of later.
+#[test]
+fn pam_comes_for_what_you_pressed() {
+    alone(|| {
+        let setting = World::at_home().with("--units 60 --signature hunter2");
+        let mut world = setting.locked().open();
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        world.step_up(KETTLE);
+        world.steps("systemd slow 9000");
+        let asks = |world: &mut World| {
+            let who = crate::clerk::Who::Process(std::process::id());
+            let action = "org.freedesktop.systemd1.manage-units";
+            let says = "Authentication is required to stop 'kettle.service'.";
+            let step = Step::Asks(who, says.into(), action.into());
+            world.stage.step(&step).unwrap();
+        };
+        // Nobody asked for that one.
+        asks(&mut world);
+        world.pass(ms(500));
+        assert!(!world.stage.app.slip_up());
+        world.press_on(KETTLE, Part::Power);
+        asks(&mut world);
+        world.until("Pam", |w| w.stage.app.slip_up());
+        world.steps("lock now; wait 100");
+        assert!(world.stage.app.outside() && !world.stage.app.at_server());
+        world.pass(ms(10_000));
+        assert_eq!(world.state_of(KETTLE), State::Off);
+        world.steps(&format!("type {WORD}; key enter"));
+        world.pass(ms(1500));
+        assert!(
+            world.notice().contains("kettle is off"),
+            "{}",
+            world.notice()
+        );
     });
 }

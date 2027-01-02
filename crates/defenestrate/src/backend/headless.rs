@@ -26,6 +26,7 @@ use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     battery::Charge,
     beeper::{Message, Urgency},
+    front::{Ends, Guard},
     monitor::Monitor,
     sky::{Heard, Kind as NetKind, Net},
     units::State,
@@ -126,6 +127,10 @@ pub enum Step {
     /// The unit with this name is doing this from now on, which may be a new one. Or it is
     /// gone.
     Unit(String, Option<State>),
+    /// What there is between you and the buttons of its server.
+    Guard(String, Guard),
+    /// What becomes of switching a unit.
+    Systemd(servers::Mood),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -1334,6 +1339,17 @@ impl FromStr for Step {
                 }))
             }
             ("unit", [name, "gone"]) => Step::Unit(name.to_string(), None),
+            ("unit", [name, "covered"]) => {
+                Step::Guard(name.to_string(), Guard::Covered(Ends::Session))
+            }
+            ("unit", [name, "sealed"]) => Step::Guard(name.to_string(), Guard::Sealed),
+            ("unit", [name, "bare"]) => Step::Guard(name.to_string(), Guard::Free),
+            ("systemd", ["fine"]) => Step::Systemd(servers::Mood::Fine),
+            ("systemd", ["slow", time]) => Step::Systemd(servers::Mood::Slow(ms(time)?)),
+            ("systemd", ["refuses"]) => Step::Systemd(servers::Mood::Refuses),
+            ("systemd", ["no", "agent"]) => Step::Systemd(servers::Mood::NoAgent),
+            ("systemd", ["fails"]) => Step::Systemd(servers::Mood::Fails),
+            ("systemd", ["silent"]) => Step::Systemd(servers::Mood::Silent),
             ("unit", [name, state]) => {
                 Step::Unit(name.to_string(), Some(servers::state_named(state)?))
             }
@@ -1765,6 +1781,14 @@ impl Stage {
             }
             Step::Battery(charge) => self.app.battery_is(*charge),
             Step::Unit(name, state) => self.app.unit_is(name, *state)?,
+            Step::Guard(name, guard) => {
+                let units = self.cast.units.as_ref();
+                units.context("there is no --units")?.guard(name, *guard);
+            }
+            Step::Systemd(mood) => {
+                let units = self.cast.units.as_ref();
+                units.context("there is no --units")?.feel(mood.clone());
+            }
             Step::VolumeIs(level) => {
                 let end = ticks::now() + Duration::from_secs(5);
                 loop {
@@ -1860,6 +1884,7 @@ impl Stage {
 /// What only stands in for the computer that this runs on.
 pub struct Cast {
     pub computer: Option<Rc<Computer>>,
+    pub units: Option<Rc<servers::MadeUp>>,
     pub keeper: Option<Rc<Keeper>>,
     pub timekeeper: Option<Rc<Timekeeper>>,
     pub airwaves: Option<Rc<Airwaves>>,
@@ -1922,6 +1947,15 @@ mod tests {
                 Step::Lock(Mood::Now),
             ]
         );
+        assert_eq!(
+            parse("unit a.service covered; systemd no agent; systemd slow 900").unwrap(),
+            [
+                Step::Guard("a.service".into(), Guard::Covered(Ends::Session)),
+                Step::Systemd(servers::Mood::NoAgent),
+                Step::Systemd(servers::Mood::Slow(Duration::from_millis(900))),
+            ]
+        );
+        assert!(parse("systemd sulks").is_err());
         assert!(parse("lock slow; lock tight").is_err());
         assert!(parse("power refuses").is_err());
         assert_eq!(

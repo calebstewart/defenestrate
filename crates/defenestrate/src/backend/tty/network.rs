@@ -213,7 +213,7 @@ enum Event {
     /// The agent was asked for a password that it does not have, for the try with this number.
     Lacking(u64),
     /// This access point says that the password is wrong.
-    Denied(refusals::Address),
+    Denied(refusals::Refusal),
     /// What came of the try with this number.
     Began(u64, Result<Begun, Why>),
     Refused(Deed, Why),
@@ -422,6 +422,8 @@ impl Point {
 struct Seen {
     radio: Radio,
     device: Option<String>,
+    /// What the kernel calls that device.
+    index: Option<u32>,
     points: Vec<Point>,
     link: Link,
     /// The connection of that device, and its state.
@@ -433,6 +435,7 @@ impl Seen {
         Seen {
             radio,
             device: None,
+            index: None,
             points: Vec::new(),
             link: Link::None,
             active: None,
@@ -500,6 +503,7 @@ impl Seen {
         Seen {
             radio,
             device: Some(path.to_owned()),
+            index: text(device, "Interface").and_then(|name| refusals::index(&name)),
             points,
             link,
             active,
@@ -524,8 +528,11 @@ struct Try {
     renews: Option<Renewal>,
     /// Somebody wanted to know another password.
     wrong: bool,
-    /// Which access points refused a password, and at which connection the device was then.
-    refused: Vec<(String, String)>,
+    /// Which access points refused a password, and at which connection the device was then, or
+    /// was next.
+    refused: Vec<(String, Option<String>)>,
+    /// The last connection since then that was let in, and waited for an address.
+    let_in: Option<String>,
 }
 
 struct Ear {
@@ -933,14 +940,18 @@ impl Ear {
     }
 
     /// An access point refused a password. Whether that may be news to us.
-    fn denied(&mut self, who: refusals::Address) -> bool {
-        let who = who.map(|byte| format!("{byte:02X}")).join(":");
-        let Some((trying, (active, _))) = self.trying.as_mut().zip(self.seen.active.as_ref())
-        else {
+    fn denied(&mut self, heard: refusals::Refusal) -> bool {
+        let Some(trying) = &mut self.trying else {
             return false;
         };
+        if self.seen.index.is_some_and(|index| index != heard.index) {
+            // Another device's.
+            return false;
+        }
+        let who = heard.by.map(|byte| format!("{byte:02X}")).join(":");
         // It may be about what it did before. We know once we hear which connection is ours.
-        trying.refused.push((who, active.clone()));
+        let active = self.seen.active.as_ref().map(|(active, _)| active.clone());
+        trying.refused.push((who, active));
         true
     }
 
@@ -952,7 +963,7 @@ impl Ear {
         let ours = trying
             .refused
             .iter()
-            .filter(|(who, active)| Some(active) == trying.active.as_ref() && all.contains(&**who));
+            .filter(|(who, active)| *active == trying.active && all.contains(&**who));
         let count = ours.clone().count();
         let by: HashSet<&str> = ours.map(|(who, _)| &**who).collect();
         if by.is_empty() || trying.net.kind != Kind::Password {
@@ -1001,6 +1012,7 @@ impl Ear {
                             renews,
                             wrong: false,
                             refused: Vec::new(),
+                            let_in: None,
                         };
                         (job, Some(trying))
                     }
@@ -1204,7 +1216,16 @@ impl Ear {
 
     /// Whether the try is over. What went wrong, if it did not work.
     fn settle(&mut self) -> Option<(Net, Why)> {
-        let active = self.trying.as_ref()?.active.clone()?;
+        let trying = self.trying.as_mut()?;
+        let now = self.seen.active.as_ref().map(|(active, _)| active);
+        for (_, active) in &mut trying.refused {
+            // It did nothing before, so that was about this.
+            *active = active.take().or(now.cloned());
+        }
+        if matches!(self.seen.link, Link::Joining(_, Stage::Waiting)) {
+            trying.let_in = now.cloned();
+        }
+        let active = trying.active.clone()?;
         if self.seen.active == Some((active.clone(), ACTIVE_ON)) {
             let done = self.trying.take()?;
             self.outdated.remove(&done.net);
@@ -1221,6 +1242,7 @@ impl Ear {
         }
         let (refused, denied) = self.refused(self.trying.as_ref()?);
         let trying = self.trying.as_mut()?;
+        let let_in = trying.let_in.as_ref() == Some(&active);
         if !denied && !self.over.contains(&active) {
             return None;
         }
@@ -1228,13 +1250,14 @@ impl Ear {
         let there = self.seen.points.iter().any(|one| one.net == net);
         let why = match why_not(net.kind, trying.wrong, self.reason) {
             // Another access point let it in, so that was the password.
-            Why::NoAddress => Why::NoAddress,
+            Why::NoAddress if let_in || !refused => Why::NoAddress,
             _ if refused => Why::WrongPassword,
             // NetworkManager says so, but there it is.
             Why::OutOfReach if net.kind == Kind::Password && there => Why::Unmoved,
             why => why,
         };
         if why == Why::NoAddress
+            && let_in
             && let Some(renews) = trying.renews.take()
         {
             self.outdated.remove(&net);
@@ -1482,6 +1505,7 @@ async fn perform(
                 Some(saved) => settings_of(connection, saved).await?,
                 None => HashMap::new(),
             };
+            let how = Variant::from(management(&old, new.security.unwrap_or_default()));
             let mut settings = borrow(&old);
             let ours = new.settings(only_for);
             for (name, has) in &ours {
@@ -1490,7 +1514,9 @@ async fn perform(
             }
             if new.like.is_some() {
                 // What is typed is here, wherever the old one is.
-                settings.entry(SECURITY).or_default().remove("psk-flags");
+                let security = settings.entry(SECURITY).or_default();
+                security.remove("psk-flags");
+                security.insert("key-mgmt", &how);
                 settings
                     .entry("connection")
                     .or_default()
@@ -1503,7 +1529,9 @@ async fn perform(
                 "memory"
             };
             let options = HashMap::from([("persist", Variant::from(persist))]);
-            let body = (settings, path(device)?, path(&new.ap)?, options);
+            // The saved one may want a certain access point, so that is NetworkManager's to find.
+            let point = if new.like.is_some() { "/" } else { &new.ap };
+            let body = (settings, path(device)?, path(point)?, options);
             let (profile, active, _): (OwnedObjectPath, OwnedObjectPath, Props) =
                 manager.call("AddAndActivateConnection2", &body).await?;
             Ok(Some(Begun {
@@ -1553,6 +1581,17 @@ async fn perform(
     }
 }
 
+/// How to get on a network that was saved with these. One that insists on WPA3 goes on doing so:
+/// somebody else's access point of that name may offer less, to get at the password.
+fn management<'a>(old: &HashMap<String, Props>, offered: &'a str) -> &'a str {
+    let saved = old.get(SECURITY).and_then(|has| text(has, "key-mgmt"));
+    if saved.as_deref() == Some("sae") {
+        "sae"
+    } else {
+        offered
+    }
+}
+
 /// Everything about a saved network but its passwords.
 async fn settings_of(
     connection: &Connection,
@@ -1588,7 +1627,7 @@ async fn renew(connection: &Connection, renews: &Renewal) -> zbus::Result<()> {
         return Err(zbus::Error::Failure(why.into()));
     }
     let password = Variant::from(words(&renews.secret).unwrap_or_default());
-    let security = Variant::from(renews.security);
+    let security = Variant::from(management(&settings, renews.security));
     let mut all = borrow(&settings);
     all.entry(SECURITY)
         .or_default()

@@ -7,9 +7,9 @@
 use rustix::{
     io::Errno,
     net::{
-        AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, bind,
+        AddressFamily, RecvFlags, SendFlags, SocketFlags, SocketType, bind, netdevice,
         netlink::{self, SocketAddrNetlink},
-        recvfrom, send, socket_with,
+        recvfrom, send, socket, socket_with,
     },
 };
 use std::{
@@ -18,7 +18,21 @@ use std::{
 };
 
 /// The hardware address of an access point.
-pub type Address = [u8; 6];
+type Address = [u8; 6];
+
+/// An access point refused a password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refusal {
+    pub by: Address,
+    /// What the kernel calls the device that heard it.
+    pub index: u32,
+}
+
+/// What the kernel calls the device with this name.
+pub fn index(name: &str) -> Option<u32> {
+    let any = socket(AddressFamily::INET, SocketType::DGRAM, None).ok()?;
+    netdevice::name_to_index(any, name).ok()
+}
 
 /// Generic netlink's own family, where others are looked up by their names.
 const CONTROL: u16 = 16;
@@ -30,6 +44,7 @@ const GROUP_NAME: u16 = 1;
 const GROUP_ID: u16 = 2;
 /// Of nl80211: an access point has answered, and its answer as it came over the air.
 const AUTHENTICATE: u8 = 37;
+const DEVICE: u16 = 3;
 const FRAME: u16 = 51;
 /// Of 802.11: such an answer, WPA3's way to authenticate (SAE), and that it came out wrong.
 const AUTHENTICATION: u8 = 0xb0;
@@ -102,7 +117,7 @@ fn answer(all: &[u8], group: &str) -> Option<(u16, u32)> {
 }
 
 /// Who refused a password, if this message says so.
-fn refusal(all: &[u8], family: u16) -> Option<Address> {
+fn refusal(all: &[u8], family: u16) -> Option<Refusal> {
     let (from, AUTHENTICATE, has) = message(all)? else {
         return None;
     };
@@ -111,9 +126,9 @@ fn refusal(all: &[u8], family: u16) -> Option<Address> {
     let word = |at: usize| Some(u16::from_le_bytes(frame.get(at..at + 2)?.try_into().ok()?));
     let refused =
         *frame.first()? == AUTHENTICATION && word(24)? == SAE && word(28)? == CHALLENGE_FAILURE;
-    refused
-        .then(|| frame.get(16..22)?.try_into().ok())
-        .flatten()
+    let by = frame.get(16..22)?.try_into().ok()?;
+    let index = u32::from_ne_bytes(find(has, DEVICE)?.try_into().ok()?);
+    refused.then_some(Refusal { by, index })
 }
 
 /// A socket on which the kernel says what access points answer, and the family that it is of.
@@ -143,7 +158,7 @@ fn open() -> io::Result<(OwnedFd, u16)> {
 }
 
 /// Say who refuses, for as long as `tell` is true.
-pub fn listen(tell: impl Fn(Address) -> bool) -> io::Result<()> {
+pub fn listen(tell: impl Fn(Refusal) -> bool) -> io::Result<()> {
     let (socket, family) = open()?;
     let mut room = vec![0; 1 << 16];
     loop {
@@ -205,11 +220,18 @@ mod tests {
     fn only_a_wrong_password_is_a_refusal() {
         let heard = |family, command, frame: &[u8]| {
             // Its device comes first.
-            let has = [attribute(3, &[3, 0, 0, 0]), attribute(FRAME, frame)].concat();
+            let has = [
+                attribute(DEVICE, &3u32.to_ne_bytes()),
+                attribute(FRAME, frame),
+            ]
+            .concat();
             refusal(&says(family, command, &has), FAMILY)
         };
         let wrong = frame(AUTHENTICATION, SAE, CHALLENGE_FAILURE);
-        assert_eq!(heard(FAMILY, AUTHENTICATE, &wrong), Some(WHO));
+        assert_eq!(
+            heard(FAMILY, AUTHENTICATE, &wrong),
+            Some(Refusal { by: WHO, index: 3 })
+        );
         assert_eq!(heard(FAMILY + 1, AUTHENTICATE, &wrong), None);
         assert_eq!(heard(FAMILY, AUTHENTICATE + 1, &wrong), None);
         for other in [
@@ -225,7 +247,14 @@ mod tests {
         for long in 0..wrong.len() {
             assert_eq!(heard(FAMILY, AUTHENTICATE, &wrong[..long]), None);
         }
-        let whole = says(FAMILY, AUTHENTICATE, &attribute(FRAME, &wrong));
+        let whole = {
+            let has = [
+                attribute(DEVICE, &3u32.to_ne_bytes()),
+                attribute(FRAME, &wrong),
+            ];
+            says(FAMILY, AUTHENTICATE, &has.concat())
+        };
+        assert!(refusal(&whole, FAMILY).is_some());
         for long in 0..whole.len() {
             assert_eq!(refusal(&whole[..long], FAMILY), None);
         }

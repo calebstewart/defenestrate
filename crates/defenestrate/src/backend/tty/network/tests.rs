@@ -143,6 +143,8 @@ impl Model {
             ("State", owned(self.state)),
             ("ActiveConnection", path(on)),
             ("Ip4Connectivity", owned(self.connectivity)),
+            // Every computer has this one, and it is the first.
+            ("Interface", owned("lo")),
         ];
         add(RADIO.into(), DEVICE, has);
         let mut paths = Vec::new();
@@ -405,6 +407,14 @@ fn net(name: &str, kind: Kind) -> Net {
         ssid: name.into(),
         kind,
     }
+}
+
+/// The access point with this number refuses a password.
+fn refuses(point: u8) -> Event {
+    Event::Denied(refusals::Refusal {
+        by: [2, 0, 0, 0, 10, point],
+        index: 1,
+    })
 }
 
 fn theirs() -> Net {
@@ -781,15 +791,15 @@ fn a_refused_password_is_wrong_at_once() {
     test.gets_to(50, 0);
     test.until_link(Link::Joining(newest.clone(), Stage::Knocking));
     // Somebody else's.
-    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 2]));
-    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
+    test.network.tell(refuses(2));
+    test.network.tell(refuses(3));
     assert_eq!(test.fails(), (newest.clone(), Why::WrongPassword));
     test.until_told("delete 2");
     // Its connection goes with it.
     test.change(|model| (model.active, model.state) = (None, 30));
     test.until_link(Link::None);
     // It tried once more before it heard that.
-    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
+    test.network.tell(refuses(3));
     test.network.ask(Wish::Join(newest, secret(WORD)));
     test.until("the next", |news| {
         matches!(news, News::Link(Link::Joining(..)))
@@ -800,16 +810,18 @@ fn a_refused_password_is_wrong_at_once() {
     });
 }
 
-/// It may still be at something else, which has another password.
+/// It may still be at the one before, with a password that is old.
 #[test]
 fn a_refusal_of_something_else_does_not_count() {
     let mut test = Test::held();
-    let newest = net("Newest", Kind::Password);
-    let denied = || Event::Denied([2, 0, 0, 0, 10, 3]);
-    test.network.tell(denied());
-    test.network.ask(Wish::Join(newest.clone(), secret(WORD)));
-    test.network.tell(denied());
-    test.gets_going();
+    test.change(|model| _ = model.begin(1));
+    test.until_link(Link::Joining(our_home(), Stage::Knocking));
+    // While it is at this, all the others come together.
+    test.network.scan();
+    test.network.ask(Wish::Join(our_home(), secret(WORD)));
+    test.network.tell(refuses(0));
+    test.network.tell(refuses(1));
+    test.until_told("activate 1 on 3");
     test.works();
     let news = test.until("being on it", |news| {
         matches!(news, News::Link(Link::On { .. }))
@@ -826,13 +838,13 @@ fn each_access_point_has_its_turn() {
         test.gets_going();
         test.gets_to(50, 0);
         test.until_link(Link::Joining(our_home(), Stage::Knocking));
-        test.network.tell(Event::Denied([2, 0, 0, 0, 10, first]));
+        test.network.tell(refuses(first));
         // It has heard that once it has done this.
         test.network.scan();
         test.until("all of it", |news| matches!(news, News::Heard(..)));
         assert!(!test.told().contains(&"stop 1".to_owned()));
         if both {
-            test.network.tell(Event::Denied([2, 0, 0, 0, 10, then]));
+            test.network.tell(refuses(then));
             assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
             test.until_told("stop 1");
         } else {
@@ -869,7 +881,7 @@ fn a_saved_password_that_is_refused_can_be_replaced() {
     // It is like the saved one, or you might be without its address or its firewall.
     let added = "add autoconnect-priority=5 key-mgmt=wpa-psk mode=infrastructure \
                  permissions=user:pam: psk=balloons! security=802-11-wireless-security ssid=Home \
-                 type=802-11-wireless on 3 at 1 in volatile";
+                 type=802-11-wireless on 3 at  in volatile";
     assert!(
         test.told().iter().any(|told| told == added),
         "{:?}",
@@ -903,16 +915,64 @@ fn no_address_is_no_wrong_password() {
     test.gets_going();
     test.gets_to(50, 0);
     test.until_link(Link::Joining(our_home(), Stage::Knocking));
-    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 1]));
+    test.network.tell(refuses(1));
+    test.gets_to(IP_CONFIG, 0);
+    test.until_link(Link::Joining(our_home(), Stage::Waiting));
     test.gives_up(17);
     assert_eq!(test.fails(), (our_home(), Why::NoAddress));
     test.until_told(&format!("update 1 1 {WORD} by wpa-psk"));
 }
 
-/// The access point may want another way in now, or the password be in somebody's keyring.
+/// That may have been another connection, which gave up just then.
+#[test]
+fn what_failed_before_proves_no_password() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(our_home(), None));
+    test.is_refused();
+    test.network
+        .ask(Wish::Join(our_home(), secret("wrong one")));
+    test.signal(
+        RADIO,
+        DEVICE,
+        "StateChanged",
+        &(DEVICE_FAILED, 70u32, 17u32),
+    );
+    test.is_refused();
+    assert!(!test.told().iter().any(|told| told.starts_with("update")));
+}
+
+/// Another device may be at the same access point.
+#[test]
+fn only_our_device_counts() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(theirs(), secret(WORD)));
+    test.gets_going();
+    test.gets_to(50, 0);
+    test.until_link(Link::Joining(theirs(), Stage::Knocking));
+    let by = [2, 0, 0, 0, 10, 2];
+    test.network
+        .tell(Event::Denied(refusals::Refusal { by, index: 2 }));
+    test.works();
+    let news = test.until("being on it", |news| {
+        matches!(news, News::Link(Link::On { .. }))
+    });
+    assert!(!news.iter().any(|news| matches!(news, News::Failed(..))));
+}
+
+/// It is heard before we have looked at what the device does now.
+#[test]
+fn a_refusal_may_come_before_we_look() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(theirs(), secret("wrong one")));
+    test.gets_going();
+    test.network.tell(refuses(2));
+    assert_eq!(test.fails(), (theirs(), Why::WrongPassword));
+}
+
+/// The password may be in somebody's keyring.
 #[test]
 fn a_new_password_goes_where_the_old_one_was() {
-    for (management, flags) in [("sae", 0u32), ("wpa-psk", 1)] {
+    for (management, flags) in [("wpa-psk", 0u32), ("sae", 0), ("wpa-psk", 1)] {
         let mut test = Test::held();
         let mut model = lock(&test.model);
         let mut old = saved("Home", Some(management));
@@ -927,7 +987,11 @@ fn a_new_password_goes_where_the_old_one_was() {
         test.gets_going();
         test.works();
         if flags == 0 {
-            test.until_told(&format!("update 1 1 {WORD} by wpa-psk"));
+            // One that insists on WPA3 never settles for less.
+            test.until_told(&format!("update 1 1 {WORD} by {management}"));
+            let told = test.told();
+            let mut added = told.iter().filter(|told| told.starts_with("add"));
+            assert!(added.all(|told| told.contains(&format!("key-mgmt={management} "))));
         } else {
             test.until("that", |news| *news == News::Unsaved(our_home()));
             assert!(!test.told().iter().any(|told| told.starts_with("update")));
@@ -985,7 +1049,7 @@ impl Test {
         self.gets_to(50, 0);
         self.until_link(Link::Joining(our_home(), Stage::Knocking));
         for point in [0, 1] {
-            self.network.tell(Event::Denied([2, 0, 0, 0, 10, point]));
+            self.network.tell(refuses(point));
         }
         assert_eq!(self.fails(), (our_home(), Why::WrongPassword));
         // It stops, and says so.

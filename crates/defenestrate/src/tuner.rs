@@ -30,6 +30,8 @@ pub enum Why {
     /// It takes so many characters. Nobody tried.
     TooShort(usize),
     OutOfReach,
+    /// It is there, and did not let us in. That may be the password, or how far away it is.
+    Unmoved,
     /// It let us in, but gave us no address.
     NoAddress,
     /// Somebody would have to allow it, and did not.
@@ -45,6 +47,11 @@ impl Why {
             Why::WrongPassword => format!("That is not the password of “{name}”"),
             Why::TooShort(least) => format!("It takes {least} characters or more"),
             Why::OutOfReach => format!("“{name}” is too far away now"),
+            Why::Unmoved => {
+                format!(
+                    "“{name}” did not let you in. Is its password right, and are you near enough?"
+                )
+            }
             Why::NoAddress => format!("“{name}” let you in but gave you no address"),
             Why::NotAllowed => "You were not allowed to change the network".into(),
             Why::Other => format!("Could not connect to “{name}”. The log says why"),

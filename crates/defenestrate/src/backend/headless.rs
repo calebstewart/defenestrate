@@ -529,6 +529,7 @@ fn weather(what: &str) -> Result<Weather> {
         ("fine", "") => Weather::Fine,
         ("slow", time) => Weather::Slow(Duration::from_millis(time.parse()?)),
         ("far", "") => Weather::Fails(tuner::Why::OutOfReach),
+        ("no", "answer") => Weather::Fails(tuner::Why::Unmoved),
         ("no", "address") => Weather::Fails(tuner::Why::NoAddress),
         ("broken", "") => Weather::Fails(tuner::Why::Other),
         ("refuses", "") => Weather::Refuses,

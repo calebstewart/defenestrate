@@ -13,8 +13,7 @@ use smithay::reexports::calloop::EventLoop;
 use std::{
     cell::RefCell,
     fs::File,
-    io::{Read, Seek},
-    os::unix::net::UnixStream,
+    os::unix::{fs::FileExt, net::UnixStream},
     process::Command,
     rc::Rc,
     sync::Arc,
@@ -55,10 +54,12 @@ pub struct Played {
     hangs: Option<Option<Instant>>,
 }
 
-fn lines(mut file: &File) -> Vec<String> {
-    let mut all = String::new();
-    file.rewind().unwrap();
-    file.read_to_string(&mut all).unwrap();
+/// The app writes to the same open file, perhaps on a thread of its own right now. So this
+/// leaves alone how far that has got.
+fn lines(file: &File) -> Vec<String> {
+    let mut all = vec![0; file.metadata().unwrap().len() as usize];
+    file.read_exact_at(&mut all, 0).unwrap();
+    let all = String::from_utf8(all).unwrap();
     all.lines().map(str::to_owned).collect()
 }
 

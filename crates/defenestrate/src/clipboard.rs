@@ -32,7 +32,7 @@ use defenestrate_world::{
     room::Quad,
 };
 use glam::{Vec3, vec2};
-use history::{Copied, History};
+use history::{Checked, Copied, History, check};
 use smithay::reexports::calloop::{
     LoopHandle,
     channel::{self, Sender},
@@ -72,6 +72,8 @@ pub struct Live {
     pub window: Option<Id>,
     /// The types it has of something that it copied while you were out.
     pub unread: Option<Vec<String>>,
+    /// The types it has of a picture, for if there is nothing in the text.
+    pub pictures: Vec<String>,
 }
 
 /// What a thread of ours has to say.
@@ -86,7 +88,9 @@ pub enum News {
     /// A photo can be seen on its page now, and is so many bytes large.
     Scanned(u32, Option<Scan>, usize),
     /// A tape has a name.
-    Named(std::io::Result<Copied>),
+    Named(Arc<File>, std::io::Result<Copied>),
+    /// The files on it were looked at.
+    Checked(Checked),
 }
 
 /// A page on its way over the clip, or back.
@@ -114,6 +118,11 @@ pub struct Clipboard {
     pub news: Sender<News>,
     /// How many threads work on what you put on it yourself.
     working: usize,
+    /// The tapes that are about to get a name.
+    naming: Vec<Arc<File>>,
+    /// Somebody looks at the files, and has to do so again after that.
+    checking: bool,
+    again: bool,
     /// Where tapes get a name.
     names: Option<Arc<Names>>,
     /// The page you look at while you hold it up. None is the envelope, or an empty board.
@@ -147,6 +156,9 @@ impl Clipboard {
             gone,
             news,
             working: 0,
+            naming: Vec::new(),
+            checking: false,
+            again: false,
             names: None,
             looking: None,
             up: 0.0,
@@ -169,6 +181,13 @@ impl Clipboard {
     fn top(&self) -> Option<u32> {
         let first = self.history.pages.first().map(|page| page.id);
         first.filter(|_| !self.secret)
+    }
+
+    /// The page that is pasted now. None while an app has something that is on none yet.
+    fn pasted(&self) -> Option<u32> {
+        let live = self.live.as_ref();
+        self.top()
+            .filter(|top| live.is_none_or(|live| live.page == Some(*top)))
     }
 }
 
@@ -194,8 +213,10 @@ impl App {
             News::Read { copy, .. } if copy != self.clipboard.copies => {}
             News::Read {
                 what: Copied::Nothing,
+                from,
+                at,
                 ..
-            } => self.take_over(),
+            } => self.read_rest(from, at),
             News::Read { what, from, at, .. } => {
                 self.add_page(what, &from, &at);
             }
@@ -204,16 +225,29 @@ impl App {
                 self.clipboard.history.scanned(page, scan, size);
                 self.keep_looking();
             }
-            News::Named(Ok(what)) => {
+            News::Named(tape, named) => {
                 self.clipboard.working -= 1;
-                self.copy_from_hands(what);
+                self.clipboard.naming.retain(|own| !Arc::ptr_eq(own, &tape));
+                match named {
+                    Ok(what) => self.copy_from_hands(what),
+                    Err(error) => self.tell(format!(
+                        "The tape cannot be put on the clipboard: {}",
+                        crate::parcels::plain(&error)
+                    )),
+                }
             }
-            News::Named(Err(error)) => {
+            News::Checked(files) => {
                 self.clipboard.working -= 1;
-                self.tell(format!(
-                    "The tape cannot be put on the clipboard: {}",
-                    crate::parcels::plain(&error)
-                ));
+                self.clipboard.checking = false;
+                let before = self.is_on_top(Copied::is_gone);
+                self.clipboard.history.checked(files);
+                let after = self.is_on_top(Copied::is_gone);
+                if before != after && self.clipboard.live.is_none() {
+                    self.serve();
+                }
+                if std::mem::take(&mut self.clipboard.again) {
+                    self.look_after_files();
+                }
             }
         }
     }
@@ -307,14 +341,16 @@ impl App {
         });
     }
 
-    /// What takes too long to wait for.
-    fn in_the_background(&mut self, work: impl FnOnce() + Send + 'static) {
+    /// What takes too long to wait for. False if nobody does it.
+    fn in_the_background(&mut self, work: impl FnOnce() + Send + 'static) -> bool {
         let thread = thread::Builder::new().name("clipboard".into());
         if let Err(error) = thread.spawn(work) {
             // It was dropped, and will say nothing.
             self.clipboard.working -= 1;
-            tracing::warn!("something does not get on the clipboard: {error}");
+            tracing::warn!("the clipboard misses something: {error}");
+            return false;
         }
+        true
     }
 
     pub fn copy_file(&mut self, file: Seen) {
@@ -332,54 +368,70 @@ impl App {
 
     /// Nothing could paste a tape that has no name, so it gets one first.
     pub fn copy_tape(&mut self, file: Arc<File>, name: String, label: [String; 3]) {
-        if self.clipboard.working() {
+        let (naming, tape) = (&mut self.clipboard.naming, file.clone());
+        if naming.iter().any(|own| Arc::ptr_eq(own, &tape)) {
             return;
         }
+        naming.push(tape.clone());
         self.clipboard.working += 1;
         let names = match &self.clipboard.names {
             Some(names) => names.clone(),
             None => match Names::new().map(Arc::new) {
                 Ok(names) => self.clipboard.names.insert(names).clone(),
-                Err(error) => return self.hear_of_copy(News::Named(Err(error))),
+                Err(error) => return self.hear_of_copy(News::Named(tape, Err(error))),
             },
         };
         let news = self.clipboard.news.clone();
-        self.in_the_background(move || {
+        let own = tape.clone();
+        let begun = self.in_the_background(move || {
             let named = names.name(&file, &name).map(|named| Copied::Tape {
                 file,
                 seen: Seen::look(&named.path),
+                gone: false,
                 _named: named,
                 label,
             });
-            let _ = news.send(News::Named(named));
+            let _ = news.send(News::Named(own, named));
         });
+        if !begun {
+            self.clipboard.naming.retain(|own| !Arc::ptr_eq(own, &tape));
+        }
     }
 
     /// Whether this is what would be pasted now.
     pub fn is_on_top(&self, is: impl FnOnce(&Copied) -> bool) -> bool {
         let clipboard = &self.clipboard;
-        let first = clipboard.history.pages.first();
-        !clipboard.secret && first.is_some_and(|page| is(&page.what))
+        let page = clipboard.pasted().and_then(|id| clipboard.history.get(id));
+        page.is_some_and(|page| is(&page.what))
     }
 
     /// You dropped a file somewhere else, so that is where it is pasted from.
     pub fn follow_file(&mut self, from: &Seen, to: &Path) {
         if self.clipboard.history.follow(from, to) {
-            self.look_after_files();
+            self.stale = true;
+            // It may have seemed gone on its way.
+            if self.clipboard.live.is_none() {
+                self.serve();
+            }
         }
     }
 
-    /// See whether the files on it are where they were.
+    /// See whether the files on it are where they were. A disk may take long to say so, and
+    /// nobody waits for that.
     pub fn look_after_files(&mut self) {
-        let before = self.is_on_top(Copied::is_gone);
-        if !self.clipboard.history.check() {
+        if self.clipboard.checking {
+            self.clipboard.again = true;
             return;
         }
-        self.stale = true;
-        let after = self.is_on_top(Copied::is_gone);
-        if before != after && self.clipboard.live.is_none() {
-            self.serve();
+        let files = self.clipboard.history.files();
+        if files.is_empty() {
+            return;
         }
+        let news = self.clipboard.news.clone();
+        self.clipboard.working += 1;
+        self.clipboard.checking = self.in_the_background(move || {
+            let _ = news.send(News::Checked(check(files)));
+        });
     }
 }
 
@@ -525,13 +577,12 @@ impl App {
         let Some(id) = self.clipboard.looking else {
             return self.lower_clipboard();
         };
-        self.look_after_files();
         let page = self.clipboard.history.get(id);
         if page.is_some_and(|page| page.what.is_gone()) {
             self.sounds.play(Noise::Refused);
             return self.notice("There is nothing left of that to paste");
         }
-        if self.clipboard.top() != Some(id) {
+        if self.clipboard.pasted() != Some(id) {
             self.clipboard.stop_reading();
             self.clipboard.history.raise(id);
             self.clipboard.secret = false;
@@ -548,7 +599,7 @@ impl App {
         let Some((at, id)) = self.place_of_page().zip(self.clipboard.looking) else {
             return;
         };
-        let pasted = self.clipboard.top() == Some(id);
+        let pasted = self.clipboard.pasted() == Some(id);
         self.clipboard.history.tear(id);
         self.sounds.play(Noise::Crumple);
         if pasted {
@@ -594,7 +645,7 @@ impl App {
         Some(match clipboard.looking {
             None if clipboard.secret => "Only its app knows this. It gets no page".into(),
             None => "Copy something in any app, and it is here".into(),
-            Some(id) if clipboard.top() == Some(id) => {
+            Some(id) if clipboard.pasted() == Some(id) => {
                 "This is what you paste. Delete tears it off".into()
             }
             Some(_) => "Click the page to paste it next. Delete tears it off".into(),
@@ -605,7 +656,7 @@ impl App {
     fn clipboard_sheet(&self, page: Option<u32>) -> Face {
         let page = page.and_then(|id| self.clipboard.history.get(id));
         let sheet = match page {
-            Some(page) => page.sheet(),
+            Some(page) => page.sheet().clone(),
             None => Sheet {
                 shows: if self.clipboard.secret {
                     Shows::Secret

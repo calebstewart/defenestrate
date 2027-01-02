@@ -423,6 +423,8 @@ are.
 - **Files are always copied**, never cut, so pasting one never takes the original away. The page
   follows a file that you move with a cabinet. One that is no longer there is stamped GONE, and of
   several those that are left are pasted.
+- **Something we cannot read**, such as the cells of a spreadsheet without their text, stays with its
+  app. The page says so.
 - **When its app quits** you can still paste what it copied. That ends only with the page.
 - **Too large, or from an app that does not answer:** the page says so. You can paste it for as
   long as its app is there.
@@ -434,8 +436,8 @@ and is never read. A sealed envelope lies on top meanwhile, "Something secret", 
 usual. Once the password manager takes it back, or you copy something else, the envelope is gone,
 and you cannot flip back to it. A password manager that marks nothing looks like any other app.
 
-**Locked or asleep** nothing of it is drawn or pasted. What an app copies meanwhile becomes a page
-once you are back.
+**Locked or asleep** no page is drawn or handed out. What an app copies meanwhile becomes a page
+once you are back. Programs that run already can still paste from one another, as they always could.
 
 What you select and paste with the middle button goes from app to app as ever, and never becomes a
 page. Nor does anything you type on [Pam's slips](#the-permission-slip), whose clipboard is hers.

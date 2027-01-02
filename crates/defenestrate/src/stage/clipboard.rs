@@ -8,6 +8,7 @@ use crate::{
     render::{clipboard::Shows, rolodex::Face},
 };
 use defenestrate_world::{clipboard::Spot as At, lens::Lens};
+use std::process::{Command, Stdio};
 
 const TEXT: &str = "text/plain;charset=utf-8";
 
@@ -224,6 +225,80 @@ fn a_page_outlives_the_last_window_of_an_x11_app() {
         world.wait("it to close", |world| world.stage.app.windows.is_empty());
         assert!(!world.live());
         assert_eq!(world.pages(), ["kept"]);
+    });
+}
+
+/// A program that closes to the tray still has what it copied, which may be a secret.
+#[test]
+fn an_x11_app_without_a_window_keeps_its_copy_until_it_ends() {
+    alone(|| {
+        let mut world = World::at_home().open();
+        world.stage.troupe.manner.closing = Closing::Lingers;
+        world.stage.app.x11.stand_in(super::x11::server());
+        world.steps("key t; wait 1200; windows 1; key e; wait 500");
+        world.copies(0, "below");
+        world.cue_app(
+            0,
+            &format!("copy {TEXT} pa55 x-kde-passwordManagerHint secret"),
+        );
+        let mut process = Command::new("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        world.stage.app.windows[0].pid = Some(process.id());
+        world.stage.app.release();
+        let toplevel = world.stage.app.windows[0].toplevel().clone();
+        toplevel.send_close();
+        world.wait("it to close", |world| world.stage.app.windows.is_empty());
+        world.pass(ms(500));
+        assert!(world.live() && world.stage.app.clipboard.secret);
+        drop(process.stdin.take());
+        world.wait("it to end", |world| !world.live());
+        assert!(!world.stage.app.clipboard.secret);
+        assert_eq!(world.on_top(), "below");
+        process.wait().unwrap();
+    });
+}
+
+/// What we cannot read stays with the app that has it, and the page says so.
+#[test]
+fn a_copy_that_says_nothing_to_us_is_still_the_one_you_paste() {
+    alone(|| {
+        let mut world = with_apps(2);
+        world.copies(0, "before");
+        world.type_in(0);
+        world.cue_app(0, "copy text/uri-list https://calebstew.art");
+        world.wait("a page", |world| world.on_top() == "Something");
+        assert!(world.live());
+        let link = world.pastes(1, "text/uri-list");
+        assert_eq!(link, "https://calebstew.art");
+        // There is a picture, and no words.
+        let empty = place().join("empty");
+        fs::write(&empty, "").unwrap();
+        world.type_in(0);
+        let copy = format!("copy {TEXT} @{} image/png picture", empty.display());
+        world.cue_app(0, &copy);
+        world.wait("the picture", |world| world.on_top() == "Picture");
+        assert!(world.live());
+        assert_eq!(world.pastes(1, "image/png"), "picture");
+        assert_eq!(world.pages(), ["Picture", "before"]);
+    });
+}
+
+/// You would rather have the last page than what an app has copied and does not show yet.
+#[test]
+fn the_top_page_can_be_picked_while_a_copy_has_none() {
+    alone(|| {
+        let mut world = with_apps(2);
+        world.copies(0, "before");
+        world.cue_app(0, "mute");
+        world.cue_app(0, &format!("copy {TEXT} slow"));
+        assert!(world.live());
+        world.lift_clipboard();
+        world.steps("key enter; wait 400");
+        assert!(!world.live());
+        assert_eq!(world.pastes(1, TEXT), "before");
     });
 }
 
@@ -463,10 +538,13 @@ fn a_page_follows_a_file_you_move_and_knows_when_it_is_gone() {
             other => panic!("{other:?}"),
         };
         assert_eq!(below(&world), ("In ~/sub".into(), false));
+        assert!(!world.stage.app.clipboard.history.pages[0].what.is_gone());
         world.steps("key esc; wait 400");
         fs::remove_file(dir.join("sub/a")).unwrap();
         world.lift_clipboard();
-        assert_eq!(below(&world), ("No longer in ~/sub".into(), true));
+        // That is found out on a thread.
+        world.wait("it to be missed", |world| below(world).1);
+        assert_eq!(below(&world).0, "No longer in ~/sub");
         // There is nothing to paste.
         world.steps("key enter; wait 300");
         assert!(world.stage.app.at_clipboard());
@@ -526,9 +604,20 @@ fn a_tape_is_pasted_as_a_file() {
         assert!(file.to_str().unwrap().ends_with(".mp4"));
         assert!(fs::metadata(&file).unwrap().len() > 0);
         assert!(world.stage.app.unsaved().is_some());
+        // Again, after something else: whoever pasted it finds it where it was.
+        world.copies(0, "else");
+        world.stage.app.release();
+        world.take_out(Item::Keepsake(id));
+        world.steps("right-click; wait 400");
+        world.press(Does::Copy, "Add to clipboard");
+        world.wait("its page", |world| world.on_top() == "Tape of ~");
+        world.steps("key esc; wait 400");
+        assert_eq!(world.pages(), ["Tape of ~", "else"]);
+        assert!(file.exists());
+        assert_eq!(PathBuf::from(world.pastes(0, TEXT)), file);
         world.lift_clipboard();
         world.steps("key delete; wait 300; key esc; wait 300");
         assert!(!file.exists());
-        assert_eq!(world.pastes(0, TEXT), "nothing to paste");
+        assert_eq!(world.pastes(0, TEXT), "else");
     });
 }

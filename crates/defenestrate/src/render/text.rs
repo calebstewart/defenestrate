@@ -77,13 +77,20 @@ impl Writer {
         let (mut lines, mut read) = (Vec::new(), 0);
         for line in text.split_inclusive('\n') {
             let bare = line.trim_end_matches(['\n', '\r']);
-            let clean = |part: &str| part.replace(|c: char| c.is_control(), " ");
+            // As many bytes as before, so that the ends of lines are where they are in the text.
+            let clean: String = bare
+                .chars()
+                .flat_map(|c| {
+                    let breaks = c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+                    let (c, count) = if breaks { (' ', c.len_utf8()) } else { (c, 1) };
+                    std::iter::repeat_n(c, count)
+                })
+                .collect();
             let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.25));
             buffer.set_wrap(Wrap::WordOrGlyph);
             buffer.set_size(Some(f32::from(width) - 2.0 * margin(height)), None);
-            buffer.set_text(&clean(bare), &attributes, Shaping::Advanced, None);
+            buffer.set_text(&clean, &attributes, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut self.fonts, false);
-            let clean = clean(bare);
             let mut from = 0;
             let mut ends: Vec<usize> = buffer
                 .layout_runs()
@@ -97,7 +104,7 @@ impl Writer {
                 if lines.len() == most {
                     return (lines, read + from);
                 }
-                let end = end.max(from);
+                let end = bare.ceil_char_boundary(end.max(from));
                 let row = clean.get(from..end).unwrap_or_default().trim_end();
                 // Only the first is indented as it was.
                 lines.push(if from == 0 { row } else { row.trim_start() }.into());
@@ -203,6 +210,12 @@ mod tests {
         let (some, read) = writer.wrap(text, 30, 160, 2);
         assert_eq!(some, all[..2]);
         assert!(text[..read].starts_with("one two") && read < 27);
+        // What nobody can see may take more than a byte, and the text is cut between letters.
+        for odd in ["\u{85}", "\u{2029}", "\u{1e}", "\r"] {
+            let long = format!("{odd}{}", "ü".repeat(200));
+            let (_, read) = writer.wrap(&long, 30, 160, 3);
+            assert!(read < long.len() && long.is_char_boundary(read), "{odd:?}");
+        }
         // One word that is too long for any line.
         let (all, _) = writer.wrap(&"x".repeat(60), 30, 160, 20);
         assert!(all.len() > 2 && all.concat().len() == 60, "{all:?}");

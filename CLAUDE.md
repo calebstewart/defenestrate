@@ -216,7 +216,8 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   is in memory, or a file without a name in the cache directory. A tape on the clipboard has a
   name there for as long as its page is.
 - What a password manager marks as secret is never read. What is on the clipboard is never
-  logged, and never handed out while you are locked out or asleep.
+  logged, and no page of it is handed out while you are locked out or asleep. An app that still has its own
+  copy goes on giving that to others, which we do not see.
 - Tests that reach the disk use temporary directories and their own
   `XDG_DATA_HOME`, and never look for trashes on real disks. A headless run sees
   only your home's trash and deletes nothing for good, unless `--mounts FILE`

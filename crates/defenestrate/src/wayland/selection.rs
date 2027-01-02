@@ -17,11 +17,15 @@ use rustix::{
     fs::{OFlags, fcntl_getfl, fcntl_setfl},
     io::{Errno, read, write},
     pipe::{PipeFlags, pipe_with},
+    process::{Pid, PidfdFlags, pidfd_open},
 };
 use smithay::{
     delegate_ext_data_control,
     input::Seat,
-    reexports::wayland_server::{Client, Resource},
+    reexports::{
+        calloop::{Interest, Mode, PostAction, generic::Generic},
+        wayland_server::{Client, Resource},
+    },
     wayland::selection::{
         SelectionHandler, SelectionSource, SelectionTarget,
         data_device::{
@@ -132,6 +136,7 @@ impl App {
             page: None,
             window: self.focused().map(|window| window.id),
             unread: None,
+            pictures: Vec::new(),
         });
         if kinds.iter().any(|kind| kind == SECRET) {
             return self.seal(true);
@@ -144,19 +149,45 @@ impl App {
             }
             return;
         }
-        self.read_copy(&kinds);
+        self.read_new_copy(kinds);
     }
 
     /// You are back in, and an app has copied something meanwhile.
     pub fn read_missed_copy(&mut self) {
         let live = self.clipboard.live.as_mut();
         if let Some(kinds) = live.and_then(|live| live.unread.take()) {
-            self.read_copy(&kinds);
+            self.read_new_copy(kinds);
         }
     }
 
-    fn read_copy(&mut self, kinds: &[String]) {
+    fn read_new_copy(&mut self, kinds: Vec<String>) {
         let (from, at) = (self.who_copies(), self.clock.written("%-H:%M"));
+        self.read_copy(&kinds, from, at);
+        if let Some(live) = &mut self.clipboard.live
+            && !wanted(&kinds)
+                .iter()
+                .any(|(part, _)| *part == Part::Picture)
+        {
+            live.pictures = kinds;
+            live.pictures.retain(|kind| kind.starts_with("image/"));
+        }
+    }
+
+    /// There was nothing in what we read, so there may be a picture. Or only the app can do
+    /// something with it, if that is still there.
+    pub fn read_rest(&mut self, from: String, at: String) {
+        let Some(live) = &mut self.clipboard.live else {
+            return;
+        };
+        let pictures = std::mem::take(&mut live.pictures);
+        if !pictures.is_empty() {
+            return self.read_copy(&pictures, from, at);
+        }
+        self.add_page(only_theirs(&from), &from, &at);
+        self.look_after_copy();
+    }
+
+    fn read_copy(&mut self, kinds: &[String], from: String, at: String) {
         let copy = self.clipboard.copies;
         let mut parts = Vec::new();
         for (part, kind) in wanted(kinds) {
@@ -254,17 +285,39 @@ impl App {
         let same = |other: &crate::windows::AppWindow| {
             other.behind.is_some() && (window.pid.is_none() || other.pid == window.pid)
         };
-        match self.windows.iter().find(|other| same(other)) {
-            Some(other) => {
-                let id = other.id;
-                if let Some(live) = &mut self.clipboard.live {
-                    live.window = Some(id);
-                }
+        if let Some(other) = self.windows.iter().find(|other| same(other)) {
+            let id = other.id;
+            if let Some(live) = &mut self.clipboard.live {
+                live.window = Some(id);
             }
-            None => {
-                self.clipboard.stop_reading();
-                self.take_over();
+            return;
+        }
+        // It may go on without a window.
+        let copy = self.clipboard.copies;
+        if let Some(pid) = window.pid.and_then(|pid| Pid::from_raw(pid.cast_signed()))
+            && let Ok(process) = pidfd_open(pid, PidfdFlags::empty())
+        {
+            let ended = Generic::new(process, Interest::READ, Mode::Level);
+            let watched = self
+                .events
+                .insert_source(ended, move |_, _, app: &mut App| {
+                    app.copier_ended(copy);
+                    Ok(PostAction::Remove)
+                });
+            if watched.is_ok() {
+                return;
             }
+        }
+        // Without its process nobody knows, and nothing could stand in for a secret.
+        if window.pid.is_some() || !self.clipboard.secret {
+            self.copier_ended(copy);
+        }
+    }
+
+    fn copier_ended(&mut self, copy: u64) {
+        if copy == self.clipboard.copies && self.clipboard.live.is_some() {
+            self.clipboard.stop_reading();
+            self.take_over();
         }
     }
 }
@@ -307,6 +360,17 @@ fn wanted(kinds: &[String]) -> Vec<(Part, String)> {
         .collect()
 }
 
+/// A page for what we have no way to show or keep.
+fn only_theirs(from: &str) -> Copied {
+    Copied::Theirs {
+        title: "Something".into(),
+        says: [
+            format!("Only {from} knows what it is,"),
+            "and can paste it".into(),
+        ],
+    }
+}
+
 #[derive(Debug)]
 enum Trouble {
     /// Nobody wants it any more.
@@ -324,13 +388,7 @@ fn understand(
     from: &str,
 ) -> Option<Copied> {
     if parts.is_empty() {
-        return Some(Copied::Theirs {
-            title: "Something".into(),
-            says: [
-                format!("Only {from} knows what it is,"),
-                "and can paste it".into(),
-            ],
-        });
+        return Some(only_theirs(from));
     }
     let title = |part| match part {
         Part::Files => "Files",
@@ -360,7 +418,11 @@ fn understand(
                 }
             }
             Part::Text => text = Some(bytes).filter(|text| !text.is_empty()),
-            Part::Html => return text.map(|text| Copied::text(&text, Some(bytes))),
+            Part::Html => {
+                if let Some(text) = text {
+                    return Some(Copied::text(&text, Some(bytes)));
+                }
+            }
             Part::Picture if bytes.is_empty() => {}
             Part::Picture => {
                 let file = Arc::new(bytes);
@@ -511,6 +573,9 @@ mod tests {
         assert_eq!(says(&[(Text, Some(b"hey")), (Html, None)]), "hey");
         assert!(matches!(page(&[(Text, None)]), Some(Copied::Theirs { .. })));
         assert!(matches!(page(&[(Text, Some(b""))]), Some(Copied::Nothing)));
+        // What is in the HTML is no text yet, but it is not that nobody wants it.
+        let empty = [(Text, Some(&b""[..])), (Html, Some(b"<b></b>"))];
+        assert!(matches!(page(&empty), Some(Copied::Nothing)));
         assert!(matches!(page(&[]), Some(Copied::Theirs { .. })));
     }
 

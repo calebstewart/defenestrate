@@ -8,6 +8,7 @@ use crate::{
 };
 use defenestrate_world::clerk::plain;
 use std::{
+    cell::OnceCell,
     fs::File,
     io,
     os::unix::ffi::OsStrExt,
@@ -57,6 +58,7 @@ pub enum Copied {
     Tape {
         file: Arc<File>,
         seen: Seen,
+        gone: bool,
         /// Its name goes with this.
         _named: Named,
         /// Where and when it is of, and how long it is.
@@ -92,10 +94,11 @@ impl Copied {
             (Copied::Text { text: a, .. }, Copied::Text { text: b, .. }) => a == b,
             (Copied::Picture { file: a, .. }, Copied::Picture { file: b, .. }) => a == b,
             (Copied::Files(a), Copied::Files(b)) => {
-                let names = |all: &[(Seen, bool)]| -> Vec<Seen> {
-                    all.iter().map(|(file, _)| file.clone()).collect()
-                };
-                names(a) == names(b)
+                let (a, b) = (
+                    a.iter().map(|(file, _)| file),
+                    b.iter().map(|(file, _)| file),
+                );
+                a.eq(b)
             }
             (Copied::Photo { negative: a, .. }, Copied::Photo { negative: b, .. }) => {
                 Arc::ptr_eq(a, b)
@@ -129,14 +132,11 @@ impl Copied {
         }
     }
 
-    /// The files it is, as long as they are there.
-    fn paths(&self) -> Vec<&Path> {
+    /// The files it is, whether they are there or not.
+    fn seen(&self) -> Vec<Seen> {
         match self {
-            Copied::Files(files) => {
-                let there = files.iter().filter(|(file, _)| file.is_there());
-                there.map(|(file, _)| &*file.path).collect()
-            }
-            Copied::Tape { seen, .. } if seen.is_there() => vec![&seen.path],
+            Copied::Files(files) => files.iter().map(|(file, _)| file.clone()).collect(),
+            Copied::Tape { seen, .. } => vec![seen.clone()],
             _ => Vec::new(),
         }
     }
@@ -145,7 +145,7 @@ impl Copied {
     pub fn is_gone(&self) -> bool {
         match self {
             Copied::Files(files) => files.iter().all(|(_, gone)| *gone),
-            Copied::Tape { seen, .. } => !seen.is_there(),
+            Copied::Tape { gone, .. } => *gone,
             _ => false,
         }
     }
@@ -172,7 +172,6 @@ impl Copied {
     /// What is pasted as this type.
     pub fn give(&self, mime: &str) -> Option<Gift> {
         let text = TEXT.contains(&mime);
-        let ready = |bytes: Vec<u8>| Some(Gift::Ready(Arc::new(bytes)));
         match self {
             Copied::Text { text: own, .. } if text => Some(Gift::Ready(own.clone())),
             Copied::Text { html, .. } if mime == HTML => html.clone().map(Gift::Ready),
@@ -182,24 +181,14 @@ impl Copied {
             Copied::Photo { negative, .. } if mime == "image/png" => {
                 Some(Gift::Photo(negative.clone()))
             }
-            Copied::Files(_) | Copied::Tape { .. } => {
-                let paths = self.paths();
-                if text {
-                    let all: Vec<&[u8]> = paths.iter().map(|p| p.as_os_str().as_bytes()).collect();
-                    return ready(all.join(&b'\n'));
-                }
-                let all: Vec<String> = paths.iter().map(|path| uri(path)).collect();
-                match mime {
-                    FILES => ready(
-                        all.iter()
-                            .flat_map(|uri| [uri, "\r\n"].concat().into_bytes())
-                            .collect(),
-                    ),
-                    // Never as cut: pasting moves nothing.
-                    COPIED_FILES => ready(format!("copy\n{}", all.join("\n")).into_bytes()),
-                    _ => None,
-                }
+            Copied::Files(_) | Copied::Tape { .. } if text => {
+                Some(Gift::Files(self.seen(), List::Paths))
             }
+            Copied::Files(_) | Copied::Tape { .. } => match mime {
+                FILES => Some(Gift::Files(self.seen(), List::Addresses)),
+                COPIED_FILES => Some(Gift::Files(self.seen(), List::Gnome)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -274,7 +263,9 @@ impl Copied {
                 scan: scan.clone(),
                 says: format!("Photo of {place}"),
             },
-            Copied::Tape { seen, .. } if !seen.is_there() => Shows::Files {
+            Copied::Tape {
+                seen, gone: true, ..
+            } => Shows::Files {
                 names: vec![(name_of(&seen.path), true)],
                 below: "Somebody moved it away".into(),
                 gone: true,
@@ -302,6 +293,17 @@ pub enum Gift {
     Ready(Arc<Vec<u8>>),
     /// It may yet have to be made.
     Photo(Arc<Mutex<Negative>>),
+    /// Those that are there, which may take a while to find out.
+    Files(Vec<Seen>, List),
+}
+
+/// How files are pasted.
+#[derive(Debug, Clone, Copy)]
+pub enum List {
+    /// As text.
+    Paths,
+    Addresses,
+    Gnome,
 }
 
 impl Gift {
@@ -309,6 +311,28 @@ impl Gift {
         match self {
             Gift::Ready(bytes) => Ok(bytes),
             Gift::Photo(negative) => crate::keepsakes::developed(&negative).map(Arc::new),
+            Gift::Files(files, list) => {
+                let there = files.iter().filter(|file| file.is_there());
+                let paths: Vec<&Path> = there.map(|file| &*file.path).collect();
+                let addresses = || paths.iter().map(|path| uri(path));
+                Ok(Arc::new(match list {
+                    List::Paths => {
+                        let all: Vec<&[u8]> =
+                            paths.iter().map(|p| p.as_os_str().as_bytes()).collect();
+                        all.join(&b'\n')
+                    }
+                    List::Addresses => {
+                        let all: String =
+                            addresses().flat_map(|uri| [uri, "\r\n".into()]).collect();
+                        all.into_bytes()
+                    }
+                    // Never as cut: pasting moves nothing.
+                    List::Gnome => {
+                        let all: Vec<String> = addresses().collect();
+                        format!("copy\n{}", all.join("\n")).into_bytes()
+                    }
+                }))
+            }
         }
     }
 }
@@ -379,15 +403,33 @@ pub struct Page {
     pub what: Copied,
     from: String,
     at: String,
+    /// What is seen of it, until that changes.
+    sheet: OnceCell<Sheet>,
 }
 
 impl Page {
-    pub fn sheet(&self) -> Sheet {
-        Sheet {
+    pub fn sheet(&self) -> &Sheet {
+        self.sheet.get_or_init(|| Sheet {
             shows: self.what.shows(),
             foot: format!("From {}, {}", self.from, self.at),
-        }
+        })
     }
+}
+
+/// The files of some pages, by the numbers of those.
+pub type Files = Vec<(u32, Vec<Seen>)>;
+/// The same, each with whether it is gone.
+pub type Checked = Vec<(u32, Vec<(Seen, bool)>)>;
+
+/// Look at all of these. That may take long, or for good if a disk does not answer.
+pub fn check(files: Files) -> Checked {
+    let gone = |file: Seen| {
+        let gone = !file.is_there();
+        (file, gone)
+    };
+    let all = files.into_iter();
+    all.map(|(page, files)| (page, files.into_iter().map(gone).collect()))
+        .collect()
 }
 
 #[derive(Default)]
@@ -411,6 +453,12 @@ impl History {
                 what: old @ Copied::Photo { .. },
                 ..
             }) => (id, old),
+            // Whoever pasted a tape knows it by the name it has.
+            Some(Page {
+                id,
+                what: old @ Copied::Tape { gone: false, .. },
+                ..
+            }) => (id, old),
             Some(old) => (old.id, what),
             None => {
                 self.next += 1;
@@ -422,6 +470,7 @@ impl History {
             what,
             from: from.into(),
             at: at.into(),
+            sheet: OnceCell::new(),
         };
         self.pages.insert(0, page);
         self.trim(PAGES, ALL);
@@ -460,22 +509,51 @@ impl History {
     }
 
     pub fn scanned(&mut self, id: u32, seen: Option<Scan>, bytes: usize) {
-        let page = self.pages.iter_mut().find(|page| page.id == id);
-        if let Some(Copied::Photo { scan, size, .. }) = page.map(|page| &mut page.what) {
+        if let Some(page) = self.pages.iter_mut().find(|page| page.id == id)
+            && let Copied::Photo { scan, size, .. } = &mut page.what
+        {
             (*scan, *size) = (seen, bytes);
+            page.sheet.take();
         }
         self.trim(PAGES, ALL);
     }
 
-    /// Look at all the files. True if any came or went.
-    pub fn check(&mut self) -> bool {
+    /// All the files there are on it.
+    pub fn files(&self) -> Files {
+        let pages = self.pages.iter().map(|page| (page.id, page.what.seen()));
+        pages.filter(|(_, files)| !files.is_empty()).collect()
+    }
+
+    /// Somebody has looked at the files. True if any came or went.
+    pub fn checked(&mut self, all: Checked) -> bool {
         let mut changed = false;
-        for page in &mut self.pages {
-            if let Copied::Files(files) = &mut page.what {
-                for (file, gone) in files {
-                    let now = !file.is_there();
-                    changed |= std::mem::replace(gone, now) != now;
+        for (id, files) in all {
+            let Some(page) = self.pages.iter_mut().find(|page| page.id == id) else {
+                continue;
+            };
+            let mut differs = false;
+            let mut heed = |own: &Seen, gone: &mut bool, (file, now): (Seen, bool)| {
+                // It may have been followed somewhere else meanwhile.
+                if *own == file {
+                    differs |= std::mem::replace(gone, now) != now;
                 }
+            };
+            match &mut page.what {
+                Copied::Files(own) => {
+                    for ((own, gone), file) in own.iter_mut().zip(files) {
+                        heed(own, gone, file);
+                    }
+                }
+                Copied::Tape { seen, gone, .. } => {
+                    for file in files {
+                        heed(seen, gone, file);
+                    }
+                }
+                _ => {}
+            }
+            if differs {
+                page.sheet.take();
+                changed = true;
             }
         }
         changed
@@ -489,6 +567,7 @@ impl History {
                 for (file, gone) in files.iter_mut().filter(|(file, _)| file == from) {
                     (*file, *gone) = (Seen::look(to), false);
                     any = true;
+                    page.sheet.take();
                 }
             }
         }
@@ -575,7 +654,8 @@ mod tests {
         // Of several, those that are left.
         let moved = Seen::look(&at("a b.txt"));
         fs::remove_file(at("ü%.txt")).unwrap();
-        assert!(history.check() && !history.check());
+        let look = |history: &mut History| history.checked(check(history.files()));
+        assert!(look(&mut history) && !look(&mut history));
         assert_eq!(given(&history.pages[0].what, FILES), format!("{a}\r\n"));
         // One that you dropped elsewhere is followed.
         fs::rename(at("a b.txt"), at("c")).unwrap();
@@ -583,7 +663,7 @@ mod tests {
         let what = &history.pages[0].what;
         assert_eq!(given(what, FILES), format!("{}\r\n", uri(&at("c"))));
         fs::remove_file(at("c")).unwrap();
-        assert!(history.check());
+        assert!(look(&mut history));
         let what = &history.pages[0].what;
         assert!(what.is_gone() && what.offers().is_empty());
     }

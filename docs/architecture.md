@@ -639,17 +639,19 @@ are no longer on the clipboard.
 - **Is the source gone?** Nobody tells us. Smithay drops a dead one only as it sends the selection to
   another client, so we have it send that to a client of our own, who is nobody, and then ask for a type
   that does not exist. We do so when a client leaves. An X11 app's source is the satellite's, which
-  outlives it: when the last window of the process that copied closes, our page takes over.
+  outlives it: once the last window of the process that copied is closed and
+  that process has ended, our page takes over.
 - **Secrets.** An offer with `x-kde-passwordManagerHint` is not read, whatever its value. It gets
   through `xwayland-satellite` as well.
 - **Handing out.** A thread writes to the app that pastes, with the same patience. While you are locked
-  out or asleep nothing of ours is written. Files are offered as `text/uri-list`, as what file managers
+  out or asleep nothing of ours is written. An app's own copy goes past us. Files are offered as `text/uri-list`, as what file managers
   have for copied files (always `copy`), and as their paths.
-- **`ext-data-control-v1`** is there, so that `wl-copy` and `wl-paste` need no window.
+- **`ext-data-control-v1`** is there, so that `wl-copy` and `wl-paste` need no window. Any
+  program that runs here can read what is copied with it, also while the screen is locked.
 - **The primary selection** is Smithay's alone.
 
-A file's page remembers the file as `disk.rs` does, by device, inode and time of birth, and looks
-again when you hold the clipboard up and when you paste. A cabinet tells it where a moved file went.
+A file's page remembers the file as `disk.rs` does, by device, inode and time of birth. Threads look
+again when you hold the clipboard up and when somebody pastes, as a disk may not answer. A cabinet tells it where a moved file went.
 
 A tape is a file without a name, which no other program can open later. So its page gives it one:
 `linkat` from `/proc/self/fd`, in a directory of this run in the cache directory. It goes with the page. If

@@ -56,6 +56,7 @@ impl App {
             Item::Buds => self.use_buds(),
             Item::Window(id) => self.raise_window(id),
             Item::Thermos => self.use_thermos(),
+            Item::Map => self.open_map(),
             Item::File(id) => self.return_file(id),
             Item::Lens(_) => self.hold_up(),
             Item::Matches => self.use_matches(),
@@ -88,6 +89,7 @@ impl App {
             }
             Item::Buds => self.say_buds(),
             Item::Thermos => self.say_thermos(),
+            Item::Map => self.notice("Map: right-click to unfold it"),
             Item::Lens(lens) => {
                 let name = lens.name();
                 self.notice(format!("Right-click to look through the {name}"));
@@ -378,6 +380,7 @@ impl App {
             Item::Buds if self.buds.worn() => "Ear buds, in your ears".into(),
             Item::Buds => "Ear buds".into(),
             Item::Thermos => self.thermos_name(),
+            Item::Map => "Map".into(),
             Item::Lens(Lens::Camera) => "Camera".into(),
             Item::Lens(Lens::Camcorder) => "Camcorder".into(),
             Item::Matches => "Matches".into(),
@@ -428,6 +431,7 @@ impl App {
                 Item::Rolodex => self.lying_rolodex(contents, &quad),
                 Item::Buds => self.lying_buds(contents, &quad),
                 Item::Thermos => self.lying_thermos(contents, &quad),
+                Item::Map => self.lying_map(contents, &quad),
                 Item::Lens(lens) => {
                     let runs = self.camcorder_lit(lens);
                     lens::lens(m, &Pose::lying(lens, &quad), lens, runs);

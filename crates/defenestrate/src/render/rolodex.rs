@@ -4,7 +4,7 @@
 use super::{
     beeper, boom, clerk,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
-    folder, lens,
+    folder, lens, map,
     mesh::{Colour, Mesh, rgb},
     text::{Bitmap, Text, Writer},
     trash, walkman,
@@ -114,6 +114,15 @@ pub enum Face {
         date: String,
         length: String,
     },
+    /// A panel of the open map, the first on the left.
+    Map {
+        sheet: Box<defenestrate_world::map::Sheet>,
+        panel: usize,
+    },
+    /// The outside of its first panel.
+    MapCover(defenestrate_world::map::Fold),
+    /// What hangs in the room you point at on it.
+    MapTag(super::map::Tag),
 }
 
 impl Face {
@@ -327,6 +336,9 @@ impl Painter {
                 date,
                 length,
             } => lens::tape(writer, place, date, length),
+            Face::Map { sheet, panel } => map::panel(writer, sheet, *panel),
+            Face::MapCover(fold) => map::cover(writer, *fold),
+            Face::MapTag(tag) => map::tag(writer, tag),
         }
     }
 

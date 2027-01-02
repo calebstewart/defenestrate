@@ -17,6 +17,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [What you hold](#what-you-hold)
   - [New windows](#new-windows)
   - [The Rolodex](#the-rolodex)
+  - [The map](#the-map)
   - [The beeper](#the-beeper)
   - [Telling the time](#telling-the-time)
   - [Setting the time](#setting-the-time)
@@ -139,6 +140,7 @@ Chosen from a third mock-up, on 2026-12-30.
   gun and back.
 - A new door that needs its place closes it. At home the gun only fizzles.
 - The guns on the rack at home lead to [workspaces](#workspaces) instead.
+- [The map](#the-map) opens such a portal too, behind you in the room it takes you to.
 
 Not chosen: seeing home through the portal, which means drawing a second room
 every frame; and a house-shaped hole, more an icon than a portal.
@@ -148,8 +150,8 @@ every frame; and a house-shaped hole, more an icon than a portal.
 Chosen from a sixth mock-up, on 2026-12-30. There was a key to lock with too,
 until 2026-12-31.
 
-You have five things with you from the start: the portal gun, a tablet, a
-Rolodex, [ear buds](#the-ear-buds) and a thermos of [coffee](#the-coffee). Any number of windows, files, photos and tapes can join them, and
+You have six things with you from the start: the portal gun, a tablet, a
+Rolodex, [ear buds](#the-ear-buds), a thermos of [coffee](#the-coffee) and [a map](#the-map). Any number of windows, files, photos and tapes can join them, and
 the guns from the rack at home, the camera and the camcorder from the dresser
 below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 
@@ -160,6 +162,7 @@ below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 | Rolodex | Touches the room | Opens it to find an app |
 | Ear buds | Touches the room | Puts them in, or takes them out |
 | Thermos | Touches the room | Pours a coffee, or tops it up |
+| Map | Touches the room | Unfolds it |
 | Window | Hangs it up, or throws it out of the real window | Raises it to use |
 | File | Drops it in the cabinet, the trash can or the copier; else touches the room | Returns it |
 | Camera, camcorder | Touches the room | Raises it to your eye |
@@ -169,7 +172,7 @@ below it, and [the matches](#the-matches-and-the-candle) from the nightstand.
 - **The wheel** goes from one to the next and round again. What you hold drops
   out of view and the next comes up. Passing something never uses it. First
   comes the gun that leads home, then those from the rack, the tablet, the
-  Rolodex, the ear buds, the thermos, the camera and the camcorder, the
+  Rolodex, the ear buds, the thermos, the map, the camera and the camcorder, the
   matches, and the windows, files, photos and tapes.
 - **Tab** makes you look down into the bag at your left side, where everything
   lies as it happened to fall: differently each time, with your newest window on
@@ -333,6 +336,52 @@ a few; a computer on the desk at home, which is a walk away from wherever you
 are; hanging the new window straight on the wall, which saves a key but makes
 you choose the spot before you choose the app; R to open it from anywhere, since
 the bag and the wheel are enough; and a list of recent apps on disk.
+
+### The map
+
+Chosen from a design with mock-ups, on 2027-01-01.
+
+An old road map, folded tall and narrow: an accordion of four panels, folded once more
+across the middle. Its terracotta cover says MAP. You hold it low on the left, and in the
+bag it lies on top of the windows. It has no number: Tab and the wheel find it.
+
+- **Right-click or G** unfolds it in front of you in six tenths of a second: it opens
+  across the middle, and then the panels fan out one after another. You stay where you
+  stand. Folding takes a little less.
+- **It shows home**, every room with a window on a wall, the [workspaces](#workspaces)
+  with windows in a row of their own at the bottom, and the room you are in, with a red
+  pin, even without windows. A window on a monitor counts as home's. One in your hands, in
+  the bag or on the tablet is in no room.
+- **A room is its plan**, seen from above, with a lit pane in its walls for each window,
+  where that hangs. The rooms are a tree of footpaths from home down through their
+  directories. A directory with no windows, where the paths do not part, is only a name
+  on the way: `git/defenestrate/` over `src`. Rooms outside home hang from `/`.
+- With many rooms all of it gets smaller, and long names lose their middle. The tag has
+  the whole path.
+- **Point at a room** and it lights up, and a tag beside it says where it is and has a
+  row for each window: a little picture of it, its app and its title. After six it says
+  how many more. On a monitor the title says which display.
+- **Click a room**, with either button, or pick one with the arrows or the wheel and
+  press Enter. A click beside it, Esc or the release key folds it again, and you still
+  hold it. So does the room you are in.
+- **You arrive as through the portal gun's portal from home**: the picture fades, and
+  you step out of the home portal, your back to it. It opens where a symlink's portal
+  would, on the left wall near the entrance, or else the right. If neither has room it
+  goes anywhere on the walls, and in a full room in the floor just inside. As with the
+  gun, the portal that was open closes, and its other end is at home.
+- Home itself needs no portal: you come in through the arch, and the portal that was
+  open stays.
+- **A room that is gone**, or that you may not enter, is struck out. The text says why,
+  and you stay, with the map open.
+- It folds by itself when something else comes to your hands, and when you lock, log out
+  or fall asleep. Outside nothing shows that it was open.
+- Nothing about it is written to disk.
+
+Not chosen: a list like the lift's board, which is no map, and which the lift already is;
+a building in section, with a storey for each depth of directories, where cousins end up
+side by side; a tag with titles only, which cannot tell two browser windows apart; a room
+that grows with its windows in it, which covers its neighbours; typing to narrow it down,
+which a few dozen rooms do not need; and the portal on the back wall beside `../`.
 
 ### The beeper
 

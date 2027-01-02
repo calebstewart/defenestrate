@@ -634,7 +634,7 @@ impl App {
     }
 
     /// Be in `room`, with this view.
-    fn land(&mut self, room: Room, landing: Camera) {
+    pub fn land(&mut self, room: Room, landing: Camera) {
         // On the spot, but not in mid-air.
         let here = if self.hop.in_air() {
             self.camera.landed()

@@ -475,6 +475,11 @@ impl App {
         arrived && self.window(id).is_none_or(|w| w.thrown.is_none())
     }
 
+    /// What the Rolodex calls the app whose windows call themselves this.
+    pub fn app_named(&self, app_id: &str) -> Option<String> {
+        self.launcher.rolodex.named(app_id).map(str::to_owned)
+    }
+
     /// The name of a window or its card.
     pub fn name_of(&self, id: Id) -> Option<String> {
         let card = self.card(id).map(|card| card.entry.name.clone());

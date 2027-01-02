@@ -41,6 +41,7 @@ mod little_app;
 mod lock;
 mod log;
 mod luggage;
+mod map;
 mod matches;
 mod microphone;
 mod notify;
@@ -928,6 +929,7 @@ fn start(
         tablet: tablet::Tablet::default(),
         displays: displays::Displays::default(),
         launcher: launcher::Launcher::default(),
+        map: map::Map::default(),
         luggage: luggage::Luggage::default(),
         parcels,
         keepsakes: keepsakes::Keepsakes::default(),

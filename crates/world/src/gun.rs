@@ -235,6 +235,19 @@ fn on_wall(room: &Room, wall: &Place, at: Vec3, hung: &[Place]) -> Option<Spot> 
     })
 }
 
+/// Where the portal home opens for someone who arrives through it, with these windows
+/// on the walls: on a side wall near the entrance, where a symlink's portal would be, the
+/// left one first. Or anywhere on the walls, or else in the floor just inside.
+pub fn arrival(room: &Room, hung: &[Place]) -> Spot {
+    let [_, left, right, _] = room.walls();
+    let near = room.floor.to.y - 1.0;
+    let sides = [left, right].map(|wall| (wall, wall.centre.with_z(near)));
+    let others = room.walls().map(|wall| (wall, wall.centre));
+    let on_a_wall =
+        (sides.iter().chain(&others)).find_map(|(wall, at)| on_wall(room, wall, *at, hung));
+    on_a_wall.unwrap_or_else(|| on_floor(room, vec3(0.0, 0.0, room.floor.to.y - 2.0)))
+}
+
 /// There is always room on the floor, clear of whatever stands there.
 fn on_floor(room: &Room, at: Vec3) -> Spot {
     const STEP: f32 = 0.1;
@@ -567,6 +580,40 @@ mod tests {
             }
         }
         assert!(arms.grip(&looking(0.0, 0.0), 0.0).muzzle().z < 0.0);
+    }
+
+    #[test]
+    fn who_arrives_comes_out_of_a_side_wall_near_the_entrance() {
+        for (dirs, links) in [(0, 0), (3, 1), (9, 2)] {
+            let room = room(dirs, links);
+            for hung in [0, 3, room.slots.len()] {
+                let hung = &room.slots[..hung];
+                let spot = arrival(&room, hung);
+                let full = hung.len() == room.slots.len() && links == 2;
+                if full && matches!(spot, Spot::Floor(_)) {
+                    continue;
+                }
+                let Spot::Wall(place) = spot else {
+                    panic!("{dirs}/{links} with {} hung: {spot:?}", hung.len());
+                };
+                assert!(spot.fits(&room) && !hung.iter().any(|slot| spot.covers(slot)));
+                // Two symlinks' portals take both places.
+                if links < 2 {
+                    assert!(place.normal().x.abs() > 0.99, "on a side wall: {place:?}");
+                    assert!(place.centre.z > 2.0, "near the entrance: {place:?}");
+                }
+                let out = spot.after(&room);
+                assert!(!spot.walked_into(&out, 1.0, 0.0));
+            }
+        }
+        let room = room(6, 2);
+        assert!(matches!(arrival(&room, &room.slots), Spot::Floor(_)));
+        let workspace = crate::room::tests::workspace();
+        assert!(matches!(arrival(&workspace, &[]), Spot::Wall(_)));
+        assert!(matches!(
+            arrival(&workspace, &workspace.slots),
+            Spot::Floor(_)
+        ));
     }
 
     #[test]

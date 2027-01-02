@@ -17,6 +17,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 - [Displays](#displays)
 - [X11](#x11)
 - [The Rolodex](#the-rolodex)
+- [The map](#the-map)
 - [The beeper](#the-beeper)
 - [Sound](#sound)
 - [The battery](#the-battery)
@@ -50,7 +51,7 @@ How Defenestrate is built, and why. What it should look and feel like is in
 travel between rooms, the lift and its board, the filing cabinet, the home room
 and its furniture, the jump out of its window, the porch and its key, where a
 portal fits, when it is night, where the lamps hang, workspaces and the rack with
-their guns, what you hold and the bag it comes from, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
+their guns, what you hold and the bag it comes from, how the map lays out the rooms with windows and unfolds, where the camera and the camcorder stand and how you hold them, where the matches and the candle are and how the trash burns, the Rolodex and which applications are installed, the messages in the beeper and what its screen says, when a low battery is worth a warning,
 what turning the Walkman does and what its lights show, where both are on your belt,
 how coffee gets cold, where its mug stands and how you pour it,
 how you get up to the clock on the wall and what its hands and its plug do there,
@@ -87,6 +88,7 @@ that changes files.
 - `desk.rs`: their monitors on the desk at home
 - `x11.rs`: the X server for apps that need one, and whose windows are whose
 - `launcher.rs`: the Rolodex, and the cards that become windows
+- `map.rs`: the map, which rooms have windows, and going to one
 - `beeper.rs`: the beeper, and finding the window a message came from
 - `clock.rs`: what time it is in here
 - `ticks.rs`: how long ago something was, and what is to happen in a moment
@@ -384,6 +386,27 @@ only answers what you just asked for, with the beeper, T or the cabinet. No app 
 the keyboard with it unasked.
 
 Each app from a card gets a process group of its own, so that Q stops all of it.
+
+## The map
+
+`world/src/map.rs` has no idea where windows are. It gets the rooms to show, each with a
+plan (`Plan`): its floor from above, and where windows hang there. A room you are not in is
+planned as any room with a lift would be, which has every spot for a window, so it takes no
+look at the disk. `lay_out` puts them in a tree of their directories. A directory with no
+windows, where paths do not part, is only a name on the way to the next. Workspaces come
+last, in a row of their own. It all shrinks to fit one sheet, and the names stop shrinking
+at a size that can still be read. The same file unfolds the sheet (`Pose`): a booklet in
+your hand that opens across the middle, and then an accordion of four panels. It says
+which side of each piece you see, and which point of the sheet you look at.
+
+`map.rs` asks the windows where they are each time it draws, so that it is never out of
+date and keeps nothing. Each panel is a picture of its own (`render/map.rs`), painted
+again only when something on the sheet changes. The outline and the tag are drawn over
+it, and the tag's pictures are the windows' own.
+
+Going there is what the portal gun's portal would do: `world/src/gun.rs` finds a spot for
+the portal near the entrance (`arrival`), with the windows of that room in the way, and
+the gate is the home gun's, as if you had fired there. Home needs none.
 
 ## The beeper
 

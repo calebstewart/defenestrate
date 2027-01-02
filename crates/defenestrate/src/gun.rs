@@ -65,6 +65,19 @@ pub struct Bolt {
     time: f32,
 }
 
+impl Gate {
+    /// One as if `gun` had just opened it at `spot` in `room`.
+    pub fn new(gun: Gun, room: RoomId, spot: Spot) -> Gate {
+        Gate {
+            gun,
+            room,
+            spot,
+            covers: Vec::new(),
+            age: 0.0,
+        }
+    }
+}
+
 impl App {
     /// The gun in your hands.
     fn armed(&self) -> Option<Gun> {

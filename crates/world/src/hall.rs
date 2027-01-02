@@ -145,7 +145,7 @@ impl Rack {
 }
 
 /// Where the console is, which is a drawer in each rack.
-const CONSOLE: u8 = 19;
+pub const CONSOLE: u8 = 19;
 
 pub fn letter(row: usize) -> String {
     // Nobody has more than 26 rows, but who knows.

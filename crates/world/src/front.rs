@@ -50,6 +50,8 @@ pub struct Layout {
     pub later: Vec2,
     pub power: Round,
     pub again: Round,
+    /// The button that shows its log on the rack's console.
+    pub log: Area,
     /// What a cover hides.
     pub cover: Area,
 }
@@ -75,6 +77,7 @@ impl Layout {
                 later: vec2(426.0, 57.0),
                 power: round(450.0, 27.0, 11.0),
                 again: round(450.0, 64.0, 7.0),
+                log: area(312.0, 70.5, 40.0, 13.0),
                 cover: area(437.0, 3.0, 26.0, 2.0 * HIGH - 6.0),
             }
         } else {
@@ -83,10 +86,11 @@ impl Layout {
                 tape: area(40.0, 7.0, 140.0, 22.0),
                 glass: area(312.0, 5.0, 106.0, 34.0),
                 lines: 3,
-                earlier: vec2(426.0, 11.0),
-                later: vec2(426.0, 33.0),
+                earlier: vec2(426.0, 8.0),
+                later: vec2(426.0, 21.0),
                 power: round(448.0, 14.0, 8.0),
                 again: round(448.0, 34.0, 5.5),
+                log: area(420.0, 29.5, 13.0, 12.0),
                 cover: area(436.0, 2.0, 24.0, HIGH - 4.0),
             }
         }
@@ -102,6 +106,9 @@ impl Layout {
         }
         if self.again.holds(at, 2.0) {
             return Some(Part::Again);
+        }
+        if self.log.holds(at, Vec2::splat(-1.0)) {
+            return Some(Part::Log);
         }
         let near = |middle: Vec2| (at - middle).abs().cmple(Vec2::splat(6.0)).all();
         if near(self.earlier) {
@@ -126,6 +133,8 @@ pub enum Part {
     Cover,
     Earlier,
     Later,
+    /// Shows its log.
+    Log,
 }
 
 /// What you can have done to a unit.
@@ -224,6 +233,11 @@ impl Default for Details {
             made_up: false,
         }
     }
+}
+
+/// Whether it may have a log. Nothing runs for a device, nor for what others are made from.
+pub fn writes(unit: &Unit) -> bool {
+    unit.kind != Kind::Device && unit.state != State::Template
 }
 
 /// Whether the large button turns it off.
@@ -427,6 +441,10 @@ pub fn hint(unit: &Unit, part: Part, details: Option<&Details>) -> Option<String
     let button = match part {
         Part::Earlier => return Some("Earlier lines".into()),
         Part::Later => return Some("More lines".into()),
+        Part::Log => {
+            let says = format!("Show the log of {name} on this rack's console");
+            return writes(unit).then_some(says);
+        }
         Part::Cover => {
             return Some(match cover([power, again], details)? {
                 Ends::Session => format!("Lift the cover. {name} holds up your session"),
@@ -579,6 +597,7 @@ mod tests {
                 small(all.later),
                 round(all.power),
                 round(all.again),
+                all.log,
             ];
             let plate = Area {
                 from: vec2(15.0, 0.0),
@@ -602,6 +621,7 @@ mod tests {
             assert_eq!(all.at(all.again.at, true), Some(Part::Cover));
             assert_eq!(all.at(all.earlier, true), Some(Part::Earlier));
             assert_eq!(all.at(all.later, true), Some(Part::Later));
+            assert_eq!(all.at(all.log.middle(), true), Some(Part::Log));
             assert_eq!(all.at(all.glass.middle(), false), None);
         }
     }

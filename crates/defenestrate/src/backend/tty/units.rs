@@ -1,7 +1,8 @@
 //! How the computer's units and yours are doing, by way of systemd on the system bus and on
-//! yours, and having one started or stopped for you, in `units/closely.rs`.
+//! yours, and having one started or stopped for you, in `units/closely.rs`. What they have
+//! written is read in `units/journal.rs`.
 //!
-//! This is the only code that does either. It takes the seat of a real terminal to make [`Units`], so
+//! This is the only code that does any of it. It takes the seat of a real terminal to make [`Units`], so
 //! nothing nested or headless can have them, nor can a test.
 //!
 //! Each of the two has a thread and a connection of its own, so that one that hangs holds up
@@ -9,6 +10,7 @@
 //! systemd announces nothing for our sake.
 
 mod closely;
+mod journal;
 
 use crate::servers::{News, Watcher, Wish};
 use anyhow::Result;
@@ -17,6 +19,8 @@ use defenestrate_world::{
     front::{Outcome, Why},
     units::{Kind, Side, State, Unit, UnitId},
 };
+use jiff::civil::DateTime;
+use journal::Journal;
 use smithay::{backend::session::libseat::LibSeatSession, reexports::calloop::channel};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -82,6 +86,7 @@ pub struct Units {
     threads: Vec<(Side, mpsc::Sender<Note>)>,
     hands: BTreeMap<Side, Hand>,
     news: channel::Sender<News>,
+    journal: Journal,
 }
 
 /// For one unit at a time of one side.
@@ -113,6 +118,7 @@ impl Units {
         Units {
             threads: Vec::new(),
             hands: BTreeMap::new(),
+            journal: Journal::new(news.clone()),
             news,
         }
     }
@@ -180,6 +186,18 @@ impl Watcher for Units {
         if !sent {
             let _ = self.news.send(News::Unknown(unit.id.clone()));
         }
+    }
+
+    fn read(&self, unit: &Unit, round: u32, _: DateTime) {
+        self.journal.read(&unit.id, round);
+    }
+
+    fn read_older(&self, before: &str) {
+        self.journal.read_older(before);
+    }
+
+    fn read_no_more(&self) {
+        self.journal.read_no_more();
     }
 
     /// Each has a thread of its own, as the one before may still wait for your signature.

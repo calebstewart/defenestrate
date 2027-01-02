@@ -7,6 +7,7 @@ pub mod buds;
 pub mod clerk;
 pub mod clock;
 pub mod coffee;
+pub mod console;
 pub mod cozy;
 pub mod display;
 mod dots;

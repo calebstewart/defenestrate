@@ -179,6 +179,12 @@ impl Rolodex {
         self.picked
     }
 
+    /// The name of the app whose windows call themselves this.
+    pub fn named(&self, app_id: &str) -> Option<&str> {
+        let entry = self.entries.iter().find(|entry| entry.calls_itself(app_id));
+        entry.map(|entry| entry.name.as_str())
+    }
+
     pub fn entry(&self, index: usize) -> Option<&Entry> {
         self.entries.get(self.matches.get(index)?.entry)
     }

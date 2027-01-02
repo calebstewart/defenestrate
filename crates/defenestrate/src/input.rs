@@ -338,6 +338,10 @@ impl App {
             if pressed {
                 self.beeper_key(code);
             }
+        } else if self.focus.on() == Some(&Subject::Map) {
+            if pressed {
+                self.map_key(code);
+            }
         } else if self.focus.on() == Some(&Subject::Walkman) {
             self.walkman_key(code, pressed);
         } else if self.focus.on() == Some(&Subject::Floor) {
@@ -444,6 +448,7 @@ impl App {
             | Subject::Bed
             | Subject::Bag
             | Subject::Rolodex
+            | Subject::Map
             | Subject::Beeper
             | Subject::Walkman
             | Subject::Floor
@@ -457,6 +462,8 @@ impl App {
                 self.point_at_board();
             } else if self.focus.on() == Some(&Subject::Rolodex) {
                 self.point_at_rolodex();
+            } else if self.at_map() {
+                self.point_at_map();
             }
             self.point_in_bag();
             self.point_at_floor();
@@ -560,6 +567,9 @@ impl App {
         {
             // A right click opened it, so that picks a card too.
             self.click_rolodex();
+        } else if pressed && matches!(code, LEFT_BUTTON | RIGHT_BUTTON) && self.at_map() {
+            // The same for a room.
+            self.click_map();
         } else if pressed && code == RIGHT_BUTTON {
             match self.focus.on() {
                 Some(Subject::Cabinet) => self.pocket(),
@@ -661,6 +671,9 @@ impl App {
         }
         if self.focus.on() == Some(&Subject::Rolodex) {
             return self.flip(y);
+        }
+        if self.at_map() {
+            return self.map_wheel(y);
         }
         if self.focus.on() == Some(&Subject::Beeper) {
             return self.beeper_wheel(y);

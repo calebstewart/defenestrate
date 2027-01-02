@@ -5,7 +5,7 @@ use super::*;
 use crate::render::rolodex::{Face, Note};
 
 /// Take the Rolodex out with the wheel and open it.
-const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
+const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
 /// Opens no window before the cue.
 pub(super) const WAITS: &str = "LITTLE_APP_WAITS=1";
 
@@ -181,7 +181,8 @@ fn a_running_app_hands_over_another_window() {
         install_little("Zecond", WAITS);
         let mut world = World::at_home().with_real_apps().open();
         world.pull_out("Little");
-        world.steps("windows 1; wait 1500; key e; wait 700; scroll 1; scroll 1; scroll 1");
+        world
+            .steps("windows 1; wait 1500; key e; wait 700; scroll 1; scroll 1; scroll 1; scroll 1");
         let first = world.window_of("Little").id;
         world.click_on(Target::Door);
         world.arrive(&other);

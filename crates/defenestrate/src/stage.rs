@@ -9,6 +9,7 @@ mod apps;
 mod cards;
 mod doors;
 mod locks;
+mod map;
 mod messages;
 mod secrets;
 mod session;
@@ -137,6 +138,8 @@ enum Target {
     Gun(u32),
     /// A monitor on the desk. The first display is the one you look through.
     Display(usize),
+    /// A room on the open map, as its tag names it: `~`, `~/a` or `Workspace 2`.
+    OnMap(&'static str),
 }
 
 /// Stands for its terminal being there from the start, where a run has `--no-terminal`.
@@ -294,6 +297,10 @@ impl World {
             self.point_at(choice);
             return;
         }
+        if let Target::OnMap(name) = target {
+            self.point_on_map(name);
+            return;
+        }
         // It may be out of reach until you have arrived.
         self.until("your turn to look around", |w| w.stage.app.walking());
         let middle = self.middle(target);
@@ -337,6 +344,7 @@ impl World {
                 let id = app.displays.numbered(number).expect("no such display");
                 app.displays.place(id).expect("no such monitor").centre
             }
+            Target::OnMap(_) => unreachable!("that is not in the room"),
         }
     }
 

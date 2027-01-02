@@ -2487,7 +2487,7 @@ impl Desk {
 }
 
 /// Take the Rolodex out with the wheel and open it.
-const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
+const ROLODEX: &str = "scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 600";
 const NO_TERMINAL: &[&str] = &["--no-terminal"];
 
 /// Locked with the Rolodex open, nothing you type reaches it, and it is as you
@@ -4579,7 +4579,7 @@ fn the_case_shows_whether_they_are_in() {
     let tmp = tempfile::tempdir().unwrap();
     let shot = |name: &str| tmp.path().join(name);
     let steps = format!(
-        "wait 200; scroll -1; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
+        "wait 200; scroll -1; scroll -1; scroll -1; wait 700; screenshot {}; right-click; wait 200; screenshot {}",
         shot("full.png").display(),
         shot("empty.png").display(),
     );

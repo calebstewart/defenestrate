@@ -30,7 +30,7 @@ use defenestrate_world::{
     hands::Item,
     monitor::metres_per_pixel,
     rolodex::{Pull, Rolodex, front},
-    room::{Place, Quad},
+    room::{Place, Quad, Room},
     workspace::RoomId,
 };
 use glam::{Vec2, Vec3, vec2};
@@ -475,6 +475,11 @@ impl App {
         arrived && self.window(id).is_none_or(|w| w.thrown.is_none())
     }
 
+    /// What the Rolodex calls the app whose windows call themselves this.
+    pub fn app_named(&self, app_id: &str) -> Option<String> {
+        self.launcher.rolodex.named(app_id).map(str::to_owned)
+    }
+
     /// The name of a window or its card.
     pub fn name_of(&self, id: Id) -> Option<String> {
         let card = self.card(id).map(|card| card.entry.name.clone());
@@ -555,6 +560,35 @@ impl App {
             let quad = self.arms.hold(&self.camera, self.card_size(card));
             (quad, leaf_edge(&quad))
         })
+    }
+
+    /// What hangs on the walls of a room you may not be in, at the size it is there: the
+    /// windows, and the cards that wait for theirs.
+    pub fn hanging_in(&self, room: &Room) -> Vec<Place> {
+        let at = |slot: usize, pixels: Vec2, spot: Spot| {
+            let place = room.slots[slot % room.slots.len()];
+            let place = place.raised((slot / room.slots.len()) as f32 * 0.15);
+            Place {
+                size: pixels * metres_per_pixel(place.size, self.usual(spot), pixels),
+                ..place
+            }
+        };
+        let windows = (self.windows.iter())
+            .filter(|window| window.room == room.id && window.thrown.is_none())
+            .filter_map(|window| match window.spot {
+                Spot::Wall(slot) => Some(at(slot, window.pixels(), window.spot)),
+                _ => None,
+            });
+        let cards = self
+            .waiting()
+            .filter(|card| card.pull.is_none())
+            .filter_map(|card| match self.whereabouts(card) {
+                (spot @ Spot::Wall(slot), there) if there == room.id => {
+                    Some(at(slot, self.card_size(card), spot))
+                }
+                _ => None,
+            });
+        windows.chain(cards).collect()
     }
 
     /// The cards that hang in this room without a window, and where.

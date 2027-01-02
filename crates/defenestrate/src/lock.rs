@@ -204,6 +204,7 @@ impl App {
         // Before anything of the porch is there to be filmed or heard.
         self.stop_tape(true);
         self.hide_pam();
+        self.put_map_away();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();

@@ -26,6 +26,8 @@ pub enum Item {
     Buds,
     /// It has coffee in it.
     Thermos,
+    /// A map of the rooms with windows, folded.
+    Map,
     /// The camera or the camcorder.
     Lens(Lens),
     /// A box of them, and the one you struck.
@@ -56,9 +58,12 @@ impl Item {
             Item::Tablet => Some(8),
             Item::Rolodex => Some(9),
             Item::Thermos => Some(0),
-            Item::Lens(_) | Item::Matches | Item::Window(_) | Item::File(_) | Item::Keepsake(_) => {
-                None
-            }
+            Item::Map
+            | Item::Lens(_)
+            | Item::Matches
+            | Item::Window(_)
+            | Item::File(_)
+            | Item::Keepsake(_) => None,
         }
     }
 }
@@ -69,7 +74,13 @@ impl Item {
 pub fn items(guns: &[Workspace], lenses: &[Lens], matches: bool, more: &[Item]) -> Vec<Item> {
     let guns = guns.iter().map(|w| Item::Gun(Gun::Workspace(*w)));
     let first = [Item::Gun(Gun::Home)].into_iter().chain(guns);
-    let others = [Item::Tablet, Item::Rolodex, Item::Buds, Item::Thermos];
+    let others = [
+        Item::Tablet,
+        Item::Rolodex,
+        Item::Buds,
+        Item::Thermos,
+        Item::Map,
+    ];
     let lenses = lenses.iter().map(|lens| Item::Lens(*lens));
     let matches = matches.then_some(Item::Matches);
     let all = first.chain(others).chain(lenses).chain(matches);
@@ -274,9 +285,10 @@ mod tests {
         assert_eq!(go(&[], GUN, 1), Item::Tablet);
         assert_eq!(go(&[], Item::Rolodex, 1), Item::Buds);
         assert_eq!(go(&[], Item::Buds, 1), Item::Thermos);
-        assert_eq!(go(&[], Item::Thermos, 1), GUN);
-        assert_eq!(go(&[], GUN, -1), Item::Thermos);
-        assert_eq!(go(&[7, 3], Item::Thermos, 1), Item::Window(7));
+        assert_eq!(go(&[], Item::Thermos, 1), Item::Map);
+        assert_eq!(go(&[], Item::Map, 1), GUN);
+        assert_eq!(go(&[], GUN, -1), Item::Map);
+        assert_eq!(go(&[7, 3], Item::Map, 1), Item::Window(7));
         assert_eq!(go(&[7, 3], Item::Window(7), 1), Item::Window(3));
         assert_eq!(go(&[7, 3], Item::Window(3), 1), GUN);
         assert_eq!(go(&[7, 3], GUN, -1), Item::Window(3));
@@ -301,8 +313,17 @@ mod tests {
         let digits: Vec<_> = all.iter().map(|item| item.digit()).collect();
         let wanted = [6, 2, 4, 8, 9, 7, 0].map(Some);
         assert_eq!(digits[..7], wanted);
-        assert_eq!(digits[7..], [None; 4]);
-        assert_eq!(all[9..], [Item::Matches, Item::Window(7)]);
+        assert_eq!(digits[7..], [None; 5]);
+        assert_eq!(
+            all[7..],
+            [
+                Item::Map,
+                Item::Lens(Lens::Camera),
+                Item::Lens(Lens::Camcorder),
+                Item::Matches,
+                Item::Window(7)
+            ]
+        );
         assert_eq!(along(&all, GUN, 1), Item::Gun(Gun::Workspace(guns[0])));
         // One that you put back leaves the wheel where it starts.
         assert_eq!(along(&items(&[], &[], false, &[]), all[1], 1), Item::Tablet);

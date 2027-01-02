@@ -109,6 +109,8 @@ pub enum Subject {
     Raised,
     /// The Rolodex, open in front of you.
     Rolodex,
+    /// The map, unfolded in front of you.
+    Map,
     /// The beeper, held up to read.
     Beeper,
     /// The Walkman, held up to turn.
@@ -225,6 +227,7 @@ pub struct App {
     pub tablet: Tablet,
     pub displays: Displays,
     pub launcher: Launcher,
+    pub map: crate::map::Map,
     pub luggage: Luggage,
     pub parcels: Parcels,
     pub keepsakes: Keepsakes,
@@ -570,6 +573,7 @@ impl App {
             || self.rummaging()
             || self.raising()
             || self.launching()
+            || self.unfolding()
             || self.unpacking()
             || self.handling_files()
             || self.optics.moving()
@@ -703,7 +707,7 @@ impl App {
         let away = match ride {
             Some(ride) => !window || ride.hands_down(),
             None => self.focus.on().is_some_and(|on| {
-                let up = self.raised() || *on == Subject::Rolodex;
+                let up = self.raised() || matches!(on, Subject::Rolodex | Subject::Map);
                 !(window || up)
                     || matches!(
                         on,
@@ -727,6 +731,7 @@ impl App {
         self.rummage(dt);
         self.work_tablet(dt);
         self.work_launcher(dt);
+        self.work_map(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
         self.work_lens(dt);
@@ -873,6 +878,7 @@ impl App {
         self.held_contents(&mut contents);
         self.desk_contents(&mut contents, &aimed);
         self.launcher_contents(&mut contents, &aimed);
+        self.map_contents(&mut contents);
         self.flight_contents(&mut contents);
         // Your bag, your belt and your hands are not in the finder. Only the
         // corner of the bag comes up to it, when a photo drops in.
@@ -1061,6 +1067,9 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Bag) {
             contents.pointer = Some(self.cursor * size);
             caption = self.bag_caption();
+        } else if self.at_map() {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.map_caption();
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();

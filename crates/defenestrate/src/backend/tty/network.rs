@@ -18,7 +18,7 @@
 use super::polkit::login_name;
 use crate::{
     guard::Secret,
-    tuner::{Link, News, Radio, Stage, Tuner, Why, Wish},
+    tuner::{Deed, Link, News, Radio, Stage, Tuner, Why, Wish},
 };
 use anyhow::Result;
 use defenestrate_world::sky::{Heard, Kind, Net};
@@ -198,7 +198,7 @@ enum Event {
     Lacking(u64),
     /// What came of the try with this number.
     Began(u64, Result<Begun, Why>),
-    Refused(Why),
+    Refused(Deed, Why),
     /// It works, but is not on the disk.
     Unsaved(Net),
     /// The bus is gone.
@@ -596,8 +596,11 @@ fn listen(
                 Event::Ask(Wish::Join(net, _)) => {
                     let _ = news.send(News::Failed(net, Why::Other));
                 }
-                Event::Ask(_) => {
-                    let _ = news.send(News::Refused(Why::Other));
+                Event::Ask(Wish::Leave) => {
+                    let _ = news.send(News::Refused(Deed::Leave, Why::Other));
+                }
+                Event::Ask(Wish::Radio(_)) => {
+                    let _ = news.send(News::Refused(Deed::Radio, Why::Other));
                 }
                 _ => {}
             }
@@ -817,8 +820,8 @@ impl Ear {
                 }
             }
             Event::Began(number, result) => self.began(number, result, news),
-            Event::Refused(why) => {
-                let _ = news.send(News::Refused(why));
+            Event::Refused(deed, why) => {
+                let _ = news.send(News::Refused(deed, why));
             }
             Event::Unsaved(net) => {
                 let _ = news.send(News::Unsaved(net));
@@ -1296,7 +1299,8 @@ fn work(
             (Job::Join { number, .. } | Job::JoinNew(number, ..), did) => {
                 Event::Began(number, did.and_then(|begun| begun.ok_or(Why::Other)))
             }
-            (Job::Leave(_) | Job::Radio(_), Err(why)) => Event::Refused(why),
+            (Job::Leave(_), Err(why)) => Event::Refused(Deed::Leave, why),
+            (Job::Radio(_), Err(why)) => Event::Refused(Deed::Radio, why),
             (Job::Keep(_, net), Err(_)) => Event::Unsaved(net),
             _ => continue,
         };

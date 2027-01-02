@@ -9,7 +9,7 @@ use crate::{
     render::{Contents, antenna as draw},
     sound::Noise,
     ticks,
-    tuner::{Link, News, Radio, Stage, Tuner, Why, Wish},
+    tuner::{Deed, Link, News, Radio, Stage, Tuner, Why, Wish},
 };
 use defenestrate_world::{
     camera::Camera,
@@ -528,11 +528,15 @@ impl App {
                 let name = net.name();
                 self.tell_of_sky(format!("You are on “{name}”, but it could not be saved"));
             }
-            News::Refused(why) => {
-                if matches!(self.mast.asked, Some(Asked::Leave(_))) {
-                    self.mast.asked = None;
+            News::Refused(deed, why) => {
+                match deed {
+                    Deed::Radio => self.mast.silencing = false,
+                    Deed::Leave => {
+                        self.mast
+                            .asked
+                            .take_if(|asked| matches!(asked, Asked::Leave(_)));
+                    }
                 }
-                self.mast.silencing = false;
                 self.sounds.play(Noise::Fizz);
                 self.tell_of_sky(match why {
                     Why::NotAllowed => "You were not allowed to change that".into(),
@@ -575,8 +579,11 @@ impl App {
                 self.sounds.play(Noise::Offline);
                 self.tell_of_sky(words);
             }
-            // Nobody asked for that. Elsewhere there is no line to see.
-            (Link::None, None) if self.room.is_roof() && self.mast.radio == Radio::On => {
+            // Nobody asked for that. It may be that the computer tries again at once. Elsewhere
+            // there is no line to see.
+            (Link::None | Link::Joining(..), None)
+                if self.room.is_roof() && self.mast.radio == Radio::On =>
+            {
                 if let Link::On { net, .. } = before
                     && !self.mast.silencing
                 {
@@ -792,6 +799,8 @@ impl App {
             Link::Joining(net, _) => Some((net, draw::Line::Dashes(mast.time))),
             Link::None => None,
         };
+        // It lies there for a moment before there is a new one.
+        let line = line.filter(|(net, _)| mast.snapped.as_ref().is_none_or(|one| one.0 != **net));
         let snapped = mast.snapped.as_ref().map(|(net, since)| {
             let t = ticks::since(*since).as_secs_f32() / SNAPPED.as_secs_f32();
             (net, draw::Line::Snapped(t))

@@ -813,9 +813,12 @@ fn it_says_if_you_may_not() {
         test.network.ask(Wish::Join(net.clone(), secret(WORD)));
         assert_eq!(test.fails(), (net, Why::NotAllowed));
     }
-    for wish in [Wish::Leave, Wish::Radio(false)] {
+    for (wish, deed) in [
+        (Wish::Leave, Deed::Leave),
+        (Wish::Radio(false), Deed::Radio),
+    ] {
         test.network.ask(wish);
-        test.until("no", |news| *news == News::Refused(Why::NotAllowed));
+        test.until("no", |news| *news == News::Refused(deed, Why::NotAllowed));
     }
     lock(&test.model).denies = false;
     test.network.ask(Wish::Radio(false));
@@ -886,7 +889,9 @@ fn a_lever_that_does_nothing_stops_nothing() {
     test.gets_going();
     lock(&test.model).denies = true;
     test.network.ask(Wish::Radio(false));
-    test.until("no", |news| *news == News::Refused(Why::NotAllowed));
+    test.until("no", |news| {
+        *news == News::Refused(Deed::Radio, Why::NotAllowed)
+    });
     test.works();
     test.until_told("update 2 1");
     assert!(!test.told().contains(&"delete 2".to_owned()));

@@ -4,7 +4,7 @@
 use super::*;
 use crate::{
     backend::headless::Airwaves,
-    tuner::{Link, Stage as Step},
+    tuner::{Deed, Link, News, Stage as Step, Why},
 };
 use defenestrate_world::sky::Net;
 
@@ -563,6 +563,44 @@ fn each_end_has_a_sound_of_its_own() {
         world.look_down_at_lever();
         world.click();
         after(&mut world, "lever");
+    });
+}
+
+/// The computer may try again before we hear that it was lost, and that may come to nothing.
+#[test]
+fn it_snaps_though_the_computer_tries_again() {
+    alone(|| {
+        let (setting, mut sounds) = listening();
+        let mut world = holding(setting);
+        world.click_net("Home");
+        let home = world.net("Home");
+        let app = &mut world.stage.app;
+        app.sky_news(News::Link(Link::Joining(home, Step::Knocking)));
+        app.sky_news(News::Link(Link::None));
+        let all = sounds();
+        assert_eq!(all.iter().filter(|s| s.contains("snap")).count(), 1);
+    });
+}
+
+/// Only what was refused does not happen.
+#[test]
+fn a_refused_lever_is_no_refused_goodbye() {
+    alone(|| {
+        let (setting, mut sounds) = listening();
+        let mut world = holding(setting);
+        world.click_net("Home");
+        // Both take their time.
+        world.steps("sky mute");
+        world.look_down_at_lever();
+        world.click();
+        world.turn_to(0.0, 80.0);
+        world.click();
+        let app = &mut world.stage.app;
+        app.sky_news(News::Refused(Deed::Radio, Why::NotAllowed));
+        app.sky_news(News::Link(Link::None));
+        assert_eq!(world.notice(), "Disconnected from “Home”");
+        let all = sounds().join("|");
+        assert!(all.contains("offline") && !all.contains("snap"), "{all}");
     });
 }
 

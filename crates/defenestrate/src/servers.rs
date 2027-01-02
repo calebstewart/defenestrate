@@ -1,8 +1,10 @@
 //! The server room: which units stand in its racks, and the floor plan by its door, where
 //! you look for one.
 //!
-//! The units here are made up. A headless run gets those that it asks for, and a window in
-//! a desktop a few to look at. Nothing in here looks at the computer's own.
+//! Nothing in here looks at the computer's own. Somebody else tells how those are, a
+//! [`Watcher`], and the only one is `backend/tty/units.rs`, which cannot be made without a
+//! session of our own. All others are made up: a headless run gets those that it asks for, and
+//! a window in a desktop a few to look at.
 
 use crate::{
     app::{Aimed, App, Subject},
@@ -13,7 +15,7 @@ use crate::{
     },
     sound::Noise,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use defenestrate_world::{
     aim::{aim, along},
     hall::{Allotment, Hall, Holds, Rack, SHEET, held_up, search},
@@ -24,6 +26,10 @@ use defenestrate_world::{
     workspace::RoomId,
 };
 use glam::{Vec2, vec2};
+use smithay::reexports::calloop::{
+    LoopHandle,
+    channel::{self, Event},
+};
 use std::{collections::BTreeMap, path::Path, rc::Rc, time::Duration};
 
 const KEY_ESC: u32 = 1;
@@ -44,8 +50,36 @@ const REACH: f32 = 5.0;
 /// Racks nearer than this are painted in full. The next aisle is farther.
 const NEAR: f32 = 2.3;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum News {
+    /// These are all of that side's units now.
+    Are(Side, Vec<Unit>),
+    /// Its systemd does not answer. What we last heard may still be so.
+    Silent(Side),
+}
+
+/// Who knows how the computer's units are doing. None of this waits: it arrives as [`News`].
+pub trait Watcher {
+    /// Whose it can tell of.
+    fn sides(&self) -> Vec<Side>;
+    /// Whether anybody is near enough to care.
+    fn watch(&self, on: bool);
+}
+
+/// What we have from somebody who tells us of units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Word {
+    /// Nothing yet.
+    Waiting,
+    Heard,
+    Silent,
+}
+
 #[derive(Default)]
 pub struct Servers {
+    watcher: Option<Box<dyn Watcher>>,
+    /// Of each side that the watcher has.
+    word: BTreeMap<Side, Word>,
     units: BTreeMap<UnitId, Unit>,
     allot: Allotment,
     racks: Vec<Painted>,
@@ -104,16 +138,19 @@ pub fn listed(units: &str) -> Result<Vec<Unit>> {
     let lines = lines.filter(|line| !line.is_empty() && !line.starts_with('#'));
     lines
         .map(|line| {
-            let [side, name, state] = line.split_whitespace().collect::<Vec<_>>()[..] else {
-                bail!("expected SIDE NAME STATE, not {line:?}");
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let [side, name, state, about @ ..] = &words[..] else {
+                bail!("expected SIDE NAME STATE [WHAT IT IS], not {line:?}");
             };
-            let side = match side {
+            let side = match *side {
                 "system" => Side::System,
                 "yours" => Side::Yours,
                 _ => bail!("a unit is of the system or yours, not {side:?}"),
             };
-            let unit = Unit::new(side, name, state_named(state)?);
-            unit.with_context(|| format!("no units are like {name:?}"))
+            let unit = Unit::new(side, *name, state_named(state)?);
+            let mut unit = unit.with_context(|| format!("no units are like {name:?}"))?;
+            unit.about = (!about.is_empty()).then(|| about.join(" "));
+            Ok(unit)
         })
         .collect()
 }
@@ -280,9 +317,21 @@ impl Servers {
                 typed: typed.to_owned(),
                 found: found.into_iter().cloned().collect(),
                 marked: marked.map(|slot| (slot.rack, slot.span)),
-                made_up: self.made_up,
+                note: self.note(),
             },
         )
+    }
+
+    /// What the plan has to say about all of it.
+    pub fn note(&self) -> Option<&'static str> {
+        let any = |word| self.word.values().any(|other| *other == word);
+        if self.made_up {
+            Some("Demonstration")
+        } else if any(Word::Silent) {
+            Some("systemd does not answer")
+        } else {
+            any(Word::Waiting).then_some("Waiting for systemd")
+        }
     }
 
     fn listing(&self, rack: Rack) -> Listing {
@@ -299,13 +348,59 @@ impl App {
     /// These are all the units there are. If they are `made_up`, the plan says so.
     pub fn units_are(&mut self, units: Vec<Unit>, made_up: bool) -> Result<()> {
         let servers = &mut self.servers;
-        let first = servers.units.is_empty();
         servers.units = units.into_iter().map(|u| (u.id.clone(), u)).collect();
         servers.made_up = made_up;
-        if first {
-            servers.allot = Allotment::new(servers.units.values());
-        }
         self.units_changed()
+    }
+
+    /// From now on the units are the computer's, and yours.
+    pub fn mind_units(
+        &mut self,
+        events: &LoopHandle<'static, App>,
+        watcher: impl FnOnce(channel::Sender<News>) -> Result<Box<dyn Watcher>>,
+    ) -> Result<()> {
+        let (news, inbox) = channel::channel();
+        events
+            .insert_source(inbox, |event, _, app| {
+                if let Event::Msg(news) = event {
+                    app.unit_news(news);
+                }
+            })
+            .map_err(|e| anyhow!("event loop: {}", e.error))?;
+        let watcher = watcher(news)?;
+        let sides = watcher.sides().into_iter();
+        self.servers.word = sides.map(|side| (side, Word::Waiting)).collect();
+        self.servers.watcher = Some(watcher);
+        self.watch_units();
+        Ok(())
+    }
+
+    /// Only from home on is there any need to know, as that has the door.
+    pub fn watch_units(&self) {
+        if let Some(watcher) = &self.servers.watcher {
+            watcher.watch(self.room.home.is_some() || self.room.id == RoomId::Servers);
+        }
+    }
+
+    pub fn unit_news(&mut self, news: News) {
+        let servers = &mut self.servers;
+        let result = match news {
+            News::Silent(side) => {
+                servers.word.insert(side, Word::Silent);
+                self.stale |= self.room.id == RoomId::Servers;
+                Ok(())
+            }
+            News::Are(side, units) => {
+                servers.word.insert(side, Word::Heard);
+                servers.units.retain(|id, _| id.side != side);
+                let units = units.into_iter().map(|unit| (unit.id.clone(), unit));
+                servers.units.extend(units);
+                self.units_changed()
+            }
+        };
+        if let Err(error) = result {
+            tracing::error!("could not put the servers in their racks: {error:#}");
+        }
     }
 
     /// One of them is doing this now. It is new if nobody has heard of it, and without a
@@ -336,7 +431,8 @@ impl App {
         let units = &servers.units;
         servers.marked.take_if(|id| !units.contains_key(id));
         servers.repaint();
-        self.stale = true;
+        // From nowhere else can you see them.
+        self.stale |= self.room.id == RoomId::Servers;
         self.refit_hall()
     }
 
@@ -354,7 +450,8 @@ impl App {
 
     /// The server room, or why you cannot go there.
     pub fn server_room(&self) -> Result<Room, String> {
-        if self.servers.units.is_empty() {
+        // With somebody to tell of them, its racks fill up once they do.
+        if self.servers.units.is_empty() && self.servers.watcher.is_none() {
             return Err("The server room is not connected to anything yet".into());
         }
         let home = scan::home().ok_or("The server room has no way back")?;
@@ -833,6 +930,8 @@ mod tests {
         let units = units.unwrap();
         assert_eq!(units[0].id.side, Side::System);
         assert_eq!((units[1].kind, units[1].state), (Kind::Timer, State::There));
+        let disk = write("system dev-sda.device there Fast Disk 9000").unwrap();
+        assert_eq!(disk[0].label(), "Fast Disk 9000");
         for odd in [
             "cups.service running",
             "system cups running",

@@ -235,6 +235,7 @@ impl App {
         let back = if by_lift { &room.id } else { from };
         self.refused = self.held.walking().then(|| back.clone());
         self.furnish(room)?;
+        self.watch_units();
         // There may have come more units while you were on your way.
         self.refit_hall()
     }

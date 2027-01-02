@@ -6,8 +6,8 @@ use super::{
     cozy::{self, CREAM, HIGHLIGHT, INK, Shapes},
     light::{self, Light},
     mesh::{Colour, Mesh, rgb},
-    rolodex::{Canvas, letters},
-    text::{Text, Writer},
+    rolodex::{Canvas, DENSITY, letters},
+    text::{Bitmap, Text, Writer},
 };
 use defenestrate_world::{
     hall::{self, FAILED, Fitting, Hall, Holds, MARKED, Rack, SHEET, Slot, Span, TALL, UNIT},
@@ -183,8 +183,8 @@ impl Plate {
     ) {
         let s = self.scale;
         let line = letters(writer, line, high * s, width * s, None);
-        // Without the paper it starts with.
-        let at = vec2(x - high * 0.4, y + self.top) * s;
+        // Without the paper it starts with, which is less if it had to be smaller.
+        let at = vec2(x, y + self.top) * s - Vec2::X * paper(&line);
         self.canvas.write(&line, at, 0.0, ink, under);
     }
 
@@ -331,6 +331,11 @@ fn fitting(p: &mut Plate, writer: &mut Writer, fitting: Fitting, high: f32, near
             }
         }
     }
+}
+
+/// How much paper there is before the letters of a line, for its size.
+fn paper(line: &Bitmap) -> f32 {
+    line.height as f32 / DENSITY * 0.32
 }
 
 /// How far along a patch panel one of its 24 ports is.
@@ -896,7 +901,8 @@ pub struct Shown {
     pub typed: String,
     pub found: HashSet<UnitId>,
     pub marked: Option<(Rack, Span)>,
-    pub made_up: bool,
+    /// At the end of the heading.
+    pub note: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -906,7 +912,7 @@ pub struct Plan {
     grown: bool,
     typed: String,
     found: usize,
-    made_up: bool,
+    note: Option<&'static str>,
     marked: Option<(Rack, Span)>,
     cells: Vec<(Rack, Span, Cell)>,
 }
@@ -939,7 +945,7 @@ impl Plan {
             grown: shown.grown,
             found: shown.found.len(),
             typed: shown.typed,
-            made_up: shown.made_up,
+            note: shown.note,
             marked: shown.marked,
             cells,
         }
@@ -975,9 +981,9 @@ pub fn plan(writer: &mut Writer, plan: &Plan) -> Pixmap {
         let x = x.clamp(390.0, SHEET.x - 330.0);
         write(&mut c, name, vec2(x, 34.0), (26.0, 0.5), trim(side));
     }
-    if plan.made_up {
+    if let Some(note) = plan.note {
         let at = vec2(SHEET.x - 12.0, 32.0);
-        write(&mut c, "Demonstration", at, (26.0, 1.0), rgb(0xc4523a));
+        write(&mut c, note, at, (21.0, 1.0), rgb(0xc4523a));
     }
     for rack in plan.hall.racks() {
         let at = plan.hall.on_sheet(rack);

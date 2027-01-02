@@ -892,10 +892,17 @@ Behind the steel door beside the bed are the racks of a real server room, and in
 server for every unit that systemd knows: the system's and your own. Each has a light that
 says how the unit is. There is always something flashing in there.
 
-For now its units are made up. In a window on your desktop there are sixty to look at, such as
-`toaster.service`, and the floor plan says "Demonstration". In a session of its own the door
-stays shut and says why, until it is connected to the real ones. Then come the buttons on the
-servers, and the console in each rack that shows their logs.
+In a session of its own they are the real ones, as they are right now. So far you can only look.
+Still to come are the buttons on the servers, and the console in each rack that shows their logs. In
+a window on your desktop there are sixty made-up ones, such as `toaster.service`, and the floor
+plan says "Demonstration".
+
+- **What counts as one:** everything that is loaded or installed. An alias does not, nor does a second
+  name of the same device, or a name that something refers to and nobody installed. A device has
+  on its label what it is, and not its path.
+- **A slow systemd holds nothing up.** The door opens anyway, the racks fill up once it answers, and until
+  then the floor plan says "Waiting for systemd". If it takes more than ten seconds the plan says
+  "systemd does not answer", and the lights stay as they last were. It is asked again every ten seconds.
 
 - **The rows** stand back to back and face to face on either side of an aisle. The system's are
   on the left, trimmed in blue, and yours on the right, in plum. Each row has a letter at its end.

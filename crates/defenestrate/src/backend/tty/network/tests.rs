@@ -333,6 +333,15 @@ impl Connected {
             .collect())
     }
 
+    fn get_secrets(&self, setting: String) -> Result<Settings, No> {
+        let model = lock(&self.0);
+        model.allows()?;
+        let has = &model.profiles[&self.1][&setting];
+        let psk = has.get("psk").map(|psk| psk.try_clone().unwrap());
+        let all = psk.into_iter().map(|psk| ("psk".to_owned(), psk)).collect();
+        Ok(HashMap::from([(setting, all)]))
+    }
+
     fn update2(&self, settings: Settings, flags: u32, args: Props) -> Result<Props, No> {
         assert!(args.is_empty());
         let mut model = lock(&self.0);
@@ -770,11 +779,15 @@ fn a_refused_password_is_wrong_at_once() {
         .ask(Wish::Join(newest.clone(), secret("wrong one")));
     test.gets_going();
     test.gets_to(50, 0);
+    test.until_link(Link::Joining(newest.clone(), Stage::Knocking));
     // Somebody else's.
     test.network.tell(Event::Denied([2, 0, 0, 0, 10, 2]));
     test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
     assert_eq!(test.fails(), (newest.clone(), Why::WrongPassword));
     test.until_told("delete 2");
+    // Its connection goes with it.
+    test.change(|model| (model.active, model.state) = (None, 30));
+    test.until_link(Link::None);
     // It tried once more before it heard that.
     test.network.tell(Event::Denied([2, 0, 0, 0, 10, 3]));
     test.network.ask(Wish::Join(newest, secret(WORD)));
@@ -787,30 +800,129 @@ fn a_refused_password_is_wrong_at_once() {
     });
 }
 
+/// It may still be at something else, which has another password.
+#[test]
+fn a_refusal_of_something_else_does_not_count() {
+    let mut test = Test::held();
+    let newest = net("Newest", Kind::Password);
+    let denied = || Event::Denied([2, 0, 0, 0, 10, 3]);
+    test.network.tell(denied());
+    test.network.ask(Wish::Join(newest.clone(), secret(WORD)));
+    test.network.tell(denied());
+    test.gets_going();
+    test.works();
+    let news = test.until("being on it", |news| {
+        matches!(news, News::Link(Link::On { .. }))
+    });
+    assert!(!news.iter().any(|news| matches!(news, News::Failed(..))));
+}
+
+/// There are two of that name. The other may take it.
+#[test]
+fn each_access_point_has_its_turn() {
+    for (first, then, both) in [(0, 1, true), (0, 0, true), (1, 1, false)] {
+        let mut test = Test::held();
+        test.network.ask(Wish::Join(our_home(), None));
+        test.gets_going();
+        test.gets_to(50, 0);
+        test.until_link(Link::Joining(our_home(), Stage::Knocking));
+        test.network.tell(Event::Denied([2, 0, 0, 0, 10, first]));
+        // It has heard that once it has done this.
+        test.network.scan();
+        test.until("all of it", |news| matches!(news, News::Heard(..)));
+        assert!(!test.told().contains(&"stop 1".to_owned()));
+        if both {
+            test.network.tell(Event::Denied([2, 0, 0, 0, 10, then]));
+            assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
+            test.until_told("stop 1");
+        } else {
+            // The other one says nothing, and NetworkManager not why.
+            test.gives_up(53);
+            assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
+        }
+    }
+}
+
 /// It has changed since it was saved. What you type is used, and kept only if it works.
 #[test]
 fn a_saved_password_that_is_refused_can_be_replaced() {
     let mut test = Test::held();
-    let denied = || Event::Denied([2, 0, 0, 0, 10, 0]);
+    let old = owned("old one!");
+    let mut model = lock(&test.model);
+    let profile = model.profiles.get_mut(&1).unwrap();
+    profile.get_mut(SECURITY).unwrap().insert("psk".into(), old);
+    drop(model);
     test.network.ask(Wish::Join(our_home(), None));
-    test.gets_going();
-    test.network.tell(denied());
-    assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
+    test.is_refused();
     test.until_told("stop 1");
     test.network
         .ask(Wish::Join(our_home(), secret("wrong one")));
     test.until_told("update 1 2 wrong one");
+    test.is_refused();
+    // Nothing is left of that one.
+    test.until_told("update 1 2 old one!");
+    test.network
+        .ask(Wish::Join(our_home(), secret("no address")));
+    test.until_told("update 1 2 no address");
+    lock(&test.model).told.clear();
     test.gets_going();
-    test.network.tell(denied());
-    assert_eq!(test.fails(), (our_home(), Why::WrongPassword));
-    test.until_told("stop 2");
-    assert!(!test.told().contains(&"update 1 1".to_owned()));
-    test.network.ask(Wish::Join(our_home(), secret(WORD)));
-    test.until_told(&format!("update 1 2 {WORD}"));
-    test.gets_going();
-    test.works();
+    test.gives_up(17);
+    assert_eq!(test.fails(), (our_home(), Why::NoAddress));
+    // It got in with that, so that is the password.
     test.until_told("update 1 1");
-    assert!(!test.told().iter().any(|told| told.starts_with("delete")));
+    assert!(!test.told().iter().any(|told| told.contains("old one!")));
+}
+
+/// Nor does a typed one stay that nobody has tried.
+#[test]
+fn a_saved_password_outlives_a_change_of_mind() {
+    for ends in [false, true] {
+        let mut test = Test::held();
+        let mut model = lock(&test.model);
+        let profile = model.profiles.get_mut(&1).unwrap();
+        let security = profile.get_mut(SECURITY).unwrap();
+        security.insert("psk".into(), owned("old one!"));
+        drop(model);
+        test.network.ask(Wish::Join(our_home(), None));
+        test.is_refused();
+        test.network.ask(Wish::Join(our_home(), secret(WORD)));
+        if ends {
+            let Test {
+                network,
+                model,
+                _bus,
+                theirs: _connection,
+                ..
+            } = test;
+            drop(network);
+            let told = lock(&model).told.clone();
+            assert_eq!(told.last().unwrap(), "update 1 2 old one!");
+        } else {
+            test.network.ask(Wish::Leave);
+            test.until_told("update 1 2 old one!");
+        }
+    }
+}
+
+impl Test {
+    /// Both of ours refuse the password.
+    fn is_refused(&mut self) {
+        self.gets_going();
+        self.gets_to(50, 0);
+        self.until_link(Link::Joining(our_home(), Stage::Knocking));
+        for point in [0, 1] {
+            self.network.tell(Event::Denied([2, 0, 0, 0, 10, point]));
+        }
+        assert_eq!(self.fails(), (our_home(), Why::WrongPassword));
+        // It stops, and says so.
+        let end = Instant::now() + LONG;
+        while lock(&self.model).active.is_some() {
+            assert!(Instant::now() < end, "it goes on");
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.change(|_| {});
+        self.until_link(Link::None);
+    }
 }
 
 impl Test {

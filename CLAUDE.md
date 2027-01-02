@@ -171,7 +171,7 @@ the first that asked no longer want it.
 `--sky FILE` gives a headless run Wi-Fi networks, which it only pretends. There is one on each line, such as
 `72 known password: Office`: how strong it is, any of `known`, `password` and `account`, and its name.
 Every password is `balloons`. The step `sky` says what the radio is like: `sky slow 900`, `sky far`,
-`no address`, `broken`, `refuses`, `mute` or `fine`. `sky radio off`, `blocked`, `missing`, `silent`,
+`no address`, `no answer`, `broken`, `refuses`, `mute` or `fine`. `sky radio off`, `blocked`, `missing`, `silent`,
 `on NAME`, `off`, `page URL`, `comes LINE`, `goes NAME` and `changes NAME` (its password) happen now.
 To take the antenna go up to the roof, and then `wait 400; key w 900; wait 50; look 0 60; wait 50;
 click; wait 500; look 0 -60`. `key right` swings it to the next balloon and `key enter` clicks.

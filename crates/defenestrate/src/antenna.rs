@@ -601,6 +601,17 @@ impl App {
             return;
         }
         self.mast.asked = None;
+        let again = self.holds_antenna() && self.mast.typing().is_none();
+        if why == Why::Unmoved && again {
+            // It may be the password. What you typed is still there.
+            self.mast.snapped = Some((net.clone(), ticks::now()));
+            self.sounds.play(Noise::Snap);
+            match &mut self.mast.tag {
+                Some(tag) if tag.net == net => tag.sent = false,
+                _ => self.lower_tag(net.clone()),
+            }
+            return self.tell_of_sky(why.words(&net.name()));
+        }
         if let Why::TooShort(_) = why {
             // You may type on.
             let tag = self.mast.tag.as_mut().filter(|tag| tag.net == net);

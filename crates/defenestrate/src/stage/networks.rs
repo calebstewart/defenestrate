@@ -604,6 +604,31 @@ fn a_refused_lever_is_no_refused_goodbye() {
     });
 }
 
+/// Nobody knows whether it is the password, so you can change it or try it again.
+#[test]
+fn without_an_answer_you_get_your_tag_back() {
+    alone(|| {
+        let mut world = holding(everything());
+        world.steps("sky no answer");
+        for name in ["Theirs", "Home"] {
+            world.click_net(name);
+            if name == "Theirs" {
+                world.steps("type balloons; key enter; wait 400");
+            }
+            let words = format!("“{name}” did not let you in");
+            assert!(world.notice().starts_with(&words), "{}", world.notice());
+            world.steps("sky fine");
+            // What was typed is still on it. For a saved one there is nothing yet.
+            if name == "Home" {
+                world.steps("type balloons");
+            }
+            world.steps("key enter; wait 400");
+            assert_eq!(world.on().as_deref(), Some(name));
+            world.steps("sky no answer");
+        }
+    });
+}
+
 /// It stays as you left it, and you stand beside it.
 #[test]
 fn you_let_go_where_you_are() {

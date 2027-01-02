@@ -215,6 +215,7 @@ impl App {
         self.flights.clear();
         self.leave_files();
         self.arrive_at_clock();
+        self.arrive_at_antenna(&room);
         self.keepsakes.clear_tosses();
         let news = self.news.take();
         self.notice(news.unwrap_or_else(|| titled(&room.id)));

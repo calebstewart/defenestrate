@@ -81,7 +81,8 @@ fn props() -> [Area; 8] {
         around(FAN, vec2(0.6, 0.55)),
         around(VENTS[0], Vec2::splat(0.2)),
         around(VENTS[1], Vec2::splat(0.2)),
-        around(ANTENNA, Vec2::splat(0.45)),
+        // Less than its feet, so that you can walk around it with its handles.
+        around(ANTENNA, Vec2::splat(0.3)),
     ]
 }
 

@@ -1,6 +1,7 @@
 //! Who gets the input: you, walking, or the focused window.
 
 use crate::{
+    antenna::Part,
     app::{Aimed, App, Id, Subject},
     backend::Event,
     beeper::KEY_R,
@@ -171,6 +172,7 @@ impl App {
                 // Somebody else may sit down before you are back.
                 self.forget_typed();
                 self.forget_signature();
+                self.forget_tag();
             }
         }
     }
@@ -187,6 +189,9 @@ impl App {
 
     fn key(&mut self, code: u32, pressed: bool) {
         let tapped = self.held.key(code, pressed);
+        if code == KEY_TAB && !pressed {
+            self.cover_tag();
+        }
         if !self.held.walking() {
             self.refused = None;
         }
@@ -363,6 +368,8 @@ impl App {
             if pressed {
                 self.ladder_key(code);
             }
+        } else if self.holds_antenna() {
+            self.antenna_key(code, typed.flatten(), pressed);
         } else if self.focus.on() == Some(&Subject::Chair) {
             if pressed && (code == KEY_ESC || self.held.walking()) {
                 self.release();
@@ -486,6 +493,9 @@ impl App {
             self.point_in_bag();
             self.point_at_floor();
             self.drag_on_ladder();
+        } else if self.antenna_turns() {
+            self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
+            self.turn_antenna();
         } else if self.walking() || self.sits() {
             self.camera.look((x * TURN) as f32, (-y * TURN) as f32);
         }
@@ -630,6 +640,8 @@ impl App {
             self.click_on_floor();
         } else if self.focus.on() == Some(&Subject::Ladder) {
             self.press_on_ladder();
+        } else if self.holds_antenna() {
+            self.use_antenna();
         } else if self.walking() {
             match self.aimed() {
                 Some(Aimed::Window(id, _)) if self.window(id).is_none() => {
@@ -661,6 +673,8 @@ impl App {
                 Some(Aimed::Clock) => self.climb_ladder(),
                 Some(Aimed::Hatch) => self.use_hatch(),
                 Some(Aimed::Chair) => self.sit_down(),
+                Some(Aimed::Antenna(Part::Handles)) => self.take_antenna(),
+                Some(Aimed::Antenna(Part::Lever)) => self.pull_lever(),
                 Some(Aimed::Placard) => self.step_to_placard(),
                 Some(Aimed::Blade(id)) => self.use_blade(&id),
                 Some(at @ (Aimed::Trash | Aimed::Copier)) => {
@@ -791,6 +805,7 @@ impl App {
             self.release_on_ladder();
         } else {
             self.leave_chair();
+            self.leave_antenna();
             self.focus.release(&self.camera);
         }
         self.watch_filling();

@@ -162,15 +162,17 @@ pub fn scrawl(count: usize) -> Vec<Vec2> {
     line
 }
 
+/// Whether a character is not there to see, or turns the direction of writing.
+pub fn hidden(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+        | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
+        | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
+}
+
 /// Something from elsewhere, without anything that could make it read as something else:
 /// what controls a terminal, turns the direction of writing or is not there to see.
 pub fn plain(text: &str, longest: usize) -> String {
-    let hidden = |c: char| {
-        matches!(c,
-            '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{feff}'
-            | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
-    };
     let words = text
         .split(|c: char| c.is_whitespace() || c.is_control())
         .map(|word| word.replace(hidden, ""));

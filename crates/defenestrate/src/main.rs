@@ -1,5 +1,6 @@
 //! Defenestrate: a toy desktop you walk around in.
 
+mod antenna;
 mod app;
 mod backend;
 mod battery;
@@ -62,6 +63,7 @@ mod tablet;
 mod ticks;
 mod timedate;
 mod trash;
+mod tuner;
 mod volume;
 mod walkman;
 mod wayland;
@@ -377,6 +379,12 @@ struct Args {
     /// Without this nothing can
     #[arg(long, value_name = "FILE", requires = "headless")]
     time_log: Option<PathBuf>,
+
+    /// Give a headless run networks to find with the antenna on the roof. It only pretends. Each
+    /// line of this file is one: its strength in percent, then known, password or account if it is
+    /// any of those, and its name, as in "72 known password: Office". Every password is "balloons"
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    sky: Option<PathBuf>,
 
     /// Give a headless run something to turn up, this loud in percent. It never
     /// touches the computer's own volume
@@ -732,6 +740,10 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
         Some(log) => Some(backend::headless::time_with(&events, &mut app, &log)?),
         None => None,
     };
+    let airwaves = match args.sky {
+        Some(sky) => Some(backend::headless::tune_with(&events, &mut app, &sky)?),
+        None => None,
+    };
     let office = match args.signature {
         Some(word) => Some(backend::headless::sign_with(&events, &mut app, word)?),
         None => None,
@@ -744,6 +756,7 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
         computer,
         keeper,
         timekeeper,
+        airwaves,
         office,
         keyring,
     };
@@ -989,6 +1002,7 @@ fn start(
         lamps: setup.lamps,
         ladder: ladder::Ladder::default(),
         hatch: roof::Hatch::default(),
+        mast: antenna::Mast::default(),
         trash,
         belt,
         x11,

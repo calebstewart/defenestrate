@@ -1,6 +1,7 @@
 //! The running program: the room you are in and the windows hanging in it.
 
 use crate::{
+    antenna::{self, Mast},
     battery::Battery,
     beeper::Belt,
     boom::Boom,
@@ -123,6 +124,8 @@ pub enum Subject {
     Ladder,
     /// The view, from the lawn chair on the roof.
     Chair,
+    /// The antenna, with its handles in your hands.
+    Antenna,
     /// The floor plan of the server room, as large as the view.
     Placard,
 }
@@ -159,6 +162,7 @@ pub enum Aimed {
     Hatch,
     /// The one on the roof.
     Chair,
+    Antenna(antenna::Part),
     /// A server in a rack of the server room.
     Blade(UnitId),
     /// The floor plan there.
@@ -255,6 +259,7 @@ pub struct App {
     pub lamps: Lamps,
     pub ladder: Ladder,
     pub hatch: Hatch,
+    pub mast: Mast,
     pub trash: Trash,
     pub belt: Belt,
     pub x11: X11,
@@ -501,6 +506,7 @@ impl App {
             }
             let chair = self.room.chair(at, way);
             found.extend(chair.map(|distance| (distance, Aimed::Chair)));
+            found.extend(self.aimed_antenna());
             let cord = (!self.room.is_roof()).then(|| self.room.cord());
             let hit = cord.and_then(|cord| cord.hit(at, way));
             found.extend(hit.map(|distance| (distance, Aimed::Cord)));
@@ -617,6 +623,7 @@ impl App {
             || self.matches_moving()
             || self.ladder_moving()
             || self.hatch_moving()
+            || self.antenna_moving()
             || self.porch.moving()
             || self.notice.as_ref().is_some_and(expired)
             || (self.walking() && self.held.walking())
@@ -778,6 +785,7 @@ impl App {
         self.work_matches(dt);
         self.work_ladder(dt);
         self.work_hatch(dt);
+        self.work_antenna(dt);
         self.work_clerk(dt);
 
         self.fly(dt);
@@ -960,6 +968,7 @@ impl App {
         }
         self.clock_contents(&mut contents, photo);
         self.roof_contents(&mut contents, &aimed);
+        self.antenna_contents(&mut contents, &aimed, photo);
         self.home_contents(&mut contents);
         self.shutdown_contents(&mut contents);
         match &aimed {
@@ -1035,6 +1044,7 @@ impl App {
             return contents;
         }
         self.finder_contents(&mut contents);
+        self.tag_contents(&mut contents);
         if self.holding_up() {
             contents.pointer = None;
         }
@@ -1112,6 +1122,7 @@ impl App {
         caption = caption.or_else(|| self.hall_hint(&aimed));
         caption = caption.or_else(|| self.ladder_hint());
         caption = caption.or_else(|| self.roof_hint(&aimed));
+        caption = caption.or_else(|| self.antenna_hint(&aimed));
         caption = caption.or_else(|| self.listening_hint());
         if let Some(window) = self.focused() {
             contents.pointer = self.mouse_over(window);

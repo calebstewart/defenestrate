@@ -19,6 +19,7 @@ use crate::{
     render::png,
     servers, ticks,
     timedate::{self, Keeper as _, Why, Wish},
+    tuner::{self, Link, Radio, Tuner},
     volume::Output,
 };
 use anyhow::{Context, Result, bail};
@@ -26,6 +27,7 @@ use defenestrate_world::{
     battery::Charge,
     beeper::{Message, Urgency},
     monitor::Monitor,
+    sky::{Heard, Kind as NetKind, Net},
     units::State,
     walkman::Level,
     workspace::{RoomId, Workspace},
@@ -45,7 +47,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     str::FromStr,
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -76,6 +78,9 @@ pub enum Step {
     Workspace(u32),
     /// Wait until you are on the roof.
     Roof,
+    /// What `--sky` has stand in for the computer's Wi-Fi is like from now on, or what
+    /// happens to it.
+    Sky(Weather),
     /// Hold a key down for this long.
     Key(u32, Duration),
     /// Hold the first key and tap the second.
@@ -444,6 +449,349 @@ pub fn time_with(
         Ok(Box::new(keeper))
     })?;
     given.context("no timekeeper")
+}
+
+/// What the pretended Wi-Fi is like, or what somebody else does to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Weather {
+    Fine,
+    /// Everything takes this long.
+    Slow(Duration),
+    /// Nothing gets through.
+    Fails(tuner::Why),
+    /// Whatever you ask for is not allowed.
+    Refuses,
+    /// Nothing answers any more.
+    Mute,
+    Radio(Radio),
+    /// Another program is on this network from now on, or on none.
+    On(Option<String>),
+    /// The one you are on wants you to sign in, or no longer.
+    Page(Option<String>),
+    /// There is this one now, too.
+    Comes(Station),
+    /// This one is not there any more.
+    Goes(String),
+    /// Its password is another now.
+    Changes(String),
+}
+
+/// A line of `--sky`, such as `72 known password: Office`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Station {
+    heard: Heard,
+    /// Its password is not the one you have been on it with.
+    changed: bool,
+}
+
+fn station(line: &str) -> Result<Station> {
+    let (what, name) = line
+        .split_once(": ")
+        .context("there is no name after a : ")?;
+    let mut words = what.split(' ');
+    let strength = words.next().unwrap_or_default();
+    let strength: u8 = strength.parse().context("it starts with its strength")?;
+    let mut station = Station {
+        heard: Heard {
+            net: Net {
+                ssid: name.into(),
+                kind: NetKind::Open,
+            },
+            strength: strength.min(100),
+            known: false,
+        },
+        changed: false,
+    };
+    for word in words {
+        match word {
+            "known" => station.heard.known = true,
+            "password" => station.heard.net.kind = NetKind::Password,
+            "account" => station.heard.net.kind = NetKind::Account,
+            _ => bail!("a network cannot be {word:?}"),
+        }
+    }
+    Ok(station)
+}
+
+fn weather(what: &str) -> Result<Weather> {
+    let (word, rest) = what.split_once(' ').unwrap_or((what, ""));
+    Ok(match (word, rest) {
+        ("fine", "") => Weather::Fine,
+        ("slow", time) => Weather::Slow(Duration::from_millis(time.parse()?)),
+        ("far", "") => Weather::Fails(tuner::Why::OutOfReach),
+        ("no", "address") => Weather::Fails(tuner::Why::NoAddress),
+        ("broken", "") => Weather::Fails(tuner::Why::Other),
+        ("refuses", "") => Weather::Refuses,
+        ("mute", "") => Weather::Mute,
+        ("radio", "on") => Weather::Radio(Radio::On),
+        ("radio", "off") => Weather::Radio(Radio::Off),
+        ("blocked", "") => Weather::Radio(Radio::Blocked),
+        ("missing", "") => Weather::Radio(Radio::Missing),
+        ("silent", "") => Weather::Radio(Radio::Silent),
+        ("off", "") => Weather::On(None),
+        ("on", name) if !name.is_empty() => Weather::On(Some(name.into())),
+        ("page", "") => Weather::Page(None),
+        ("page", page) => Weather::Page(Some(page.into())),
+        ("comes", line) => Weather::Comes(station(line)?),
+        ("goes", name) if !name.is_empty() => Weather::Goes(name.into()),
+        ("changes", name) if !name.is_empty() => Weather::Changes(name.into()),
+        _ => bail!("the sky cannot be {what:?}"),
+    })
+}
+
+fn heard(stations: &[Station]) -> tuner::News {
+    let heard: Vec<Heard> = stations.iter().map(|one| one.heard.clone()).collect();
+    let saved = heard.iter().filter(|one| one.known);
+    let saved = saved.map(|one| one.net.clone()).collect();
+    tuner::News::Heard(heard, saved)
+}
+
+/// Shared with what comes of a wish later on.
+#[derive(Default)]
+struct Linked {
+    now: Link,
+    /// Counts what was asked, as only the last of it is to come true.
+    asked: u32,
+}
+
+/// A radio that only pretends. Every network's password is the same word.
+pub struct Airwaves {
+    stations: RefCell<Vec<Station>>,
+    weather: RefCell<Weather>,
+    radio: Cell<Radio>,
+    link: Arc<Mutex<Linked>>,
+    /// Everything it was told but for passwords.
+    told: RefCell<Vec<String>>,
+    news: Sender<tuner::News>,
+}
+
+impl Airwaves {
+    pub const PASSWORD: &str = "balloons";
+
+    fn say(&self, news: tuner::News) {
+        let _ = self.news.send(news);
+    }
+
+    fn write(&self, what: impl Into<String>) {
+        self.told.borrow_mut().push(what.into());
+    }
+
+    #[cfg(test)]
+    pub fn told(&self) -> Vec<String> {
+        self.told.borrow().clone()
+    }
+
+    fn hears(&self) {
+        let stations = self.stations.borrow();
+        self.say(heard(&stations));
+    }
+
+    fn linked(&self) -> MutexGuard<'_, Linked> {
+        self.link.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn link(&self, link: Link) {
+        self.linked().now = link.clone();
+        self.say(tuner::News::Link(link));
+    }
+
+    /// The network with this name.
+    fn named(&self, name: &str) -> Option<Net> {
+        let stations = self.stations.borrow();
+        let mut nets = stations.iter().map(|one| &one.heard.net);
+        nets.find(|net| net.ssid == name.as_bytes()).cloned()
+    }
+
+    fn turn(&self, weather: Weather) {
+        match weather {
+            Weather::Radio(radio) => {
+                self.radio.set(radio);
+                self.linked().asked += 1;
+                self.say(tuner::News::Radio(radio));
+                if radio == Radio::On {
+                    self.hears();
+                } else {
+                    self.link(Link::None);
+                }
+            }
+            Weather::On(name) => {
+                let net = name.and_then(|name| self.named(&name));
+                self.link(match net {
+                    Some(net) => Link::On { net, page: None },
+                    None => Link::None,
+                });
+            }
+            Weather::Page(page) => {
+                let link = self.linked().now.clone();
+                if let Link::On { net, .. } = link {
+                    self.link(Link::On { net, page });
+                }
+            }
+            Weather::Comes(station) => {
+                let net = &station.heard.net;
+                let mut stations = self.stations.borrow_mut();
+                stations.retain(|other| other.heard.net != *net);
+                stations.push(station);
+                drop(stations);
+                self.hears();
+            }
+            Weather::Goes(name) => {
+                let gone = |one: &Station| one.heard.net.ssid == name.as_bytes();
+                self.stations.borrow_mut().retain(|one| !gone(one));
+                self.hears();
+            }
+            Weather::Changes(name) => {
+                for one in self.stations.borrow_mut().iter_mut() {
+                    one.changed |= one.heard.net.ssid == name.as_bytes();
+                }
+            }
+            lasting => *self.weather.borrow_mut() = lasting,
+        }
+    }
+
+    /// Say this, and later that, unless something else is asked before.
+    fn later(&self, first: tuner::News, then: Vec<tuner::News>) {
+        let number = {
+            let mut linked = self.linked();
+            linked.asked += 1;
+            linked.asked
+        };
+        self.say(first);
+        let (news, link) = (self.news.clone(), self.link.clone());
+        let tell = move || {
+            let mut linked = link.lock().unwrap_or_else(PoisonError::into_inner);
+            if linked.asked != number {
+                return;
+            }
+            for one in then {
+                if let tuner::News::Link(now) = &one {
+                    linked.now = now.clone();
+                }
+                let _ = news.send(one);
+            }
+        };
+        if let Weather::Slow(time) = *self.weather.borrow() {
+            ticks::pretend_to_take(time, tell);
+        } else {
+            tell();
+        }
+    }
+
+    fn join(&self, net: Net, secret: Option<Secret>) {
+        use tuner::{Stage as Part, Why};
+        let given = secret.as_ref().and_then(Secret::bytes);
+        let right = given.map(|given| given == Airwaves::PASSWORD.as_bytes());
+        let how = match right {
+            None => "",
+            Some(true) => " with the right password",
+            Some(false) => " with a wrong password",
+        };
+        self.write(format!("join {}{how}", net.name()));
+        let mut stations = self.stations.borrow_mut();
+        let station = stations.iter_mut().find(|one| one.heard.net == net);
+        let fails = match (&*self.weather.borrow(), &station) {
+            (Weather::Refuses, _) => Some(Why::NotAllowed),
+            (Weather::Fails(why), _) => Some(*why),
+            (_, None) => Some(Why::OutOfReach),
+            (_, Some(one)) if net.kind == NetKind::Password => {
+                let had = one.heard.known && !one.changed;
+                (!right.unwrap_or(had)).then_some(Why::WrongPassword)
+            }
+            _ => None,
+        };
+        let news = tuner::News::Link;
+        let knocks = news(Link::Joining(net.clone(), Part::Knocking));
+        let waits = news(Link::Joining(net.clone(), Part::Waiting));
+        let then = match fails {
+            Some(why) => {
+                let mut all = vec![news(Link::None), tuner::News::Failed(net, why)];
+                if why == Why::NoAddress {
+                    all.insert(0, waits);
+                }
+                all
+            }
+            None => {
+                if let Some(one) = station {
+                    (one.heard.known, one.changed) = (true, false);
+                }
+                // It is among those that you know from now on.
+                vec![waits, news(Link::On { net, page: None }), heard(&stations)]
+            }
+        };
+        drop(stations);
+        self.later(knocks, then);
+    }
+}
+
+impl Tuner for Rc<Airwaves> {
+    fn look(&self) {
+        self.say(tuner::News::Radio(self.radio.get()));
+        self.hears();
+        self.say(tuner::News::Link(self.linked().now.clone()));
+    }
+
+    fn scan(&self) {
+        self.write("scan");
+        if self.radio.get() == Radio::On {
+            self.hears();
+        }
+    }
+
+    fn hold(&self, held: bool) {
+        self.write(if held { "held" } else { "let go" });
+    }
+
+    fn ask(&self, wish: tuner::Wish) {
+        if *self.weather.borrow() == Weather::Mute {
+            return self.write("ignored");
+        }
+        match wish {
+            tuner::Wish::Join(net, secret) => self.join(net, secret),
+            tuner::Wish::Leave => {
+                self.write("leave");
+                if *self.weather.borrow() == Weather::Refuses {
+                    return self.say(tuner::News::Refused(tuner::Why::NotAllowed));
+                }
+                self.linked().asked += 1;
+                self.link(Link::None);
+            }
+            tuner::Wish::Radio(on) => {
+                self.write(if on { "radio on" } else { "radio off" });
+                if *self.weather.borrow() == Weather::Refuses {
+                    return self.say(tuner::News::Refused(tuner::Why::NotAllowed));
+                }
+                self.turn(Weather::Radio(if on { Radio::On } else { Radio::Off }));
+            }
+        }
+    }
+}
+
+/// Give the antenna something to hear: a file with a network in each line.
+pub fn tune_with(
+    events: &EventLoop<'static, App>,
+    app: &mut App,
+    sky: &Path,
+) -> Result<Rc<Airwaves>> {
+    let lines =
+        std::fs::read_to_string(sky).with_context(|| format!("reading {}", sky.display()))?;
+    let lines = lines.lines().filter(|line| !line.trim().is_empty());
+    let stations = lines
+        .map(|line| station(line).with_context(|| format!("in {line:?}")))
+        .collect::<Result<Vec<_>>>()?;
+    let mut given = None;
+    app.tune(&events.handle(), |news| {
+        let airwaves = Rc::new(Airwaves {
+            stations: RefCell::new(stations),
+            weather: RefCell::new(Weather::Fine),
+            radio: Cell::new(Radio::On),
+            link: Arc::default(),
+            told: RefCell::default(),
+            news,
+        });
+        given = Some(airwaves.clone());
+        Ok(Box::new(airwaves))
+    })?;
+    given.context("no radio")
 }
 
 /// An office whose signature is a word. It signs nothing, but remembers what it was told.
@@ -929,6 +1277,7 @@ impl FromStr for Step {
             ("room", [_, ..]) => Step::Room(rest.trim_end().into()),
             ("workspace", [number]) => Step::Workspace(number.parse()?),
             ("roof", []) => Step::Roof,
+            ("sky", [_, ..]) => Step::Sky(weather(rest.trim())?),
             ("scroll", [y]) => Step::Scroll(y.parse()?),
             ("key", [name]) => Step::Key(named_key(name)?, TAP),
             ("key", [name, time]) => Step::Key(named_key(name)?, ms(time)?),
@@ -1326,6 +1675,10 @@ impl Stage {
                 self.arrive(&RoomId::Workspace(workspace))?;
             }
             Step::Roof => self.arrive(&RoomId::Roof)?,
+            Step::Sky(weather) => {
+                let airwaves = self.cast.airwaves.as_ref();
+                airwaves.context("there is no --sky")?.turn(weather.clone());
+            }
             Step::Scroll(y) => self.app.input(Event::Scroll { x: 0.0, y: *y }),
             Step::Look(x, y) => self.app.input(Event::Motion { x: *x, y: *y }),
             Step::Click { shift } => self.shifted(*shift, |stage| {
@@ -1506,6 +1859,7 @@ pub struct Cast {
     pub computer: Option<Rc<Computer>>,
     pub keeper: Option<Rc<Keeper>>,
     pub timekeeper: Option<Rc<Timekeeper>>,
+    pub airwaves: Option<Rc<Airwaves>>,
     pub office: Option<Rc<Office>>,
     pub keyring: Option<Rc<Keyring>>,
 }
@@ -1629,7 +1983,33 @@ mod tests {
             ]
         );
         assert_eq!(parse("roof").unwrap(), [Step::Roof]);
+        let office = Station {
+            heard: Heard {
+                net: Net {
+                    ssid: b"The: Office".into(),
+                    kind: NetKind::Password,
+                },
+                strength: 72,
+                known: true,
+            },
+            changed: false,
+        };
+        assert_eq!(
+            parse("sky no address; sky slow 900; sky on Office 2; sky off; sky comes 72 known password: The: Office")
+                .unwrap(),
+            [
+                Step::Sky(Weather::Fails(tuner::Why::NoAddress)),
+                Step::Sky(Weather::Slow(Duration::from_millis(900))),
+                Step::Sky(Weather::On(Some("Office 2".into()))),
+                Step::Sky(Weather::On(None)),
+                Step::Sky(Weather::Comes(office)),
+            ]
+        );
         for wrong in [
+            "sky",
+            "sky blue",
+            "sky comes Office",
+            "sky comes 30 blue: Office",
             "roof 2",
             "listen",
             "mic loud",

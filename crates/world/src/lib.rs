@@ -43,6 +43,7 @@ pub mod roof;
 pub mod room;
 pub mod scan;
 mod search;
+pub mod sky;
 pub mod trash;
 pub mod travel;
 pub mod units;

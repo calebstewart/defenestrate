@@ -30,6 +30,7 @@ built, and how far that has got, is in [architecture.md](architecture.md).
   - [The permission slip](#the-permission-slip)
   - [The home room](#the-home-room)
   - [The roof](#the-roof)
+  - [The antenna](#the-antenna)
   - [The server room](#the-server-room)
   - [The monitors on the desk](#the-monitors-on-the-desk)
   - [Workspaces](#workspaces)
@@ -856,8 +857,7 @@ shut down.
 
 ### The roof
 
-Chosen from a design with mock-ups, on 2026-12-31. It is where the antenna for your
-[wireless network](#not-decided) is to be. For now the antenna only stands there.
+Chosen from a design with mock-ups, on 2026-12-31. It is where [the antenna](#the-antenna) is.
 
 - **The hatch** is in the ceiling at home, between two beams near the front, with a striped
   edge and the words ROOF ACCESS. Click it from anywhere in the room. It falls open, a ladder comes
@@ -883,6 +883,39 @@ Chosen from a design with mock-ups, on 2026-12-31. It is where the antenna for y
 Not chosen: a door to a stairwell, which looks like a directory; climbing out of the home room's
 window, which shuts down; jumping from the roof, for the same reason; and a place for windows up
 there, as a room you cannot see from anywhere is where they get forgotten.
+
+### The antenna
+
+Chosen from the same design as [the roof](#the-roof). Every Wi-Fi network in reach is a hot-air
+balloon in the sky. So far only a headless run has any, which it pretends. Everywhere else the
+antenna droops, and the box on its mast says that it is out of order.
+
+- **Click the antenna to take its handles.** It turns with the mouse. The arrow keys swing it from
+  one balloon to the next. S, Esc or the release key lets go, and the network stays as it is.
+- **Yours hang in front**, in color, and with their names. Each one keeps its place, also while it is
+  out of reach.
+- **Strangers are small, grey and nameless**, and hang all around you. Point at one to read its name.
+  There are 34 of them at most, the strongest, and the box says how many more it hears.
+- **Bigger is stronger**, in four sizes. The box has a dial for the one you point at.
+- **A padlock on the basket** means a password, and a card an account.
+- **Click to connect.** A dashed line goes up, and is lit and steady once you are on. You leave the
+  last network by that. If nothing comes of it the line snaps, and you hear why.
+- **Click empty sky to disconnect.** Straight up it is always empty. Just beside a balloon a click does
+  nothing, as you may have meant it.
+- **A new one with a password** sends a luggage tag down the line. You type on it and press Enter. It
+  shows dots, and the letters as long as you hold Tab. A wrong one comes back stamped WRONG. Esc
+  empties it, and then puts it away. Letting go of the antenna, locking or leaving it for a minute
+  wipes it.
+- **One that wants an account** only says so. Such networks have to be set up elsewhere.
+- **One that wants you to sign in** on a page has a turnstile. Click it again and your browser opens
+  that page.
+- **The lever on the box** turns the radio off and on. Without it the antenna droops and the sky is
+  empty. The box also says when a key on the computer keeps it off, or there is no Wi-Fi.
+- **Names are left out of photos and tapes**, as your neighbors' say where you live. The tag is not on
+  them at all.
+
+Not chosen: kites, stars and signs for the networks; all of their names at once, which nobody could read
+with forty of them; and forgetting a network, which may come later.
 
 ### The server room
 
@@ -1642,6 +1675,7 @@ recordings, and a few made for this.
 | The clock on the wall | A wooden ladder and your feet on its rungs, a click for the plug, and a tick once it is set |
 | The hatch to the roof | The same ladder and feet, and a clunk as it falls shut |
 | The lawn chair | The springs of the bed |
+| The antenna | For now what other things have: a click once you are on, a plug as you leave, a fizz when the line snaps, a card for the tag and a stamp if it is wrong |
 | The same clock, if it will not be set | A ratchet that whirls and slows down, and a clunk |
 | Falling off the ladder in your sleep | A great clatter |
 | The permission slip | A pen as somebody needs your signature, paper as it comes up, and a stamp |

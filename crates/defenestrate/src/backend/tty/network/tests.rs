@@ -333,15 +333,6 @@ impl Connected {
             .collect())
     }
 
-    fn get_secrets(&self, setting: String) -> Result<Settings, No> {
-        let model = lock(&self.0);
-        model.allows()?;
-        let has = &model.profiles[&self.1][&setting];
-        let psk = has.get("psk").map(|psk| psk.try_clone().unwrap());
-        let all = psk.into_iter().map(|psk| ("psk".to_owned(), psk)).collect();
-        Ok(HashMap::from([(setting, all)]))
-    }
-
     fn update2(&self, settings: Settings, flags: u32, args: Props) -> Result<Props, No> {
         assert!(args.is_empty());
         let mut model = lock(&self.0);
@@ -350,12 +341,21 @@ impl Connected {
             // All of it, as what is left out would be gone.
             let has = |settings: &Settings| -> Vec<String> {
                 let all = settings.values().flat_map(HashMap::keys);
-                let mut all: Vec<_> = all.filter(|name| *name != "psk").cloned().collect();
+                let mut all: Vec<_> = all
+                    .filter(|name| !["psk", "wep-key0"].contains(&&***name))
+                    .cloned()
+                    .collect();
                 all.sort();
                 all
             };
             assert_eq!(has(&settings), has(&model.profiles[&self.1]));
-            told += &format!(" {}", text(&settings[SECURITY], "psk").unwrap());
+            let has = &settings[SECURITY];
+            let key = if text(has, "key-mgmt").unwrap() == "none" {
+                "wep-key0"
+            } else {
+                "psk"
+            };
+            told += &format!(" {}", text(has, key).unwrap());
             model.profiles.insert(self.1, settings);
         }
         model.told.push(told);
@@ -369,6 +369,12 @@ impl Connected {
         let mut model = lock(&self.0);
         model.told.push(format!("delete {}", self.1));
         model.profiles.remove(&self.1);
+        if model
+            .active
+            .is_some_and(|(_, profile, _)| profile == self.1)
+        {
+            (model.active, model.state) = (None, 30);
+        }
     }
 }
 
@@ -847,61 +853,120 @@ fn each_access_point_has_its_turn() {
 #[test]
 fn a_saved_password_that_is_refused_can_be_replaced() {
     let mut test = Test::held();
-    let old = owned("old one!");
+    // Other things that it has are none of our business, and stay.
+    let about = ("autoconnect-priority", owned(5i32));
     let mut model = lock(&test.model);
-    let profile = model.profiles.get_mut(&1).unwrap();
-    profile.get_mut(SECURITY).unwrap().insert("psk".into(), old);
+    let has = model.profiles.get_mut(&1).unwrap();
+    let has = has.get_mut("connection").unwrap();
+    has.insert(about.0.into(), about.1);
     drop(model);
     test.network.ask(Wish::Join(our_home(), None));
     test.is_refused();
     test.until_told("stop 1");
     test.network
         .ask(Wish::Join(our_home(), secret("wrong one")));
-    test.until_told("update 1 2 wrong one");
     test.is_refused();
-    // Nothing is left of that one.
-    test.until_told("update 1 2 old one!");
-    test.network
-        .ask(Wish::Join(our_home(), secret("no address")));
-    test.until_told("update 1 2 no address");
-    lock(&test.model).told.clear();
+    test.until_told("delete 2");
+    assert!(!test.told().iter().any(|told| told.starts_with("update")));
+    test.network.ask(Wish::Join(our_home(), secret(WORD)));
     test.gets_going();
-    test.gives_up(17);
-    assert_eq!(test.fails(), (our_home(), Why::NoAddress));
-    // It got in with that, so that is the password.
-    test.until_told("update 1 1");
-    assert!(!test.told().iter().any(|told| told.contains("old one!")));
+    test.works();
+    test.until_told(&format!("update 1 1 {WORD}"));
+    let added: Vec<_> = test.told();
+    let added = added.iter().filter(|told| told.starts_with("add"));
+    assert_eq!(
+        added
+            .map(|told| told.ends_with("in volatile"))
+            .collect::<Vec<_>>(),
+        [true, true]
+    );
+    // From now on that one is used again.
+    test.network.ask(Wish::Leave);
+    test.until_told("disconnect");
+    test.network.ask(Wish::Join(our_home(), None));
+    test.until("the saved one", |news| matches!(news, News::Link(..)));
+    let count = |test: &Test| {
+        let told = test.told();
+        told.iter()
+            .filter(|told| *told == "activate 1 on 3")
+            .count()
+    };
+    let end = Instant::now() + LONG;
+    while count(&test) < 2 {
+        assert!(Instant::now() < end, "{:?}", test.told());
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
-/// Nor does a typed one stay that nobody has tried.
+/// It got in with that, so that is the password, whatever one access point thought.
 #[test]
-fn a_saved_password_outlives_a_change_of_mind() {
-    for ends in [false, true] {
+fn no_address_is_no_wrong_password() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(our_home(), None));
+    test.is_refused();
+    test.network.ask(Wish::Join(our_home(), secret(WORD)));
+    test.gets_going();
+    test.gets_to(50, 0);
+    test.until_link(Link::Joining(our_home(), Stage::Knocking));
+    test.network.tell(Event::Denied([2, 0, 0, 0, 10, 1]));
+    test.gives_up(17);
+    assert_eq!(test.fails(), (our_home(), Why::NoAddress));
+    test.until_told(&format!("update 1 1 {WORD}"));
+}
+
+/// As WEP has other words for it, and some are kept elsewhere.
+#[test]
+fn a_new_password_goes_where_the_old_one_was() {
+    for (management, flags, told) in [
+        ("none", 0u32, Some("update 1 1 balloons!")),
+        ("wpa-psk", 1, None),
+    ] {
         let mut test = Test::held();
         let mut model = lock(&test.model);
-        let profile = model.profiles.get_mut(&1).unwrap();
-        let security = profile.get_mut(SECURITY).unwrap();
-        security.insert("psk".into(), owned("old one!"));
+        let mut old = saved("Home", Some(management));
+        let security = old.get_mut(SECURITY).unwrap();
+        security.insert("psk-flags".into(), owned(flags));
+        model.profiles.insert(1, old);
         drop(model);
+        test.signal(&profile_path(1), PROFILE, "Updated", &());
         test.network.ask(Wish::Join(our_home(), None));
         test.is_refused();
         test.network.ask(Wish::Join(our_home(), secret(WORD)));
-        if ends {
-            let Test {
-                network,
-                model,
-                _bus,
-                theirs: _connection,
-                ..
-            } = test;
-            drop(network);
-            let told = lock(&model).told.clone();
-            assert_eq!(told.last().unwrap(), "update 1 2 old one!");
-        } else {
-            test.network.ask(Wish::Leave);
-            test.until_told("update 1 2 old one!");
+        test.gets_going();
+        test.works();
+        test.until("being on it", |news| {
+            matches!(news, News::Link(Link::On { .. }))
+        });
+        match told {
+            Some(told) => test.until_told(told),
+            None => {
+                // Whatever it was to do is done by then.
+                test.network.ask(Wish::Leave);
+                test.until_told("disconnect");
+                assert!(!test.told().iter().any(|told| told.starts_with("update")));
+            }
         }
     }
+}
+
+/// It is as it was unless the new one got us in.
+#[test]
+fn a_saved_password_outlives_a_change_of_mind() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(our_home(), None));
+    test.is_refused();
+    test.network.ask(Wish::Join(our_home(), secret(WORD)));
+    let Test {
+        network,
+        model,
+        _bus,
+        theirs: _connection,
+        ..
+    } = test;
+    drop(network);
+    let told = lock(&model).told.clone();
+    assert_eq!(told.last().unwrap(), "delete 2");
+    assert!(!told.iter().any(|told| told.starts_with("update")));
 }
 
 impl Test {

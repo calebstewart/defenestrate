@@ -98,7 +98,6 @@ const FULL: u32 = 4;
 const REQUEST_NEW: u32 = 0x2;
 /// `NMSettingsUpdate2Flags`.
 const TO_DISK: u32 = 0x1;
-const IN_MEMORY: u32 = 0x2;
 
 const WIFI_SETTINGS: &str = "802-11-wireless";
 const SECURITY: &str = "802-11-wireless-security";
@@ -230,13 +229,13 @@ enum Event {
 struct Begun {
     active: String,
     profile: Option<String>,
-    changed: Option<Changed>,
 }
 
-/// A profile that has another password for now, and the one that it had, if that can be told.
-struct Changed {
+/// A saved network whose password is no good any more, and the one that may be.
+struct Renewal {
     profile: String,
-    before: Option<Secret>,
+    uuid: String,
+    secret: Secret,
 }
 
 /// What may take as long as somebody takes to type a password.
@@ -246,8 +245,6 @@ enum Job {
         number: u64,
         device: String,
         profile: String,
-        /// Another password for it. It goes on the disk once it works.
-        secret: Option<Secret>,
     },
     JoinNew(u64, String, Box<New>),
     Leave(String),
@@ -257,8 +254,8 @@ enum Job {
     Forget(String),
     /// Do not try any longer.
     Stop(String),
-    /// What you typed for it was no good.
-    Restore(Changed),
+    /// Give what is saved the password that got us in.
+    Renew(Renewal, Net),
 }
 
 struct New {
@@ -267,6 +264,8 @@ struct New {
     uuid: String,
     security: Option<&'static str>,
     secret: Option<Secret>,
+    /// Only to try a password for a network that is saved. It is gone once we leave it.
+    passing: bool,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -513,9 +512,8 @@ struct Try {
     uuid: Option<String>,
     profile: Option<String>,
     active: Option<String>,
-    /// What you typed goes into the profile that it knew, and that is done.
-    changes: bool,
-    changed: Option<Changed>,
+    /// What to save if that was the password, when its network is saved already.
+    renews: Option<Renewal>,
     /// Somebody wanted to know another password.
     wrong: bool,
     /// Which access points refused a password, and at which connection the device was then.
@@ -796,8 +794,7 @@ impl Ear {
 
     /// The session ends, and whatever has not worked with it.
     fn part(&mut self, inbox: &mpsc::Receiver<Event>, news: &channel::Sender<News>) {
-        let leaves = |one: &&Try| one.uuid.is_some() || one.changes;
-        let new = self.trying.as_ref().filter(leaves);
+        let new = self.trying.as_ref().filter(|one| one.uuid.is_some());
         let begins = new.filter(|one| one.active.is_none()).map(|one| one.number);
         self.give_up();
         let until = Instant::now() + PARTING;
@@ -869,6 +866,10 @@ impl Ear {
                 let _ = news.send(News::Refused(deed, why));
             }
             Event::Unsaved(net) => {
+                if self.saved(&net) {
+                    // What is saved is the old one.
+                    self.outdated.insert(net.clone());
+                }
                 let _ = news.send(News::Unsaved(net));
             }
             Event::Changed | Event::Drifted | Event::Lost | Event::Gone => {}
@@ -954,8 +955,7 @@ impl Ear {
     fn give_up(&mut self) {
         if let Some(old) = self.trying.take() {
             let forget = old.profile.map(Job::Forget);
-            let restore = old.changed.map(Job::Restore);
-            let _ = forget.or(restore).map(|job| self.jobs.send(job));
+            let _ = forget.map(|job| self.jobs.send(job));
         }
         lock(&self.desk).clear();
         (self.reason, self.over) = (None, HashSet::new());
@@ -980,21 +980,14 @@ impl Ear {
             (Wish::Join(net, secret), Some(device)) => {
                 self.tries += 1;
                 match self.plan(net.clone(), secret, device) {
-                    Ok((job, uuid)) => {
+                    Ok((job, uuid, renews)) => {
                         let trying = Try {
                             number: self.tries,
                             net,
                             uuid,
                             profile: None,
                             active: None,
-                            changes: matches!(
-                                &job,
-                                Job::Join {
-                                    secret: Some(_),
-                                    ..
-                                }
-                            ),
-                            changed: None,
+                            renews,
                             wrong: false,
                             refused: Vec::new(),
                         };
@@ -1013,13 +1006,14 @@ impl Ear {
         let _ = self.jobs.send(job);
     }
 
-    /// How to get on that network, and what its profile is called if that is new.
+    /// How to get on that network, what its profile is called if that is new, and what to save
+    /// if that works although the network is saved already.
     fn plan(
         &mut self,
         net: Net,
         secret: Option<Secret>,
         device: String,
-    ) -> Result<(Job, Option<String>), Why> {
+    ) -> Result<(Job, Option<String>, Option<Renewal>), Why> {
         let number = self.tries;
         let points = self.seen.points.iter().filter(|point| point.net == net);
         let point = points.max_by_key(|point| point.strength);
@@ -1036,19 +1030,28 @@ impl Ear {
         });
         // The one it was on last, if there are two.
         let known = profiles.max_by_key(|(path, profile)| (profile.used, *path));
-        let known = known.map(|(path, _)| path.clone());
-        if let Some(profile) = known {
-            // Others ask the agent, once they know that the one they have is wrong.
-            let new = secret.as_ref().filter(|_| self.outdated.contains(&net));
-            let job = Job::Join {
-                number,
-                device,
-                profile,
-                secret: new.and_then(copy),
-            };
-            lock(&self.desk).serve(number, net.ssid, secret);
-            return Ok((job, None));
-        }
+        let known = known.map(|(path, profile)| (path.clone(), profile.uuid.clone()));
+        let old = match (known, &secret) {
+            // NetworkManager would try the one it has again, and never ask for another. So this
+            // is tried beside it, and what is saved stays as it is until that works.
+            (Some((profile, uuid)), Some(typed)) if self.outdated.contains(&net) => copy(typed)
+                .map(|secret| Renewal {
+                    profile,
+                    uuid,
+                    secret,
+                }),
+            (Some((profile, _)), _) => {
+                // It asks the agent, once it knows that the one it has is wrong.
+                lock(&self.desk).serve(number, net.ssid, secret);
+                let job = Job::Join {
+                    number,
+                    device,
+                    profile,
+                };
+                return Ok((job, None, None));
+            }
+            (None, _) => None,
+        };
         let Some(point) = point else {
             return Err(Why::OutOfReach);
         };
@@ -1071,8 +1074,9 @@ impl Ear {
             uuid: uuid.clone(),
             security: point.security,
             secret,
+            passing: old.is_some(),
         };
-        Ok((Job::JoinNew(number, device, Box::new(new)), Some(uuid)))
+        Ok((Job::JoinNew(number, device, Box::new(new)), Some(uuid), old))
     }
 
     fn began(&mut self, number: u64, result: Result<Begun, Why>, news: &channel::Sender<News>) {
@@ -1080,7 +1084,7 @@ impl Ear {
         match (current, result) {
             (Some(trying), Ok(begun)) => {
                 trying.active = Some(begun.active);
-                (trying.profile, trying.changed) = (begun.profile, begun.changed);
+                trying.profile = begun.profile;
             }
             (Some(_), Err(why)) => {
                 let net = self.trying.take().map(|one| one.net);
@@ -1090,8 +1094,7 @@ impl Ear {
             // You thought of something else before it was there.
             (None, Ok(begun)) => {
                 let forget = begun.profile.map(Job::Forget);
-                let restore = begun.changed.map(Job::Restore);
-                let _ = forget.or(restore).map(|job| self.jobs.send(job));
+                let _ = forget.map(|job| self.jobs.send(job));
             }
             (None, Err(_)) => {}
         }
@@ -1163,6 +1166,12 @@ impl Ear {
         }
     }
 
+    /// Whether it has a profile that does not count as new any more.
+    fn saved(&self, net: &Net) -> bool {
+        let mut profiles = self.profiles.values().flatten();
+        profiles.any(|one| one.net == *net && !self.unproven.contains(&one.uuid))
+    }
+
     fn heard(&self) -> (Vec<Heard>, Vec<Net>) {
         let profiles = self.profiles.values().flatten();
         let proven = profiles.filter(|one| !self.unproven.contains(&one.uuid));
@@ -1182,13 +1191,15 @@ impl Ear {
         let active = self.trying.as_ref()?.active.clone()?;
         if self.seen.active == Some((active.clone(), ACTIVE_ON)) {
             let done = self.trying.take()?;
-            if let Some(uuid) = done.uuid {
-                self.unproven.remove(&uuid);
-            }
             self.outdated.remove(&done.net);
-            let profile = done.profile.or(done.changed.map(|one| one.profile));
-            let keep = profile.map(|profile| Job::Keep(profile, done.net));
-            let _ = keep.map(|job| self.jobs.send(job));
+            // What is saved stands for one that is only passing.
+            if let Some(renews) = done.renews {
+                let _ = self.jobs.send(Job::Renew(renews, done.net));
+            } else if let Some(uuid) = done.uuid {
+                self.unproven.remove(&uuid);
+                let keep = done.profile.map(|profile| Job::Keep(profile, done.net));
+                let _ = keep.map(|job| self.jobs.send(job));
+            }
             lock(&self.desk).clear();
             return None;
         }
@@ -1198,19 +1209,20 @@ impl Ear {
             return None;
         }
         let (net, known) = (trying.net.clone(), trying.uuid.is_none());
-        let wrong = trying.wrong || refused;
         let there = self.seen.points.iter().any(|one| one.net == net);
-        let why = match why_not(net.kind, wrong, self.reason) {
+        let why = match why_not(net.kind, trying.wrong, self.reason) {
+            // Another access point let it in, so that was the password.
+            Why::NoAddress => Why::NoAddress,
+            _ if refused => Why::WrongPassword,
             // NetworkManager says so, but there it is.
             Why::OutOfReach if net.kind == Kind::Password && there => Why::Unmoved,
             why => why,
         };
         if why == Why::NoAddress
-            && let Some(changed) = trying.changed.take()
+            && let Some(renews) = trying.renews.take()
         {
-            // It was let in, so that was the password.
             self.outdated.remove(&net);
-            let _ = self.jobs.send(Job::Keep(changed.profile, net.clone()));
+            let _ = self.jobs.send(Job::Renew(renews, net.clone()));
         }
         if known && (refused || why == Why::Unmoved) {
             self.outdated.insert(net.clone());
@@ -1367,11 +1379,7 @@ impl Agent {
 
 /// Another just like it, if it is one that could be sent.
 fn copy(secret: &Secret) -> Option<Secret> {
-    keep(words(secret)?)
-}
-
-fn keep(words: &str) -> Option<Secret> {
-    let bytes = words.as_bytes();
+    let bytes = words(secret)?.as_bytes();
     let copied = Secret::filled(bytes.len(), |room| {
         room.copy_from_slice(bytes);
         Some(bytes.len())
@@ -1401,11 +1409,7 @@ fn work(
             Some(connection) => zbus::block_on(perform(connection, &job, user.as_deref())),
             None => Err(zbus::Error::Failure("no system bus".into())),
         };
-        let typed = match &job {
-            Job::JoinNew(_, _, new) => new.secret.is_some(),
-            Job::Join { secret, .. } => secret.is_some(),
-            _ => false,
-        };
+        let typed = matches!(&job, Job::JoinNew(_, _, new) if new.secret.is_some());
         let did = did.map_err(|error| {
             tracing::warn!("NetworkManager would not: {error}");
             if name(&error).is_empty() {
@@ -1420,7 +1424,7 @@ fn work(
             }
             (Job::Leave(_), Err(why)) => Event::Refused(Deed::Leave, why),
             (Job::Radio(_), Err(why)) => Event::Refused(Deed::Radio, why),
-            (Job::Keep(_, net), Err(_)) => Event::Unsaved(net),
+            (Job::Keep(_, net) | Job::Renew(_, net), Err(_)) => Event::Unsaved(net),
             _ => continue,
         };
         if events.send(event).is_err() {
@@ -1438,40 +1442,16 @@ async fn perform(
     let nowhere = zbus::ObjectPath::try_from("/")?;
     match job {
         Job::Join {
-            device,
-            profile,
-            secret,
-            ..
+            device, profile, ..
         } => {
             tracing::info!("asking NetworkManager for a network that it knows");
-            let changed = match secret {
-                Some(secret) => {
-                    let before = password(connection, profile).await;
-                    change(connection, profile, secret).await?;
-                    Some(Changed {
-                        profile: profile.clone(),
-                        before,
-                    })
-                }
-                None => None,
-            };
             let (profile, device) = (path(profile)?, path(device)?);
             let body = (profile, device, nowhere);
-            let active: zbus::Result<OwnedObjectPath> =
-                manager.call("ActivateConnection", &body).await;
-            match active {
-                Ok(active) => Ok(Some(Begun {
-                    active: active.to_string(),
-                    profile: None,
-                    changed,
-                })),
-                Err(error) => {
-                    if let Some(changed) = changed {
-                        restore(connection, &changed).await?;
-                    }
-                    Err(error)
-                }
-            }
+            let active: OwnedObjectPath = manager.call("ActivateConnection", &body).await?;
+            Ok(Some(Begun {
+                active: active.to_string(),
+                profile: None,
+            }))
         }
         Job::JoinNew(_, device, new) => {
             tracing::info!("asking NetworkManager for a new network");
@@ -1479,15 +1459,15 @@ async fn perform(
             let permissions: HashMap<String, String> = manager.call("GetPermissions", &()).await?;
             let for_all = permissions.get(FOR_ALL).is_some_and(|may| may == "yes");
             let settings = new.settings(user.filter(|_| !for_all));
-            // Only in memory until it works.
-            let options = HashMap::from([("persist", Variant::from("memory"))]);
+            // Only in memory until it works, or only until we leave it.
+            let persist = if new.passing { "volatile" } else { "memory" };
+            let options = HashMap::from([("persist", Variant::from(persist))]);
             let body = (settings, path(device)?, path(&new.ap)?, options);
             let (profile, active, _): (OwnedObjectPath, OwnedObjectPath, Props) =
                 manager.call("AddAndActivateConnection2", &body).await?;
             Ok(Some(Begun {
                 active: active.to_string(),
                 profile: Some(profile.to_string()),
-                changed: None,
             }))
         }
         Job::Leave(device) => {
@@ -1521,7 +1501,7 @@ async fn perform(
             profile.call::<_, _, ()>("Delete", &()).await?;
             Ok(None)
         }
-        Job::Restore(changed) => restore(connection, changed).await.map(|()| None),
+        Job::Renew(renews, _) => renew(connection, renews).await.map(|()| None),
         Job::Stop(active) => {
             let body = (path(active)?,);
             manager
@@ -1532,39 +1512,33 @@ async fn perform(
     }
 }
 
-/// The password that a profile has, if we may know.
-async fn password(connection: &Connection, profile: &str) -> Option<Secret> {
-    let profile = proxy(connection, profile, PROFILE).await.ok()?;
-    let all: zbus::Result<HashMap<String, Props>> = profile.call("GetSecrets", &SECURITY).await;
-    let all = all
-        .inspect_err(|error| tracing::warn!("the saved password cannot be put back: {error}"))
-        .ok()?;
-    match &**all.get(SECURITY)?.get("psk")? {
-        Variant::Str(before) => keep(before),
-        _ => None,
-    }
-}
-
-async fn restore(connection: &Connection, changed: &Changed) -> zbus::Result<()> {
-    match &changed.before {
-        Some(before) => change(connection, &changed.profile, before).await,
-        None => Ok(()),
-    }
-}
-
-/// Give a profile another password, in memory. The one on the disk stays as it is.
-async fn change(connection: &Connection, profile: &str, secret: &Secret) -> zbus::Result<()> {
-    let profile = proxy(connection, profile, PROFILE).await?;
+/// Save the password that got us in with what was saved before. All else stays as it is.
+async fn renew(connection: &Connection, renews: &Renewal) -> zbus::Result<()> {
+    let profile = proxy(connection, &renews.profile, PROFILE).await?;
     let settings: HashMap<String, Props> = profile.call("GetSettings", &()).await?;
-    let password = Variant::from(words(secret).unwrap_or_default());
+    let about = settings.get("connection");
+    if about.and_then(|about| text(about, "uuid")).as_ref() != Some(&renews.uuid) {
+        // NetworkManager is another by now, and counts anew.
+        return Err(zbus::Error::Failure("that is another network now".into()));
+    }
+    let security = settings.get(SECURITY);
+    let (key, kept) = match security.and_then(|has| text(has, "key-mgmt")).as_deref() {
+        Some("none") => ("wep-key0", "wep-key-flags"),
+        _ => ("psk", "psk-flags"),
+    };
+    if security.is_some_and(|has| number(has, kept) != 0) {
+        // It is in the keyring of another desktop, or nowhere, as somebody wanted it.
+        return Ok(());
+    }
+    let password = Variant::from(words(&renews.secret).unwrap_or_default());
     let mut all: HashMap<&str, HashMap<&str, &Variant<'_>>> = HashMap::new();
     for (name, has) in &settings {
         let has = has.iter().map(|(name, value)| (&**name, &**value));
         all.insert(name, has.collect());
     }
-    all.entry(SECURITY).or_default().insert("psk", &password);
+    all.entry(SECURITY).or_default().insert(key, &password);
     let none = HashMap::<&str, Variant<'_>>::new();
-    let _: Props = profile.call("Update2", &(all, IN_MEMORY, none)).await?;
+    let _: Props = profile.call("Update2", &(all, TO_DISK, none)).await?;
     Ok(())
 }
 

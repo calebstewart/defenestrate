@@ -883,8 +883,8 @@ What `Network` does with NetworkManager:
   `network/refusals.rs` listens to the kernel (nl80211), which passes on what the access point answered
   (SAE, status 15) to anybody. Once every access point of that name has, or one of them twice, we stop
   the try. A known network would also get its old password again and again. So once that was refused, what
-  you type goes into its profile, in memory (`Update2`). It goes to the disk once it got us in, and
-  otherwise the old one is put back.
+  you type is tried with a profile that is gone once we leave it (`volatile`). Only if it gets us in do we
+  write it to the saved one (`Renewal`), which is never touched before.
 - **Without such a refusal** a network that it did not find, but that we hear, may be too far away
   or want another password. The world says both (`Why::Unmoved`),
   and gives you your tag back.

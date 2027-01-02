@@ -96,6 +96,8 @@ that changes files.
 - `ticks.rs`: how long ago something was, and what is to happen in a moment
 - `ladder.rs`: you up at the clock on the wall, turning its hands and pulling its plug
 - `roof.rs`: the hatch to the roof, and the chair up there
+- `antenna.rs`: turning the antenna up there, and what comes of pointing it at a network
+- `tuner.rs`: what the world knows of the computer's Wi-Fi
 - `timedate.rs`: what the world knows of the computer's time and network time
 - `lamps.rs`: what light there is, and the cord on the lamp
 - `battery.rs`: how full the computer's battery is, and warning you
@@ -824,6 +826,26 @@ On the ladder the focus is `Subject::Ladder`, and `world/src/ladder.rs` says whe
 is. A window you raise there takes the focus, and `App::release` gives it back to the ladder.
 
 The tests have a timedated of their own, on a bus of their own.
+
+## The antenna
+
+`world/src/sky.rs` decides which networks show, where each balloon hangs and what the antenna points
+at. A network is a name and a kind (`Net`), so one that has your network's name but no password is another.
+Places come from a hash of that, so they are the same every time. The saved ones get theirs first, in
+reach or not.
+
+`App` has a `Mast` (`antenna.rs`) with room for a `Tuner` (`tuner.rs`), which is like a `Keeper`. So far
+there is only one that pretends, `Airwaves` in `backend/headless.rs`, for `--sky`. Without one the
+radio is `Nested`, which the box shows as out of order.
+
+- **Nothing waits.** You ask with a `Wish`, and what comes of it is `News`. The line and the lever show
+  only what `News` says, never what you asked for. `Mast::asked` is there to know whose news it is, so a
+  failure that you no longer wait for says nothing.
+- **It scans only while you hold it**, every 15 seconds. `Tuner::hold` says when that is, as only then
+  could you be asked for a password.
+- **The password** is an `Entry` of `guard.rs`, and goes to the tuner as a `Secret`. To show it, its letters are
+  drawn one by one, so that it is never a string. The tag is in the overlay, which no photo and no tape has.
+- **News while you are out** on the porch is kept until you are back in, as it has names in it.
 
 ## Signing a slip
 

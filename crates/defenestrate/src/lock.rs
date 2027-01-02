@@ -205,6 +205,7 @@ impl App {
         // Before anything of the porch is there to be filmed or heard.
         self.stop_tape(true);
         self.hide_pam();
+        self.drop_antenna();
         self.put_map_away();
         self.lower();
         self.sounds.hush();
@@ -264,6 +265,7 @@ impl App {
         self.return_keyboard();
         let mut told: Vec<String> = self.untold().into_iter().collect();
         told.extend(self.ladder.untold());
+        told.extend(self.mast.untold());
         told.extend(self.displays.news());
         told.extend(self.see_to_prompts());
         told.extend(self.pam_news());

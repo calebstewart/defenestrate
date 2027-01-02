@@ -523,6 +523,7 @@ impl App {
         self.watch_eyes();
         self.mind_plug();
         self.mind_slip();
+        self.mind_tag();
         self.listen();
     }
 

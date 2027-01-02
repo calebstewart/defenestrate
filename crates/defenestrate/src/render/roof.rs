@@ -10,8 +10,8 @@ use super::{
 };
 use defenestrate_world::{
     roof::{
-        ABOVE, ABOVE_IT, ANTENNA, CHAIR, CHIMNEY, FAN, FLOOR, HATCH, RAIL, RIM_HIGH, Steps, TANK,
-        VENTS, WALL, chair, lid, rim,
+        ABOVE, ABOVE_IT, CHAIR, CHIMNEY, FAN, FLOOR, HATCH, RAIL, RIM_HIGH, Steps, TANK, VENTS,
+        WALL, chair, lid, rim,
     },
     room::{Area, Quad},
 };
@@ -46,7 +46,6 @@ pub fn roof(light: Light) -> Shapes {
     let Area { from: a, to: b } = rim();
     m.block(vec3(a.x, 0.0, a.y), vec3(b.x, RIM_HIGH, b.y), PIPE);
     lawn_chair(&mut m);
-    antenna(&mut m);
     light.darken(&mut m, from);
     bulbs(&mut m, light);
     Shapes {
@@ -219,34 +218,6 @@ fn lawn_chair(m: &mut Mesh) {
             ];
             m.polygon(&band, normal, colour);
         }
-    }
-}
-
-/// On its mast, pointing out at the front.
-fn antenna(m: &mut Mesh) {
-    const ROD: Colour = rgb(0xdfe5e4);
-    const MAST: Colour = rgb(0x8f9aa0);
-    let pivot = vec3(ANTENNA.x, 1.45, ANTENNA.y);
-    for i in 0..3 {
-        let out = Vec2::from_angle(i as f32 * TAU / 3.0) * 0.45;
-        let foot = pivot.with_y(0.0) + vec3(out.x, 0.0, out.y);
-        m.bar(foot, pivot.with_y(0.55), 0.045, MAST);
-    }
-    m.bar(pivot.with_y(0.0), pivot, 0.07, MAST);
-    let way = vec3(12f32.to_radians().cos(), 12f32.to_radians().sin(), 0.0);
-    m.bar(pivot - way * 0.42, pivot + way * 1.58, 0.042, MAST);
-    for (along, half) in [
-        (1.5, 0.2),
-        (1.15, 0.24),
-        (0.8, 0.28),
-        (0.45, 0.32),
-        (0.1, 0.37),
-        (-0.28, 0.42),
-    ] {
-        let (middle, side) = (pivot + way * along, Vec3::Z * half);
-        // The one the cable goes to.
-        let colour = if along == 0.1 { HIGHLIGHT } else { ROD };
-        m.bar(middle - side, middle + side, 0.026, colour);
     }
 }
 

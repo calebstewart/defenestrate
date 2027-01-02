@@ -354,6 +354,31 @@ impl Entry {
         }
     }
 
+    /// The same, and it stays in here too, in case it was wrong and is to be put right.
+    /// Nothing if it was too long.
+    pub fn copy(&self) -> Option<Secret> {
+        let Typed::Kept(secret) = &self.typed else {
+            return None;
+        };
+        let bytes = secret.bytes()?;
+        let fill = |room: &mut [u8]| {
+            room.copy_from_slice(bytes);
+            Some(bytes.len())
+        };
+        let copy = Secret::filled(bytes.len(), fill);
+        copy.inspect_err(|error| tracing::error!("no memory for a password: {error}"))
+            .ok()?
+    }
+
+    /// One character after another, for somebody who wants to read what they typed. It is
+    /// not to be put together again.
+    pub fn letters(&self) -> Option<impl Iterator<Item = char> + '_> {
+        let Typed::Kept(secret) = &self.typed else {
+            return None;
+        };
+        Some(str::from_utf8(secret.bytes()?).ok()?.chars())
+    }
+
     /// What was typed, where that may be seen.
     pub fn legible(&self) -> String {
         match &self.typed {

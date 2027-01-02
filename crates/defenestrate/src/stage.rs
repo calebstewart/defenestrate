@@ -12,6 +12,7 @@ mod doors;
 mod locks;
 mod map;
 mod messages;
+mod networks;
 mod rooftop;
 mod secrets;
 mod session;
@@ -22,6 +23,7 @@ mod x11;
 
 use crate::{
     Args,
+    antenna::Part,
     app::Aimed,
     backend::{
         Event,
@@ -40,6 +42,7 @@ use defenestrate_world::{
     home::Choice,
     roof,
     room::Room,
+    sky,
     travel::{Exit, Kind},
     workspace::{RoomId, Workspace},
 };
@@ -139,6 +142,9 @@ enum Target {
     Hatch,
     /// The one on the roof.
     Chair,
+    /// Its handles, from where you can reach them.
+    Antenna,
+    Lever,
     /// The first door to a directory in this one.
     Door,
     /// The gun of a workspace, on the rack.
@@ -351,6 +357,8 @@ impl World {
                 vec3(rim.x, roof::RIM_HIGH, rim.y)
             }
             Target::Hatch => roof::lid().centre,
+            Target::Antenna => sky::PIVOT,
+            Target::Lever => app.antenna_points().face().0 - Vec3::Y * 0.12,
             Target::Chair => vec3(roof::CHAIR.x, 0.45, roof::CHAIR.y),
             Target::Gun(number) => home().rack.row(workspace(number)).centre,
             Target::Display(number) => {
@@ -370,7 +378,9 @@ impl World {
             | (Target::Button, Some(Aimed::Button))
             | (Target::Portal, Some(Aimed::Gate))
             | (Target::Hatch, Some(Aimed::Hatch))
-            | (Target::Chair, Some(Aimed::Chair)) => true,
+            | (Target::Chair, Some(Aimed::Chair))
+            | (Target::Antenna, Some(Aimed::Antenna(Part::Handles)))
+            | (Target::Lever, Some(Aimed::Antenna(Part::Lever))) => true,
             (Target::FrontDoor, Some(Aimed::Exit(exit))) => exit.kind == Kind::FrontDoor,
             (Target::WayOut, Some(Aimed::Exit(exit))) => exit.kind == Kind::WayOut,
             (Target::Door, Some(Aimed::Exit(exit))) => self.leads_in(exit),

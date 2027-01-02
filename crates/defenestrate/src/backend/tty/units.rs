@@ -15,7 +15,7 @@ use smithay::{backend::session::libseat::LibSeatSession, reexports::calloop::cha
 use std::{
     collections::HashSet,
     future::poll_fn,
-    pin::Pin,
+    pin::{Pin, pin},
     sync::mpsc::{self, RecvTimeoutError},
     task::Poll,
     thread,
@@ -212,7 +212,9 @@ impl<B: Fn() -> Builder<'static>> Follower<B> {
     /// Listen and look until you have been away for a while.
     fn stay(&mut self) -> zbus::Result<Over> {
         self.round = self.round.wrapping_add(1);
-        let connection = zbus::block_on((self.bus)().method_timeout(self.patience.answer).build())?;
+        let answer = self.patience.answer;
+        let bus = (self.bus)().method_timeout(answer);
+        let connection = zbus::block_on(within(answer, bus.build()))?;
         let over = self.stay_on(&connection);
         // Whoever listens on it ends with it.
         let _ = zbus::block_on(connection.close());
@@ -300,6 +302,34 @@ impl<B: Fn() -> Builder<'static>> Follower<B> {
         }
         Ok(Some(()))
     }
+}
+
+/// The same, or an error if it takes longer. zbus waits for the first word of a bus forever.
+async fn within<T>(time: Duration, work: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
+    let end = Instant::now() + time;
+    let mut work = pin!(work);
+    let mut alarm = false;
+    poll_fn(|cx| {
+        if let Poll::Ready(done) = work.as_mut().poll(cx) {
+            return Poll::Ready(done);
+        }
+        if Instant::now() >= end {
+            return Poll::Ready(Err(zbus::Error::Failure("the bus does not answer".into())));
+        }
+        if !alarm {
+            alarm = true;
+            let waker = cx.waker().clone();
+            let set = thread::Builder::new().spawn(move || {
+                thread::sleep(end.saturating_duration_since(Instant::now()));
+                waker.wake();
+            });
+            if let Err(error) = set {
+                return Poll::Ready(Err(error.into()));
+            }
+        }
+        Poll::Pending
+    })
+    .await
 }
 
 /// What systemd announces.
@@ -405,6 +435,8 @@ fn all(side: Side, loaded: &[Loaded], files: &[File]) -> Vec<Unit> {
             _ if names.contains(name) => return None,
             // The one that it stands for is there as well.
             "alias" => return None,
+            // Of a program that somebody started, and it has ended since.
+            "transient" => return None,
             "masked" | "masked-runtime" => State::Masked,
             _ if name.contains("@.") => State::Template,
             _ => State::Off,
@@ -719,6 +751,34 @@ mod tests {
         assert_eq!(none.next(), News::Silent(Side::Yours));
     }
 
+    /// It lets us in, and then says nothing at all.
+    #[test]
+    fn a_bus_that_hangs_is_no_reason_to_wait_forever() {
+        let soon = Duration::from_millis(100);
+        let patience = Patience {
+            answer: soon,
+            again: soon,
+            ..USUAL
+        };
+        let mut test = Test::new(false, USUAL);
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("bus");
+        let _listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let address = format!("unix:path={}", crate::bus::escaped(&path));
+        let (news, inbox) = channel::channel();
+        test.units.threads.clear();
+        let bus = move || Builder::address(&*address);
+        test.units
+            .follow(Side::System, bus, patience, news)
+            .unwrap();
+        test.units.watch(true);
+        for _ in 0..2 {
+            test.until("silent", |_| {
+                matches!(inbox.try_recv(), Ok(News::Silent(Side::System)))
+            });
+        }
+    }
+
     #[test]
     fn it_knows_what_systemd_means() {
         use State::{Changing, Failed, Masked, Off, Running, Template, There};
@@ -763,6 +823,7 @@ mod tests {
             ("masked", "b.service", Some(Masked)),
             ("masked-runtime", "b@.service", Some(Masked)),
             ("alias", "b.service", None),
+            ("transient", "b.scope", None),
             // It is loaded, which says more.
             ("enabled", "a.service", None),
             ("enabled", "b.odd", None),

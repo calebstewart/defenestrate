@@ -304,6 +304,14 @@ impl Servers {
         search(self.units.values(), &self.placard.typed)
     }
 
+    /// The same one among those found now, wherever it is in line. Without it, one close by.
+    fn pick_again(&mut self, picked: Option<UnitId>) {
+        let found = self.found();
+        let at = found.iter().position(|id| Some(*id) == picked.as_ref());
+        let last = found.len().saturating_sub(1);
+        self.placard.picked = at.unwrap_or(self.placard.picked.min(last));
+    }
+
     fn plan(&self, grown: bool) -> Plan {
         let typed = if grown { &*self.placard.typed } else { "" };
         let found = if grown { self.found() } else { Vec::new() };
@@ -392,9 +400,15 @@ impl App {
             }
             News::Are(side, units) => {
                 servers.word.insert(side, Word::Heard);
+                let picked = servers
+                    .found()
+                    .get(servers.placard.picked)
+                    .copied()
+                    .cloned();
                 servers.units.retain(|id, _| id.side != side);
                 let units = units.into_iter().map(|unit| (unit.id.clone(), unit));
                 servers.units.extend(units);
+                servers.pick_again(picked);
                 self.units_changed()
             }
         };

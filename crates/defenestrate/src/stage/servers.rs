@@ -485,3 +485,39 @@ fn the_racks_fill_up_once_systemd_answers() {
         assert_eq!(asked.borrow().last(), Some(&false));
     });
 }
+
+/// Units come and go while you read the plan, and what you picked is still the same.
+#[test]
+fn your_pick_stays_when_others_come_and_go() {
+    alone(|| {
+        let mut world = World::at_home().open();
+        let handle = world.stage.events.handle();
+        let watcher = Box::new(Pretend(Rc::default()));
+        let app = &mut world.stage.app;
+        app.mind_units(&handle, |_| Ok(watcher)).unwrap();
+        let scopes = |names: &[&str]| {
+            let unit = |name| Unit::new(Side::Yours, format!("app-{name}.scope"), State::Running);
+            News::Are(
+                Side::Yours,
+                names.iter().copied().filter_map(unit).collect(),
+            )
+        };
+        app.unit_news(scopes(&["b", "c", "d"]));
+        world.click_on(Target::ServerRoom);
+        world.arrive_in(&RoomId::Servers);
+        world.read_plan();
+        world.steps("type app-; key down; wait 50");
+        assert!(world.caption().contains("app-c.scope"));
+        for others in [&["a", "b", "c", "d"][..], &["c"], &["b", "c"]] {
+            world.stage.app.unit_news(scopes(others));
+            world.pass(ms(50));
+            assert!(world.caption().contains("app-c.scope"), "{others:?}");
+        }
+        // It has gone itself, and there is another to pick.
+        world.stage.app.unit_news(scopes(&["b"]));
+        world.pass(ms(50));
+        assert!(world.caption().contains("app-b.scope"));
+        world.steps("key enter");
+        assert_eq!(world.marks(), Some("app-b.scope"));
+    });
+}

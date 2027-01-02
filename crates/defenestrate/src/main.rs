@@ -819,7 +819,8 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
         let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
         host.stand_in(&winit, &mut app, args.monitors)?;
         // The computer's own are only for a session.
-        app.make_up(&events.handle(), servers::made_up(servers::FEW))?;
+        let made_up = app.make_up(&events.handle(), servers::made_up(servers::FEW))?;
+        made_up.have_them_talk();
         backend::window::run(host, winit, events, &mut app)
     }
 }

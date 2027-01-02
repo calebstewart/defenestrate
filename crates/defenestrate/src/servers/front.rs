@@ -4,7 +4,11 @@
 //! systemd and for your signature, and all that time the display shows what systemd says of it
 //! and not what you asked for.
 
-use super::{News, Servers};
+use super::{
+    Barred, News, Page, Servers,
+    console::{self, Beside},
+    written,
+};
 use crate::{
     app::{App, Subject},
     render::{
@@ -18,17 +22,25 @@ use crate::{
 use defenestrate_world::{
     aim::along,
     camera::Camera,
+    console::{Level, Line},
     front::{
         Act, Button, Details, Guard, HIGH, Layout, Outcome, Part, WIDE, Why, broken, buttons,
-        cover, hint, lines, pixels, warning, words,
+        cover, hint, lines, pixels, warning, words, writes,
     },
-    hall::{Holds, Slot},
+    hall::Slot,
     room::Place,
     units::{Side, State, Unit, UnitId},
 };
 use glam::{Vec2, vec2};
+use jiff::{ZonedDateTime, civil::DateTime};
+use smithay::reexports::calloop::channel;
 use std::{
+    cell::RefCell,
     rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -347,29 +359,14 @@ impl App {
         self.stale = true;
     }
 
-    /// Another one near it that the mouse is on.
-    fn next_to_it(&self) -> Option<UnitId> {
-        let hall = self.room.hall.as_ref()?;
-        let way = self.camera.through(self.cursor, self.view_size());
-        let (rack, down, _) = hall.aimed_along(self.camera.at, way)?;
-        match &self.servers.allot.at(rack, down)?.holds {
-            Holds::Unit(id) => Some(id.clone()),
-            _ => None,
-        }
-    }
-
     pub fn click_server(&mut self) {
         self.point_at_server();
         if self.on_front().is_none() {
-            let other = self.next_to_it();
-            let other = other.filter(|id| {
-                let unit = self.servers.units.get(id);
-                unit.is_some_and(|unit| unit.state != State::Template)
-            });
-            return match other {
+            return match self.beside() {
                 // Nor does the second half of a double click take you two further.
                 Some(_) if self.focus.gliding() => {}
-                Some(id) => self.use_blade(&id),
+                Some(Beside::Server(id)) => self.use_blade(&id),
+                Some(Beside::Drawer(rack)) => self.pull_drawer(rack),
                 None => self.release(),
             };
         }
@@ -379,6 +376,7 @@ impl App {
             Some(Part::Earlier) => self.step_on_display(-1),
             Some(Part::Later) => self.step_on_display(1),
             Some(Part::Cover) => self.lift_cover(),
+            Some(Part::Log) => self.show_log(),
             Some(part @ (Part::Power | Part::Again)) => self.press_on_server(part),
         }
     }
@@ -387,6 +385,20 @@ impl App {
     fn too_early(&self) -> bool {
         let front = self.servers.front.as_ref();
         front.is_none_or(|front| ticks::since(front.since) < PAUSE)
+    }
+
+    /// On the console of its rack.
+    fn show_log(&mut self) {
+        if self.too_early() {
+            return;
+        }
+        if let Some((front, unit, _)) = self.servers.faced()
+            && writes(unit)
+        {
+            let id = front.id.clone();
+            self.sounds.play(Noise::Button);
+            self.open_console(&id, Some(id.clone()));
+        }
     }
 
     fn lift_cover(&mut self) {
@@ -515,9 +527,16 @@ impl App {
             Part::Cover => all.cover.middle(),
             Part::Earlier => all.earlier,
             Part::Later => all.later,
+            Part::Log => all.log.middle(),
         };
         let size = vec2(WIDE, HIGH * f32::from(unit.high()));
         Some(place.point(at / size))
+    }
+
+    pub fn rack_of(&self, name: &str) -> defenestrate_world::hall::Rack {
+        let mut ids = self.servers.units.keys();
+        let id = ids.find(|id| id.name == name).expect("no such unit");
+        self.servers.allot.slot_of(id).expect("no place").rack
     }
 
     pub fn state_of(&self, name: &str) -> Option<State> {
@@ -532,7 +551,7 @@ impl App {
         let slot = self.servers.allot.slot_of(id)?;
         let below = self.servers.allot.at(slot.rack, slot.span.end())?;
         match &below.holds {
-            Holds::Unit(id) => Some(id.name.clone()),
+            defenestrate_world::hall::Holds::Unit(id) => Some(id.name.clone()),
             _ => None,
         }
     }
@@ -566,19 +585,59 @@ pub enum Mood {
     Silent,
 }
 
+/// The log that somebody reads of a made-up unit.
+#[derive(Default)]
+struct Reading {
+    of: Option<UnitId>,
+    now: DateTime,
+    lines: Vec<Line>,
+    /// What you had them say, each with its unit.
+    said: Vec<(String, Level, String)>,
+    /// Nobody may read it.
+    barred: bool,
+    /// They go on talking by themselves.
+    talks: bool,
+    /// Which reading this is. Those who still talk for another stop.
+    round: Arc<AtomicU32>,
+}
+
+/// So many lines are read at once.
+const NEWEST: usize = 500;
+const OLDER: usize = 1000;
+/// From one line to the next, if they talk by themselves.
+const BREATH: Duration = Duration::from_millis(2600);
+
+/// Another line every now and then, for as long as somebody reads.
+fn chatter(
+    news: channel::Sender<News>,
+    now: Arc<AtomicU32>,
+    round: u32,
+    unit: UnitId,
+    count: usize,
+) {
+    ticks::pretend_to_take(BREATH, move || {
+        if now.load(Ordering::Relaxed) != round {
+            return;
+        }
+        let when = written(ZonedDateTime::now().datetime(), "now");
+        let line = console::talk(&unit, count, when);
+        if news.send(News::Log(round, Page::New(vec![line]))).is_ok() {
+            chatter(news, now, round, unit, count + 1);
+        }
+    });
+}
+
 /// Switches units that are made up, and nothing else.
 pub struct MadeUp {
-    news: smithay::reexports::calloop::channel::Sender<News>,
-    mood: std::cell::RefCell<Mood>,
+    news: channel::Sender<News>,
+    mood: RefCell<Mood>,
     units: Vec<UnitId>,
-    guards: std::cell::RefCell<std::collections::BTreeMap<String, Guard>>,
+    log: RefCell<Reading>,
+    guards: RefCell<std::collections::BTreeMap<String, Guard>>,
 }
 
 impl MadeUp {
-    pub(super) fn new(
-        news: smithay::reexports::calloop::channel::Sender<News>,
-        units: Vec<UnitId>,
-    ) -> MadeUp {
+    pub(super) fn new(news: channel::Sender<News>, units: Vec<UnitId>) -> MadeUp {
         use defenestrate_world::front::Ends;
         let guards = [
             ("-.mount", Guard::Covered(Ends::Files)),
@@ -589,9 +648,10 @@ impl MadeUp {
         let guards = guards.map(|(name, guard)| (name.to_owned(), guard));
         MadeUp {
             news,
-            mood: std::cell::RefCell::new(Mood::Fine),
+            mood: RefCell::new(Mood::Fine),
             units,
-            guards: std::cell::RefCell::new(guards.into()),
+            log: RefCell::default(),
+            guards: RefCell::new(guards.into()),
         }
     }
 
@@ -602,6 +662,30 @@ impl MadeUp {
     /// What there is from now on between you and the buttons of one.
     pub fn guard(&self, name: &str, guard: Guard) {
         self.guards.borrow_mut().insert(name.to_owned(), guard);
+    }
+
+    /// Have them go on writing by themselves.
+    pub fn have_them_talk(&self) {
+        self.log.borrow_mut().talks = true;
+    }
+
+    /// Whether you may read what the system's have written.
+    pub fn bar(&self, barred: bool) {
+        self.log.borrow_mut().barred = barred;
+    }
+
+    /// Have one write this.
+    pub fn say(&self, name: &str, level: Level, says: &str) {
+        let mut log = self.log.borrow_mut();
+        log.said.push((name.to_owned(), level, says.to_owned()));
+        let Some(id) = log.of.clone().filter(|id| id.name == name) else {
+            return;
+        };
+        let when = written(log.now, "now");
+        let line = console::say(&id, level, says, log.lines.len(), when);
+        log.lines.push(line.clone());
+        let round = log.round.load(Ordering::Relaxed);
+        let _ = self.news.send(News::Log(round, Page::New(vec![line])));
     }
 
     fn guard_of(&self, id: &UnitId) -> Guard {
@@ -644,6 +728,50 @@ impl super::Watcher for Rc<MadeUp> {
             };
             News::About(id, Box::new(details))
         });
+    }
+
+    fn read(&self, unit: &Unit, round: u32, now: DateTime) {
+        let mut log = self.log.borrow_mut();
+        log.round.store(round, Ordering::Relaxed);
+        if log.barred && unit.id.side == Side::System {
+            let page = Page::Barred(Barred::NotAllowed);
+            let _ = self.news.send(News::Log(round, page));
+            return;
+        }
+        let mut lines = console::made_up(unit, now);
+        for (_, level, says) in log.said.iter().filter(|(name, ..)| *name == unit.id.name) {
+            let when = written(now, "now");
+            lines.push(console::say(&unit.id, *level, says, lines.len(), when));
+        }
+        let newest = lines[lines.len().saturating_sub(NEWEST)..].to_vec();
+        if log.talks && unit.state == State::Running {
+            let (news, now) = (self.news.clone(), log.round.clone());
+            chatter(news, now, round, unit.id.clone(), lines.len());
+        }
+        log.of = Some(unit.id.clone());
+        log.now = now;
+        log.lines = lines;
+        let _ = self.news.send(News::Log(round, Page::New(newest)));
+    }
+
+    fn read_older(&self, before: &str) {
+        let log = self.log.borrow();
+        let end = log.lines.iter().position(|line| line.place == before);
+        let end = end.unwrap_or(0);
+        let from = end.saturating_sub(OLDER);
+        let page = Page::Older {
+            before: before.to_owned(),
+            lines: log.lines[from..end].to_vec(),
+            whole: from == 0,
+        };
+        let round = log.round.load(Ordering::Relaxed);
+        let _ = self.news.send(News::Log(round, page));
+    }
+
+    fn read_no_more(&self) {
+        let mut log = self.log.borrow_mut();
+        log.round.store(0, Ordering::Relaxed);
+        log.of = None;
     }
 
     fn ask(&self, wish: Wish) {

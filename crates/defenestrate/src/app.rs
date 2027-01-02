@@ -130,6 +130,8 @@ pub enum Subject {
     Placard,
     /// The front of a server there.
     Server,
+    /// The screen of a rack's console.
+    Console,
 }
 
 /// What the crosshair is on.
@@ -167,6 +169,8 @@ pub enum Aimed {
     Antenna(antenna::Part),
     /// A server in a rack of the server room.
     Blade(UnitId),
+    /// The drawer of a rack there, shut.
+    Console(defenestrate_world::hall::Rack),
     /// The floor plan there.
     Placard,
     Bed,
@@ -577,6 +581,8 @@ impl App {
             self.focus.resnap(&self.camera, view);
         } else if self.at_server() {
             self.keep_at_server();
+        } else if self.at_console() {
+            self.keep_at_console();
         }
     }
 
@@ -763,6 +769,7 @@ impl App {
                             | Subject::Floor
                             | Subject::Placard
                             | Subject::Server
+                            | Subject::Console
                     )
             }),
         };
@@ -781,6 +788,7 @@ impl App {
         self.work_map(dt);
         self.work_placard(dt);
         self.work_front();
+        self.work_console(dt);
         self.work_luggage(dt);
         self.work_parcels(dt);
         self.work_lens(dt);
@@ -1166,6 +1174,9 @@ impl App {
         } else if self.at_server() {
             contents.pointer = Some(self.cursor * size);
             caption = self.server_caption();
+        } else if self.at_console() {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.console_caption();
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();

@@ -17,6 +17,7 @@
   mesa,
   pinentry-gnome3,
   seatd,
+  systemd,
   udev,
   wayland,
   xdg-utils,
@@ -91,7 +92,8 @@ let
     # have by default. What we rely on of other programs has small tests of its own: dbus has
     # the bus, ffmpeg makes the tapes, and xwayland-satellite brings Xwayland. util-linux has
     # unshare, for a test that mounts a disk. pinentry-gnome3 asks the keyring's prompter, as
-    # GnuPG has it do, and shows that the secret exchange is the same as gcr's.
+    # GnuPG has it do, and shows that the secret exchange is the same as gcr's. systemd has
+    # journalctl, and what makes a journal for it to read.
     tests = craneLib.cargoTest (
       checked
       // {
@@ -100,6 +102,7 @@ let
           dbus
           ffmpeg-headless
           pinentry-gnome3
+          systemd
           util-linux
           xwayland-satellite
         ];

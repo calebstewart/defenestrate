@@ -6,10 +6,13 @@
 //! session of our own. All others are made up: a headless run gets those that it asks for, and
 //! a window in a desktop a few to look at.
 //!
-//! What you do in front of a server is in `servers/front.rs`.
+//! What you do in front of a server is in `servers/front.rs`, and at the console of a rack in
+//! `servers/console.rs`.
 
+mod console;
 mod front;
 
+pub use console::{Barred, Page, written};
 pub use front::{MadeUp, Mood, Wish};
 
 use crate::{
@@ -22,10 +25,11 @@ use crate::{
     sound::Noise,
 };
 use anyhow::{Context, Result, anyhow, bail};
+use console::Console;
 use defenestrate_world::{
     aim::{aim, along},
     front::{Act, Details, Outcome},
-    hall::{Allotment, Hall, Holds, Rack, SHEET, held_up, search},
+    hall::{Allotment, CONSOLE, Hall, Holds, Rack, SHEET, held_up, search},
     room::{Area, Place, Room},
     scan,
     travel::{Exit, Journey, Trip, out_of},
@@ -34,6 +38,7 @@ use defenestrate_world::{
 };
 use front::Front;
 use glam::{Vec2, vec2};
+use jiff::civil::DateTime;
 use smithay::reexports::calloop::{
     LoopHandle,
     channel::{self, Event},
@@ -71,6 +76,8 @@ pub enum News {
     Unknown(UnitId),
     /// What came of something you wanted done.
     Ended(Wish, Outcome),
+    /// What somebody has read of a log, for the reading with this number.
+    Log(u32, Page),
 }
 
 /// Who knows how the computer's units are doing, and can have that changed. None of this
@@ -84,6 +91,12 @@ pub trait Watcher {
     fn look(&self, unit: &Unit);
     /// Have this done, which may take as long as somebody needs to type a password.
     fn ask(&self, wish: Wish);
+    /// Read what this one has written, from its newest lines on, and go on with what it writes.
+    /// Whatever was read before is over. `now` is for those who make it up.
+    fn read(&self, unit: &Unit, round: u32, now: DateTime);
+    /// The lines of that before this place.
+    fn read_older(&self, before: &str);
+    fn read_no_more(&self);
 }
 
 /// What we have from somebody who tells us of units.
@@ -116,6 +129,11 @@ pub struct Servers {
     /// What somebody is at, for you.
     asked: BTreeMap<UnitId, Act>,
     untold: Vec<String>,
+    console: Option<Console>,
+    /// Whose log each rack showed last.
+    last_logs: BTreeMap<Rack, UnitId>,
+    /// How many logs were read so far.
+    round: u32,
     /// The racks are to be painted anew before the next picture.
     smudged: bool,
 }
@@ -478,6 +496,10 @@ impl App {
                 self.wish_ended(&wish, &outcome);
                 Ok(())
             }
+            News::Log(round, page) => {
+                self.log_news(round, page);
+                Ok(())
+            }
         };
         if let Err(error) = result {
             tracing::error!("could not put the servers in their racks: {error:#}");
@@ -519,7 +541,9 @@ impl App {
         self.stale |= self.room.id == RoomId::Servers;
         self.refit_hall()?;
         // It may stick out now, or no longer.
-        self.keep_at_server();
+        if self.at_server() {
+            self.keep_at_server();
+        }
         Ok(())
     }
 
@@ -573,6 +597,7 @@ impl App {
             }
         }
         self.leave_server();
+        self.forget_console();
         self.leave_placard();
     }
 }
@@ -589,8 +614,9 @@ impl App {
         if carrying || distance > REACH {
             return None;
         }
-        match &self.servers.allot.at(rack, down)?.holds {
-            Holds::Unit(id) => Some((distance, Aimed::Blade(id.clone()))),
+        match self.servers.allot.at(rack, down).map(|slot| &slot.holds) {
+            Some(Holds::Unit(id)) => Some((distance, Aimed::Blade(id.clone()))),
+            None if down == CONSOLE => Some((distance, Aimed::Console(rack))),
             _ => None,
         }
     }
@@ -598,6 +624,7 @@ impl App {
     pub fn hall_hint(&self, aimed: &Option<Aimed>) -> Option<String> {
         match aimed {
             Some(Aimed::Placard) => Some("Click to look for a server on the floor plan".into()),
+            Some(Aimed::Console(_)) => Some("Click to pull out the console".into()),
             Some(Aimed::Blade(id)) => {
                 let says = self.says(id)?;
                 let unit = self.servers.units.get(id)?;
@@ -653,7 +680,9 @@ impl App {
 
     /// Whether anything in here needs another picture.
     pub fn hall_moving(&self) -> bool {
-        self.lights_turned() || self.servers.placard.open != f32::from(self.at_placard())
+        self.lights_turned()
+            || self.console_moving()
+            || self.servers.placard.open != f32::from(self.at_placard())
     }
 
     pub fn hall_contents(&self, contents: &mut Contents) {
@@ -711,6 +740,7 @@ impl App {
             draw::arrows(&mut contents.props, hall, slot.rack);
         }
         self.front_contents(contents);
+        self.console_contents(contents);
         self.placard_contents(hall, contents);
     }
 }

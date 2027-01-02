@@ -38,6 +38,10 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   harmless of the system's off and on again, such as `cups.service`: sign it, refuse it, and walk away
   while it waits. `dbus` has a cover, as do `user.slice` and the mount of your home, and `poweroff.target` has
   no buttons. Lift a cover, but do not press.
+- Its consoles: the `>_` button of something that writes a lot, such as `NetworkManager.service`, and of one
+  of yours. They say what `journalctl -u` and `journalctl --user-unit` do. Scroll up until before the
+  computer started, search for something old, and go on with Left and Right. Lock it with a drawer out. Once
+  you leave one, `pgrep journalctl` finds nothing.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -151,9 +155,12 @@ those in a file, with lines such as `system cups.service running`, `yours tea.ti
 it that room is shut. The step `unit cups.service failed` changes one or adds it: `running`,
 `there`, `off`, `changing`, `failed`, `template`, `masked` or `gone`. `covered`, `sealed` and `bare` are
 what its buttons are like once you look at it anew. The step `systemd` says what becomes of switching
-one: `systemd slow 900`, `refuses`, `no agent`, `fails`, `silent` or `fine`. From the entrance at home
+one: `systemd slow 900`, `refuses`, `no agent`, `fails`, `silent` or `fine`. Logs are made up, too:
+`log cups.service says It is ready`, `warns` or `fails` adds a line, and `log barred` is an account that may
+not read the system's, until `log fine`. From the entrance at home
 `look 720 0; click; wait 2500` takes you there, and `look -262 50; click; wait 900` to its floor plan, or
-with 590 units `look -168 20; click; wait 900` up to a server, and then `look 560 -45` onto its large button.
+with 590 units `look -168 20; click; wait 900` up to a server, and then `look 560 -45` onto its large button or
+`look 246 88` onto the one for its log.
 
 `--signature WORD` gives a headless run somebody who needs your signature, which is that word:
 it only pretends. `asks clock` and `asks foot | Do it | org.example.do` (who, for what and the
@@ -231,13 +238,13 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   passwords over, so it refuses whatever it does not know by its file. Tests have a bus of their
   own, and run nothing but `pinentry-gnome3` on it. Never own `org.gnome.keyring.SystemPrompter`,
   or ask your keyring, `ssh-add` or `gpg` for anything, on a real computer yourself.
-- Only a session looks at the computer's systemd units and yours or switches one, in
+- Only a session looks at the computer's systemd units and yours, switches one or reads the journal, in
   `backend/tty/units.rs` and below it, which needs the seat of a real terminal. Do not add another way.
   Headless runs have made-up ones (`MadeUp` in `servers/front.rs`), and so has a run in a window.
   What your session hangs on keeps its cover, found by asking and not by a list of names, and what turns
   the computer off keeps its blind plate. Tests of the real thing
   have a systemd of their own on `bus/fake.rs`. Never start, stop or restart a unit on a real computer
-  yourself.
+  yourself, nor read its journal: `journalctl` only gets a `--file` or `--directory` that a test made.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound
   server of its own.
 - Tests never touch the microphone of the computer they run on, nor ask who listens to it.

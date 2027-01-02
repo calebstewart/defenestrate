@@ -70,6 +70,8 @@ pub struct Mast {
     scanned: Option<Instant>,
     /// What you asked for, until we hear what came of it.
     asked: Option<Asked>,
+    /// The one that you asked for last and are on, if it has not wanted you to sign in.
+    joined: Option<Net>,
     tag: Option<Tag>,
     snapped: Option<(Net, Instant)>,
     /// How long the balloons have bobbed.
@@ -540,7 +542,14 @@ impl App {
                 // You may be typing for another by now.
                 self.mast.tag.take_if(|tag| tag.net == *net);
                 self.mast.asked = None;
+                self.mast.joined = page.is_none().then(|| net.clone());
                 self.sounds.play(Noise::Tick);
+                self.tell_of_sky(words);
+            }
+            // That shows only once it has been on for a moment.
+            (Link::On { net, page: Some(_) }, None) if self.mast.joined.as_ref() == Some(net) => {
+                let words = format!("“{}” wants you to sign in", net.name());
+                self.mast.joined = None;
                 self.tell_of_sky(words);
             }
             (Link::None, Some(Asked::Leave(net))) if before != Link::None => {

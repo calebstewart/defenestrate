@@ -416,7 +416,7 @@ fn signers(identities: &[Identity]) -> Vec<String> {
     users.into_iter().filter_map(login_name).collect()
 }
 
-fn login_name(uid: u32) -> Option<String> {
+pub(super) fn login_name(uid: u32) -> Option<String> {
     let mut room = vec![0; 16 * 1024];
     // SAFETY: all of it is ours and as long as we say, and it is zero where it is not
     // filled in.

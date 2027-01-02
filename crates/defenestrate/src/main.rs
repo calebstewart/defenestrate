@@ -790,6 +790,7 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
             host.checker(answers)
         })?;
         app.keep_time(&events.handle(), |news| host.timekeeper(news))?;
+        app.tune(&events.handle(), |news| host.tuner(news))?;
         let asking = match args.agent {
             Agent::Own => app.open_office(&events.handle(), |news| host.office(news)),
             Agent::None => Ok(()),

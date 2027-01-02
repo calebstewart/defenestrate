@@ -49,6 +49,8 @@ pub struct Secret {
 
 // SAFETY: nothing else has the page.
 unsafe impl Send for Secret {}
+// SAFETY: whoever only has it to look at cannot change it.
+unsafe impl Sync for Secret {}
 
 impl Secret {
     pub fn new() -> io::Result<Secret> {

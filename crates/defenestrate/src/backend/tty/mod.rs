@@ -15,6 +15,7 @@ mod drm;
 mod helper;
 mod input;
 mod logind;
+mod network;
 pub mod pam;
 mod polkit;
 mod prompter;
@@ -34,12 +35,14 @@ use crate::{
     power::{Machine, News},
     ticks,
     timedate::{self as time, Keeper},
+    tuner::{self, Tuner},
 };
 use anyhow::{Context, Result, bail};
 use defenestrate_world::monitor::Monitor;
 use drm::Drm;
 use helper::Helper;
 use logind::Logind;
+use network::Network;
 use pam::Pam;
 use polkit::Polkit;
 use prompter::Prompter;
@@ -236,6 +239,11 @@ impl Host {
     /// that, too.
     pub fn timekeeper(&self, news: channel::Sender<time::News>) -> Result<Box<dyn Keeper>> {
         Ok(Box::new(Timedate::new(&self.round.seat.session, news)?))
+    }
+
+    /// Who tunes its radio. Only a session has that, too.
+    pub fn tuner(&self, news: channel::Sender<tuner::News>) -> Result<Box<dyn Tuner>> {
+        Ok(Box::new(Network::new(&self.round.seat.session, news)?))
     }
 
     /// Who has slips for you to sign when polkit wants your password. Only a session does:

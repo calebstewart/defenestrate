@@ -332,7 +332,10 @@ fn other_networks_say_what_they_want() {
         assert_eq!(world.wishes(), ["held"]);
         world.click_net("Open");
         assert_eq!(world.on().as_deref(), Some("Open"));
-        world.steps("sky page http://sign.in/; wait 7000");
+        world.steps("sky page http://sign.in/; wait 100");
+        assert_eq!(world.notice(), "“Open” wants you to sign in");
+        world.steps("sky page; sky page http://sign.in/; wait 7000");
+        assert!(!world.notice().contains("sign in"), "once is enough");
         assert_eq!(world.hint(), "Click again to sign in");
         world.click();
         let asked = world.stage.troupe.asked.borrow();

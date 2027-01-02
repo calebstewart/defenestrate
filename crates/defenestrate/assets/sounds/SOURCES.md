@@ -1,9 +1,9 @@
 # Where the sounds come from
 
-Everything here is in the public domain, all but one recording under
+Everything here is in the public domain, all but the yawn and [Pam](#pam) under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as stated on the
-pages below on 2026-12-31, and for R16-29, R18-01, R18-46, R23-47 and TOONBoing
-on 2027-01-02. What we made ourselves is under the licence of the rest of this
+pages below on 2026-12-31, and for R16-29, R18-01, R18-46, R23-47, TOONBoing and
+Pam on 2027-01-02. What we made ourselves is under the licence of the rest of this
 repository.
 
 ## Recordings
@@ -78,6 +78,30 @@ high-quality previews there, as the originals need an account:
 | Ouch | ["Ouch!!" sound effects](https://freesound.org/people/DontCallMeTwinky/sounds/877615/) | DontCallMeTwinky | CC0 1.0 |
 | Ouch-Ow | [Ouch! Ow! Arggh!](https://freesound.org/people/randbsoundbites/sounds/807273/) | randbsoundbites | CC0 1.0 |
 | Lawn | [You punk kids.m4a](https://freesound.org/people/HootOwl/sounds/464186/) | HootOwl | CC0 1.0 |
+
+## Pam
+
+Women who read for [LibriVox](https://librivox.org/), whose recordings are all
+[in the public domain](https://librivox.org/pages/public-domain/) in the USA. So state their pages on the
+Internet Archive, too. Only that of *A Little Princess* names no licence.
+
+| Name below | File | Page | Read by |
+| --- | --- | --- | --- |
+| Alice-1 | alices_adventures_01_carroll.mp3 | [alices_adventures_1003](https://archive.org/details/alices_adventures_1003) | Kara Shallenberg |
+| Alice-3 | alices_adventures_03_carroll.mp3 | the same | Kara Shallenberg |
+| Alice-10 | alices_adventures_10_carroll.mp3 | the same | Kara Shallenberg |
+| Princess | littleprincess_18_burnett.mp3 | [littleprincess_librivox](https://archive.org/details/littleprincess_librivox) | Kara Shallenberg |
+| Boat | girlboat_10_wodehouse.mp3 | [girl_boat_1109_librivox](https://archive.org/details/girl_boat_1109_librivox) | Kara Shallenberg |
+| Katy | whatkatydid_12_coolidge.mp3 | [what_katy_did_1005_librivox](https://archive.org/details/what_katy_did_1005_librivox) | Karen Savage |
+| Howards | howardsend_05_forster.mp3 | [howards_end_librivox](https://archive.org/details/howards_end_librivox) | Elizabeth Klett |
+| Innocence | ageofinnocence_11_wharton.mp3 | [ageofinnocence_etk_librivox](https://archive.org/details/ageofinnocence_etk_librivox) | Elizabeth Klett |
+
+The throat that is really cleared is from Wikimedia Commons, as is the yawn, and by the same author. Its page
+does not say whether that is a woman.
+
+| Name below | Page | By | Licence |
+| --- | --- | --- | --- |
+| Throat | [Laughter and clearing voice.ogg](https://commons.wikimedia.org/wiki/File:Laughter_and_clearing_voice.ogg) | ezwa, pdsounds.org | Public domain, released by its author |
 
 ## The shutter
 
@@ -188,6 +212,16 @@ both ends, and its loudness set. Times are in the original recording, but for
 | `clatter.ogg` | R22-42 at 13.2 s for 0.95 s; G26-08 at 0.1 s for 0.4 s, after 0.12 s; R16-44 at 12.22 s for 1.4 s, after 0.45 s; R22-42 at 24.1 s for 0.7 s, after 0.8 s; R18-26 at 7.14 s for 0.14 s, after 1.35 s |
 | `pen.ogg` | MECHClik at 8.18 s for 0.08 s, and at 10.49 s for 0.08 s, after 0.17 s and somewhat quieter |
 | `stamp.ogg` | `land.ogg`, muffled above 900 Hz; MECHClik at 19.5 s for 0.18 s, much quieter, after 0.1 s |
+| `pam-1.ogg` | Alice-3 at 83.6 s for 0.35 s, after 0.3 s |
+| `pam-2.ogg` | Princess at 790.86 s for 0.41 s, after 0.3 s |
+| `pam-3.ogg` | Princess at 877.63 s for 0.79 s, after 0.3 s |
+| `pam-4.ogg` | Boat at 1221.03 s for 0.63 s, after 0.3 s |
+| `pam-5.ogg` | Howards at 499.43 s for 0.97 s, after 0.3 s |
+| `pam-6.ogg` | Throat at 6.15 s for 0.61 s, after 0.3 s |
+| `hm-1.ogg` | Alice-10 at 710.1 s for 0.35 s, after 0.3 s |
+| `hm-2.ogg` | Katy at 934.82 s for 0.68 s, after 0.3 s |
+| `hm-3.ogg` | Innocence at 819.26 s for 0.36 s, after 0.3 s |
+| `oh-dear.ogg` | Alice-1 at 68.21 s for 0.73 s |
 | `hatch.ogg` | R18-46 at 5.68 s for 1 s; `ladder.ogg`, after 0.35 s |
 | `lawn-chair.ogg` | R17-26 at 32.65 s for 0.45 s; R18-46 at 26.9 s for 0.45 s, half as loud, after 0.3 s |
 | `squeak-1.ogg` | R16-29 at 7.05 s for 0.5 s |

@@ -610,6 +610,7 @@ impl App {
             up.notes.push(why.into());
         }
         self.sounds.play(Noise::Stamp);
+        self.sounds.say(Noise::Hm);
     }
 }
 
@@ -959,6 +960,7 @@ impl App {
             && let Some(office) = self.clerk.offices.get(slip.office)
         {
             office.refuse(slip.request.id);
+            self.sounds.say(Noise::OhDear);
         }
     }
 
@@ -1013,6 +1015,10 @@ impl App {
         let (what, last) = fresh.last()?;
         let signing_only = fresh.iter().all(|(what, _)| what == "your signature");
         self.sounds.play(Noise::Pen);
+        // She does not interrupt you as you sign another.
+        if !self.slip_up() {
+            self.sounds.say(Noise::Pam);
+        }
         let key = match (self.focus.on(), self.held.release_key()) {
             (None, _) => "P".to_owned(),
             (Some(_), ReleaseKey::Super) => "Super+P".into(),

@@ -490,6 +490,10 @@ the hush as you lock also stops a yell that is still to come. `Yells` chooses th
 too, and the note carries it, so that a tape has the same one. A headless run hits nobody
 without `--yells`, and with it always goes the same way.
 
+Pam speaks with `sounds.say(Noise::Pam)`, which chooses the recording in the same way and for the same
+reason. Those that follow the pen or the stamp begin with 0.3 s of silence, so the two are played at
+once.
+
 **The background** is seven recordings that loop (`LOOPS`). They are not equally long, so they
 meet differently each time. `App::listen` says after every turn of the event loop which of
 them there should be, if any, and `Sounds::surround` passes on what changed.

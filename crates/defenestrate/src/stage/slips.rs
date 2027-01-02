@@ -401,7 +401,7 @@ fn slips_are_nobodys_business_outside() {
                     assert!(
                         !since
                             .iter()
-                            .any(|l| l.contains("pen") || l.contains("stamp")),
+                            .any(|l| ["pen", "pam", "stamp"].iter().any(|own| l.contains(own))),
                         "{about}: {since:?}"
                     );
                     (world, with)
@@ -454,7 +454,12 @@ fn outside_looks_the_same_with_a_slip() {
 fn the_clocks_own_slip_comes_up_by_itself() {
     alone(|| {
         let log = place().join("time");
-        let sets = format!("--time-log {}", log.display());
+        let sounds = place().join("sounds");
+        let sets = format!(
+            "--time-log {} --sound-log {}",
+            log.display(),
+            sounds.display()
+        );
         let mut world = with_pam(World::at_home().with(&sets));
         // This one has waited for longer, but you did not ask for it.
         world.steps(ASKS);
@@ -465,6 +470,8 @@ fn the_clocks_own_slip_comes_up_by_itself() {
         assert!(!world.slip_up());
         world.steps("asks clock; wait 900");
         assert!(world.slip_up());
+        // She only spoke up for the first.
+        assert_eq!(heard_of_pam(&sounds), ["pen", "pam"]);
         assert!(
             world
                 .slip()
@@ -672,6 +679,66 @@ fn a_later_slip_does_not_come_up_by_itself() {
     });
 }
 
+/// Everything that Pam, her pen and her stamp were heard to do.
+pub fn heard_of_pam(log: &Path) -> Vec<String> {
+    let all = fs::read_to_string(log).unwrap();
+    let names = all
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(1));
+    names
+        .filter(|name| ["pen", "pam", "stamp", "hm", "oh-dear"].contains(name))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// She speaks up once as she has something new, unless you have a slip in front of you, and
+/// has something to say when it is wrong or you refuse. A right one goes without a word.
+#[test]
+fn pam_speaks_up() {
+    let signs = format!("type {NAME}; key enter; wait 1600");
+    let cases: Vec<(String, &[&str])> = vec![
+        (ASKS.into(), &["pen", "pam"]),
+        // She does not nag.
+        (format!("{ASKS}; wait 60000"), &["pen", "pam"]),
+        (
+            format!("asks one | One; asks two | Two; {ASKS}"),
+            &["pen", "pam"],
+        ),
+        (format!("{ASKS}; {ASKS}"), &["pen", "pam", "pen", "pam"]),
+        (
+            format!("{ASKS}; key p; wait 700; {signs}"),
+            &["pen", "pam", "stamp"],
+        ),
+        (
+            format!("{ASKS}; key p; wait 700; type no; key enter; wait 900"),
+            &["pen", "pam", "stamp", "hm"],
+        ),
+        (
+            format!("{ASKS}; key p; wait 700; key delete; wait 900"),
+            &["pen", "pam", "oh-dear"],
+        ),
+        // Putting it away is not refusing it.
+        (
+            format!("{ASKS}; key p; wait 700; key esc; wait 900"),
+            &["pen", "pam"],
+        ),
+        // She does not interrupt you.
+        (
+            format!("{ASKS}; key p; wait 700; {ASKS}; key esc; wait 900"),
+            &["pen", "pam", "pen"],
+        ),
+    ];
+    alone(|| {
+        each(&cases, |(steps, wanted)| {
+            let log = place().join("sounds");
+            let sounds = format!("--sound-log {}", log.display());
+            let mut world = with_pam(World::at_home().with(&sounds));
+            world.steps(steps);
+            assert_eq!(heard_of_pam(&log), *wanted, "{steps}");
+        });
+    });
+}
+
 /// You hear of it once you can.
 #[test]
 fn a_slip_waits_while_you_nod_off() {
@@ -682,15 +749,15 @@ fn a_slip_waits_while_you_nod_off() {
             let mut world = with_pam(World::at_home().with(&sounds));
             world.steps("nod 3000");
             world.steps(ASKS);
-            let pen = || fs::read_to_string(&log).unwrap().contains("pen");
-            assert!(!pen());
+            let heard = || heard_of_pam(&log);
+            assert!(heard().is_empty());
             if wakes {
                 world.steps("look 5 0; wait 2500");
             } else {
                 world.steps("nod 12000; wait 3000; type x; key enter; wait 6000");
             }
             assert!(!world.stage.app.outside());
-            assert!(pen(), "wakes: {wakes}");
+            assert_eq!(heard(), ["pen", "pam"], "wakes: {wakes}");
         }
     });
 }

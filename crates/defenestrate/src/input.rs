@@ -227,7 +227,7 @@ impl App {
         // All of these are for typing in.
         let searching = matches!(
             self.focus.on(),
-            Some(Subject::Board | Subject::Rolodex | Subject::Placard)
+            Some(Subject::Board | Subject::Rolodex | Subject::Placard | Subject::Server)
         );
         let (keyboard, time) = (self.keyboard.clone(), self.millis());
         let serial = SERIAL_COUNTER.next_serial();
@@ -472,6 +472,7 @@ impl App {
             | Subject::Rolodex
             | Subject::Map
             | Subject::Placard
+            | Subject::Server
             | Subject::Beeper
             | Subject::Walkman
             | Subject::Floor
@@ -489,6 +490,8 @@ impl App {
                 self.point_at_map();
             } else if self.at_placard() {
                 self.point_at_placard();
+            } else if self.at_server() {
+                self.point_at_server();
             }
             self.point_in_bag();
             self.point_at_floor();
@@ -603,6 +606,8 @@ impl App {
             self.click_map();
         } else if pressed && code == LEFT_BUTTON && self.at_placard() {
             self.click_placard();
+        } else if pressed && code == LEFT_BUTTON && self.at_server() {
+            self.click_server();
         } else if pressed && code == RIGHT_BUTTON {
             match self.focus.on() {
                 Some(Subject::Cabinet) => self.pocket(),
@@ -719,6 +724,9 @@ impl App {
         }
         if self.at_placard() {
             return self.placard_wheel(y);
+        }
+        if self.at_server() {
+            return self.server_wheel(y);
         }
         if self.focus.on() == Some(&Subject::Beeper) {
             return self.beeper_wheel(y);

@@ -118,7 +118,8 @@ that changes files.
 - `gun.rs`: the portal guns, their portal, and the way out of a workspace
 - `rack.rs`: the rack at home that the workspaces' guns hang on
 - `home.rs`: the bed
-- `servers.rs`: the server room, the units in it, and looking for one on its floor plan
+- `servers.rs`: the server room, the units in it, and looking for one on its floor plan.
+  `servers/front.rs` is what you do in front of a server
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `doze.rs`: nodding off, being asleep, and the alarm clock
 - `guard.rs`: what is typed at either lock, and who says whether it is the password
@@ -132,7 +133,7 @@ that changes files.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
   password, `polkit.rs` has polkit ask you for it, `prompter.rs` has the keyring, gcr's SSH agent and
   GnuPG do so, `timedate.rs` sets the time, `network.rs` tunes the Wi-Fi, `units.rs` looks at
-  systemd's units, and `userbus.rs` uses your D-Bus bus. Nothing else
+  systemd's units and switches them, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `cues.rs`: how the programs in a headless run say when they are done
@@ -1150,8 +1151,9 @@ window are not part of the room's shapes, since its halves open.
 
 `world/src/units.rs` says what a unit is: its kind, whose it is, how it is doing and what light that
 makes. `world/src/hall.rs` has the room: rows of racks, what in them is no server, what you
-cannot walk or see through, the way to a rack, and the floor plan. Neither knows where units
-come from, and there is no D-Bus in them.
+cannot walk or see through, the way to a rack, and the floor plan. `world/src/front.rs` has the front of a
+server: where its display and buttons are, which ones its kind has, and all it says. None of them
+knows where units come from, and there is no D-Bus in them.
 
 `Allotment` gives each unit a place. The first units of a side are sorted, with some open places
 after each kind. From then on `follow` only fills open places and leaves holes, so that nothing moves. With no
@@ -1160,10 +1162,10 @@ racks (`Hall`), and if that changes while you are in there `App::refit_hall` bui
 `RoomId::Servers` is neither a directory nor a workspace, and its room has no `slots`, so
 whatever hangs windows has to ask whether any can (`RoomId::hangs_windows`).
 
-`servers.rs` has the units. Made-up ones come from `App::units_are`: in a window, or with `--units`
-in a headless run. Real ones come from a `Watcher`, and there is one only in a session. `Units`
-(`backend/tty/units.rs`) needs a `LibSeatSession`, like all that touches the computer. It reads and
-changes nothing.
+`servers.rs` has the units. Made-up ones come from `App::make_up`: in a window, or with `--units`
+in a headless run. `MadeUp` switches those. Real ones come from a `Watcher`, and there is one only in a session. `Units`
+(`backend/tty/units.rs`) needs a `LibSeatSession`, like all that touches the computer. What follows all of
+them only reads.
 
 - **The system and you have a thread and a connection each**, so that one that hangs holds up
   neither the other nor the world. Yours is on your own bus, so without that there are only the
@@ -1176,11 +1178,40 @@ changes nothing.
 - Each side is sorted when its first units come, whichever that is.
 - The tests have a systemd of their own on a bus of their own.
 
+One unit at a time is looked at closely or switched in `backend/tty/units/closely.rs`:
+
+- **`Watcher::look`** is for the server in front of you, again whenever it changes. What comes back are
+  `Details`, and until then its buttons do nothing. Each side has a thread for that, which skips to the
+  last one that was asked about.
+- **`Watcher::ask`** has a thread and two connections for each `Wish`, as an earlier one may still wait
+  for your signature. One has a time limit, and is for questions. The other has none, and is for
+  `StartUnit`, `StopUnit` and `RestartUnit` with `ALLOW_INTERACTIVE_AUTH`, as polkit may ask you. Jobs
+  that end are read all that time, as many of them would hold up the answer. All questions come first,
+  so a systemd that hangs is noticed before it is asked to do anything.
+- **How it ended** comes from `JobRemoved` and from the unit after that. In case that signal is missed, it
+  looks each second whether the job is still there.
+- **What your session hangs on** is found by asking, and again at each press. `Ours` and
+  `Near::needed` have what we cannot do without: the units that hold the bus, logind, polkit, your
+  own bus, and this process with all that started it, and the mounts under your home and this program,
+  also if something mounts them only when needed. A login on a terminal is in a scope of its own, so
+  services that have one of those processes as their main one count too.
+  Whatever stops one of those has a `Guard::Covered`: `Near::guard` follows `RequiredBy`, `BoundBy`, `ConsistsOf`,
+  `SliceOf` and such from the unit. To start one it follows what that pulls in, and if anything in there
+  conflicts with what we need, has a `SuccessAction`, or is a target that systemd itself gives such a
+  meaning, it is `Guard::Sealed`. So it is if what stops has such a thing happen, or start, after that. If that
+  only happens when it fails, it is a cover, and so is a lookup that fails.
+- **The press says whether you lifted the cover.** If there is one that you have not seen, as things
+  have changed, nothing is done.
+- polkit's request names this process, and `App::hand_in` knows by `Servers::asks` that you have just
+  pressed something. So the slip comes up by itself, as for the clock.
+
 How they are drawn:
 
 - **A rack's front is one picture** (`Face::Bay`), painted once with all of its servers. There are
   two: a small one without lettering for most, and one that you can read for those within 2.3 m.
   Only a new name, tape or word on a display has one painted again.
+- **The server in front of you** is painted once more over that, with a pixel of the picture for
+  each of its own (`Detail::Front`).
 - **Lights are not in it.** They are shapes over it, which shine at night. Nor is a server that sticks out:
   that is a small picture of its own in front of the rack's.
 - **Flashing** is four steps a second (`units::step`), and the units take turns in four groups. A picture is

@@ -21,6 +21,7 @@ pub mod clerk;
 pub mod coffee;
 pub mod doze;
 pub mod focus;
+pub mod front;
 pub mod gun;
 pub mod hall;
 pub mod hands;

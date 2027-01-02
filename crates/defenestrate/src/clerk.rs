@@ -253,7 +253,7 @@ struct Slip {
     since: Instant,
     /// You have been told of it.
     told: bool,
-    /// It comes up by itself: you have just asked for it at the clock.
+    /// It comes up by itself: you have just asked for it at the clock or at a server.
     comes: bool,
 }
 
@@ -454,10 +454,19 @@ impl App {
         }
         let us = Some(Who::Process(std::process::id()));
         let clock = request.subject == us && self.ladder.asks();
-        let wanted_by = if clock {
-            "the clock on the wall".into()
-        } else {
-            self.wanted_by(&request.subject)
+        // The clock may have systemd stop something, too.
+        let server = self.servers.asks().filter(|_| {
+            let switches = match &request.form {
+                Form::Permission { action, .. } => action.starts_with("org.freedesktop.systemd1."),
+                Form::Access(_) => false,
+            };
+            request.subject == us && switches
+        });
+        let ours = clock || server.is_some();
+        let wanted_by = match server {
+            Some(server) if !clock => server,
+            _ if clock => "the clock on the wall".into(),
+            _ => self.wanted_by(&request.subject),
         };
         let other = request.caller.is_some() && request.caller != request.subject;
         let by_way_of = other.then(|| App::program_named(&request.caller));
@@ -473,7 +482,7 @@ impl App {
             by_way_of,
             since: ticks::now(),
             told: follows,
-            comes: clock || follows,
+            comes: ours || follows,
             request,
         });
     }

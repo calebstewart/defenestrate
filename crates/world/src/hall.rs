@@ -5,7 +5,7 @@
 //! high.
 
 use crate::{
-    aim::{aim, meets},
+    aim::{along, meets},
     camera::{BODY, Camera, EYE},
     room::{Area, DOOR, HEIGHT, Place, Room},
     units::{Kind, Side, Unit, UnitId},
@@ -362,8 +362,13 @@ impl Hall {
 
     /// The rack straight ahead, how far down its 42 units you look, and from how far.
     pub fn aimed(&self, camera: &Camera) -> Option<(Rack, u8, f32)> {
+        self.aimed_along(camera.at, camera.forward())
+    }
+
+    /// The same along any ray.
+    pub fn aimed_along(&self, from: Vec3, way: Vec3) -> Option<(Rack, u8, f32)> {
         let racks: Vec<Rack> = self.racks().collect();
-        let hit = aim(camera, racks.iter().map(|rack| self.front(*rack)))?;
+        let hit = along(from, way, racks.iter().map(|rack| self.front(*rack)))?;
         let down = (hit.uv.y * f32::from(UNITS)) as u8;
         Some((racks[hit.index], down.min(UNITS - 1), hit.distance))
     }

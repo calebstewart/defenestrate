@@ -36,7 +36,7 @@ const KEY_PAGE_DOWN: u32 = 109;
 const PATIENCE: Duration = Duration::from_millis(350);
 const REPEAT: Duration = Duration::from_millis(35);
 
-/// A key held down at the board, the Rolodex or the placard.
+/// A key held down at the board, the Rolodex, the placard or a server.
 pub struct Holding {
     code: u32,
     typed: Option<char>,
@@ -61,7 +61,7 @@ impl App {
         self.stale = true;
     }
 
-    /// A key at the board, the Rolodex or the placard, and what it types if anything.
+    /// A key at the board, the Rolodex, the placard or a server, and what it types if anything.
     pub fn search_key(&mut self, code: u32, typed: Option<char>, pressed: bool) {
         if !pressed {
             self.holding.take_if(|held| held.code == code);
@@ -80,6 +80,7 @@ impl App {
             Some(Subject::Board) => self.board_press(code, typed),
             Some(Subject::Rolodex) => self.rolodex_press(code, typed),
             Some(Subject::Placard) => self.placard_press(code, typed),
+            Some(Subject::Server) => self.server_press(code),
             _ => {}
         }
     }
@@ -88,7 +89,7 @@ impl App {
     pub fn repeat_key(&mut self) {
         if !matches!(
             self.focus.on(),
-            Some(Subject::Board | Subject::Rolodex | Subject::Placard)
+            Some(Subject::Board | Subject::Rolodex | Subject::Placard | Subject::Server)
         ) {
             self.holding = None;
         }

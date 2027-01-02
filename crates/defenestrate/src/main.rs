@@ -725,9 +725,10 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
     for (view, scale) in &args.display[1..] {
         app.plug(*view, *scale);
     }
-    if let Some(units) = &args.units {
-        app.units_are(servers::listed(units)?, true)?;
-    }
+    let units = match &args.units {
+        Some(units) => Some(app.make_up(&events.handle(), servers::listed(units)?)?),
+        None => None,
+    };
     let computer = match args.power_log {
         Some(log) => Some(backend::headless::stand_in(&events, &mut app, &log)?),
         None => None,
@@ -754,6 +755,7 @@ fn rehearse(mut args: Args) -> Result<backend::headless::Stage> {
     };
     let cast = backend::headless::Cast {
         computer,
+        units,
         keeper,
         timekeeper,
         airwaves,
@@ -817,7 +819,7 @@ fn run(mut args: Args, session: Option<log::Watchdog>) -> Result<()> {
         let (events, mut app) = start(renderer, host.size(), monitor, setup)?;
         host.stand_in(&winit, &mut app, args.monitors)?;
         // The computer's own are only for a session.
-        app.units_are(servers::made_up(servers::FEW), true)?;
+        app.make_up(&events.handle(), servers::made_up(servers::FEW))?;
         backend::window::run(host, winit, events, &mut app)
     }
 }

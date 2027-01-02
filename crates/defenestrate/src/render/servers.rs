@@ -10,7 +10,8 @@ use super::{
     text::{Bitmap, Text, Writer},
 };
 use defenestrate_world::{
-    hall::{self, FAILED, Fitting, Hall, Holds, MARKED, Rack, SHEET, Slot, Span, TALL, UNIT},
+    front::{self, Button, Details, HIGH, Layout, Part, WIDE},
+    hall::{self, FAILED, Fitting, Hall, Holds, MARKED, Rack, SHEET, Slot, Span, TALL},
     room::{Area, HEIGHT, Place, Room},
     units::{self, Kind, Side, State, Unit, UnitId},
 };
@@ -30,9 +31,6 @@ const LETTERS: Colour = rgb(0x1d2027);
 const GLASS: Colour = rgb(0x77837b);
 const PAPER: Colour = CREAM;
 
-/// How wide a front is, and how high a rack unit, in millimetres.
-const WIDE: f32 = hall::FRONT * 1000.0;
-const HIGH: f32 = UNIT * 1000.0;
 /// How much of a canvas a millimetre takes: of a front near by, and of one farther away.
 const NEAR: f32 = 0.6;
 const FAR: f32 = 0.125;
@@ -54,11 +52,6 @@ fn glow(light: units::Light) -> Colour {
     }
 }
 
-/// The middle of the light on a front.
-fn lamp(high: u8) -> Vec2 {
-    vec2(27.0, if high > 1 { 18.0 } else { 15.0 })
-}
-
 /// How far it is out of its rack.
 pub fn sticks_out(state: State, marked: bool) -> f32 {
     match (marked, state) {
@@ -70,13 +63,33 @@ pub fn sticks_out(state: State, marked: bool) -> f32 {
 
 // The fronts
 
+/// How closely you look at a front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Detail {
+    Far,
+    /// So that you can read it.
+    Near,
+    /// From right in front of it, where it is this many pixels wide.
+    Front(u32),
+}
+
+impl Detail {
+    /// How much of a canvas a millimetre takes.
+    fn scale(self) -> f32 {
+        match self {
+            Detail::Far => FAR,
+            Detail::Near => NEAR,
+            Detail::Front(pixels) => pixels as f32 / WIDE / DENSITY,
+        }
+    }
+}
+
 /// The front of a rack, or of a part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Bay {
     side: Side,
     span: Span,
-    /// Whether you can read it.
-    near: bool,
+    detail: Detail,
     /// Whether any of its lights flash.
     pub flashes: bool,
     pieces: Vec<(Span, Piece)>,
@@ -89,28 +102,81 @@ enum Piece {
     Template(String),
     Server {
         kind: Kind,
-        /// What is on it, and how it says it is doing. Nobody reads that from afar.
-        says: Option<(String, &'static str)>,
-        masked: bool,
+        state: State,
+        buttons: [Button; 2],
+        /// Nobody reads that from afar.
+        says: Option<Says>,
     },
 }
 
+/// What you can read on a server, and what you can do with it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Says {
+    name: String,
+    /// What its display shows of all it has to say.
+    lines: Vec<String>,
+    /// Whether there is more before that, and after.
+    more: [bool; 2],
+    /// Its display wants you to look.
+    alarmed: bool,
+    /// Whether the cover over its buttons is up, if it has one.
+    cover: Option<bool>,
+    /// What you point at.
+    hot: Option<Part>,
+}
+
+impl Says {
+    /// From the start, with nobody in front of it.
+    pub fn of(unit: &Unit, details: Option<&Details>) -> Says {
+        Says::from(unit, details, &front::lines(unit, details, None), 0)
+    }
+
+    /// Those of these lines that fit, from the one with this number on.
+    pub fn from(unit: &Unit, details: Option<&Details>, lines: &[String], first: usize) -> Says {
+        let fits = Layout::of(unit.high()).lines;
+        let buttons = front::buttons(unit.kind, unit.state, details);
+        Says {
+            name: unit.label().to_owned(),
+            lines: lines.iter().skip(first).take(fits).cloned().collect(),
+            more: [first > 0, first + fits < lines.len()],
+            alarmed: unit.state == State::Failed,
+            cover: front::cover(buttons, details).map(|_| false),
+            hot: None,
+        }
+    }
+
+    /// While you stand in front of it.
+    pub fn with_you(self, hot: Option<Part>, lifted: bool, alarmed: bool) -> Says {
+        Says {
+            alarmed: self.alarmed || alarmed,
+            cover: self.cover.map(|_| lifted),
+            hot,
+            ..self
+        }
+    }
+}
+
 impl Piece {
-    fn of(unit: &Unit, near: bool) -> Piece {
-        let name = || unit.label().to_owned();
+    fn of(unit: &Unit, details: Option<&Details>, says: Option<Says>) -> Piece {
         if unit.state == State::Template {
-            return Piece::Template(if near { name() } else { String::new() });
+            return Piece::Template(says.map(|says| says.name).unwrap_or_default());
         }
         Piece::Server {
             kind: unit.kind,
-            says: near.then(|| (name(), unit.state.words(unit.kind))),
-            masked: unit.state == State::Masked,
+            state: unit.state,
+            buttons: front::buttons(unit.kind, unit.state, details),
+            says,
         }
     }
 }
 
 impl Bay {
-    pub fn new(rack: Rack, slots: &[&Slot], units: &BTreeMap<UnitId, Unit>, near: bool) -> Bay {
+    pub fn new(
+        rack: Rack,
+        slots: &[&Slot],
+        (units, about): (&BTreeMap<UnitId, Unit>, &BTreeMap<UnitId, Details>),
+        detail: Detail,
+    ) -> Bay {
         let fittings = rack.fittings().into_iter();
         let mut pieces: Vec<_> = fittings
             .map(|(fitting, span)| (span, Piece::Fitting(fitting)))
@@ -122,7 +188,9 @@ impl Bay {
                 Holds::Unit(id) => match units.get(id) {
                     Some(unit) => {
                         flashes |= unit.state.light() == Some(units::Light::Flashing);
-                        Piece::of(unit, near)
+                        let details = about.get(id);
+                        let says = (detail != Detail::Far).then(|| Says::of(unit, details));
+                        Piece::of(unit, details, says)
                     }
                     None => continue,
                 },
@@ -136,20 +204,26 @@ impl Bay {
                 top: 0,
                 high: hall::UNITS,
             },
-            near,
+            detail,
             flashes,
             pieces,
         }
     }
 
-    /// Only this one, which sticks out.
-    pub fn alone(slot: &Slot, unit: &Unit, near: bool) -> Bay {
+    /// Only this one.
+    pub fn alone(
+        slot: &Slot,
+        unit: &Unit,
+        details: Option<&Details>,
+        says: Option<Says>,
+        detail: Detail,
+    ) -> Bay {
         Bay {
             side: slot.rack.side,
             span: slot.span,
-            near,
+            detail,
             flashes: false,
-            pieces: vec![(slot.span, Piece::of(unit, near))],
+            pieces: vec![(slot.span, Piece::of(unit, details, says))],
         }
     }
 }
@@ -165,6 +239,18 @@ impl Plate {
     fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: Colour) {
         let at = vec2(x, y + self.top) * self.scale;
         self.canvas.rect(at, vec2(w, h) * self.scale, colour);
+    }
+
+    /// All of this, and so much around it.
+    fn area(&mut self, area: &Area, around: f32, colour: Colour) {
+        let (from, size) = (area.from - around, area.size() + 2.0 * around);
+        self.rect(from.x, from.y, size.x, size.y, colour);
+    }
+
+    fn triangle(&mut self, corners: [Vec2; 3], colour: Colour) {
+        let top = vec2(0.0, self.top);
+        let corners = corners.map(|corner| (corner + top) * self.scale);
+        self.canvas.triangle(corners, colour);
     }
 
     fn dot(&mut self, at: Vec2, radius: f32, colour: Colour) {
@@ -206,7 +292,8 @@ impl Plate {
 }
 
 pub fn bay(writer: &mut Writer, bay: &Bay) -> Pixmap {
-    let scale = if bay.near { NEAR } else { FAR };
+    let scale = bay.detail.scale();
+    let near = bay.detail != Detail::Far;
     let size = vec2(WIDE, HIGH * f32::from(bay.span.high));
     let mut plate = Plate {
         canvas: Canvas::new(size * scale),
@@ -218,7 +305,7 @@ pub fn bay(writer: &mut Writer, bay: &Bay) -> Pixmap {
         plate.top = HIGH * f32::from(span.top - bay.span.top);
         let high = HIGH * f32::from(span.high);
         match piece {
-            Piece::Fitting(fitting) => self::fitting(&mut plate, writer, *fitting, high, bay.near),
+            Piece::Fitting(fitting) => self::fitting(&mut plate, writer, *fitting, high, near),
             Piece::Title(kind) => {
                 plate.rect(0.0, 0.0, WIDE, high, EAR);
                 plate.rect(16.0, 6.0, WIDE - 32.0, high - 12.0, PAPER);
@@ -231,18 +318,34 @@ pub fn bay(writer: &mut Writer, bay: &Bay) -> Pixmap {
                 }
                 plate.rect(13.0, high - 7.0, WIDE - 26.0, 4.0, rgb(0x39424d));
                 plate.rect(40.0, 9.0, 150.0, 20.0, rgb(0xc9c6b8));
-                if bay.near {
+                if near {
                     let inks = [LETTERS, rgb(0xc9c6b8)];
                     plate.write(writer, name, (44.0, 19.5), (15.5, 146.0), inks);
                     let says = "Template: no server in here";
                     plate.write(writer, says, (206.0, 19.5), (14.0, 250.0), [GREY, HOLE]);
                 }
             }
-            Piece::Server { kind, says, masked } => {
-                let says = says.as_ref().map(|(name, state)| (&**name, *state));
-                server(&mut plate, writer, *kind, span.high, trim(bay.side), says);
-                if *masked {
+            Piece::Server {
+                kind,
+                state,
+                buttons,
+                says,
+            } => {
+                hull(&mut plate, *kind, span.high, trim(bay.side));
+                controls(&mut plate, span.high, *state, *buttons, says.as_ref());
+                if let Some(says) = says {
+                    reading(&mut plate, writer, span.high, *state, says);
+                }
+                if *state == State::Masked {
                     crossed(&mut plate, high);
+                }
+                if let Some(Says {
+                    cover: Some(lifted),
+                    hot,
+                    ..
+                }) = says
+                {
+                    cover(&mut plate, span.high, *lifted, *hot == Some(Part::Cover));
                 }
             }
         }
@@ -343,14 +446,8 @@ fn port_at(port: usize) -> f32 {
     22.0 + port as f32 * 18.0 + (port / 8) as f32 * 3.0
 }
 
-fn server(
-    p: &mut Plate,
-    writer: &mut Writer,
-    kind: Kind,
-    units: u8,
-    trim: Colour,
-    says: Option<(&str, &str)>,
-) {
+/// All of a server but what is different from one to the next of its kind.
+fn hull(p: &mut Plate, kind: Kind, units: u8, trim: Colour) {
     let high = HIGH * f32::from(units);
     p.rect(0.0, 0.0, WIDE, high, PLATE);
     p.rect(0.0, 0.0, WIDE, 1.8, EDGE);
@@ -368,33 +465,143 @@ fn server(
         }
     }
     hardware(p, kind);
-    let at = lamp(units);
-    p.dot(at, 7.5, DARK);
-    p.dot(at, 5.5, rgb(0x1d232b));
-    // What it is called, and a small display.
-    let (tape, tall) = if units > 1 {
-        (262.0, 24.0)
-    } else {
-        (140.0, 22.0)
-    };
-    let glass = if units > 1 { 56.0 } else { 34.0 };
-    let (y, foot) = (7.0, if units > 1 { 9.0 } else { 5.0 });
-    p.rect(40.0, y, tape, tall, TAPE);
-    p.rect(311.5, foot - 2.5, 131.0, glass + 5.0, DARK);
-    p.rect(314.0, foot, 126.0, glass, GLASS);
-    if let Some((name, state)) = says {
-        let size = if units > 1 { 20.0 } else { 17.0 };
-        let (at, size) = ((44.0, y + tall / 2.0 + 0.5), (size, tape - 2.0));
-        p.write(writer, name, at, size, [LETTERS, TAPE]);
-        let (line, middle) = (13.0, foot + glass / 2.0);
-        p.write(
-            writer,
-            state,
-            (318.0, middle),
-            (line, 120.0),
-            [rgb(0x16211a), GLASS],
-        );
+    let all = Layout::of(units);
+    p.dot(all.lamp, 7.5, DARK);
+    p.dot(all.lamp, 5.5, rgb(0x1d232b));
+    p.area(&all.tape, 0.0, TAPE);
+}
+
+/// The colour of its display.
+fn glass_of(state: State, alarmed: bool) -> Colour {
+    match state {
+        _ if alarmed => rgb(0xf2b04a),
+        State::Failed => rgb(0xf2b04a),
+        State::Changing => rgb(0xf0cf7c),
+        _ if front::is_on(state) => rgb(0xa9c9a4),
+        _ => GLASS,
     }
+}
+
+/// Its display and its buttons.
+fn controls(
+    p: &mut Plate,
+    units: u8,
+    state: State,
+    [power, again]: [Button; 2],
+    says: Option<&Says>,
+) {
+    let all = Layout::of(units);
+    let on = front::is_on(state);
+    p.area(&all.glass, 2.5, DARK);
+    let glass = glass_of(state, says.is_some_and(|says| says.alarmed));
+    p.area(&all.glass, 0.0, glass);
+    let hot = says.and_then(|says| says.hot);
+    let more = says.map_or([false; 2], |says| says.more);
+    for (part, at, way, more) in [
+        (Part::Earlier, all.earlier, -1.0, more[0]),
+        (Part::Later, all.later, 1.0, more[1]),
+    ] {
+        p.rect(at.x - 5.0, at.y - 5.0, 10.0, 10.0, EAR);
+        let colour = match more {
+            true if hot == Some(part) => HIGHLIGHT,
+            true => rgb(0xdfe4de),
+            false => EDGE,
+        };
+        let tip = at + vec2(0.0, 3.0 * way);
+        let foot = at - vec2(0.0, 2.0 * way);
+        p.triangle([tip, foot - vec2(3.0, 0.0), foot + vec2(3.0, 0.0)], colour);
+    }
+    for (part, button, spot) in [
+        (Part::Power, power, all.power),
+        (Part::Again, again, all.again),
+    ] {
+        let front::Round { at, radius: r } = spot;
+        let colour = match (button, part) {
+            (Button::Plate, _) => {
+                let size = 2.0 * r + 2.0;
+                p.rect(at.x - r - 1.0, at.y - r - 1.0, size, size, EDGE);
+                p.screw(at.x, at.y);
+                continue;
+            }
+            (Button::Dull, _) => rgb(0x4a525d),
+            _ if hot == Some(part) => HIGHLIGHT,
+            (_, Part::Power) if on => rgb(0xc4523a),
+            (_, Part::Power) => rgb(0x3f8a55),
+            _ => rgb(0x5b7fa6),
+        };
+        p.dot(at, r + 2.0, DARK);
+        p.dot(at, r, colour);
+        p.dot(at, r * 0.6, PAPER);
+        p.dot(at, r * 0.42, colour);
+        if part == Part::Power {
+            p.rect(at.x - r * 0.25, at.y - r * 0.7, r * 0.5, r * 0.5, colour);
+            p.rect(at.x - r * 0.09, at.y - r * 0.68, r * 0.18, r * 0.65, PAPER);
+        } else {
+            p.rect(at.x + r * 0.05, at.y - r * 0.7, r * 0.65, r * 0.6, colour);
+            let head = [vec2(0.0, -0.85), vec2(0.0, -0.17), vec2(0.52, -0.51)];
+            p.triangle(head.map(|corner| at + corner * r), PAPER);
+        }
+    }
+}
+
+/// What is written on it.
+fn reading(p: &mut Plate, writer: &mut Writer, units: u8, state: State, says: &Says) {
+    let all = Layout::of(units);
+    let tape = &all.tape;
+    let size = if units > 1 { 20.0 } else { 17.0 };
+    p.write(
+        writer,
+        &says.name,
+        (tape.from.x + 4.0, tape.middle().y + 0.5),
+        (size, tape.size().x - 2.0),
+        [LETTERS, TAPE],
+    );
+    let glass = &all.glass;
+    let line = glass.size().y / all.lines as f32;
+    let paper = glass_of(state, says.alarmed);
+    // Off, it is hard to read, as it should be.
+    let ink = if state == State::Off && !says.alarmed {
+        rgb(0x0b110d)
+    } else {
+        rgb(0x16211a)
+    };
+    for (i, text) in says.lines.iter().enumerate() {
+        let at = (glass.from.x + 3.0, glass.from.y + line * (i as f32 + 0.52));
+        let size = (line * 0.64, glass.size().x - 5.0);
+        p.write(writer, text, at, size, [ink, paper]);
+    }
+}
+
+/// The flap over the buttons of something that much hangs on.
+fn cover(p: &mut Plate, units: u8, lifted: bool, hot: bool) {
+    const YELLOW: Colour = rgb(0xf4c04e);
+    const STRIPE: Colour = rgb(0x3a3129);
+    let area = Layout::of(units).cover;
+    let (from, size) = (area.from, area.size());
+    if lifted {
+        // Seen from its edge.
+        p.rect(from.x, 0.5, size.x, 3.5, YELLOW);
+        p.rect(from.x, 4.0, size.x, 1.2, STRIPE);
+        return;
+    }
+    p.area(&area, if hot { 1.6 } else { 0.0 }, HIGHLIGHT);
+    p.area(&area, 0.0, YELLOW);
+    // Slanted stripes, cut off at its edges.
+    let (steps, wide) = (26, size.x / 26.0);
+    for column in 0..steps {
+        let x = from.x + column as f32 * wide;
+        let mut y = from.y - column as f32 * wide;
+        while y < area.to.y {
+            let (top, foot) = (y.max(from.y), (y + 6.0).min(area.to.y));
+            if foot > top {
+                p.rect(x, top, wide + 0.2, foot - top, STRIPE);
+            }
+            y += 12.0;
+        }
+    }
+    p.rect(from.x, from.y, size.x, 2.0, rgb(0xfbe3a8));
+    let grip = vec2(area.middle().x - 6.0, area.to.y - 8.0);
+    p.rect(grip.x, grip.y, 12.0, 4.0, PAPER);
 }
 
 /// What the front of each kind has instead of a description.
@@ -537,7 +744,10 @@ pub fn light(m: &mut Mesh, front: &Place, unit: &Unit, away: f32) {
     };
     let front = front.raised(0.002);
     let size = vec2(WIDE, HIGH * f32::from(unit.high()));
-    let (at, half) = (lamp(unit.high()), 5.5 + (away - 2.0).clamp(0.0, 4.0) * 1.2);
+    let (at, half) = (
+        Layout::of(unit.high()).lamp,
+        5.5 + (away - 2.0).clamp(0.0, 4.0) * 1.2,
+    );
     let corners: Vec<Vec2> = match light {
         // That one is square, for those who do not see red.
         units::Light::Red => [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]

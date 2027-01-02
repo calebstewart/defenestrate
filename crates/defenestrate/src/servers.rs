@@ -5,19 +5,26 @@
 //! [`Watcher`], and the only one is `backend/tty/units.rs`, which cannot be made without a
 //! session of our own. All others are made up: a headless run gets those that it asks for, and
 //! a window in a desktop a few to look at.
+//!
+//! What you do in front of a server is in `servers/front.rs`.
+
+mod front;
+
+pub use front::{MadeUp, Mood, Wish};
 
 use crate::{
     app::{Aimed, App, Subject},
     render::{
         Contents,
         rolodex::Face,
-        servers::{self as draw, Bay, Listing, Plan},
+        servers::{self as draw, Bay, Detail, Listing, Plan, Says},
     },
     sound::Noise,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use defenestrate_world::{
     aim::{aim, along},
+    front::{Act, Details, Outcome},
     hall::{Allotment, Hall, Holds, Rack, SHEET, held_up, search},
     room::{Area, Place, Room},
     scan,
@@ -25,6 +32,7 @@ use defenestrate_world::{
     units::{Kind, Side, State, Unit, UnitId, step},
     workspace::RoomId,
 };
+use front::Front;
 use glam::{Vec2, vec2};
 use smithay::reexports::calloop::{
     LoopHandle,
@@ -56,14 +64,26 @@ pub enum News {
     Are(Side, Vec<Unit>),
     /// Its systemd does not answer. What we last heard may still be so.
     Silent(Side),
+    /// This one does something else now.
+    Is(UnitId, State),
+    /// What came of a close look at one. Without details nobody could tell.
+    About(UnitId, Box<Details>),
+    Unknown(UnitId),
+    /// What came of something you wanted done.
+    Ended(Wish, Outcome),
 }
 
-/// Who knows how the computer's units are doing. None of this waits: it arrives as [`News`].
+/// Who knows how the computer's units are doing, and can have that changed. None of this
+/// waits: what comes of it arrives as [`News`].
 pub trait Watcher {
     /// Whose it can tell of.
     fn sides(&self) -> Vec<Side>;
     /// Whether anybody is near enough to care.
     fn watch(&self, on: bool);
+    /// Look at one closely.
+    fn look(&self, unit: &Unit);
+    /// Have this done, which may take as long as somebody needs to type a password.
+    fn ask(&self, wish: Wish);
 }
 
 /// What we have from somebody who tells us of units.
@@ -90,6 +110,14 @@ pub struct Servers {
     /// At which step of their flash the last picture shows the lights.
     shown: Option<u64>,
     placard: Placard,
+    /// What we know from a close look, until they change.
+    about: BTreeMap<UnitId, Details>,
+    front: Option<Front>,
+    /// What somebody is at, for you.
+    asked: BTreeMap<UnitId, Act>,
+    untold: Vec<String>,
+    /// The racks are to be painted anew before the next picture.
+    smudged: bool,
 }
 
 /// A rack, and what it looks like from afar and from near by.
@@ -185,7 +213,7 @@ pub fn made_up(count: usize) -> Vec<Unit> {
         ("biscuit-tin.path", There),
         ("letterbox.path", There),
         ("breakfast.target", There),
-        ("dinner.target", Off),
+        ("bedtime.target", Off),
         ("everybody-home.target", There),
         ("-.mount", There),
         ("attic.mount", There),
@@ -258,10 +286,14 @@ impl Servers {
         let hall = self.allot.hall();
         let paint = |rack: Rack| {
             let slots = self.allot.in_rack(rack);
+            let bay = |detail| {
+                let all = (&self.units, &self.about);
+                Rc::new(Bay::new(rack, &slots, all, detail))
+            };
             Painted {
                 rack,
-                far: Rc::new(Bay::new(rack, &slots, &self.units, false)),
-                near: Rc::new(Bay::new(rack, &slots, &self.units, true)),
+                far: bay(Detail::Far),
+                near: bay(Detail::Near),
                 title: self.title(rack),
             }
         };
@@ -353,12 +385,25 @@ fn now(time: Duration) -> u64 {
 
 /// What they are, and going there.
 impl App {
-    /// These are all the units there are. If they are `made_up`, the plan says so.
-    pub fn units_are(&mut self, units: Vec<Unit>, made_up: bool) -> Result<()> {
+    /// These are all the units there are, and none of them is real. Everything says so.
+    pub fn make_up(
+        &mut self,
+        events: &LoopHandle<'static, App>,
+        units: Vec<Unit>,
+    ) -> Result<Rc<MadeUp>> {
+        let ids = units.iter().map(|unit| unit.id.clone()).collect();
+        let mut given = None;
+        self.mind_units(events, |news| {
+            let made_up = Rc::new(MadeUp::new(news, ids));
+            given = Some(made_up.clone());
+            Ok(Box::new(made_up))
+        })?;
         let servers = &mut self.servers;
         servers.units = units.into_iter().map(|u| (u.id.clone(), u)).collect();
-        servers.made_up = made_up;
-        self.units_changed()
+        servers.made_up = true;
+        let all: Vec<UnitId> = servers.units.keys().cloned().collect();
+        self.units_changed(&all)?;
+        given.context("nobody made them up")
     }
 
     /// From now on the units are the computer's, and yours.
@@ -405,11 +450,33 @@ impl App {
                     .get(servers.placard.picked)
                     .copied()
                     .cloned();
+                let was = |unit: &Unit| servers.units.get(&unit.id).map(|unit| unit.state);
+                let turned = units.iter().filter(|unit| was(unit) != Some(unit.state));
+                let turned: Vec<UnitId> = turned.map(|unit| unit.id.clone()).collect();
                 servers.units.retain(|id, _| id.side != side);
                 let units = units.into_iter().map(|unit| (unit.id.clone(), unit));
                 servers.units.extend(units);
                 servers.pick_again(picked);
-                self.units_changed()
+                self.units_changed(&turned)
+            }
+            News::Is(id, state) => match servers.units.get_mut(&id) {
+                Some(unit) => {
+                    unit.state = state;
+                    self.units_changed(&[id])
+                }
+                None => Ok(()),
+            },
+            News::About(id, details) => {
+                self.heard_about(id, Some(*details));
+                Ok(())
+            }
+            News::Unknown(id) => {
+                self.heard_about(id, None);
+                Ok(())
+            }
+            News::Ended(wish, outcome) => {
+                self.wish_ended(&wish, &outcome);
+                Ok(())
             }
         };
         if let Err(error) = result {
@@ -422,6 +489,7 @@ impl App {
     pub fn unit_is(&mut self, name: &str, state: Option<State>) -> Result<()> {
         let units = &mut self.servers.units;
         let known = units.keys().find(|id| id.name == name).cloned();
+        let turned: Vec<UnitId> = known.iter().cloned().collect();
         match (known, state) {
             (Some(id), Some(state)) => {
                 units.entry(id).and_modify(|unit| unit.state = state);
@@ -436,10 +504,12 @@ impl App {
             }
             (None, None) => bail!("there is no {name}"),
         }
-        self.units_changed()
+        self.units_changed(&turned)
     }
 
-    fn units_changed(&mut self) -> Result<()> {
+    /// These are in another state than before, and others may have come or gone.
+    fn units_changed(&mut self, turned: &[UnitId]) -> Result<()> {
+        self.front_changed(turned);
         let servers = &mut self.servers;
         servers.allot.follow(servers.units.values());
         let units = &servers.units;
@@ -447,7 +517,10 @@ impl App {
         servers.repaint();
         // From nowhere else can you see them.
         self.stale |= self.room.id == RoomId::Servers;
-        self.refit_hall()
+        self.refit_hall()?;
+        // It may stick out now, or no longer.
+        self.keep_at_server();
+        Ok(())
     }
 
     /// The room grows while you are in it.
@@ -494,7 +567,12 @@ impl App {
     pub fn leave_servers(&mut self, to: &RoomId) {
         if *to != RoomId::Servers {
             self.servers.marked = None;
+            // What nobody had switched may be different by the time you are back.
+            if !self.servers.made_up {
+                self.servers.about.clear();
+            }
         }
+        self.leave_server();
         self.leave_placard();
     }
 }
@@ -517,24 +595,16 @@ impl App {
         }
     }
 
-    /// So far you can only look at one, and take your mark off it.
-    pub fn use_blade(&mut self, id: &UnitId) {
-        if self.servers.marked.as_ref() == Some(id) {
-            self.servers.marked = None;
-            self.sounds.play(Noise::Button);
-            self.stale = true;
-        }
-    }
-
     pub fn hall_hint(&self, aimed: &Option<Aimed>) -> Option<String> {
         match aimed {
             Some(Aimed::Placard) => Some("Click to look for a server on the floor plan".into()),
             Some(Aimed::Blade(id)) => {
                 let says = self.says(id)?;
-                Some(if self.servers.marked.as_ref() == Some(id) {
-                    format!("{says}. Click to take the mark off")
-                } else {
+                let unit = self.servers.units.get(id)?;
+                Some(if unit.state == State::Template {
                     says
+                } else {
+                    format!("{says}. Click to step up to it")
                 })
             }
             _ => None,
@@ -610,7 +680,13 @@ impl App {
                 let place = hall.place(slot.rack, slot.span);
                 let out = draw::sticks_out(unit.state, marked);
                 if out > 0.0 {
-                    let bay = Bay::alone(slot, unit, sharp);
+                    let about = servers.about.get(id);
+                    let (says, detail) = if sharp {
+                        (Some(Says::of(unit, about)), Detail::Near)
+                    } else {
+                        (None, Detail::Far)
+                    };
+                    let bay = Bay::alone(slot, unit, about, says, detail);
                     draw::pulled_out(&mut contents.props, &place, out, marked);
                     let face = place.raised(out).quad();
                     contents.faces.push((face, Face::Bay(Rc::new(bay))));
@@ -634,6 +710,7 @@ impl App {
         {
             draw::arrows(&mut contents.props, hall, slot.rack);
         }
+        self.front_contents(contents);
         self.placard_contents(hall, contents);
     }
 }

@@ -128,6 +128,8 @@ pub enum Subject {
     Antenna,
     /// The floor plan of the server room, as large as the view.
     Placard,
+    /// The front of a server there.
+    Server,
 }
 
 /// What the crosshair is on.
@@ -573,6 +575,8 @@ impl App {
         } else if self.focus.on() == Some(&Subject::Floor) && !self.trash.busy() {
             let view = self.room.at_trash(self.view_size());
             self.focus.resnap(&self.camera, view);
+        } else if self.at_server() {
+            self.keep_at_server();
         }
     }
 
@@ -758,6 +762,7 @@ impl App {
                             | Subject::Walkman
                             | Subject::Floor
                             | Subject::Placard
+                            | Subject::Server
                     )
             }),
         };
@@ -775,6 +780,7 @@ impl App {
         self.work_launcher(dt);
         self.work_map(dt);
         self.work_placard(dt);
+        self.work_front();
         self.work_luggage(dt);
         self.work_parcels(dt);
         self.work_lens(dt);
@@ -1157,6 +1163,9 @@ impl App {
         } else if self.at_placard() {
             contents.pointer = Some(self.cursor * size);
             caption = self.placard_caption();
+        } else if self.at_server() {
+            contents.pointer = Some(self.cursor * size);
+            caption = self.server_caption();
         } else if self.focus.on() == Some(&Subject::Floor) {
             contents.pointer = (!self.trash.busy()).then_some(self.cursor * size);
             caption = self.floor_caption();

@@ -33,6 +33,10 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
   airplane key. Lock it while it connects.
 - The server room, beside the bed: the units are those of `systemctl list-units` and `systemctl --user
   list-units`, and `systemd-run --user sleep 20` in a terminal comes and goes on your side.
+- Its buttons: turn off a `systemd-run --user --unit=nap sleep 999`, without a signature. Turn something
+  harmless of the system's off and on again, such as `cups.service`: sign it, refuse it, and walk away
+  while it waits. `dbus` has a cover, as do `user.slice` and the mount of your home, and `poweroff.target` has
+  no buttons. Lift a cover, but do not press.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
 
 ## Which kind of test
@@ -144,8 +148,11 @@ tests that need one. `little_x11_app.rs` is one that needs X11, for the tests of
 those in a file, with lines such as `system cups.service running`, `yours tea.timer there` or
 `system dev-sda.device there Fast Disk 9000`, which ends in what it is. Without
 it that room is shut. The step `unit cups.service failed` changes one or adds it: `running`,
-`there`, `off`, `changing`, `failed`, `template`, `masked` or `gone`. From the entrance at home
-`look 720 0; click; wait 2500` takes you there, and `look -262 50; click; wait 900` to its floor plan.
+`there`, `off`, `changing`, `failed`, `template`, `masked` or `gone`. `covered`, `sealed` and `bare` are
+what its buttons are like once you look at it anew. The step `systemd` says what becomes of switching
+one: `systemd slow 900`, `refuses`, `no agent`, `fails`, `silent` or `fine`. From the entrance at home
+`look 720 0; click; wait 2500` takes you there, and `look -262 50; click; wait 900` to its floor plan, or
+with 590 units `look -168 20; click; wait 900` up to a server, and then `look 560 -45` onto its large button.
 
 `--signature WORD` gives a headless run somebody who needs your signature, which is that word:
 it only pretends. `asks clock` and `asks foot | Do it | org.example.do` (who, for what and the
@@ -223,9 +230,11 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
   passwords over, so it refuses whatever it does not know by its file. Tests have a bus of their
   own, and run nothing but `pinentry-gnome3` on it. Never own `org.gnome.keyring.SystemPrompter`,
   or ask your keyring, `ssh-add` or `gpg` for anything, on a real computer yourself.
-- Only a session looks at the computer's systemd units and yours, in `backend/tty/units.rs`, which needs
-  the seat of a real terminal. Nothing controls one yet, and only a session may, once it does.
-  Headless runs have made-up ones (`servers.rs`), and so has a run in a window. Tests of the real thing
+- Only a session looks at the computer's systemd units and yours or switches one, in
+  `backend/tty/units.rs` and below it, which needs the seat of a real terminal. Do not add another way.
+  Headless runs have made-up ones (`MadeUp` in `servers/front.rs`), and so has a run in a window.
+  What your session hangs on keeps its cover, found by asking and not by a list of names, and what turns
+  the computer off keeps its blind plate. Tests of the real thing
   have a systemd of their own on `bus/fake.rs`. Never start, stop or restart a unit on a real computer
   yourself.
 - Tests never change the volume of the computer they run on. `volume/tests.rs` has a sound

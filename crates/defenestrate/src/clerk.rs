@@ -888,10 +888,15 @@ impl App {
             .pile
             .front()
             .and_then(|slip| clerk.offices.get(slip.office));
+        // What follows may come before we hear that they have this.
+        let handing = (clerk.pile.front())
+            .filter(|slip| matches!(slip.request.form, Form::Access(_)))
+            .map(|slip| (slip.office, slip.request.id));
         if trying.yes_no && !trying.thinks {
             // Nothing is typed for a yes.
             if let (Ok(yes), Some(office)) = (Secret::new(), office) {
                 trying.thinks = true;
+                clerk.just = handing;
                 office.answer(trying.number, yes);
             }
             self.stale = true;
@@ -922,6 +927,7 @@ impl App {
                 trying.question = None;
                 up.notes.clear();
                 if let Some(office) = office {
+                    clerk.just = handing;
                     office.answer(trying.number, secret);
                 }
             }

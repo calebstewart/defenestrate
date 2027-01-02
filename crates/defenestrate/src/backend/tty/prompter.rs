@@ -25,8 +25,10 @@ use crate::{
     clerk::{Access, Asker, Form, Kind, News, Office, Request, Turn, Who},
     files::parent_of,
     guard::Secret,
+    ticks,
 };
 use anyhow::Result;
+use defenestrate_world::clerk::plain;
 use exchange::Exchange;
 use smithay::{backend::session::libseat::LibSeatSession, reexports::calloop::channel};
 use std::{
@@ -42,7 +44,7 @@ use std::{
     },
     task::Poll,
     thread::{self, sleep},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zbus::{
     Connection, Message, MessageStream, OwnedObjectPath, OwnedVariant, Variant,
@@ -57,6 +59,12 @@ pub const NAME: &str = "org.gnome.keyring.SystemPrompter";
 const PATH: &str = "/org/gnome/keyring/Prompter";
 const INTERFACE: &str = "org.gnome.keyring.internal.Prompter";
 const CALLBACK: &str = "org.gnome.keyring.internal.Prompter.Callback";
+/// How many refused programs she tells you of, and how much of their names.
+const TOLD_OF: usize = 3;
+const NAME_SHOWN: usize = 60;
+/// How soon a pinentry of the same gpg-agent has to ask after you gave one an answer, for it
+/// to be the same question again.
+const AGAIN: Duration = Duration::from_secs(10);
 /// What gcr-prompter is called, which waits for nobody and leaves when it has nothing to ask.
 const GCR_PROMPTER: &str = "gcr-prompter";
 
@@ -130,9 +138,12 @@ struct Desk {
     next: AtomicU64,
     /// The programs that were refused, which you have been told of.
     refused: Mutex<HashSet<String>>,
-    /// The link of the last request that you gave an answer to, and its number.
-    last_link: Mutex<Option<((PathBuf, u32), u64)>>,
+    /// The link of the last request that you gave an answer to, its number, and when.
+    last_link: Mutex<Option<(Link, u64, Instant)>>,
 }
+
+/// A pinentry's file and its gpg-agent.
+type Link = (PathBuf, u32);
 
 pub struct Prompter(Arc<Desk>);
 
@@ -281,7 +292,6 @@ impl Desk {
             if session.asking != Some(request) {
                 return;
             }
-            session.asking = None;
             let mut properties = HashMap::new();
             if !session.properties.choice_label.is_empty() {
                 properties.insert(
@@ -302,10 +312,11 @@ impl Desk {
                 }
                 return;
             };
+            session.asking = None;
             if yes {
                 session.last = Some(request);
                 if let Some(link) = &session.known.link {
-                    *lock(&self.last_link) = Some((link.clone(), request));
+                    *lock(&self.last_link) = Some((link.clone(), request, ticks::now()));
                 }
             }
             let reply = if yes { "yes" } else { "no" };
@@ -376,8 +387,11 @@ impl Desk {
         let known = match identify(&credentials, &*self.recognise) {
             Ok(known) => known,
             Err(name) => {
-                tracing::warn!("refused to ask for a password for {name}");
-                if lock(&self.refused).insert(name.clone()) {
+                tracing::warn!("refused to ask for a password for {name:?}");
+                // Only a few, or anybody could have her say anything.
+                let mut refused = lock(&self.refused);
+                if refused.len() < TOLD_OF && refused.insert(name.clone()) {
+                    let name = plain(&name, NAME_SHOWN);
                     self.tell(News::Says(format!(
                         "Pam will not ask for a password for {name}"
                     )));
@@ -482,10 +496,11 @@ impl Desk {
             .then(|| (properties.choice_label.clone(), properties.choice_chosen));
         let follows = session.last.or_else(|| {
             let link = session.known.link.as_ref()?;
+            // GnuPG asks again at once, while anybody could ask later.
             let last = lock(&self.last_link);
             last.as_ref()
-                .filter(|(theirs, _)| theirs == link)
-                .map(|(_, id)| *id)
+                .filter(|(theirs, _, when)| theirs == link && ticks::since(*when) < AGAIN)
+                .map(|(_, id, _)| *id)
         });
         let request = Request {
             id,
@@ -629,6 +644,7 @@ async fn serve(
                 holder.as_deref().unwrap_or("somebody")
             );
             if let Some(holder) = holder.filter(|holder| holder != GCR_PROMPTER) {
+                let holder = plain(&holder, NAME_SHOWN);
                 desk.tell(News::Says(format!(
                     "{holder} asks for the keyring's passwords here, so Pam has nothing to do for it"
                 )));

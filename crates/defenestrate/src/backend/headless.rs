@@ -780,13 +780,14 @@ impl clerk::Office for Rc<Keyring> {
             access.kind != clerk::Kind::Password || secret.bytes() == Some(self.word.as_bytes());
         let ticked = access.choice.as_ref().is_some_and(|(_, ticked)| *ticked);
         self.done(if ticked { "given, ticked" } else { "given" }, request);
-        self.say(clerk::News::Tried(try_, Turn::HandedOver));
-        self.say(clerk::News::Withdrawn(request));
         *self.last.borrow_mut() = Some((request, access.clone()));
-        // As the keyring does: it says nothing of a wrong one but to ask again.
+        // As the keyring does: it says nothing of a wrong one but to ask again, and that may
+        // come before we hear that it has the answer.
         if !right {
             self.again(request, access);
         }
+        self.say(clerk::News::Tried(try_, Turn::HandedOver));
+        self.say(clerk::News::Withdrawn(request));
     }
 
     fn give_up(&self, _: u64) {

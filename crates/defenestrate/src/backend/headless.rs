@@ -26,6 +26,7 @@ use anyhow::{Context, Result, bail};
 use defenestrate_world::{
     battery::Charge,
     beeper::{Message, Urgency},
+    console::Level as Matters,
     front::{Ends, Guard},
     monitor::Monitor,
     sky::{Heard, Kind as NetKind, Net},
@@ -131,6 +132,10 @@ pub enum Step {
     Guard(String, Guard),
     /// What becomes of switching a unit.
     Systemd(servers::Mood),
+    /// The unit with this name writes this to its log.
+    Writes(String, Matters, String),
+    /// Whether you may read the logs of the system's.
+    LogBarred(bool),
     Screenshot(PathBuf),
     /// What the display with this number shows. The main one is 1.
     Shot(usize, PathBuf),
@@ -1234,6 +1239,8 @@ fn named_key(name: &str) -> Result<u32> {
         "delete" => 111,
         "page-up" => 104,
         "page-down" => 109,
+        "home" => 102,
+        "end" => 107,
         "esc" => 1,
         "tab" => 15,
         "space" => 57,
@@ -1356,6 +1363,17 @@ impl FromStr for Step {
             ("systemd", ["no", "agent"]) => Step::Systemd(servers::Mood::NoAgent),
             ("systemd", ["fails"]) => Step::Systemd(servers::Mood::Fails),
             ("systemd", ["silent"]) => Step::Systemd(servers::Mood::Silent),
+            ("log", ["barred"]) => Step::LogBarred(true),
+            ("log", ["fine"]) => Step::LogBarred(false),
+            ("log", [name, how @ ("says" | "warns" | "fails"), _, ..]) => {
+                let level = match *how {
+                    "warns" => Matters::Warning,
+                    "fails" => Matters::Error,
+                    _ => Matters::Plain,
+                };
+                let (_, text) = rest.split_once(how).context("no text")?;
+                Step::Writes(name.to_string(), level, text.trim().into())
+            }
             ("unit", [name, state]) => {
                 Step::Unit(name.to_string(), Some(servers::state_named(state)?))
             }
@@ -1795,6 +1813,16 @@ impl Stage {
                 let units = self.cast.units.as_ref();
                 units.context("there is no --units")?.feel(mood.clone());
             }
+            Step::Writes(name, level, text) => {
+                let units = self.cast.units.as_ref();
+                units
+                    .context("there is no --units")?
+                    .say(name, *level, text);
+            }
+            Step::LogBarred(barred) => {
+                let units = self.cast.units.as_ref();
+                units.context("there is no --units")?.bar(*barred);
+            }
             Step::VolumeIs(level) => {
                 let end = ticks::now() + Duration::from_secs(5);
                 loop {
@@ -1962,6 +1990,14 @@ mod tests {
             ]
         );
         assert!(parse("systemd sulks").is_err());
+        assert_eq!(
+            parse("log a.service warns It is  hot; log barred").unwrap(),
+            [
+                Step::Writes("a.service".into(), Matters::Warning, "It is  hot".into()),
+                Step::LogBarred(true),
+            ]
+        );
+        assert!(parse("log a.service").is_err());
         assert!(parse("lock slow; lock tight").is_err());
         assert!(parse("power refuses").is_err());
         assert_eq!(

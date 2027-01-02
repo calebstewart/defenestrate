@@ -19,6 +19,7 @@ pub mod camera;
 pub mod carry;
 pub mod clerk;
 pub mod coffee;
+pub mod console;
 pub mod doze;
 pub mod focus;
 pub mod front;

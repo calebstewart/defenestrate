@@ -43,7 +43,7 @@ fn trim(side: Side) -> Colour {
     }
 }
 
-fn glow(light: units::Light) -> Colour {
+pub(super) fn glow(light: units::Light) -> Colour {
     match light {
         units::Light::Flashing | units::Light::Green => rgb(0x4be36f),
         units::Light::Orange => rgb(0xffa02e),
@@ -123,6 +123,8 @@ pub struct Says {
     cover: Option<bool>,
     /// What you point at.
     hot: Option<Part>,
+    /// Whether it may have a log.
+    writes: bool,
 }
 
 impl Says {
@@ -142,6 +144,7 @@ impl Says {
             alarmed: unit.state == State::Failed,
             cover: front::cover(buttons, details).map(|_| false),
             hot: None,
+            writes: front::writes(unit),
         }
     }
 
@@ -496,6 +499,20 @@ fn controls(
     let glass = glass_of(state, says.is_some_and(|says| says.alarmed));
     p.area(&all.glass, 0.0, glass);
     let hot = says.and_then(|says| says.hot);
+    if says.is_some_and(|says| says.writes) {
+        let lit = hot == Some(Part::Log);
+        let (log, sign) = (&all.log, if lit { HIGHLIGHT } else { rgb(0xc8f0cf) });
+        p.area(log, 1.2, if lit { HIGHLIGHT } else { EDGE });
+        p.area(log, 0.0, DARK);
+        // A prompt, as on a terminal.
+        let at = log.middle();
+        for way in [-1.0, 1.0] {
+            let (tip, back) = (at + vec2(-0.5, 0.0), at + vec2(-4.5, 3.4 * way));
+            p.triangle([tip, back, back + vec2(1.8, 0.0)], sign);
+            p.triangle([tip, back + vec2(1.8, 0.0), tip + vec2(1.4, 0.0)], sign);
+        }
+        p.rect(at.x + 0.9, at.y + 2.6, 4.2, 1.4, sign);
+    }
     let more = says.map_or([false; 2], |says| says.more);
     for (part, at, way, more) in [
         (Part::Earlier, all.earlier, -1.0, more[0]),

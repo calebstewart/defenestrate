@@ -7,6 +7,7 @@ use defenestrate_world::{
     front::Part,
     units::{STEP, Side, State, Unit},
 };
+use jiff::civil::DateTime;
 use std::{cell::RefCell, rc::Rc};
 
 impl World {
@@ -40,6 +41,38 @@ impl World {
         assert!(self.stage.app.at_server(), "{name}");
         self.pass(ms(700));
         assert!(!self.stage.app.focus.gliding());
+    }
+
+    /// Press the button for its log, and wait until the drawer is out.
+    fn read_log(&mut self, name: &'static str) {
+        self.step_up(name);
+        self.press_on(name, Part::Log);
+        assert!(self.stage.app.at_console());
+        self.until("the drawer", |w| w.stage.app.drawer_open() == Some(1.0));
+        assert!(!self.stage.app.focus.gliding());
+        self.frame();
+    }
+
+    fn log(&self) -> Vec<String> {
+        self.stage.app.console_says()
+    }
+
+    /// Whether anything on the screen has this in it.
+    fn reads(&self, what: &str) -> bool {
+        self.log().iter().any(|line| line.contains(what))
+    }
+
+    fn bar(&self) -> String {
+        let log = self.log();
+        log[log.len() - 2..].join(" | ")
+    }
+
+    /// Whether the picture has the screen of a console in it.
+    fn has_console(&self) -> bool {
+        let faces = self.seen().1.faces;
+        faces
+            .iter()
+            .any(|(_, face)| matches!(face, Face::Console(_)))
     }
 
     /// Put the mouse on part of a front.
@@ -461,6 +494,12 @@ impl Watcher for Pretend {
     fn look(&self, _: &Unit) {}
 
     fn ask(&self, _: Wish) {}
+
+    fn read(&self, _: &Unit, _: u32, _: DateTime) {}
+
+    fn read_older(&self, _: &str) {}
+
+    fn read_no_more(&self) {}
 }
 
 fn of(side: Side) -> Vec<Unit> {
@@ -862,5 +901,178 @@ fn pam_comes_for_what_you_pressed() {
             "{}",
             world.notice()
         );
+    });
+}
+
+/// It follows, stands still once you scroll up, and follows again from the end.
+#[test]
+fn the_console_shows_a_log_and_follows_it() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        assert!(!world.has_console());
+        world.read_log(KETTLE);
+        assert!(world.has_console());
+        assert_eq!(world.background(), Some(Background::Servers));
+        assert!(world.log()[0].contains(KETTLE) && world.log()[1].starts_with("Demonstration"));
+        assert!(world.bar().starts_with("FOLLOWING"));
+        world.steps("log kettle.service says It boils; wait 50");
+        assert!(world.reads("kettle[") && world.reads("It boils"));
+        // Another's is none of its business.
+        world.steps("log toaster.service says Toast; wait 50");
+        assert!(!world.reads("Toast"));
+
+        world.stage.app.input(Event::Scroll { x: 0.0, y: -2.0 });
+        world.pass(ms(50));
+        assert!(!world.reads("It boils") && world.bar().starts_with("PAUSED |"));
+        world.steps("log kettle.service fails It is empty; wait 50");
+        assert!(!world.reads("It is empty"));
+        assert!(world.bar().starts_with("PAUSED, 1 new"), "{}", world.bar());
+        world.steps("key end; wait 50");
+        assert!(world.reads("It is empty") && world.bar().starts_with("FOLLOWING"));
+
+        // All the way back, through what has to be fetched first.
+        for _ in 0..3 {
+            world.steps("key home; wait 50");
+        }
+        assert!(world.reads("December 2026") && world.reads("Started kettle.service."));
+        assert!(world.stage.app.at_console());
+    });
+}
+
+/// However you leave, the drawer slides back in and nobody reads any more.
+#[test]
+fn leaving_the_console_puts_it_away() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.go_to(KETTLE);
+        let stood = world.stage.app.camera.at;
+        world.read_log(KETTLE);
+        world.steps("key esc; wait 50");
+        assert!(world.stage.app.at_server());
+        assert!(world.stage.app.drawer_open().unwrap() < 1.0);
+        world.pass(ms(1000));
+        assert_eq!(world.stage.app.drawer_open(), None);
+        assert!(world.display().starts_with("Running"));
+        assert!(!world.has_console());
+        world.steps("key esc; wait 900");
+        assert!(world.stage.app.walking() && world.stage.app.camera.at.distance(stood) < 0.01);
+
+        // The next time it follows from the newest again.
+        world.read_log(KETTLE);
+        world.steps("key home; wait 50; key esc; wait 900");
+        world.press_on(KETTLE, Part::Log);
+        world.pass(ms(900));
+        assert!(world.bar().starts_with("FOLLOWING"));
+
+        // Locking is quicker than that.
+        world.stage.app.take_key();
+        assert_eq!(world.stage.app.drawer_open(), None);
+        assert!(!world.stage.app.at_console());
+    });
+}
+
+/// A shut drawer shows what it showed last, and from there you go back to the aisle.
+#[test]
+fn a_shut_drawer_can_be_pulled_out() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        let rack = world.stage.app.rack_of(KETTLE);
+        world.stage.app.pull_drawer(rack);
+        world.pass(ms(900));
+        let first = world.log()[0].clone();
+        world.steps("key right; wait 50");
+        let second = world.log()[0].clone();
+        assert!(first != second && world.bar().starts_with("FOLLOWING"));
+        world.steps("key left; key left; wait 50");
+        assert_eq!(world.log()[0], first, "there is none before the first");
+        world.steps("key right; key esc; wait 900");
+        assert!(world.stage.app.walking());
+        world.stage.app.pull_drawer(rack);
+        world.pass(ms(900));
+        assert_eq!(world.log()[0], second);
+        world.steps("key esc; wait 900");
+        assert!(world.stage.app.walking());
+    });
+}
+
+#[test]
+fn the_log_can_be_searched() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.read_log(KETTLE);
+        world.steps("log kettle.service says Nobody has a Spoon; wait 50; type /spo");
+        world.pass(ms(50));
+        assert!(
+            world.bar().starts_with("/spo   1 of 1 |"),
+            "{}",
+            world.bar()
+        );
+        world.steps("key enter; wait 50");
+        assert!(world.bar().contains("/spo   1 of 1   n N: next"));
+        // Of these there is only one, and it is the oldest line of all.
+        world.steps("key esc; type /started; key enter; key n; key n; wait 50");
+        assert!(world.bar().contains("/started   1 of 2"), "{}", world.bar());
+        world.steps("type /xyzzy; wait 50");
+        assert!(world.bar().contains("not found"), "{}", world.bar());
+        // The first only ends the search.
+        world.steps("key esc; wait 50");
+        assert!(world.stage.app.at_console() && !world.bar().contains("xyzzy"));
+        world.steps("key esc; wait 50");
+        assert!(!world.stage.app.at_console());
+    });
+}
+
+#[test]
+fn it_says_if_you_may_not_read_it() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.steps("log barred");
+        world.read_log(KETTLE);
+        assert!(world.reads("Your account may not read"));
+        world.steps("key esc; wait 900; key esc; wait 900");
+        world.read_log("diary.service");
+        assert!(!world.reads("Your account may not read"));
+        // It goes while you read it, and what it has written stays.
+        world.steps("unit diary.service gone; wait 50");
+        assert!(world.stage.app.at_console() && world.reads("Gone") && world.reads("diary["));
+        world.steps("key esc; wait 900");
+        assert!(world.stage.app.walking());
+    });
+}
+
+/// Nothing runs for these, so they have no such button.
+#[test]
+fn a_device_has_no_log() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.step_up("dev-teapot.device");
+        world.press_on("dev-teapot.device", Part::Log);
+        world.pass(ms(100));
+        assert!(world.stage.app.at_server());
+        assert!(!world.caption().contains("log"));
+    });
+}
+
+/// A click on another server goes there, and the drawer shuts behind you.
+#[test]
+fn from_the_console_you_can_go_on_to_a_server() {
+    alone(|| {
+        let mut world = World::with_units(60);
+        world.read_log(KETTLE);
+        // On the screen nothing happens.
+        world.click();
+        world.pass(ms(50));
+        assert!(world.stage.app.at_console());
+        let servers = (0..40).flat_map(|x| (0..40).map(move |y| vec2(x as f32, y as f32) / 40.0));
+        let found = servers.into_iter().any(|at| {
+            world.stage.app.cursor = at;
+            world.frame();
+            world.caption().contains("Click to step up")
+        });
+        assert!(found, "no other server to be seen");
+        world.click();
+        assert!(world.stage.app.at_server());
+        world.pass(ms(1000));
+        assert_eq!(world.stage.app.drawer_open(), None);
     });
 }

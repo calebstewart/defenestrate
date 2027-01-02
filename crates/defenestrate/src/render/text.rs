@@ -9,6 +9,10 @@ use std::sync::Arc;
 /// Always there, so that signs look the same everywhere and never come out
 /// blank. The system's fonts fill in the scripts it lacks.
 const FONT: &[u8] = include_bytes!("../../assets/Nunito.ttf");
+/// The same for what a terminal would show, where all letters are as wide.
+const EVEN_FONT: &[u8] = include_bytes!("../../assets/JetBrainsMono.ttf");
+/// How wide they are, next to their size.
+pub const EVEN: f32 = 0.6;
 
 /// What a label says. Also its name in the cache.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
@@ -22,6 +26,8 @@ pub struct Text {
     pub struck_through: bool,
     /// With thin strokes rather than bold ones.
     pub thin: bool,
+    /// With letters that are all as wide.
+    pub even: bool,
 }
 
 impl Text {
@@ -48,9 +54,9 @@ pub struct Writer {
 
 impl Writer {
     pub fn new() -> Writer {
-        let font = fontdb::Source::Binary(Arc::new(FONT));
+        let fonts = [FONT, EVEN_FONT].map(|font| fontdb::Source::Binary(Arc::new(font)));
         Writer {
-            fonts: FontSystem::new_with_fonts([font]),
+            fonts: FontSystem::new_with_fonts(fonts),
             cache: SwashCache::new(),
         }
     }
@@ -61,7 +67,12 @@ impl Writer {
         } else {
             Weight::BOLD
         };
-        let attributes = Attrs::new().family(Family::Name("Nunito")).weight(weight);
+        let family = if text.even {
+            "JetBrains Mono"
+        } else {
+            "Nunito"
+        };
+        let attributes = Attrs::new().family(Family::Name(family)).weight(weight);
         let mut lines = Vec::new();
         for (line, size) in &text.lines {
             // File names may hold anything but a slash and a zero.
@@ -121,7 +132,7 @@ impl Writer {
 }
 
 /// Paper left at each end of a line.
-fn margin(size: u16) -> f32 {
+pub(super) fn margin(size: u16) -> f32 {
     f32::from(size) * 0.4
 }
 

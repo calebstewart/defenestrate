@@ -2,7 +2,7 @@
 //! can turn into a window and look the same on the way.
 
 use super::{
-    beeper, boom, clerk,
+    beeper, boom, clerk, console,
     cozy::{FADED, FRAME, HIGHLIGHT, INK},
     folder, lens, map,
     mesh::{Colour, Mesh, rgb},
@@ -130,6 +130,8 @@ pub enum Face {
     Plan(Rc<servers::Plan>),
     /// A rack on it, enlarged.
     Listing(Rc<servers::Listing>),
+    /// The screen of a rack's console.
+    Console(Rc<console::Screen>),
 }
 
 impl Face {
@@ -366,6 +368,7 @@ impl Painter {
             Face::Bay(bay) => servers::bay(writer, bay),
             Face::Plan(plan) => servers::plan(writer, plan),
             Face::Listing(listing) => servers::listing(writer, listing),
+            Face::Console(screen) => console::screen(writer, screen),
         }
     }
 

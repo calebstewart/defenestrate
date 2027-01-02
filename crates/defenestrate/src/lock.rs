@@ -209,6 +209,7 @@ impl App {
         self.put_map_away();
         self.leave_placard();
         self.leave_server();
+        self.forget_console();
         self.lower();
         self.sounds.hush();
         self.dismiss_menus();

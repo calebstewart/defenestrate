@@ -119,7 +119,7 @@ that changes files.
 - `rack.rs`: the rack at home that the workspaces' guns hang on
 - `home.rs`: the bed
 - `servers.rs`: the server room, the units in it, and looking for one on its floor plan.
-  `servers/front.rs` is what you do in front of a server
+  `servers/front.rs` is what you do in front of a server, and `servers/console.rs` at the console of a rack
 - `lock.rs`: the porch, where you are when locked out or logging out
 - `doze.rs`: nodding off, being asleep, and the alarm clock
 - `guard.rs`: what is typed at either lock, and who says whether it is the password
@@ -133,7 +133,7 @@ that changes files.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
   password, `polkit.rs` has polkit ask you for it, `prompter.rs` has the keyring, gcr's SSH agent and
   GnuPG do so, `timedate.rs` sets the time, `network.rs` tunes the Wi-Fi, `units.rs` looks at
-  systemd's units and switches them, and `userbus.rs` uses your D-Bus bus. Nothing else
+  systemd's units, switches them and reads their logs, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `cues.rs`: how the programs in a headless run say when they are done
@@ -1158,7 +1158,8 @@ window are not part of the room's shapes, since its halves open.
 `world/src/units.rs` says what a unit is: its kind, whose it is, how it is doing and what light that
 makes. `world/src/hall.rs` has the room: rows of racks, what in them is no server, what you
 cannot walk or see through, the way to a rack, and the floor plan. `world/src/front.rs` has the front of a
-server: where its display and buttons are, which ones its kind has, and all it says. None of them
+server: where its display and buttons are, which ones its kind has, and all it says. `world/src/console.rs`
+has the log on a console, and how its drawer opens. None of them
 knows where units come from, and there is no D-Bus in them.
 
 `Allotment` gives each unit a place. The first units of a side are sorted, with some open places
@@ -1211,6 +1212,23 @@ One unit at a time is looked at closely or switched in `backend/tty/units/closel
 - polkit's request names this process, and `App::hand_in` knows by `Servers::asks` that you have just
   pressed something. So the slip comes up by itself, as for the clock.
 
+A log is read in `backend/tty/units/journal.rs`, which is part of `Units`:
+
+- **`Watcher::read`** runs `journalctl --follow` for one unit, and `read_older` another one that goes
+  backwards from the oldest line there is, by its cursor. They run for as long as a drawer is out, and are
+  killed once you leave. What they say comes as `News::Log` with the number of the reading, so that what is
+  left of an earlier one is ignored.
+- **`--output=export`** has every field as it is, with its length if it is not plain text. So there is
+  nothing to unquote. `Line::new` takes out whatever would tell a terminal to do something.
+- **Not too much at once:** what comes in within 100 ms is one piece of news, so there are at most ten new
+  pictures a second. `Log` keeps 20,000 lines while it follows, and 60,000 if you go back. If even more come
+  in while it stands still, it leaves out the newest, and is read again from the end when you follow
+  (`Log::is_torn`).
+- **Rows are numbered by their line,** and older lines get smaller numbers. So what you look at stays where
+  it is, whatever comes in before or after it.
+- **If your account may not read it,** `journalctl` says so among its errors, and only there.
+- The tests run the real `journalctl` on a journal of their own, made with `systemd-journal-remote`.
+
 How they are drawn:
 
 - **A rack's front is one picture** (`Face::Bay`), painted once with all of its servers. There are
@@ -1218,6 +1236,8 @@ How they are drawn:
   Only a new name, tape or word on a display has one painted again.
 - **The server in front of you** is painted once more over that, with a pixel of the picture for
   each of its own (`Detail::Front`).
+- **The screen of a console** is one picture as well (`Face::Console`), painted anew for each new row. Its
+  letters are from a font where all are as wide (`Text::even`).
 - **Lights are not in it.** They are shapes over it, which shine at night. Nor is a server that sticks out:
   that is a small picture of its own in front of the rack's.
 - **Flashing** is four steps a second (`units::step`), and the units take turns in four groups. A picture is

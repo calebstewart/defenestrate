@@ -185,7 +185,7 @@ pub fn plain(text: &str, longest: usize) -> String {
 }
 
 /// How much room a character takes, next to an ordinary one.
-fn width(c: char) -> usize {
+pub(crate) fn width(c: char) -> usize {
     // Those of East Asia, and pictures.
     let wide = matches!(c as u32, 0x1100..=0x11ff | 0x2e80..=0xa4cf | 0xac00..=0xd7a3
         | 0xf900..=0xfaff | 0xfe30..=0xfe6f | 0xff00..=0xff60 | 0x1f000..=0x3ffff);

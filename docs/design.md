@@ -931,8 +931,8 @@ Behind the steel door beside the bed are the racks of a real server room, and in
 server for every unit that systemd knows: the system's and your own. Each has a light that
 says how the unit is. There is always something flashing in there.
 
-In a session of its own they are the real ones, as they are right now, and you can switch them. Still
-to come is the console in each rack that shows their logs. In a window on your desktop there are
+In a session of its own they are the real ones, as they are right now, and you can switch them
+and read their logs. In a window on your desktop there are
 sixty made-up ones, such as `toaster.service`, which you can switch as you like. The floor plan and
 every display say "Demonstration" there.
 
@@ -989,6 +989,9 @@ every display say "Demonstration" there.
 | Scope, slice | Off | None |
 | Device, template, masked unit | None | None |
 
+- **The `>_` button** shows its log on the console of its rack. Devices and templates write nothing, and
+  have none.
+
 - **It shows what systemd says,** and never only what you asked for: orange while it changes. Pam comes by
   herself with the slip for one of the system's. Yours need no signature. You can walk away
   meanwhile, and a notice says how it ended.
@@ -1002,16 +1005,33 @@ every display say "Demonstration" there.
 - **A blind plate** is in the place of a button that is not for you: where systemd says that it cannot
   be switched by hand, and for whatever would turn the computer off, put it to sleep, or end your session
   by starting. The red button and the bed are for that.
+- **The console** is a drawer near the middle of each rack, which all its servers share. It slides out, the
+  screen folds up, and you glide to it. Click a shut one and it shows the server that it showed last,
+  or the first in the rack.
+- **It follows the log,** and the bar below says so in green. Scroll up with the wheel, the arrows, Page Up
+  or Home and it stands still: the bar turns amber and counts what comes in. End follows again, and so does
+  scrolling to the end. Older lines come as you get near them, also from before the computer last started.
+- **`/` searches.** It goes to the newest match as you type, and on through older lines if there is none.
+  Enter is the end of typing, n goes to an older one and N to a newer one, and Esc ends the search.
+- **Left and Right** go to the next server in the rack.
+- Errors are red, warnings yellow, and what systemd itself says of the unit is blue. Long lines go on
+  below. A line says when another day began, or the computer started.
+- **Leaving it puts it away,** however you do. Esc or the release key takes you back to the server that
+  you came from, and a click on another server takes you there.
+- **The system's logs** are only for accounts that may read them, such as those in the group
+  `systemd-journal`. If yours may not, the screen says so. Your own you can always read.
 - **No windows hang in there,** as the walls are for racks. What you carry stays with you, and a
   terminal that you open comes to your hands.
 - **The fans** of it all are [what you hear](#the-background), instead of the piano. They go on
-  whatever you do in there, at the plan or at a server. Only the ear buds help.
+  whatever you do in there, at the plan, at a server or at a console. Only the ear buds help.
 
 Not chosen: racks along the walls of a room like the others, which is no server room; a list of
 units on a screen; full racks, where half of the servers are at your feet; a panel that floats in front
 of a server, when a server has a front; a question before each unit that you turn off; a list of names that
 get a cover, as it would be wrong on the next computer; a place for each unit by its state, where nothing is twice
-in the same spot; fans that fade as you look at something, as real ones do not; and as their sound a
+in the same spot; fans that fade as you look at something, as real ones do not; a real
+terminal with `journalctl` and `less` on the console, which a log could tell what to do, or a shell, as T
+gives you one; a screen for each server; and as their sound a
 low steady hall, an old air conditioner with its compressor, or air alone.
 
 ### The monitors on the desk

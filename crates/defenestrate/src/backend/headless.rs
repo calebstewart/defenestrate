@@ -680,6 +680,9 @@ impl Airwaves {
     fn join(&self, net: Net, secret: Option<Secret>) {
         use tuner::{Stage as Part, Why};
         let given = secret.as_ref().and_then(Secret::bytes);
+        if given.is_some_and(|given| given.len() < 8) {
+            return self.say(tuner::News::Failed(net, Why::TooShort(8)));
+        }
         let right = given.map(|given| given == Airwaves::PASSWORD.as_bytes());
         let how = match right {
             None => "",

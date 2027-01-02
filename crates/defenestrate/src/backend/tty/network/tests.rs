@@ -30,6 +30,8 @@ struct Model {
     blocked: bool,
     missing: bool,
     denies: bool,
+    /// Its disk is full.
+    full: bool,
     /// Whether you may change what is for everybody.
     for_all: bool,
     /// Name, strength, `Flags`, `RsnFlags` and `Mode`.
@@ -324,11 +326,15 @@ impl Connected {
             .collect())
     }
 
-    fn update2(&self, settings: Settings, flags: u32, args: Props) -> Props {
+    fn update2(&self, settings: Settings, flags: u32, args: Props) -> Result<Props, No> {
         assert!(settings.is_empty() && args.is_empty());
         let told = format!("update {} {flags}", self.1);
-        lock(&self.0).told.push(told);
-        Props::new()
+        let mut model = lock(&self.0);
+        model.told.push(told);
+        if model.full {
+            return Err(No::PermissionDenied("no room".into()));
+        }
+        Ok(Props::new())
     }
 
     fn delete(&self) {
@@ -835,4 +841,160 @@ fn you_may_change_your_mind() {
     };
     let news = test.until_link(on);
     assert!(!news.iter().any(|news| matches!(news, News::Failed(..))));
+}
+
+/// Or the balloons would go, as nobody hears of them any more.
+#[test]
+fn it_says_what_it_hears_after_every_scan() {
+    let mut test = Test::held();
+    for _ in 0..3 {
+        test.network.scan();
+        test.until("all of it", |news| matches!(news, News::Heard(..)));
+    }
+}
+
+/// There is always one that changes, where there are many.
+#[test]
+fn strengths_that_never_rest_still_show() {
+    let mut test = Test::held();
+    lock(&test.model).points[0].1 = 41;
+    let end = Instant::now() + LONG;
+    let drift = (ACCESS_POINT, Props::new(), Vec::<String>::new());
+    while !test.news.iter().any(|news| matches!(news, News::Heard(..))) {
+        assert!(Instant::now() < end, "it never looked");
+        let path = format!("{PATH}/AccessPoint/0");
+        test.signal(&path, PROPERTIES, "PropertiesChanged", &drift);
+        let nap = Duration::from_millis(20);
+        test.events.dispatch(nap, &mut test.news).unwrap();
+    }
+}
+
+#[test]
+fn you_may_let_go_before_you_are_refused() {
+    let mut test = Test::held();
+    lock(&test.model).denies = true;
+    test.network.ask(Wish::Join(our_home(), None));
+    test.network.hold(false);
+    assert_eq!(test.fails(), (our_home(), Why::NotAllowed));
+    test.until_told("unregister");
+}
+
+#[test]
+fn a_lever_that_does_nothing_stops_nothing() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(theirs(), secret(WORD)));
+    test.gets_going();
+    lock(&test.model).denies = true;
+    test.network.ask(Wish::Radio(false));
+    test.until("no", |news| *news == News::Refused(Why::NotAllowed));
+    test.works();
+    test.until_told("update 2 1");
+    assert!(!test.told().contains(&"delete 2".to_owned()));
+}
+
+#[test]
+fn what_has_not_worked_does_not_outlive_the_session() {
+    for wait in [false, true] {
+        let Test {
+            network,
+            model,
+            _bus,
+            theirs: _connection,
+            ..
+        } = Test::held_and_joining(wait);
+        drop(network);
+        let told = lock(&model).told.clone();
+        assert_eq!(told.last().unwrap(), "delete 2", "waited: {wait}");
+    }
+}
+
+impl Test {
+    fn held_and_joining(wait: bool) -> Test {
+        let test = Test::held();
+        test.network.ask(Wish::Join(theirs(), secret(WORD)));
+        if wait {
+            test.gets_going();
+        }
+        test
+    }
+}
+
+/// WPA wants eight characters, and nobody else does.
+#[test]
+fn short_passwords_are_for_those_that_take_them() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(theirs(), secret("short")));
+    assert_eq!(test.fails(), (theirs(), Why::TooShort(8)));
+    let newest = net("Newest", Kind::Password);
+    test.network.ask(Wish::Join(newest, secret("short")));
+    test.gets_going();
+}
+
+#[test]
+fn it_says_if_it_could_not_save_it() {
+    let mut test = Test::held();
+    lock(&test.model).full = true;
+    test.network.ask(Wish::Join(theirs(), secret(WORD)));
+    test.gets_going();
+    test.works();
+    test.until("that", |news| *news == News::Unsaved(theirs()));
+}
+
+#[test]
+fn only_networkmanager_is_believed() {
+    let mut test = Test::held();
+    test.network.ask(Wish::Join(theirs(), secret(WORD)));
+    test.gets_going();
+    let agent = lock(&test.model).agent.clone().unwrap();
+    let somebody = zbus::block_on(Builder::address(&*test.address).build()).unwrap();
+    let over = (ACTIVE_OVER, 3u32);
+    let path = active_path(1);
+    let sent = somebody.emit_signal(Some(&*agent), &*path, ACTIVE, "StateChanged", &over);
+    zbus::block_on(sent).unwrap();
+    // It has read that by the time it answers.
+    let answer = test.asks_by(&somebody, "Theirs", 1);
+    assert_eq!(answer, Err("NotAuthorized".into()));
+    test.works();
+    let news = test.until("being on it", |news| {
+        matches!(news, News::Link(Link::On { .. }))
+    });
+    assert!(!news.iter().any(|news| matches!(news, News::Failed(..))));
+}
+
+/// The bus may go, and another come.
+#[test]
+fn it_finds_another_bus() {
+    let (first, second) = (Bus::start(), Bus::start());
+    let model = Arc::new(Mutex::new(home()));
+    let _theirs = zbus::block_on(serve(&first.address, &model));
+    let address = Arc::new(Mutex::new(first.address.clone()));
+    let (news, inbox) = mpsc::channel();
+    let (tell, heard) = channel::channel();
+    let at = Arc::clone(&address);
+    let bus = move || Builder::address(&*lock(&at).clone());
+    let network = Network::on(bus, tell, None).unwrap();
+    thread::spawn(move || {
+        while let Ok(one) = heard.recv() {
+            let _ = news.send(one);
+        }
+    });
+    let until = |wanted: Radio| {
+        let end = Instant::now() + LONG;
+        while inbox.recv_timeout(end - Instant::now()).unwrap() != News::Radio(wanted) {}
+    };
+    until(Radio::On);
+    network.hold(true);
+    let _others = zbus::block_on(serve(&second.address, &model));
+    *lock(&address) = second.address.clone();
+    drop(first);
+    until(Radio::Silent);
+    until(Radio::On);
+    // And you still hold it.
+    lock(&model).agent = None;
+    network.ask(Wish::Join(our_home(), None));
+    let end = Instant::now() + LONG;
+    while lock(&model).active.is_none() {
+        assert!(Instant::now() < end, "nobody asked");
+        thread::sleep(Duration::from_millis(5));
+    }
 }

@@ -34,7 +34,7 @@ use std::{
     },
     task::Poll,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use zbus::{
     Connection, DBusError, MatchRule, Message, MessageStream, OwnedObjectPath, OwnedVariant, Proxy,
@@ -101,11 +101,19 @@ const SECURITY: &str = "802-11-wireless-security";
 const PATIENCE: Duration = Duration::from_secs(10);
 /// How strong each access point is changes all the time.
 const DRIFT: Duration = Duration::from_secs(1);
+/// How long to wait before we look for the bus again.
+const RETRY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5000 });
+/// How long what you asked for last may take to be undone as the session ends.
+const PARTING: Duration = Duration::from_secs(2);
+/// What WPA takes at least. Others take whatever their access point does.
+const SHORTEST: usize = 8;
 
 type Props = HashMap<String, OwnedVariant>;
 
 pub struct Network {
     events: mpsc::Sender<Event>,
+    /// Nothing comes of it but its end, once all is done.
+    over: mpsc::Receiver<()>,
 }
 
 impl Network {
@@ -122,20 +130,19 @@ impl Network {
     ) -> Result<Network> {
         let (events, inbox) = mpsc::channel();
         let (jobs, to_do) = mpsc::channel();
+        let (end, over) = mpsc::channel::<()>();
         let (theirs, told) = (bus.clone(), events.clone());
         thread::Builder::new()
             .name("network-wishes".into())
-            .spawn(move || work(theirs, to_do, told, user))?;
+            .spawn(move || {
+                let _end = end;
+                work(theirs, to_do, told, user);
+            })?;
         let ours = events.clone();
         thread::Builder::new()
             .name("network-looks".into())
-            .spawn(move || {
-                if let Err(error) = listen(bus, &inbox, ours, jobs, &news) {
-                    tracing::warn!("no word from NetworkManager: {error}");
-                    let _ = news.send(News::Radio(Radio::Silent));
-                }
-            })?;
-        Ok(Network { events })
+            .spawn(move || listen(bus, &inbox, &ours, &jobs, &news))?;
+        Ok(Network { events, over })
     }
 
     fn tell(&self, event: Event) {
@@ -146,6 +153,8 @@ impl Network {
 impl Drop for Network {
     fn drop(&mut self) {
         self.tell(Event::Gone);
+        // A network that has not worked yet must not stay behind.
+        let _ = self.over.recv_timeout(PARTING);
     }
 }
 
@@ -185,11 +194,16 @@ enum Event {
     DeviceFailed(u32),
     /// This connection is no more.
     Over(String),
-    /// The agent was asked for a password that it does not have.
-    Lacking,
+    /// The agent was asked for a password that it does not have, for the try with this number.
+    Lacking(u64),
     /// What came of the try with this number.
     Began(u64, Result<Begun, Why>),
     Refused(Why),
+    /// It works, but is not on the disk.
+    Unsaved(Net),
+    /// The bus is gone.
+    Lost,
+    /// We are.
     Gone,
 }
 
@@ -211,7 +225,7 @@ enum Job {
     Leave(String),
     Radio(bool),
     /// It works, so it goes on the disk.
-    Keep(String),
+    Keep(String, Net),
     Forget(String),
 }
 
@@ -470,7 +484,6 @@ struct Try {
 
 struct Ear {
     connection: Connection,
-    events: mpsc::Sender<Event>,
     jobs: mpsc::Sender<Job>,
     /// Who NetworkManager is on the bus.
     owner: Option<String>,
@@ -500,7 +513,7 @@ struct Said {
 
 /// Connect, and have another thread tell of changes.
 async fn connect(
-    bus: impl Fn() -> Builder<'static>,
+    bus: &impl Fn() -> Builder<'static>,
     events: mpsc::Sender<Event>,
     jobs: mpsc::Sender<Job>,
 ) -> zbus::Result<Ear> {
@@ -524,18 +537,17 @@ async fn connect(
         .sender(NAME)
         .build()?;
     let signals = MessageStream::for_match_rule(rule, &connection, None).await?;
-    let told = events.clone();
-    thread::Builder::new()
-        .name("network-changes".into())
-        .spawn(move || zbus::block_on(watch(owners, signals, &told)))
-        .map_err(|error| zbus::Error::InputOutput(error.into()))?;
     let owner = match dbus.get_name_owner(NAME.try_into()?).await {
         Ok(owner) => Some(owner.to_string()),
         Err(_) => None,
     };
+    let (told, from) = (events.clone(), owner.clone());
+    thread::Builder::new()
+        .name("network-changes".into())
+        .spawn(move || zbus::block_on(watch(from, owners, signals, &told)))
+        .map_err(|error| zbus::Error::InputOutput(error.into()))?;
     let mut ear = Ear {
         connection,
-        events,
         jobs,
         owner: None,
         desk,
@@ -554,54 +566,48 @@ async fn connect(
     Ok(ear)
 }
 
-/// Events are waited for outside of `block_on`: within it, this thread would hold up its own
-/// connection, and the agent with it.
+/// Keep looking for as long as there is somebody to tell, whatever becomes of the bus.
 fn listen(
     bus: impl Fn() -> Builder<'static>,
     inbox: &mpsc::Receiver<Event>,
-    events: mpsc::Sender<Event>,
-    jobs: mpsc::Sender<Job>,
+    events: &mpsc::Sender<Event>,
+    jobs: &mpsc::Sender<Job>,
     news: &channel::Sender<News>,
-) -> zbus::Result<()> {
-    let mut ear = zbus::block_on(connect(bus, events, jobs))?;
-    // Nobody hears it before the first `look`.
-    let (mut stale, mut drifted) = (true, false);
+) {
+    let mut held = false;
     loop {
-        let first = if stale {
-            None
-        } else if drifted {
-            match inbox.recv_timeout(DRIFT) {
-                Ok(event) => Some(event),
-                Err(RecvTimeoutError::Timeout) => {
-                    (stale, drifted) = (true, false);
-                    None
+        match zbus::block_on(connect(&bus, events.clone(), jobs.clone())) {
+            Ok(mut ear) => {
+                ear.held = held;
+                if ear.serve(inbox, news) {
+                    return;
                 }
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+                held = ear.held;
+                tracing::warn!("the system bus is gone, and NetworkManager with it");
             }
-        } else {
-            match inbox.recv() {
-                Ok(event) => Some(event),
-                Err(_) => return Ok(()),
-            }
-        };
-        // One look is enough for all that there is.
-        for event in first.into_iter().chain(inbox.try_iter()) {
-            match event {
-                Event::Gone => return Ok(()),
-                Event::Drifted => drifted |= ear.held,
-                event => stale |= zbus::block_on(ear.hear(event, news)),
-            }
+            Err(error) => tracing::warn!("no word from NetworkManager: {error}"),
         }
-        if stale {
-            (stale, drifted) = (false, false);
-            zbus::block_on(ear.look());
-            ear.say(news);
+        let _ = news.send(News::Radio(Radio::Silent));
+        let until = Instant::now() + RETRY;
+        while let Ok(event) = inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            match event {
+                Event::Gone => return,
+                Event::Hold(now) => held = now,
+                Event::Ask(Wish::Join(net, _)) => {
+                    let _ = news.send(News::Failed(net, Why::Other));
+                }
+                Event::Ask(_) => {
+                    let _ = news.send(News::Refused(Why::Other));
+                }
+                _ => {}
+            }
         }
     }
 }
 
 /// Tell of what changed, in the order in which it did.
 async fn watch(
+    mut owner: Option<String>,
     mut owners: fdo::NameOwnerChangedStream,
     mut signals: MessageStream,
     events: &mpsc::Sender<Event>,
@@ -616,18 +622,25 @@ async fn watch(
                     Some(Event::Owner(new))
                 }));
             }
-            Pin::new(&mut signals)
-                .poll_next(cx)
-                .map(|signal| signal.map(|signal| signal.ok().and_then(|signal| event(&signal))))
+            Pin::new(&mut signals).poll_next(cx).map(|signal| {
+                signal.map(|signal| {
+                    // Anybody may send us one, whatever we have the bus send.
+                    let signal = signal.ok()?;
+                    let sender = signal.header().sender().map(ToString::to_string);
+                    event(&signal).filter(|_| sender.is_some() && sender == owner)
+                })
+            })
         })
         .await;
         let event = match event {
-            // The bus is gone.
-            None => Event::Gone,
+            None => Event::Lost,
             Some(None) => continue,
             Some(Some(event)) => event,
         };
-        let last = matches!(event, Event::Gone);
+        if let Event::Owner(new) = &event {
+            owner.clone_from(new);
+        }
+        let last = matches!(event, Event::Lost);
         if events.send(event).is_err() || last {
             return;
         }
@@ -680,6 +693,79 @@ fn event(signal: &Message) -> Option<Event> {
 }
 
 impl Ear {
+    /// Until the bus is gone, or we are, which is true.
+    ///
+    /// Events are waited for outside of `block_on`: within it, this thread would hold up its
+    /// own connection, and the agent with it.
+    fn serve(&mut self, inbox: &mpsc::Receiver<Event>, news: &channel::Sender<News>) -> bool {
+        // Nobody hears it before the first `look`.
+        let mut stale = true;
+        // Since when something drifts.
+        let mut drifts: Option<Instant> = None;
+        loop {
+            let first = match drifts {
+                _ if stale => None,
+                None => match inbox.recv() {
+                    Ok(event) => Some(event),
+                    Err(_) => return true,
+                },
+                Some(since) => match inbox.recv_timeout(DRIFT.saturating_sub(since.elapsed())) {
+                    Ok(event) => Some(event),
+                    Err(RecvTimeoutError::Timeout) => {
+                        stale = true;
+                        None
+                    }
+                    Err(RecvTimeoutError::Disconnected) => return true,
+                },
+            };
+            // One look is enough for all that there is.
+            for event in first.into_iter().chain(inbox.try_iter()) {
+                match event {
+                    Event::Gone => {
+                        self.part(inbox, news);
+                        return true;
+                    }
+                    Event::Lost => {
+                        let lost = self.trying.take();
+                        self.give_up();
+                        let lost = lost.map(|one| News::Failed(one.net, Why::Other));
+                        let _ = lost.map(|lost| news.send(lost));
+                        return false;
+                    }
+                    Event::Drifted if self.held => {
+                        drifts.get_or_insert_with(Instant::now);
+                    }
+                    Event::Drifted => {}
+                    event => stale |= zbus::block_on(self.hear(event, news)),
+                }
+            }
+            if stale || drifts.is_some_and(|since| since.elapsed() >= DRIFT) {
+                (stale, drifts) = (false, None);
+                zbus::block_on(self.look());
+                self.say(news);
+            }
+            zbus::block_on(self.mind_agent());
+        }
+    }
+
+    /// The session ends, and whatever has not worked with it.
+    fn part(&mut self, inbox: &mpsc::Receiver<Event>, news: &channel::Sender<News>) {
+        let new = self.trying.as_ref().filter(|one| one.uuid.is_some());
+        let begins = new.filter(|one| one.active.is_none()).map(|one| one.number);
+        self.give_up();
+        let until = Instant::now() + PARTING;
+        while let Some(number) = begins
+            && let Ok(event) = inbox.recv_timeout(until.saturating_duration_since(Instant::now()))
+        {
+            if let Event::Began(began, result) = event {
+                self.began(began, result, news);
+                if began == number {
+                    return;
+                }
+            }
+        }
+    }
+
     async fn proxy(&self, path: &str, interface: &str) -> zbus::Result<Proxy<'static>> {
         proxy(&self.connection, path, interface).await
     }
@@ -698,11 +784,12 @@ impl Ear {
             Event::Look => self.said = Said::default(),
             Event::Scan => {
                 self.scan().await;
-                return false;
+                // It forgets by itself what it does not hear any more, so what it has is
+                // what there is, also if nothing has changed.
+                self.said.heard = None;
             }
             Event::Hold(held) => {
                 self.held = held;
-                self.mind_agent().await;
                 // How strong they are may have changed meanwhile.
                 return held;
             }
@@ -712,7 +799,6 @@ impl Ear {
                 // Its connections went with it.
                 self.over
                     .extend(self.trying.iter().filter_map(|one| one.active.clone()));
-                self.mind_agent().await;
             }
             Event::Edited(path) => {
                 self.profiles.remove(&path);
@@ -724,8 +810,9 @@ impl Ear {
             Event::Over(path) => {
                 self.over.insert(path);
             }
-            Event::Lacking => {
-                if let Some(trying) = &mut self.trying {
+            Event::Lacking(number) => {
+                let trying = self.trying.as_mut().filter(|one| one.number == number);
+                if let Some(trying) = trying {
                     trying.wrong = true;
                 }
             }
@@ -733,7 +820,10 @@ impl Ear {
             Event::Refused(why) => {
                 let _ = news.send(News::Refused(why));
             }
-            Event::Changed | Event::Drifted | Event::Gone => {}
+            Event::Unsaved(net) => {
+                let _ = news.send(News::Unsaved(net));
+            }
+            Event::Changed | Event::Drifted | Event::Lost | Event::Gone => {}
         }
         true
     }
@@ -744,6 +834,8 @@ impl Ear {
         if wanted == self.registered {
             return;
         }
+        // Also if that fails: it would again.
+        self.registered = wanted;
         let asked = async {
             let agents = self.proxy(AGENTS_PATH, AGENTS).await?;
             if wanted {
@@ -755,11 +847,8 @@ impl Ear {
             }
         };
         match asked.await {
-            Ok(()) => self.registered = wanted,
-            Err(error) => {
-                tracing::warn!("NetworkManager cannot ask us for passwords: {error}");
-                self.registered = false;
-            }
+            Ok(()) => {}
+            Err(error) => tracing::warn!("NetworkManager cannot ask us for passwords: {error}"),
         }
     }
 
@@ -795,10 +884,15 @@ impl Ear {
     }
 
     async fn ask(&mut self, wish: Wish, news: &channel::Sender<News>) {
+        if let Wish::Radio(on) = wish {
+            // That may be refused. Only if it is not, what is under way ends by itself.
+            let _ = self.jobs.send(Job::Radio(on));
+            return;
+        }
         self.give_up();
         let device = self.seen.device.clone();
         let (job, trying) = match (wish, device) {
-            (Wish::Radio(on), _) => (Job::Radio(on), None),
+            (Wish::Radio(_), _) => return,
             (Wish::Leave, Some(device)) => (Job::Leave(device), None),
             (Wish::Leave, None) => return,
             (Wish::Join(net, _), None) => {
@@ -840,6 +934,14 @@ impl Ear {
         device: String,
     ) -> Result<(Job, Option<String>), Why> {
         let number = self.tries;
+        let points = self.seen.points.iter().filter(|point| point.net == net);
+        let point = points.max_by_key(|point| point.strength);
+        let short = secret.as_ref().and_then(Secret::bytes);
+        if short.is_some_and(|typed| typed.len() < SHORTEST)
+            && point.is_some_and(|point| point.security == Some("wpa-psk"))
+        {
+            return Err(Why::TooShort(SHORTEST));
+        }
         let profiles = self.profiles.iter().filter_map(|(path, profile)| {
             let profile = profile.as_ref()?;
             (profile.net == net && !self.unproven.contains(&profile.uuid))
@@ -849,7 +951,7 @@ impl Ear {
         let known = profiles.max_by_key(|(path, profile)| (profile.used, *path));
         let known = known.map(|(path, _)| path.clone());
         if let Some(profile) = known {
-            lock(&self.desk).serve(net.ssid, secret);
+            lock(&self.desk).serve(number, net.ssid, secret);
             let job = Job::Join {
                 number,
                 device,
@@ -857,8 +959,7 @@ impl Ear {
             };
             return Ok((job, None));
         }
-        let points = self.seen.points.iter().filter(|point| point.net == net);
-        let Some(point) = points.max_by_key(|point| point.strength) else {
+        let Some(point) = point else {
             return Err(Why::OutOfReach);
         };
         if net.kind == Kind::Account || (net.kind == Kind::Password && secret.is_none()) {
@@ -873,7 +974,7 @@ impl Ear {
         })?;
         let uuid = uuid.trim().to_owned();
         self.unproven.insert(uuid.clone());
-        lock(&self.desk).serve(net.ssid.clone(), None);
+        lock(&self.desk).serve(number, net.ssid.clone(), None);
         let new = New {
             ap: point.path.clone(),
             ssid: net.ssid,
@@ -993,9 +1094,9 @@ impl Ear {
             if let Some(uuid) = done.uuid {
                 self.unproven.remove(&uuid);
             }
-            let keep = done.profile.map(Job::Keep);
+            let keep = done.profile.map(|profile| Job::Keep(profile, done.net));
             let _ = keep.map(|job| self.jobs.send(job));
-            self.finish();
+            lock(&self.desk).clear();
             return None;
         }
         if !self.over.contains(&active) {
@@ -1006,14 +1107,7 @@ impl Ear {
         let why = why_not(net.kind, wrong, self.reason);
         tracing::info!("no connection: {why:?}, for reason {:?}", self.reason);
         self.give_up();
-        self.finish();
         Some((net, why))
-    }
-
-    /// There is nothing to ask for any more, unless you still hold the antenna.
-    fn finish(&mut self) {
-        lock(&self.desk).clear();
-        let _ = self.events.send(Event::Hold(self.held));
     }
 }
 
@@ -1048,13 +1142,16 @@ async fn proxy(
 #[derive(Default)]
 struct Desk {
     owner: Option<String>,
+    /// The try that this is for.
+    number: u64,
     ssid: Option<Vec<u8>>,
     secret: Option<Secret>,
     given: bool,
 }
 
 impl Desk {
-    fn serve(&mut self, ssid: Vec<u8>, secret: Option<Secret>) {
+    fn serve(&mut self, number: u64, ssid: Vec<u8>, secret: Option<Secret>) {
+        self.number = number;
         (self.ssid, self.secret, self.given) = (Some(ssid), secret, false);
     }
 
@@ -1127,7 +1224,7 @@ impl Agent {
         let wep = security.and_then(|has| text(has, "key-mgmt")).as_deref() == Some("none");
         let given = desk.secret.as_ref().filter(|_| !wrong).and_then(copy);
         let Some(given) = given else {
-            let _ = self.events.send(Event::Lacking);
+            let _ = self.events.send(Event::Lacking(desk.number));
             return none();
         };
         desk.given = true;
@@ -1189,6 +1286,10 @@ fn work(
         let typed = matches!(&job, Job::JoinNew(_, _, new) if new.secret.is_some());
         let did = did.map_err(|error| {
             tracing::warn!("NetworkManager would not: {error}");
+            if name(&error).is_empty() {
+                // It did not even answer. The next one gets a new connection.
+                connection = None;
+            }
             refused(&error, typed)
         });
         let event = match (job, did) {
@@ -1196,6 +1297,7 @@ fn work(
                 Event::Began(number, did.and_then(|begun| begun.ok_or(Why::Other)))
             }
             (Job::Leave(_) | Job::Radio(_), Err(why)) => Event::Refused(why),
+            (Job::Keep(_, net), Err(_)) => Event::Unsaved(net),
             _ => continue,
         };
         if events.send(event).is_err() {
@@ -1256,7 +1358,7 @@ async fn perform(
             properties.call::<_, _, ()>("Set", &body).await?;
             Ok(None)
         }
-        Job::Keep(profile) => {
+        Job::Keep(profile, _) => {
             let profile = proxy(connection, profile, PROFILE).await?;
             // Without settings it keeps those that it has.
             let (settings, none) = (

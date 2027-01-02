@@ -227,6 +227,11 @@ fn a_new_network_takes_a_password() {
         assert_eq!(world.stage.app.antenna_points(), points);
         world.steps("type short; key enter; wait 100");
         assert_eq!(world.notice(), "It takes 8 characters or more");
+        assert_eq!(
+            world.stage.app.on_tag(),
+            Some((5, false)),
+            "you may type on"
+        );
         world.steps("key esc; type balloonz; key enter; wait 600");
         assert_eq!(world.stage.app.on_tag(), Some((8, true)), "it is back");
         assert_eq!(world.on(), None);

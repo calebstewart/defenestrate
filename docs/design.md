@@ -904,7 +904,7 @@ of order.
 - **Click empty sky to disconnect.** Straight up it is always empty. Just beside a balloon a click does
   nothing, as you may have meant it.
 - **A new one with a password** sends a luggage tag down the line. You type on it and press Enter. It
-  shows dots, and the letters as long as you hold Tab. A wrong one comes back stamped WRONG. Esc
+  shows dots, and the letters as long as you hold Tab. If it is too short for that network, you can type on. A wrong one comes back stamped WRONG. Esc
   empties it, and then puts it away. Letting go of the antenna, locking or leaving it for a minute
   wipes it.
 - **A new network is saved** only once it works, for everybody on the computer if you may do that,

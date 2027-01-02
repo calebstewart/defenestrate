@@ -855,12 +855,13 @@ the box shows as out of order.
 What `Network` does with NetworkManager:
 
 - **One look at everything** (`GetManagedObjects`) says how things are. Whenever a signal says that
-  something changed there is another look, and only what is new becomes `News`. Strengths change all
+  something changed there is another look, and only what is new becomes `News`. After a scan all of it
+  does, or the balloons would go. Strengths change all
   the time, so those count only while you hold the antenna.
 - **Wishes have a thread and a connection of their own**, without a time limit, as polkit may ask for a
   password. Only the last wish counts. What an earlier one left behind is deleted.
 - **A new profile is in memory** (`persist`) until it works, and then goes to the disk (`Update2`). If it
-  does not work it is deleted. It gets its UUID from us, so that we know it before anybody tells us
+  does not work it is deleted, also if the session ends before we know. It gets its UUID from us, so that we know it before anybody tells us
   where it is.
 - **Why it did not work** is the reason in the device's `StateChanged`, which comes before the end of
   its connection. For a wrong password NetworkManager has no reason of its own. It asks for another

@@ -28,6 +28,9 @@ Smithay, a change to `backend/tty/drm.rs`, `mod.rs` or `input.rs` there, or to h
 - Your own keyring, keys and GnuPG, which ask Pam: lock the login keyring in Seahorse and open it,
   `ssh-add` a key with a passphrase, and `gpg --sign` with a wrong passphrase first. Tick the box
   once, and refuse one.
+- The Wi-Fi, from the antenna on the roof, after a change to `backend/tty/network.rs`: your networks are
+  there, connect to one and disconnect, a new one with a wrong password first, the lever, and the
+  airplane key. Lock it while it connects.
 - The server room, beside the bed: the units are those of `systemctl list-units` and `systemctl --user
   list-units`, and `systemd-run --user sleep 20` in a terminal comes and goes on your side.
 - Ctrl+Alt+Backspace ends at the login screen, or at the terminal.
@@ -201,6 +204,10 @@ Look at them before you commit. `nix/site-card.html` says how to make `site/card
 - Only a session sets the computer's time, or whether it comes from the network. The code for it
   is in `backend/tty/timedate.rs`, which needs the seat of a real terminal too. Never try it on a
   real computer yourself. Tests have a timedated of their own.
+- Only a session talks to NetworkManager. The code for it is in `backend/tty/network.rs`, which needs the
+  seat of a real terminal too. Never try it on a real computer yourself, nor `nmcli`: nobody's connection
+  is to drop because of a test. Tests have a NetworkManager of their own. Wi-Fi passwords stay in a
+  `Secret` and are never logged.
 - Only a session uses your D-Bus bus (`backend/tty/userbus.rs`). Headless runs refuse it,
   and tests have one that is none (`bus/fake.rs`), with `world.plug_in()` on the stage. Never try a
   session's bus on a real computer yourself.

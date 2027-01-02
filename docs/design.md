@@ -887,8 +887,9 @@ there, as a room you cannot see from anywhere is where they get forgotten.
 ### The antenna
 
 Chosen from the same design as [the roof](#the-roof). Every Wi-Fi network in reach is a hot-air
-balloon in the sky. So far only a headless run has any, which it pretends. Everywhere else the
-antenna droops, and the box on its mast says that it is out of order.
+balloon in the sky. Only [a session of its own](#a-session-of-its-own) has any, as NetworkManager
+knows them. In a window on your desktop the antenna droops, and the box on its mast says that it is out
+of order.
 
 - **Click the antenna to take its handles.** It turns with the mouse. The arrow keys swing it from
   one balloon to the next. S, Esc or the release key lets go, and the network stays as it is.
@@ -903,9 +904,12 @@ antenna droops, and the box on its mast says that it is out of order.
 - **Click empty sky to disconnect.** Straight up it is always empty. Just beside a balloon a click does
   nothing, as you may have meant it.
 - **A new one with a password** sends a luggage tag down the line. You type on it and press Enter. It
-  shows dots, and the letters as long as you hold Tab. A wrong one comes back stamped WRONG. Esc
+  shows dots, and the letters as long as you hold Tab. If it is too short for that network, you can type on. A wrong one comes back stamped WRONG. Esc
   empties it, and then puts it away. Letting go of the antenna, locking or leaving it for a minute
   wipes it.
+- **A new network is saved** only once it works, for everybody on the computer if you may do that,
+  and otherwise for you. One that you have been on is asked for its password again only if the one it
+  has does not work.
 - **One that wants an account** only says so. Such networks have to be set up elsewhere.
 - **One that wants you to sign in** on a page has a turnstile. Click it again and your browser opens
   that page.
@@ -915,7 +919,8 @@ antenna droops, and the box on its mast says that it is out of order.
   them at all.
 
 Not chosen: kites, stars and signs for the networks; all of their names at once, which nobody could read
-with forty of them; and forgetting a network, which may come later.
+with forty of them; and forgetting a network, which may come later. Hidden networks, cables and VPNs are
+left to other programs.
 
 ### The server room
 
@@ -1749,7 +1754,6 @@ awake.
 ## Not decided
 
 - What a session of its own still needs: a way to find a
-  window in another room, to go to a directory by name, and status such as the
-  network.
+  window in another room, and to go to a directory by name.
 - Whether hidden files and directories appear. For now they do not, as with
   `ls`.

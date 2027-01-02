@@ -37,8 +37,6 @@ const KEY_DOWN: u32 = 108;
 const SCANS: Duration = Duration::from_secs(15);
 /// How long you may leave a password on the tag without typing.
 const KEPT: Duration = Duration::from_secs(60);
-/// The least that such a network takes.
-const SHORTEST: usize = 8;
 /// How long to say what came of it.
 const TOLD: Duration = Duration::from_secs(6);
 /// How long a line lies there that has snapped.
@@ -70,6 +68,8 @@ pub struct Mast {
     scanned: Option<Instant>,
     /// What you asked for, until we hear what came of it.
     asked: Option<Asked>,
+    /// The one that you asked for last and are on, if it has not wanted you to sign in.
+    joined: Option<Net>,
     tag: Option<Tag>,
     snapped: Option<(Net, Instant)>,
     /// How long the balloons have bobbed.
@@ -347,8 +347,8 @@ impl App {
         let Some(tag) = &mut self.mast.tag else {
             return;
         };
-        if tag.entry.count() < SHORTEST {
-            return self.notice(format!("It takes {SHORTEST} characters or more"));
+        if tag.entry.count() == 0 {
+            return self.notice("Type its password first");
         }
         let Some(secret) = tag.entry.copy() else {
             return self.notice("That is too long for a password");
@@ -499,7 +499,8 @@ impl App {
                 if radio != Radio::On {
                     self.mast.sky.clear();
                     self.mast.heard.clear();
-                    self.mast.tag = None;
+                    // That ends whatever was under way.
+                    (self.mast.tag, self.mast.asked) = (None, None);
                 }
             }
             News::Heard(heard, saved) => {
@@ -510,6 +511,10 @@ impl App {
             }
             News::Link(link) => self.linked(link),
             News::Failed(net, why) => self.failed(net, why),
+            News::Unsaved(net) => {
+                let name = net.name();
+                self.tell_of_sky(format!("You are on “{name}”, but it could not be saved"));
+            }
             News::Refused(why) => {
                 if matches!(self.mast.asked, Some(Asked::Leave(_))) {
                     self.mast.asked = None;
@@ -540,7 +545,14 @@ impl App {
                 // You may be typing for another by now.
                 self.mast.tag.take_if(|tag| tag.net == *net);
                 self.mast.asked = None;
+                self.mast.joined = page.is_none().then(|| net.clone());
                 self.sounds.play(Noise::Tick);
+                self.tell_of_sky(words);
+            }
+            // That shows only once it has been on for a moment.
+            (Link::On { net, page: Some(_) }, None) if self.mast.joined.as_ref() == Some(net) => {
+                let words = format!("“{}” wants you to sign in", net.name());
+                self.mast.joined = None;
                 self.tell_of_sky(words);
             }
             (Link::None, Some(Asked::Leave(net))) if before != Link::None => {
@@ -559,6 +571,12 @@ impl App {
             return;
         }
         self.mast.asked = None;
+        if let Why::TooShort(_) = why {
+            // You may type on.
+            let tag = self.mast.tag.as_mut().filter(|tag| tag.net == net);
+            let _ = tag.map(|tag| tag.sent = false);
+            return self.tell_of_sky(why.words(&net.name()));
+        }
         self.mast.snapped = Some((net.clone(), ticks::now()));
         self.sounds.play(Noise::Fizz);
         let busy = self.mast.typing().is_some_and(|tag| tag.net != net);

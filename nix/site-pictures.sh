@@ -46,6 +46,26 @@ APPS
   done
   : >"$at/mounts"
 
+  cat >"$at/sky" <<'SKY'
+82 known password: Pretty Fly for a Wi-Fi
+55 known password: The LAN Before Time
+38 known: Free Café Wi-Fi
+64 known password: Work (ugh)
+90 password: Get Off My LAN
+71 password: Bill Wi the Science Fi
+66 password: Drop It Like It's Hotspot
+58 account: eduroam
+52: Definitely Not a Trap
+47 password: FBI Surveillance Van
+44 password: Router? I Hardly Know Her
+40 password: Silence of the LANs
+36 password: Nacho Wi-Fi
+33 password: Abraham Linksys
+30: Airport Free Wi-Fi 2
+27 password: 404 Not Found
+24 password: Martin Router King
+SKY
+
   cat >"$at/bashrc" <<'RC'
 PS1='\e[35m\w\e[0m $ '
 printf '\e[35m~\e[0m $ whoami\nsomeone with a perfectly good desktop\n\e[35m~\e[0m $ ls\n'
@@ -72,11 +92,14 @@ take() {
 matches="wait 200; look 426 86; wait 60; click; wait 600"
 to_the_can="look -402 -83; wait 60; key w 1500; look 350 88; wait 60; key w 500; look 0 40; wait 60"
 
+to_the_antenna="look 387 -286; wait 50; click; roof; wait 400; key w 900; wait 50; look 0 60; wait 50; click; wait 500"
+
 declare -A pictures=(
   [home]="windows 1; wait 900; look -180 -70; wait 500"
   [throw]="windows 1; wait 600; look -90 0; key e; wait 300; look 335 0; key w 900; look 60 0; wait 300; key q; windows 0; wait 150"
   [portal]="time 20:00; windows 1; wait 900; look 60 0; right-click; wait 900; look -40 0; wait 200"
   [bag]="windows 1; wait 900; look -90 0; key e; wait 700; key tab; wait 900"
+  [antenna]="$to_the_antenna; sky on Pretty Fly for a Wi-Fi; look 0 -30; wait 7000"
   [rolodex]="wait 300; scroll -1; scroll -1; scroll -1; scroll -1; wait 500; right-click; wait 900; type s; wait 500"
   [trash]="time 20:00; $matches; $to_the_can; click; wait 2000; click; wait 300; key w 500; look 0 60; wait 1500"
   [camcorder]="wait 200; look -471 57; wait 100; click; wait 600; look 333 -42; right-click; wait 700; click; wait 3000"
@@ -102,6 +125,7 @@ done
 
 jobs=()
 for name in "${wanted[@]}"; do
+  [[ $name != antenna ]] || extra[$name]="--no-terminal --sky $tmp/$name/sky"
   # shellcheck disable=SC2086 # Several arguments in one.
   take "$name" "${rooms[$name]:-}" "${pictures[$name]}" ${extra[$name]:-} &
   jobs+=($!)

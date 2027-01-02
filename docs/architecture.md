@@ -131,7 +131,8 @@ that changes files.
 - `backend/tty/`: running as a session of its own, with the screen, keyboard and mouse.
   `logind.rs` in it turns the computer off and suspends it, `pam.rs` checks your
   password, `polkit.rs` has polkit ask you for it, `prompter.rs` has the keyring, gcr's SSH agent and
-  GnuPG do so, `timedate.rs` sets the time, `units.rs` looks at systemd's units, and `userbus.rs` uses your D-Bus bus. Nothing else
+  GnuPG do so, `timedate.rs` sets the time, `network.rs` tunes the Wi-Fi, `units.rs` looks at
+  systemd's units, and `userbus.rs` uses your D-Bus bus. Nothing else
   does any of that
 - `log.rs`: the log file of a session, and its watchdog
 - `cues.rs`: how the programs in a headless run say when they are done
@@ -838,9 +839,10 @@ at. A network is a name and a kind (`Net`), so one that has your network's name 
 Places come from a hash of that, so they are the same every time. The saved ones get theirs first, in
 reach or not.
 
-`App` has a `Mast` (`antenna.rs`) with room for a `Tuner` (`tuner.rs`), which is like a `Keeper`. So far
-there is only one that pretends, `Airwaves` in `backend/headless.rs`, for `--sky`. Without one the
-radio is `Nested`, which the box shows as out of order.
+`App` has a `Mast` (`antenna.rs`) with room for a `Tuner` (`tuner.rs`). Like a `Keeper` there are two.
+`Network` (`backend/tty/network.rs`) needs a `LibSeatSession`, and asks NetworkManager on the system
+bus. `Airwaves` in `backend/headless.rs` pretends, for `--sky`. Without one the radio is `Nested`, which
+the box shows as out of order.
 
 - **Nothing waits.** You ask with a `Wish`, and what comes of it is `News`. The line and the lever show
   only what `News` says, never what you asked for. `Mast::asked` is there to know whose news it is, so a
@@ -850,6 +852,30 @@ radio is `Nested`, which the box shows as out of order.
 - **The password** is an `Entry` of `guard.rs`, and goes to the tuner as a `Secret`. To show it, its letters are
   drawn one by one, so that it is never a string. The tag is in the overlay, which no photo and no tape has.
 - **News while you are out** on the porch is kept until you are back in, as it has names in it.
+
+What `Network` does with NetworkManager:
+
+- **One look at everything** (`GetManagedObjects`) says how things are. Whenever a signal says that
+  something changed there is another look, and only what is new becomes `News`. After a scan all of it
+  does, or the balloons would go. Strengths change all
+  the time, so those count only while you hold the antenna.
+- **Wishes have a thread and a connection of their own**, without a time limit, as polkit may ask for a
+  password. Only the last wish counts. What an earlier one left behind is deleted.
+- **A new profile is in memory** (`persist`) until it works, and then goes to the disk (`Update2`). If it
+  does not work it is deleted, also if the session ends before we know. It gets its UUID from us, so that we know it before anybody tells us
+  where it is.
+- **Why it did not work** is the reason in the device's `StateChanged`, which comes before the end of
+  its connection. For a wrong password NetworkManager has no reason of its own. It asks for another
+  one, and gives up with `NO_SECRETS` if there is none.
+- **So we are a secret agent**, but only while you hold the antenna or wait for what came of it. It
+  answers nobody but NetworkManager, only for the network you asked for, and with what you typed. That is
+  also how a known network gets a new password. A password that another desktop keeps in its own
+  keyring is not ours to read. You have to type it, and we do not save it.
+- **A password is never logged.** It goes from its `Secret` straight into the message. zbus does not wipe
+  that, and nor do the bus or NetworkManager.
+
+The tests have a NetworkManager of their own, which follows its published interface, on a bus of their
+own. What they cannot know is whether the real one does, so somebody has to try it.
 
 ## Signing a slip
 

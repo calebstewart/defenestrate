@@ -27,6 +27,8 @@ pub enum Wish {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Why {
     WrongPassword,
+    /// It takes so many characters. Nobody tried.
+    TooShort(usize),
     OutOfReach,
     /// It let us in, but gave us no address.
     NoAddress,
@@ -41,6 +43,7 @@ impl Why {
     pub fn words(self, name: &str) -> String {
         match self {
             Why::WrongPassword => format!("That is not the password of “{name}”"),
+            Why::TooShort(least) => format!("It takes {least} characters or more"),
             Why::OutOfReach => format!("“{name}” is too far away now"),
             Why::NoAddress => format!("“{name}” let you in but gave you no address"),
             Why::NotAllowed => "You were not allowed to change the network".into(),
@@ -117,6 +120,8 @@ pub enum News {
     Link(Link),
     /// Nothing came of it. For a wrong password also if nobody gave one.
     Failed(Net, Why),
+    /// It is on this one, but will not know its password the next time.
+    Unsaved(Net),
     /// It did not turn the radio on or off, or not leave its network.
     Refused(Why),
 }
